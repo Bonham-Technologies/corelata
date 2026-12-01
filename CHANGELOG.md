@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 
 ## 0.1.9 — 2026-11-27
 
+- Searching the sidebar for a name that matches no project now says `No project matches "<term>".` in a status line, instead of showing a blank list. Ticket: CRL-117
 - The web test setup imports the jsdom environment from `vitest/runtime` instead of the deprecated `vitest/environments`, so `pnpm test` no longer prints a deprecation warning for every test file. Ticket: CRL-134
 - Review decisions are now stamped with the database's clock instead of the API host's, so with several API hosts whose clocks disagree a later Accept can no longer sort before an earlier Return and flip the run's review state; and the worker renders a run's exports (the Word document among them) in a background thread, so a slow render no longer stalls the other runs a worker with `worker.concurrency` above 1 is executing. Ticket: CRL-118
 - Each release now also ships the repository SBOM (`corelata-<version>.spdx.json`, listed in `SHA256SUMS`) and a build provenance attestation for the tar, the manifest, the SBOM and `SHA256SUMS`, and its notes end with the version's changelog section. Ticket: CRL-153
