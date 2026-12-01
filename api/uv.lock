@@ -369,7 +369,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "lxml", specifier = ">=5.2,<7" },
-    { name = "openpyxl", specifier = ">=3.1.5,<4" },
+    { name = "openpyxl", specifier = ">=3.1.5,<3.2" },
     { name = "pdfminer-six", specifier = ">=20240706" },
     { name = "procrastinate", specifier = ">=3.12,<3.13" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
