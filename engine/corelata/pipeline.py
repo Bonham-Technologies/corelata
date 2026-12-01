@@ -144,9 +144,9 @@ class _Run:
             value_statement=options.value_statement.strip(),
             extra_guidance=options.extra_guidance,
         )
-        given = self._prior_reports(cfg, options.prior_reports)
-        self.ctx.prior_reports = [r for r in given or [] if not r.cut]
-        self.ctx.pack = pack.for_run(prior_reports=bool(self.ctx.prior_reports))
+        self.pack = pack
+        self.found = options.prior_reports
+        given = self._read_prior_reports()
         self.ctx.reviewer_findings = list(options.reviewer_findings)
         if given == []:  # project memory, and the project has no accepted report
             self.ctx.initial_coverage = pack.prior_report_rules()
@@ -181,20 +181,28 @@ class _Run:
         )
         self.halved = False
 
-    def _prior_reports(
-        self, cfg: CorelataConfig, found: list[PriorReport] | None
-    ) -> list[PriorReport] | None:
+    def _read_prior_reports(self) -> list[PriorReport] | None:
         """The earlier accepted reports this run is given (CRL-97), newest first, each marked
-        `cut` or not by `pipeline.prior_judgments`; None without project memory."""
-        limits = cfg.pipeline.prior_judgments
-        if found is None or limits.max_reports == 0:
-            return None
-        return select_prior_reports(
-            found,
-            max_reports=limits.max_reports,
-            budget_tokens=limits.budget_tokens,
-            bytes_per_token=self.ctx.bytes_per_token("writer"),
-        )
+        `cut` or not by `pipeline.prior_judgments`; None without project memory. The kept ones
+        go on the context, and the pack the stages read follows them."""
+        limits = self.ctx.cfg.pipeline.prior_judgments
+        if self.found is None or limits.max_reports == 0:
+            given = None
+        else:
+            given = select_prior_reports(
+                self.found,
+                max_reports=limits.max_reports,
+                budget_tokens=limits.budget_tokens,
+                bytes_per_token=self.ctx.bytes_per_token("writer"),
+            )
+        self.ctx.prior_reports = [r for r in given or [] if not r.cut]
+        self.ctx.pack = self.pack.for_run(prior_reports=bool(self.ctx.prior_reports))
+        return given
+
+    def _reads_prior_reports(self) -> bool:
+        """The run has project memory, so the writer may receive up to
+        `pipeline.prior_judgments.budget_tokens` of earlier judgments (CRL-121)."""
+        return self.found is not None and self.ctx.cfg.pipeline.prior_judgments.max_reports > 0
 
     async def stage[T](
         self,
@@ -220,10 +228,15 @@ class _Run:
                 if self.halved:
                     raise
                 self.halved = True
+                memory = self.ctx.cfg.pipeline.prior_judgments
                 self.ctx.cfg = self.ctx.cfg.model_copy(
                     update={
                         "pipeline": self.ctx.cfg.pipeline.model_copy(
                             update={
+                                # CRL-121: the earlier judgments are writer input too
+                                "prior_judgments": memory.model_copy(
+                                    update={"budget_tokens": max(100, memory.budget_tokens // 2)}
+                                ),
                                 "digest_threshold_tokens": max(
                                     500, self.ctx.cfg.pipeline.digest_threshold_tokens // 2
                                 ),
@@ -238,6 +251,11 @@ class _Run:
                     }
                 )
                 self.ctx.runner.cfg = self.ctx.cfg
+                if not self.record.drafts:
+                    # CRL-121: re-cut the earlier reports to the halved budget; once a draft has
+                    # been written against them the run keeps them, so its
+                    # `changes_from_previous` names only reports the run read
+                    self.record.prior_reports = self._read_prior_reports() or []
                 try:
                     await self._digest()
                 except StageError as redigest:
@@ -488,7 +506,8 @@ class _Run:
     def _check_budgets(self) -> None:
         """Everything the writer may receive in full must leave room in its window (spec §7.4,
         §7.5): a non-digested source (≤ digest_threshold_tokens), a digest request
-        (≤ digest_chunk_tokens) and the writer's unit budget."""
+        (≤ digest_chunk_tokens) and the writer's unit budget, with the earlier judgments'
+        budget on top of it when the run reads project memory (CRL-121)."""
         writer = self.ctx.model_key("writer")
         window = self.ctx.cfg.models[writer].context_window
         limit = window - 2000
@@ -501,6 +520,14 @@ class _Run:
                 f"pipeline.digest_chunk_tokens ({p.digest_chunk_tokens}) and "
                 f"pipeline.writer_unit_budget_tokens ({p.writer_unit_budget_tokens}) must each "
                 f"be at most {limit} for the writer model's context window ({window}); lower them",
+            )
+        prior = p.prior_judgments.budget_tokens
+        if self._reads_prior_reports() and p.writer_unit_budget_tokens + prior > limit:
+            raise StageError(  # CRL-121: the earlier judgments come on top of the units
+                "ingesting",
+                f"pipeline.writer_unit_budget_tokens ({p.writer_unit_budget_tokens}) plus "
+                f"pipeline.prior_judgments.budget_tokens ({prior}) must be at most {limit} for "
+                f"the writer model's context window ({window}); lower one of them",
             )
 
     async def _digest(self) -> None:

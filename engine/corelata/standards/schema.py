@@ -4,7 +4,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from corelata.schema.report import Confidence
@@ -146,6 +146,17 @@ class RuleOverride(_Strict):
     route_to: RouteTo | None = None
     text: str | None = None
     evidence_required: str | None = None
+    # CRL-121: a whole block sets the rule's `with_prior_reports` (replacing the pack's), `false`
+    # clears it, absent keeps the pack's. The other fields change the rule as written.
+    with_prior_reports: PriorReportsRule | Literal[False] | None = None
+
+    @field_validator("with_prior_reports", mode="before")
+    @classmethod
+    def _block_or_false(cls, value: object) -> object:
+        # `Literal[False]` alone takes 0 (as YAML writes it) as false; only `false` clears
+        if isinstance(value, int | float) and value is not False:
+            raise ValueError("must be a block (checkability, evidence_required) or false")
+        return value
 
 
 class ProfileRules(_Strict):
