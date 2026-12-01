@@ -596,7 +596,7 @@ def test_a_profile_sets_or_clears_a_rules_with_prior_reports_block(tmp_path):
 
 @pytest.mark.parametrize(
     "value",
-    [True, {"checkability": "verifiable"}, {**PRIOR, "severity": "minor"}, "on"],
+    [True, 0, 0.0, {"checkability": "verifiable"}, {**PRIOR, "severity": "minor"}, "on"],
 )
 def test_validate_pack_refuses_a_malformed_with_prior_reports_override(tmp_path, value):
     """CRL-121: only a whole block or `false` is accepted; `corelata pack validate` names it."""
