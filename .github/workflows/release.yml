@@ -1,9 +1,9 @@
 name: release
 # A tag v<version> publishes the offline bundle (spec §12) as a GitHub release: the tar, its
-# .sha256, the manifest, the repository SBOM and SHA256SUMS (the tar, the manifest and the SBOM),
-# each with a build provenance attestation (CRL-153; bonham-ops checklist SC-2, SC-3, SC-4). The
-# notes end with the version's CHANGELOG.md section. The tag must name the package
-# version and a commit on main (deploy/check-release-tag.sh), and the bundle must pass the air-gap
+# .sha256, the manifest, the repository SBOM and SHA256SUMS over all of them, each with a build
+# provenance attestation (CRL-153, CRL-163; bonham-ops checklist SC-2, SC-3, SC-4). The notes end
+# with the version's CHANGELOG.md section. The tag must name the package version and a commit on
+# main (deploy/check-release-tag.sh) whose ci-status passed, and the bundle must pass the air-gap
 # install test on the runner before anything is published.
 #
 # Two jobs (CRL-115): `build` gates the tag, tests and builds with a read-only token, and hands
@@ -20,6 +20,9 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 60 # the air-gap test (~15 min), then the bundle build
+    permissions:
+      contents: read
+      checks: read # the tagged commit's ci-status (CRL-163)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +31,16 @@ jobs:
           persist-credentials: false
       - name: the tag names the package version and is on main
         run: deploy/check-release-tag.sh "$GITHUB_REF_NAME" origin/main
+      # A release is only ever cut from code the full test suite ran on (CRL-163). Tagged before
+      # main's CI finished: re-run this workflow once it passes.
+      - name: the tagged commit's ci-status passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ci=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-status" \
+            --jq '[.check_runs[].conclusion] | if index("success") then "success" else (first // "missing") end')
+          [ "$ci" = success ] \
+            || { echo "::error::ci-status on $GITHUB_SHA is $ci; re-run this workflow once main's CI passes"; exit 1; }
       - name: free disk space for the images and the bundle
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -100,12 +113,14 @@ jobs:
           (cd release && sha256sum -c "corelata-$v-linux-amd64.tar.sha256" && sha256sum -c SHA256SUMS)
           # The dependency graph describes the default branch, which the tag gate put this tag on.
           gh api "repos/$GH_REPO/dependency-graph/sbom" --jq .sbom >"release/corelata-$v.spdx.json"
-          (cd release && sha256sum "corelata-$v-linux-amd64.tar" "corelata-$v-manifest.json" \
-            "corelata-$v.spdx.json" >SHA256SUMS)
+          # SHA256SUMS covers every published asset (CRL-163)
+          (cd release && sha256sum "corelata-$v-linux-amd64.tar" "corelata-$v-linux-amd64.tar.sha256" \
+            "corelata-$v-manifest.json" "corelata-$v.spdx.json" >SHA256SUMS)
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release/*.tar
+            release/*.tar.sha256
             release/*-manifest.json
             release/*.spdx.json
             release/SHA256SUMS
