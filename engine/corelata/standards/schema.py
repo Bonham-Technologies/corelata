@@ -146,6 +146,9 @@ class RuleOverride(_Strict):
     route_to: RouteTo | None = None
     text: str | None = None
     evidence_required: str | None = None
+    # CRL-121: a whole block sets the rule's `with_prior_reports` (replacing the pack's), `false`
+    # clears it, absent keeps the pack's. The other fields change the rule as written.
+    with_prior_reports: PriorReportsRule | Literal[False] | None = None
 
 
 class ProfileRules(_Strict):

@@ -534,3 +534,77 @@ def test_a_profile_turns_on_the_production_statement_and_the_review_rule(tmp_pat
 
 
 PLAIN = {"name": "plain", "extends": "base"}
+
+
+PRIOR = {"checkability": "verifiable", "evidence_required": "Compare with the earlier reports."}
+
+
+def test_a_profile_sets_or_clears_a_rules_with_prior_reports_block(tmp_path):
+    """CRL-121: an override may set the block on a rule (replacing one the pack has) or clear it
+    with `false`; leaving it out keeps the pack's block, and the other fields still change the
+    rule as written."""
+    with_block = {**RULE, "id": "test.r.2", "checkability": "advisory", "with_prior_reports": PRIOR}
+    other = {**PRIOR, "evidence_required": "Name each earlier judgment."}
+    profiles = {
+        "sets": {
+            "name": "sets",
+            "extends": "base",
+            "rules": {"override": [{"id": "test.r.1", "with_prior_reports": PRIOR}]},
+        },
+        "replaces": {
+            "name": "replaces",
+            "extends": "base",
+            "rules": {"override": [{"id": "test.r.2", "with_prior_reports": other}]},
+        },
+        "clears": {
+            "name": "clears",
+            "extends": "base",
+            "rules": {"override": [{"id": "test.r.2", "with_prior_reports": False}]},
+        },
+        "keeps": {
+            "name": "keeps",
+            "extends": "base",
+            "rules": {"override": [{"id": "test.r.2", "severity": "minor"}]},
+        },
+    }
+    write_pack(tmp_path, "base", rules=[RULE, with_block], profiles=profiles)
+    assert validate_pack("base", packs_dir=tmp_path) == []
+    base = load_pack("base", packs_dir=tmp_path)
+    assert base.prior_report_rules() == ["test.r.2"]
+    sets = load_pack("base", packs_dir=tmp_path, profile="sets")
+    assert sets.prior_report_rules() == ["test.r.1", "test.r.2"]
+    block = sets.rule("test.r.1").with_prior_reports
+    assert block is not None and block.checkability is Checkability.VERIFIABLE
+    assert sets.for_run(prior_reports=True).rule("test.r.1").evidence_required == (
+        "Compare with the earlier reports."
+    )
+    replaced = load_pack("base", packs_dir=tmp_path, profile="replaces").rule("test.r.2")
+    assert replaced.with_prior_reports.evidence_required == "Name each earlier judgment."
+    assert replaced.checkability is Checkability.ADVISORY
+    clears = load_pack("base", packs_dir=tmp_path, profile="clears")
+    assert clears.prior_report_rules() == []
+    assert "with_prior_reports" not in clears.rule("test.r.2").model_dump(mode="json")
+    assert clears.for_run(prior_reports=True).rule("test.r.2").checkability is (
+        Checkability.ADVISORY
+    )
+    keeps = load_pack("base", packs_dir=tmp_path, profile="keeps")
+    assert keeps.rule("test.r.2").with_prior_reports == base.rule("test.r.2").with_prior_reports
+    assert keeps.rule("test.r.2").severity is Severity.MINOR
+    hashes = {pack_hash(p) for p in (base, sets, clears, keeps)}
+    assert len(hashes) == 4
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, {"checkability": "verifiable"}, {**PRIOR, "severity": "minor"}, "on"],
+)
+def test_validate_pack_refuses_a_malformed_with_prior_reports_override(tmp_path, value):
+    """CRL-121: only a whole block or `false` is accepted; `corelata pack validate` names it."""
+    profile = {
+        "name": "bad",
+        "extends": "base",
+        "rules": {"override": [{"id": "test.r.1", "with_prior_reports": value}]},
+    }
+    write_pack(tmp_path, "base", rules=[RULE], profiles={"bad": profile})
+    [issue] = validate_pack("base", packs_dir=tmp_path)
+    assert issue.level == "error" and "with_prior_reports" in issue.message

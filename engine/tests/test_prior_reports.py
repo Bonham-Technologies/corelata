@@ -8,6 +8,7 @@ import pytest
 
 from corelata.exports import render_outputs
 from corelata.llm.payload import parse_input
+from corelata.llm.types import ContextOverflowError
 from corelata.render.outline import SECTION_TITLES
 from corelata.schema import (
     PriorJudgment,
@@ -271,3 +272,97 @@ async def test_a_source_ocr_read_and_earlier_reports_reach_the_writer_and_the_au
         assert [p["run_id"] for p in payload(request)["prior_reports"]] == ["r-earlier"]
     versions = {(c.role, c.prompt_version) for c in rec.llm_calls}
     assert {("writer", 7), ("auditor", 6)} <= versions
+
+
+def small_window(window: int, **pipeline) -> dict:
+    """CRL-121: a config whose writer has a `window`-token context and whose other budgets fit
+    it, with project memory on."""
+    return {
+        "models": {
+            k: {"backend": "fake", "context_window": window} for k in ("model-a", "model-b")
+        },
+        "pipeline": {
+            "digest_threshold_tokens": 2000,
+            "digest_chunk_tokens": 2000,
+            "writer_unit_budget_tokens": 2000,
+            **pipeline,
+        },
+    }
+
+
+async def test_the_window_check_counts_the_prior_judgments_budget(run, fake_backend, make_config):
+    """CRL-121 AC2: the earlier judgments come on top of the writer's units, so a run with project
+    memory needs room for both; it fails before any model call when they do not fit together,
+    though each fits alone. A run without project memory is checked as before."""
+    memory = {"prior_judgments": {"max_reports": 3, "budget_tokens": 2500}}
+    cfg = make_config(**small_window(6000, **memory))
+    rec = await run(cfg=cfg, prior_reports=[prior("r-earlier", 12)])
+    assert rec.state is RunState.FAILED
+    assert rec.error == (
+        "ingesting: pipeline.writer_unit_budget_tokens (2000) plus "
+        "pipeline.prior_judgments.budget_tokens (2500) must be at most 4000 for the writer "
+        "model's context window (6000); lower one of them"
+    )
+    assert fake_backend.requests == []
+    assert (await run(cfg=cfg)).state is RunState.COMPLETED  # no project: no earlier judgments
+    fits = {"prior_judgments": {"max_reports": 3, "budget_tokens": 2000}}
+    rec = await run(cfg=make_config(**small_window(6000, **fits)), prior_reports=[])
+    assert rec.state is RunState.COMPLETED
+
+
+# Each entry below costs 57 or 58 tokens: both fit 200, and only the newest fits 100 (the halved
+# budget, which is also its floor)
+TWO_FIT = {"prior_judgments": {"max_reports": 3, "budget_tokens": 200}}
+REPORTS = [prior("r-new", 14, "A newer judgment."), prior("r-old", 12, "An older judgment.")]
+
+
+async def test_the_overflow_ladder_halves_the_prior_judgments_budget_too(
+    run, fake_backend, make_config
+):
+    """CRL-121 AC2: a writer overflow on a small-window server halves
+    `prior_judgments.budget_tokens` with the other budgets, so the retried draft reads only the
+    newest earlier report and the trace marks the older one cut."""
+    fake_backend.script("writer", ContextOverflowError("too long"))
+    rec = await run(cfg=make_config(**small_window(6000, **TWO_FIT)), prior_reports=REPORTS)
+    assert rec.state is RunState.COMPLETED
+    first, retried = requests_by_task(fake_backend)["writer"][:2]
+    assert [p["run_id"] for p in payload(first)["prior_reports"]] == ["r-new", "r-old"]
+    assert [p["run_id"] for p in payload(retried)["prior_reports"]] == ["r-new"]
+    assert retried.json_schema["$defs"]["PriorRunId"]["enum"] == ["r-new"]
+    assert [(p.run_id, p.cut) for p in rec.prior_reports] == [("r-new", False), ("r-old", True)]
+    assert [r.run_id for r in rec.report.metadata.prior_reports] == ["r-new"]
+    assert [c.prior_run_id for c in rec.report.changes_from_previous] == ["r-new"]
+    assert finding(rec, TC7).verdict is Verdict.PASS
+    drafting = [s for s in rec.stages if s.stage == "drafting"]
+    assert [s.ok for s in drafting] == [False, True]
+
+
+async def test_the_ladder_cutting_every_earlier_report_reads_tc7_as_written(
+    run, fake_backend, make_config
+):
+    """CRL-121: halved below what the one earlier report costs, the budget cuts it, and the run
+    goes on as one that read none: tc.7 as written (attested), nothing about it sent."""
+    big = prior("r-big", 12, "z" * 200)  # about 135 tokens: fits 200, not 100
+    fake_backend.script("gate", ContextOverflowError("too long"))
+    rec = await run(cfg=make_config(**small_window(6000, **TWO_FIT)), prior_reports=[big])
+    assert rec.state is RunState.COMPLETED
+    assert [(p.run_id, p.cut) for p in rec.prior_reports] == [("r-big", True)]
+    by_task = requests_by_task(fake_backend)
+    assert all("prior_reports" not in payload(r) for r in by_task["writer"] + by_task["auditor"])
+    assert finding(rec, TC7).verdict is Verdict.ATTESTED
+    assert rec.report.changes_from_previous == []
+
+
+async def test_an_overflow_after_the_first_draft_keeps_the_earlier_reports(
+    run, fake_backend, make_config
+):
+    """CRL-121: once the writer has drafted against the earlier reports, the ladder keeps them,
+    so `changes_from_previous` names only reports the run read and the trace says so."""
+    fake_backend.script("auditor", ContextOverflowError("too long"))
+    rec = await run(cfg=make_config(**small_window(6000, **TWO_FIT)), prior_reports=REPORTS)
+    assert rec.state is RunState.COMPLETED
+    assert [(p.run_id, p.cut) for p in rec.prior_reports] == [("r-new", False), ("r-old", False)]
+    auditors = requests_by_task(fake_backend)["auditor"]
+    assert len(auditors) == 2
+    assert [p["run_id"] for p in payload(auditors[1])["prior_reports"]] == ["r-new", "r-old"]
+    assert [r.run_id for r in rec.report.metadata.prior_reports] == ["r-new", "r-old"]
