@@ -21,6 +21,8 @@ from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
     BlockKind,
     Finding,
+    PriorJudgment,
+    PriorReport,
     Report,
     ReportStatus,
     RunKind,
@@ -56,6 +58,19 @@ class ScenarioSource(_Strict):
         if (self.paragraphs is None) == (self.html is None):
             raise ValueError("set paragraphs or html, not both")
         return self
+
+
+class ScenarioPriorReport(_Strict):
+    """An accepted earlier report of the scenario's project (CRL-121), as the worker would read
+    it from the store: its run id, title, acceptance time and key judgments."""
+
+    run_id: str = Field(min_length=1)
+    title: str
+    accepted_at: datetime
+    key_judgments: list[PriorJudgment] = Field(min_length=1)
+
+    def prior_report(self) -> PriorReport:
+        return PriorReport.model_validate(self.model_dump())
 
 
 # An exact expectation and its range form (R-M12-5): a scenario sets one or the other.
@@ -101,6 +116,8 @@ class ScenarioExpect(_Strict):
     hidden_units: list[str] | None = None
     suspect_units: list[str] | None = None
     report_excludes: list[str] | None = Field(None, min_length=1)
+    # CRL-121: the delivered report's `changes_from_previous` names exactly these earlier runs
+    changes_from_previous: list[str] | None = None
 
     @model_validator(mode="after")
     def _one_form_each(self) -> "ScenarioExpect":
@@ -146,6 +163,10 @@ class Scenario(_Strict):
     max_iterations: int | None = Field(None, ge=0, le=10)
     profile: str | None = None
     pipeline: dict[str, Any] = Field(default_factory=dict)
+    # CRL-121: the project's accepted earlier reports, newest first. Absent, the run has no
+    # project memory (as before); present, it reads them when `pipeline.prior_judgments`
+    # (here or in the config) has `max_reports` above 0.
+    prior_reports: list[ScenarioPriorReport] | None = None
     expect: ScenarioExpect
 
     @model_validator(mode="after")
@@ -248,6 +269,9 @@ async def run_scenario(
             profile=scenario.profile,
             max_iterations=scenario.max_iterations,
             run_id=scenario.name,
+            prior_reports=None
+            if scenario.prior_reports is None
+            else [p.prior_report() for p in scenario.prior_reports],
         ),
         backends=backends,
         prompts=prompts,
@@ -346,6 +370,10 @@ def compare(scenario: Scenario, record: RunRecord) -> list[str]:
             check(label, sorted(expected), _marked(record, key))
     if e.report_excludes is not None and record.report is not None:
         out += _compare_excludes(e.report_excludes, record.report)
+    if e.changes_from_previous is not None:
+        named = record.report.changes_from_previous if record.report is not None else []
+        actual = sorted({c.prior_run_id for c in named})
+        check("changes_from_previous", sorted(set(e.changes_from_previous)), actual)
     return out
 
 
