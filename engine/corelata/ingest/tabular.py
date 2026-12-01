@@ -1,12 +1,29 @@
-"""JSON and CSV ingestion (spec §5.2): one unit per record or row, readable on its own."""
+"""JSON, CSV and XLSX ingestion (spec §5.2): one unit per record or row, readable on its own."""
 
 import csv
+import datetime as dt
 import io
 import json
 import threading
+from bisect import bisect_right
+from collections.abc import Callable, Iterator
+from itertools import accumulate
 from pathlib import Path
+from typing import Any
 
-from corelata.ingest.base import IngestError, file_sha256, make_blocks, read_utf8, strip_nul
+import openpyxl
+from openpyxl.worksheet._reader import WorkSheetParser
+
+from corelata.ingest.base import (
+    MAX_UNPACKED_BYTES,
+    IngestError,
+    check_package,
+    error_reason,
+    file_sha256,
+    make_blocks,
+    read_utf8,
+    strip_nul,
+)
 from corelata.schema import BlockKind, SourceDocument
 
 Item = tuple[BlockKind, str, str | None]
@@ -97,4 +114,140 @@ class CsvIngestor:
             format=self.format,
             sha256=file_sha256(path),
             blocks=make_blocks(str(path), items),
+        )
+
+
+# The most text one XLSX file may hold (CRL-142), as much as a CSV source can under the default
+# upload limit: a sheet can repeat one long shared string in every cell, so the text read can
+# outgrow the file's unpacked size.
+MAX_TEXT_CHARS = MAX_UNPACKED_BYTES
+
+
+def _cell_text(value: object) -> str:
+    """A cell's cached value as text: what the sheet shows, never what a formula would compute."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, dt.datetime):
+        return value.date().isoformat() if value.time() == dt.time() else str(value)
+    return strip_nul(str(value)).strip()
+
+
+# An XML Schema boolean that is true, as a `hidden` attribute holds one.
+_TRUE = ("1", "true")
+
+
+def _hidden_columns(dimensions: dict[str, dict[str, str]]) -> Callable[[int], bool]:
+    """Whether a column is hidden (CRL-137), from the sheet's `<col min max hidden>` spans,
+    which may overlap: a column is hidden when a span starting at or before it reaches it."""
+    spans = sorted(
+        (int(attrs["min"]), int(attrs.get("max", attrs["min"])))
+        for attrs in dimensions.values()
+        if attrs.get("hidden") in _TRUE
+    )
+    starts = [lo for lo, _ in spans]
+    reach = list(accumulate((hi for _, hi in spans), max))
+
+    def hidden(column: int) -> bool:
+        i = bisect_right(starts, column) - 1
+        return i >= 0 and column <= reach[i]
+
+    return hidden
+
+
+def _sheet_rows(workbook: Any, sheet: Any) -> Iterator[tuple[int, bool, dict[int, str], set[int]]]:
+    """The rows the sheet's XML holds: the row number, whether the row is hidden, its cells as
+    {column: text} without blank ones, and the columns of those that are hidden (CRL-137).
+    openpyxl's own row iterator fills every row and column missing between the first and the one
+    a row names, so a tiny file naming row 10^12 would never finish; its parser yields only the
+    rows that are there (openpyxl 3.1, read-only mode). It reads the `<cols>` element, which
+    comes before the rows, before it yields the first row."""
+    with sheet._get_source() as src:
+        parser = WorkSheetParser(
+            src,
+            sheet._shared_strings,
+            data_only=True,
+            epoch=workbook.epoch,
+            date_formats=workbook._date_formats,
+            timedelta_formats=workbook._timedelta_formats,
+        )
+        column_hidden: Callable[[int], bool] | None = None
+        for number, cells in parser.parse():
+            if column_hidden is None:
+                column_hidden = _hidden_columns(parser.column_dimensions)
+            texts = {c["column"]: _cell_text(c["value"]) for c in cells}
+            row = {column: text for column, text in texts.items() if text}
+            row_hidden = parser.row_dimensions.get(str(number), {}).get("hidden") in _TRUE
+            yield number, row_hidden, row, {column for column in row if column_hidden(column)}
+
+
+def _row_text(header: dict[int, str], cells: dict[int, str]) -> str:
+    return "; ".join(
+        f"{header.get(column) or f'col{column}'}: {cell}" for column, cell in sorted(cells.items())
+    )
+
+
+class XlsxIngestor:
+    """One unit per row of each worksheet, with the sheet's first row that has a value as its
+    header, as the CSV ingestor reads one (CRL-142). Formulas are read as the values the file
+    cached, never evaluated; links to other workbooks are dropped; the rows of a hidden sheet,
+    hidden rows and the cells of hidden columns are marked hidden (CRL-137), and a hidden row is
+    never the header."""
+
+    format = "xlsx"
+    extensions = (".xlsx",)
+
+    def ingest(self, path: Path) -> SourceDocument:
+        check_package(path, "XLSX")
+        items: list[Item] = []
+        hidden: set[int] = set()
+        chars = 0
+        with path.open("rb") as f:
+            try:
+                workbook = openpyxl.load_workbook(
+                    f, read_only=True, data_only=True, keep_links=False
+                )
+            except Exception as e:  # openpyxl raises many unrelated types for bad files
+                reason = error_reason(e).replace(str(path), path.name)
+                raise IngestError(f"{path.name} is not a readable XLSX file ({reason})") from e
+            try:
+                for sheet in workbook.worksheets:
+                    sheet_hidden = sheet.sheet_state != "visible"
+                    header: dict[int, str] | None = None
+                    for number, row_hidden, row, hidden_columns in _sheet_rows(workbook, sheet):
+                        if not row:
+                            continue
+                        if header is None and not row_hidden:  # a hidden row names nothing
+                            header = row
+                            continue
+                        # a hidden row's or sheet's cells are one hidden unit; else the cells of
+                        # hidden columns follow the row's other cells as a hidden unit of their own
+                        if sheet_hidden or row_hidden:
+                            parts = [(row, True)]
+                        else:
+                            shown = {c: t for c, t in row.items() if c not in hidden_columns}
+                            concealed = {c: row[c] for c in hidden_columns}
+                            parts = [(shown, False), (concealed, True)]
+                        for cells, is_hidden in parts:
+                            if not cells:
+                                continue
+                            text = _row_text(header or {}, cells)
+                            chars += len(text)
+                            if chars > MAX_TEXT_CHARS:
+                                raise IngestError(
+                                    f"{path.name} holds more text than "
+                                    f"{MAX_TEXT_CHARS // (1024 * 1024)} MB; split it and retry"
+                                )
+                            if is_hidden:
+                                hidden.add(len(items))
+                            locator = f"sheet:{sheet.title}/row:{number}"
+                            items.append((BlockKind.TABLE_CELL, text, locator))
+            finally:
+                workbook.close()
+        return SourceDocument(
+            source_path=str(path),
+            format=self.format,
+            sha256=file_sha256(path),
+            blocks=make_blocks(str(path), items, hidden),
         )

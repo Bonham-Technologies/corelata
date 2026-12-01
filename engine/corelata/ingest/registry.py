@@ -5,11 +5,13 @@ from pathlib import Path, PurePosixPath
 
 from corelata.ingest.base import IngestError, Ingestor, UnsupportedFormatError
 from corelata.ingest.docx import DocxIngestor
+from corelata.ingest.eml import EmlIngestor
 from corelata.ingest.html import HtmlIngestor
 from corelata.ingest.markdown import MarkdownIngestor
 from corelata.ingest.ocr import OcrSettings
 from corelata.ingest.pdf import PdfIngestor
-from corelata.ingest.tabular import CsvIngestor, JsonIngestor
+from corelata.ingest.pptx import PptxIngestor
+from corelata.ingest.tabular import CsvIngestor, JsonIngestor, XlsxIngestor
 from corelata.ingest.txt import TextIngestor
 from corelata.schema import BlockKind, SourceDocument
 from corelata.text import clean_text
@@ -25,6 +27,9 @@ def available_ingestors(ocr: OcrSettings | None = None) -> list[Ingestor]:
         PdfIngestor(ocr),
         JsonIngestor(),
         CsvIngestor(),
+        XlsxIngestor(),
+        PptxIngestor(),
+        EmlIngestor(),
     ]
     ingestors += [ep.load()() for ep in entry_points(group="corelata.ingestors")]
     return ingestors

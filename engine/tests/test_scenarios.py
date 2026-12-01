@@ -38,6 +38,7 @@ def test_fixture_directory_has_the_expected_set():
         "max-iterations-zero",
         "mixed-wording-fixed-one-loop",
         "offlexicon-fixed-one-loop",
+        "prior-report-compared",
         "quotes-fabricated-fixed-one-loop",
         "quotes-faithful-clean",
         "thin-material",
@@ -599,3 +600,57 @@ def test_a_scenario_names_what_its_kind_needs(tmp_path, data, message):
     path.write_text(yaml.safe_dump(body), encoding="utf-8")
     with pytest.raises(ScenarioError, match=message):
         load_scenario(path)
+
+
+async def test_a_scenario_with_an_accepted_earlier_report_checks_tc7_against_it(make_config):
+    """CRL-121: a scenario's `prior_reports` are the project's accepted reports; with project
+    memory on (the scenario's `pipeline`) the writer and the auditor read them, tc.7 is checked
+    and passes, and `changes_from_previous` is scored against the delivered report."""
+    backend = FakeBackend(name="fake")
+    scenario, record = await _played("prior-report-compared", make_config, backend)
+    assert compare(scenario, record) == []
+    assert [(p.run_id, p.cut) for p in record.prior_reports] == [("earlier-varna", False)]
+    tc7 = next(f for f in record.findings if f.rule_id == "icd203.tc.7")
+    assert tc7.verdict is Verdict.PASS
+    writer = next(
+        parse_input([m.model_dump() for m in r.messages])
+        for r in backend.requests
+        if '"task": "writer"' in r.messages[1].content
+    )
+    assert [p["run_id"] for p in writer["prior_reports"]] == ["earlier-varna"]
+    wants_more = _expecting(
+        scenario, state="completed", changes_from_previous=["earlier-varna", "other-run"]
+    )
+    assert compare(wants_more, record) == [
+        "changes_from_previous: expected ['earlier-varna', 'other-run'], got ['earlier-varna']"
+    ]
+    silent = record.model_copy(update={"report": None})
+    assert compare(wants_more, silent) == [
+        "changes_from_previous: expected ['earlier-varna', 'other-run'], got []"
+    ]
+    # without the key the run has no project memory, as every scenario before CRL-121
+    plain = load_scenario(FIXTURES / "clean-single-source.yaml")
+    assert plain.prior_reports is None
+    assert "prior_reports" not in plain.model_dump(exclude_unset=True)
+
+
+_HEAD = "{run_id: r1, title: t, accepted_at: 2026-11-12T09:00:00Z, key_judgments: "
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        (_HEAD + "[]}", "at least 1"),
+        (_HEAD + "[{text: a, confidence: sure}]}", "confidence"),
+        (_HEAD + "[{text: a, confidence: high}], cut: true}", "cut"),
+    ],
+)
+def test_a_scenario_prior_report_is_validated(tmp_path, entry, message):
+    path = tmp_path / "bad.yaml"
+    path.write_text(
+        "name: x\nstatement: s\nsources: [{id: src1, paragraphs: [a]}]\n"
+        f"prior_reports: [{entry}]\nexpect: {{state: completed}}\n"
+    )
+    with pytest.raises(ScenarioError) as e:
+        load_scenario(path)
+    assert str(e.value).startswith("bad.yaml: prior_reports.0") and message in str(e.value)
