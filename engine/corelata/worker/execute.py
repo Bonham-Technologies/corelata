@@ -389,9 +389,13 @@ async def execute_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
                 )
                 # Render from the record as stored, not the in-memory one: JSONB reorders object
                 # keys, and the exports must be reproducible from the database (spec §8.4 inv. 5).
+                # The record is plain data, loaded here; the render (the DOCX is slow) runs in a
+                # thread that never touches the session, so the loop stays free for the other
+                # runs while this transaction keeps the run's row lock (CRL-118).
                 await s.flush()
                 s.expire_all()
-                files, export_error = _render(await records.load_record(s, run_id), pack)
+                stored = await records.load_record(s, run_id)
+                files, export_error = await asyncio.to_thread(_render, stored, pack)
                 run.export_error = export_error
                 for name, data in files.items():
                     key = f"runs/{run_id}/{name}"
