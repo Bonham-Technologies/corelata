@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 
 ## 0.1.9 — 2026-11-27
 
+- Project memory, continued: a profile `override` can now set a rule's `with_prior_reports` block (a whole block replaces the pack's) or clear it with `false`, and `corelata pack validate` checks it; the earlier reports' `prior_judgments.budget_tokens` now counts against the writer's context window, so a run with project memory fails before any model call when it and `writer_unit_budget_tokens` together do not fit, and a context overflow halves it with the other budgets (leaving out more of the oldest reports while no draft is written); bench scenarios can list a project's accepted `prior_reports` and expect `changes_from_previous`, and the synthetic set gains `prior-report-compared`. Ticket: CRL-121
 - The web app's and the hosted deployment's build tools now use cross-spawn 7.1.2 instead of 7.0.6, which had a critical advisory (GHSA-ghv9-86vm-4v8m); nothing changes in how Corelata runs. Ticket: CRL-154
 - Searching the sidebar for a name that matches no project now says `No project matches "<term>".` in a status line, instead of showing a blank list. Ticket: CRL-117
 - The web test setup imports the jsdom environment from `vitest/runtime` instead of the deprecated `vitest/environments`, so `pnpm test` no longer prints a deprecation warning for every test file. Ticket: CRL-134
