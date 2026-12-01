@@ -7,6 +7,7 @@ from corelata.standards.schema import (
     ItemLimits,
     Lexicon,
     PackMeta,
+    PriorReportsRule,
     Profile,
     ProfileRules,
     RouteTo,
@@ -111,3 +112,52 @@ def test_source_switches_only_ever_turn_off_what_the_pack_has(summary, details, 
     assert resolved.lexicon.source_access == ([] if details is False else access)
     assert resolved.template.model_copy(update={"section_order": list(order)}) == plain.template
     assert resolved.lexicon.model_copy(update={"source_access": access}) == plain.lexicon
+
+
+BLOCKS = st.builds(
+    PriorReportsRule,
+    checkability=st.sampled_from(list(Checkability)),
+    evidence_required=st.sampled_from(["e1", "e2"]),
+)
+
+
+@settings(max_examples=60, deadline=None)
+@given(base_ids=st.lists(ids, min_size=1, max_size=6, unique=True), data=st.data())
+def test_an_override_sets_clears_or_keeps_with_prior_reports(base_ids, data):
+    """CRL-121: a block sets it (replacing the pack's), `false` clears it, absent keeps it; the
+    override's other fields change the rule as written and leave the block alone; `for_run`
+    then reads the resolved block, and the result resolves again to itself."""
+    blocks = {i: data.draw(st.none() | BLOCKS) for i in base_ids}
+    base = raw(
+        "base",
+        [rule(i).model_copy(update={"with_prior_reports": blocks[i]}) for i in base_ids],
+    )
+    overridden = data.draw(st.lists(st.sampled_from(base_ids), max_size=4, unique=True))
+    given_blocks = {i: data.draw(st.none() | st.just(False) | BLOCKS) for i in overridden}
+    profile = Profile(
+        name="p",
+        extends="base",
+        rules=ProfileRules(
+            override=[
+                RuleOverride(id=i, severity=Severity.MINOR, with_prior_reports=given_blocks[i])
+                for i in overridden
+            ]
+        ),
+    )
+    resolved = resolve([base], profile)
+    for i in base_ids:
+        want = blocks[i]
+        if i in given_blocks and given_blocks[i] is not None:
+            want = given_blocks[i] or None
+        got = resolved.rule(i)
+        assert got.with_prior_reports == want
+        assert got.checkability is Checkability.VERIFIABLE and got.evidence_required == "e"
+        assert got.severity is (Severity.MINOR if i in overridden else Severity.MAJOR)
+        run = resolved.for_run(prior_reports=True).rule(i)
+        assert run.with_prior_reports is None
+        assert run.checkability is (Checkability.VERIFIABLE if want is None else want.checkability)
+    assert resolved.prior_report_rules() == [
+        i for i in sorted(base_ids) if resolved.rule(i).with_prior_reports is not None
+    ]
+    again = resolve([raw("base", resolved.rules)], None)
+    assert again.rules == resolved.rules
