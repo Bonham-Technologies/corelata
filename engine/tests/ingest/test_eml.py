@@ -1,5 +1,6 @@
 """EML ingestion (CRL-142): the body as text, Date and From as hints, attachments named only."""
 
+import time
 from email.message import EmailMessage
 
 import pytest
@@ -157,3 +158,18 @@ def test_a_message_nested_too_deeply_is_refused(tmp_path):
     path.write_bytes("".join(parts).encode())
     with pytest.raises(IngestError, match=r"deep\.eml"):
         ingest_file(path)
+
+
+def test_a_huge_header_is_read_in_bounded_time(tmp_path):
+    # the standard library parses some address headers in quadratic time: a hostile message's
+    # 100 KB From header would hold the worker for most of a minute (CRL-142 review)
+    path = tmp_path / "slow.eml"
+    path.write_bytes(
+        b"From: " + b"a." * 50_000 + b"@\r\nSubject: " + b"s" * 100_000 + b"\r\n\r\nBody.\r\n"
+    )
+    started = time.monotonic()
+    doc = ingest_file(path)
+    assert time.monotonic() - started < 5
+    assert doc.meta["origin"].startswith("a.a.")
+    assert doc.blocks[0].text.startswith("sss")
+    assert doc.blocks[1].text == "Body."

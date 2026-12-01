@@ -549,9 +549,11 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 
 - **XLSX**: a formula is read as the value the file last saved for it and never computed (a
   formula the file saved no value for is left out), links to other workbooks are dropped, and the
-  rows of a hidden sheet are kept in the trace but no model reads them (section 5, "Instructions
-  in sources"). Save `.xls` and `.xlsm` workbooks as `.xlsx` first.
-- **PPTX**: the text of a slide hidden from the slide show is treated like a hidden sheet's.
+  rows of a hidden sheet, hidden rows and the cells of hidden columns are kept in the trace but no
+  model reads them (section 5, "Instructions in sources"); a hidden row is never the header. Save
+  `.xls` and `.xlsm` workbooks as `.xlsx` first.
+- **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
+  treated like a hidden sheet's.
   Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.
 - **EML**: the plain-text body when the message has one, otherwise its HTML body, read as an
   HTML file is. Attachments are named, never read: upload one as a source of its own to use it.

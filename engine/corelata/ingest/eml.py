@@ -29,6 +29,21 @@ _ENCRYPTED_TYPES = frozenset(
 )
 _PGP_MESSAGE = "-----BEGIN PGP MESSAGE-----"
 
+# The most of one header the structured parser reads: it parses some address headers in
+# quadratic time, so a hostile 100 KB `From` would hold a worker for most of a minute. A hint is
+# cut to `HINT_MAX_CHARS` anyway, and no real Content-Type or Content-Disposition comes near it.
+HEADER_MAX_CHARS = 4096
+
+
+class _BoundedPolicy(email.policy.EmailPolicy):
+    def header_fetch_parse(self, name: str, value: str) -> Any:
+        if len(value) > HEADER_MAX_CHARS:
+            value = value[:HEADER_MAX_CHARS]
+        return super().header_fetch_parse(name, value)
+
+
+_POLICY = _BoundedPolicy()
+
 
 def header(msg: Any, name: str) -> str | None:
     """One header, decoded, or None: the parser fails on some malformed values, and a hint is
@@ -85,7 +100,7 @@ class EmlIngestor:
     def ingest(self, path: Path) -> SourceDocument:
         data = path.read_bytes()
         try:
-            msg = email.message_from_bytes(data, policy=email.policy.default)
+            msg = email.message_from_bytes(data, policy=_POLICY)
             if msg.get_content_type() in _ENCRYPTED_TYPES:
                 raise IngestError(f"{path.name} is encrypted; decrypt it and retry")
             body, body_hidden = _body(msg, path)
