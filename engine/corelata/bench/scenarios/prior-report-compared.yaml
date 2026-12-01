@@ -1,0 +1,30 @@
+name: prior-report-compared
+description: The project has one accepted earlier report; with project memory on, the writer says how the new judgments stand against it and icd203.tc.7 is checked and passes (CRL-121).
+statement: Varna port capacity expansion matters to shippers
+pipeline:
+  prior_judgments:
+    max_reports: 3
+prior_reports:
+  - run_id: earlier-varna
+    title: Varna port capacity, first look
+    accepted_at: 2026-11-12T09:00:00Z
+    key_judgments:
+      - text: Varna's container capacity will likely keep growing through 2026.
+        confidence: moderate
+sources:
+  - id: src1
+    name: port.txt
+    paragraphs:
+      - The port of Varna expanded its container capacity in 2025.
+      - Capacity expansion was financed by a state bank.
+      - Container traffic through Varna rose 40 percent.
+expect:
+  state: completed
+  status: clean
+  iterations: 0
+  gate_supported: true
+  substance: sufficient
+  failing_rules:
+    0: []
+  open_findings: []
+  changes_from_previous: [earlier-varna]

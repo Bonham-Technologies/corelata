@@ -251,7 +251,13 @@ def resolve(chain: list[RawPack], profile: Profile | None) -> ResolvedPack:
             if ov.id not in rules:
                 raise PackError(f"profile '{profile.name}' overrides unknown rule '{ov.id}'")
             base, origin = rules[ov.id]
-            changes = {k: v for k, v in ov.model_dump().items() if k != "id" and v is not None}
+            changes: dict[str, object] = {
+                k: v
+                for k, v in ov.model_dump(exclude={"id", "with_prior_reports"}).items()
+                if v is not None
+            }
+            if ov.with_prior_reports is not None:  # CRL-121: a block sets it, `false` clears it
+                changes["with_prior_reports"] = ov.with_prior_reports or None
             rules[ov.id] = (base.model_copy(update=changes), origin)
         for r in profile.rules.add:
             if r.id in rules:

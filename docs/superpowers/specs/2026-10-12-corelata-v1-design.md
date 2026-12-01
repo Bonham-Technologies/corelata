@@ -18,7 +18,7 @@ v1 ships as a **CLI, an HTTP API and a focused web review UI**, packaged as an o
 
 **In scope for v1**
 
-- Ingest of DOCX, PDF, TXT, Markdown, HTML, JSON, CSV and Coglossa exports.
+- Ingest of DOCX, PDF, TXT, Markdown, HTML, JSON, CSV, XLSX, PPTX, EML and Coglossa exports.
 - Value discovery (system proposes candidate value statements) and value gating (system verifies the analyst's statement).
 - Unattended run: gate → writer → conveyance reviewer → auditor, with one bounded revision loop.
 - Structured, versioned standards pack with per-team profiles; ICD 203 + ICD 206 base pack.
@@ -132,11 +132,11 @@ Roles are typed config (`RolesConfig`), each mapped to a model key, each with a 
 
 ### §5.1 Accepted kinds
 
-`file` (DOCX, PDF, TXT, MD, HTML, JSON, CSV) and `coglossa_export`. Kind is detected by extension and sniffed; mismatches are rejected with a clear error.
+`file` (DOCX, PDF, TXT, MD, HTML, JSON, CSV, and since CRL-142 XLSX, PPTX and EML) and `coglossa_export`. Kind is detected by extension and sniffed; mismatches are rejected with a clear error.
 
 ### §5.2 Source units
 
-Every source is split into ordered units with stable ids `u<n>` scoped to the source, a `locator` (`page:3/para:7`, `row:42`, `coglossa:<run_id>/span:p14`), the unit text, and metadata (for Coglossa: reliability tier, flags, agreement). Tables become one unit per row with the header carried in metadata. HTML is reduced to text blocks; scripts and navigation are dropped. JSON becomes one unit per top-level record (array) or one unit per top-level key (object).
+Every source is split into ordered units with stable ids `u<n>` scoped to the source, a `locator` (`page:3/para:7`, `row:42`, `coglossa:<run_id>/span:p14`), the unit text, and metadata (for Coglossa: reliability tier, flags, agreement). Tables become one unit per row with the header carried in metadata. HTML is reduced to text blocks; scripts and navigation are dropped. JSON becomes one unit per top-level record (array) or one unit per top-level key (object). XLSX becomes one unit per worksheet row, the header read as for CSV (`sheet:<name>/row:N`), formulas as their cached values; PPTX one unit per text frame or table cell (`slide:N`) and one per slide's speaker notes (`slide:N/notes`); EML its subject (`subject`), its body's paragraphs (`para:N`) and the names of its attachments, which are not read (`attachments`), with `Date` and `From` as the date and origin hints (CRL-142).
 
 ### §5.3 Coglossa export adapter
 
@@ -194,8 +194,9 @@ project has no accepted report sends the rule as written and the engine records 
 that reads none (`max_reports: 0`, no project, or every report cut by the budget) uses the rule as
 written. The block is left out of every dump when unset, so a pack without it snapshots and
 hashes as before; `ResolvedPack.for_run` drops it from the rules the stages send, so their
-requests are those of a pack without it. Profiles cannot override the block (a follow-up); a
-profile `override` changes the rule as written.
+requests are those of a pack without it. A profile `override` changes the rule as written; its
+`with_prior_reports` (CRL-121) sets the block (a whole block, replacing the pack's) or clears it
+(`false`), and leaving it out keeps the pack's.
 
 ### §6.3 Template
 
@@ -332,13 +333,14 @@ key_judgments}`); the writer's per-call schema then adds `changes_from_previous`
 conveyor may reword an entry's explanation only. With none kept the payloads, prompts and
 schemas are byte for byte those sent before project memory existed (`writer/v3` and `auditor/v4`
 render as `writer/v2` and `auditor/v3`, and the OCR versions after them likewise), so `max_reports: 0` restores the earlier behaviour.
-`corelata run` without a project and the bench have no project memory.
+`corelata run` without a project has no project memory; a bench scenario has it when it lists
+`prior_reports` (CRL-121, §13).
 
 ### §7.5 Error handling
 
 - Structured-output failure: one repair turn (copied `AgentRunner`), then one stage retry, then `failed` with the `StructuredOutputError` recorded.
 - Transient backend errors: capped exponential backoff with jitter (copied `retry`).
-- Context overflow reported by the model: for a gate or writer overflow, `digest_threshold_tokens`, `digest_chunk_tokens` and `writer_unit_budget_tokens` are halved together for that run (floor 500), the writer-budget rule re-applied and the stage retried once, then `failed`; an auditor or conveyor overflow cannot be shrunk by the ladder, so once it is spent the stage degrades (see the M11 amendment).
+- Context overflow reported by the model: for a gate or writer overflow, `digest_threshold_tokens`, `digest_chunk_tokens` and `writer_unit_budget_tokens` are halved together for that run (floor 500), the writer-budget rule re-applied and the stage retried once, then `failed`; an auditor or conveyor overflow cannot be shrunk by the ladder, so once it is spent the stage degrades (see the M11 amendment). CRL-121 amendment: the ladder halves `pipeline.prior_judgments.budget_tokens` with them (floor 100) and, while no draft has been written, re-cuts the earlier reports to it (oldest first; the trace marks them cut, and with every one cut the run reads the rule as written, §6.2); once the writer has drafted against them the run keeps them, so `changes_from_previous` names only reports the run read.
 - A claim citing a unit id that does not exist is a schema validation error at the writer or conveyor stage and triggers the repair turn.
 - Stalled jobs are requeued by the worker's periodic task (copied).
 - A worker that dies mid-run: the stalled-job task re-queues the job and the run starts over (`attempts` counts executions); a cancel is honoured at the next stage boundary.
@@ -843,7 +845,10 @@ output, so it is inside `config_hash`. Unset it is off, as `evidence_quotes` is 
 upgraded install changes nothing until it opts in, and `icd203.tc.7` stays attested as before
 (never `not_applicable`). `engine/corelata.example.yaml` sets `max_reports: 3`. Once on,
 `icd203.tc.7` is checked only by a pack with the `with_prior_reports` block (an upgrade never
-overwrites the customer's pack).
+overwrites the customer's pack). CRL-121: the earlier judgments come on top of the writer's
+units, so a run with project memory fails before any model call (`ingesting`) unless
+`writer_unit_budget_tokens + prior_judgments.budget_tokens` is at most the writer's
+`context_window - 2000`, the limit each budget already meets alone (§7.5).
 
 M18 amendment: `auth.logout_url` (optional, operational, outside `config_hash`) is the
 proxy's sign-out page: a `/path` (not `//`, no backslash, whitespace or control character) or an
@@ -900,6 +905,13 @@ a restore of an older backup is migrated by the restore's final `docker compose 
   --scenarios synthetic|real|DIR` picks the set (default `synthetic`; CI scores only that one).
   An iteration whose audit degraded (M11) counts as not audited. Each run in `bench.json` keeps
   the gate's verdict.
+
+  *CRL-121 amendment:* a scenario may list `prior_reports` (`run_id`, `title`, `accepted_at`,
+  `key_judgments`), the accepted earlier reports of its project, newest first; the run reads them
+  when `pipeline.prior_judgments.max_reports` (the scenario's `pipeline` or the config) is above 0.
+  Without the key a scenario has no project memory, as before. `expect.changes_from_previous`
+  names the earlier runs the delivered report's `changes_from_previous` must name, exactly. The
+  synthetic set's `prior-report-compared` checks `icd203.tc.7` against one accepted report.
 
   *M13 amendment (CRL-33):* the bench table cuts an errored run's error to the outcome column,
   so every row keeps the same column offsets, and lists each error whole under `errors` after
