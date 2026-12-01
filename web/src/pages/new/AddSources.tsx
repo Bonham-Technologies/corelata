@@ -18,6 +18,9 @@ export const ACCEPTED = [
   ".xhtml",
   ".json",
   ".csv",
+  ".xlsx",
+  ".pptx",
+  ".eml",
 ];
 
 const MB = 1024 * 1024;

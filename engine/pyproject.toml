@@ -1,6 +1,6 @@
 [project]
 name = "corelata"
-version = "0.1.8"
+version = "0.1.9"
 description = "Standards-enforced intelligence report production with a full trace"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -13,6 +13,8 @@ dependencies = [
   "lxml>=5.2,<7",
   "pdfminer.six>=20240706",
   "pypdfium2>=5,<6",  # renders scanned PDF pages for OCR (ingest.ocr, CRL-95)
+  "openpyxl>=3.1.5,<3.2",  # XLSX sources: cached values only, never formulas; <3.2: reads rows through its private WorkSheetParser (CRL-142)
+  "python-pptx>=1.0.2,<2",  # PPTX sources (CRL-142)
   "sqlalchemy[asyncio]>=2.0.36,<3",
   "alembic>=1.14,<2",
   "psycopg[binary]>=3.2,<4",

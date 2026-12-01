@@ -300,10 +300,13 @@ config/packs/icd203-base/
   (initial coverage), and a run that reads none (`pipeline.prior_judgments.max_reports: 0`) uses
   the rule as written. A profile `override` of `checkability` or `evidence_required` changes
   the rule as written only; while the block is there, a run that read earlier reports uses the
-  block.
+  block. To change the block itself, the override gives `with_prior_reports`: a whole block
+  (`checkability` and `evidence_required`) sets it on the rule, replacing the pack's, and
+  `false` clears it, so the rule is read as written whatever the run read; leave it out to keep
+  the pack's. `corelata pack validate` refuses anything else.
 - A **profile** adapts the pack for a team without editing the pack: `extends` names the pack,
   `rules` can `add`, `disable` or `override` (severity, checkability, route_to, text,
-  evidence_required) rules by id, `template` tightens the template, `tone` is guidance for the
+  evidence_required, with_prior_reports) rules by id, `template` tightens the template, `tone` is guidance for the
   writer, `lexicon` adds handling markings and source descriptors, and `format.docx_reference`
   names a Word file whose styles the DOCX export uses. Put that file next to the profile
   (`profiles/team-east.docx`) and name it relative to the pack directory
@@ -462,14 +465,19 @@ pipeline:
   caps what those judgments take of the writer's input: the newest reports are kept while they
   fit, and the oldest are left out first. The budget comes on top of
   `writer_unit_budget_tokens`, and the auditor receives the same judgments, so on a server with a
-  small context window lower one of them when you turn this on. Earlier judgments are copied
+  small context window lower one of them when you turn this on: a run in a project fails before
+  any model call (`ingesting`) unless the two together are at most the writer's
+  `context_window` less 2000. When a model still reports its context exceeded, the run halves
+  this budget with the others (not below 100) and, if no draft is written yet, leaves out more
+  of the oldest reports; the trace marks them left out. Earlier judgments are copied
   into the new run whatever handling marking their report carried: every report in a project
   should share one marking, or keep project memory off for that deployment. The trace (`prior_reports`) and the review screen's
   Process tab list the reports read and those left out. `max_reports: 0` (or no
   `prior_judgments` key) reads nothing: the
   run, its requests and its trace are what Corelata made before project memory, with
-  `icd203.tc.7` attested as before. `corelata run` without `--project` and `corelata bench` have
-  no project, so they never read earlier reports. A pack copied before this release (the
+  `icd203.tc.7` attested as before. `corelata run` without `--project` has no
+  project, so it never reads earlier reports; a bench scenario reads them only when it lists
+  `prior_reports` (the synthetic set's `prior-report-compared` does). A pack copied before this release (the
   install never overwrites `config/packs/`) has no `with_prior_reports` block: the writer still
   reads the earlier judgments, and `icd203.tc.7` stays advisory; merge the block from
   `config/packs.example/icd203-base/rules/icd203.tc.7.yaml` to check it. The built-in `writer`
@@ -529,6 +537,42 @@ reload. `GET /api/discoveries/<id>` reports the limit that applies as `deadline_
 creation plus `worker.discovery_start_deadline_s` while it waits, and the worker's first claim
 plus `worker.discovery_deadline_s` once it has started. Raise `worker.discovery_deadline_s` for a slow model server, and
 `worker.concurrency` or `worker.discovery_start_deadline_s` when long runs keep the worker busy.
+
+### Source formats
+
+Corelata reads sources in these formats, by file extension (uploads, `corelata ingest` and
+`corelata run` alike), entirely on this machine:
+
+| Extension | One unit per | Locator |
+| --- | --- | --- |
+| `.docx` | paragraph or table cell | `table 1 row 2 col 3` for cells |
+| `.pdf` | text box, with its page (scanned pages: below) | `page 4` |
+| `.txt`, `.md`, `.markdown` | paragraph, heading or list item | `para 7` |
+| `.html`, `.htm`, `.xhtml` | block (heading, paragraph, list item, table cell) | `para 7` |
+| `.json` | top-level record or key | `record 3`, `key summary` |
+| `.csv` | row, each value named by its header | `row 42` |
+| `.xlsx` | row of each worksheet, each value named by the sheet's first row | `sheet:Arrivals/row:42` |
+| `.pptx` | text frame or table cell of each slide; the slide's speaker notes | `slide:3`, `slide:3/notes` |
+| `.eml` | the subject; the body's paragraphs; one listing the attachments' names | `subject`, `para:2`, `attachments` |
+
+- **XLSX**: a formula is read as the value the file last saved for it and never computed (a
+  formula the file saved no value for is left out), links to other workbooks are dropped, and the
+  rows of a hidden sheet, hidden rows and the cells of hidden columns are kept in the trace but no
+  model reads them (section 5, "Instructions in sources"); a hidden row is never the header. Save
+  `.xls` and `.xlsm` workbooks as `.xlsx` first.
+- **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
+  treated like a hidden sheet's.
+  Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.
+- **EML**: the plain-text body when the message has one, otherwise its HTML body, read as an
+  HTML file is. Attachments are named, never read: upload one as a source of its own to use it.
+  The `Date` and `From` headers become the source's date and origin hints, as a DOCX file's
+  properties do. Outlook `.msg` files are not read: save the message as `.eml` first.
+- A password-protected or encrypted file (an Office file with a password, an S/MIME or PGP
+  message) is refused: remove the password, or decrypt it, and upload it again. So is a file with
+  no text, such as a workbook of empty sheets.
+- An `.xlsx` or `.pptx` file is a zip archive: one that unpacks to more than 200 MB, or a
+  workbook that holds more than 200 MB of text, is refused before it is read, whatever
+  `api.max_upload_mb` allows.
 
 ### Scanned PDFs
 
@@ -938,7 +982,12 @@ leaves the rule sets unscored and counts as a disagreement. A run that could not
 `err` and the start of its error in the table, and the whole error under `errors` at the end.
 The `real` set names `icd203-base` rule ids, so a deployment with a replaced pack will see
 "not in pack" mismatches and should write its own set. `--scenarios DIR` plays a directory of
-your own (for a directory called `real` or `synthetic`, write `./real`).
+your own (for a directory called `real` or `synthetic`, write `./real`). A scenario of your own
+can give its project accepted earlier reports with `prior_reports` (each a `run_id`, `title`,
+`accepted_at` and `key_judgments` of `text` and `confidence`) and turn project memory on with
+`pipeline: {prior_judgments: {max_reports: 3}}`; `expect.changes_from_previous` then lists the
+earlier run ids the report must say how it stands against (see `prior-report-compared` in the
+synthetic set).
 
 Exit 0 means every run matched, 3 that some disagreed (listed at the end of the report), 1 that a
 run could not execute (the scenario's profile is missing, for example). The bench is a
