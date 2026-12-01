@@ -1,12 +1,27 @@
-"""JSON and CSV ingestion (spec §5.2): one unit per record or row, readable on its own."""
+"""JSON, CSV and XLSX ingestion (spec §5.2): one unit per record or row, readable on its own."""
 
 import csv
+import datetime as dt
 import io
 import json
 import threading
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
-from corelata.ingest.base import IngestError, file_sha256, make_blocks, read_utf8, strip_nul
+import openpyxl
+from openpyxl.worksheet._reader import WorkSheetParser
+
+from corelata.ingest.base import (
+    MAX_UNPACKED_BYTES,
+    IngestError,
+    check_package,
+    error_reason,
+    file_sha256,
+    make_blocks,
+    read_utf8,
+    strip_nul,
+)
 from corelata.schema import BlockKind, SourceDocument
 
 Item = tuple[BlockKind, str, str | None]
@@ -97,4 +112,95 @@ class CsvIngestor:
             format=self.format,
             sha256=file_sha256(path),
             blocks=make_blocks(str(path), items),
+        )
+
+
+# The most text one XLSX file may hold (CRL-142), as much as a CSV source can under the default
+# upload limit: a sheet can repeat one long shared string in every cell, so the text read can
+# outgrow the file's unpacked size.
+MAX_TEXT_CHARS = MAX_UNPACKED_BYTES
+
+
+def _cell_text(value: object) -> str:
+    """A cell's cached value as text: what the sheet shows, never what a formula would compute."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, dt.datetime):
+        return value.date().isoformat() if value.time() == dt.time() else str(value)
+    return strip_nul(str(value)).strip()
+
+
+def _sheet_rows(workbook: Any, sheet: Any) -> Iterator[tuple[int, dict[int, str]]]:
+    """The rows the sheet's XML holds, by row number, as {column: text} without blank cells.
+    openpyxl's own row iterator fills every row and column missing between the first and the one
+    a row names, so a tiny file naming row 10^12 would never finish; its parser yields only the
+    rows that are there (openpyxl 3.1, read-only mode)."""
+    with sheet._get_source() as src:
+        parser = WorkSheetParser(
+            src,
+            sheet._shared_strings,
+            data_only=True,
+            epoch=workbook.epoch,
+            date_formats=workbook._date_formats,
+            timedelta_formats=workbook._timedelta_formats,
+        )
+        for number, cells in parser.parse():
+            texts = {c["column"]: _cell_text(c["value"]) for c in cells}
+            yield number, {column: text for column, text in texts.items() if text}
+
+
+class XlsxIngestor:
+    """One unit per row of each worksheet, with the sheet's first row that has a value as its
+    header, as the CSV ingestor reads one (CRL-142). Formulas are read as the values the file
+    cached, never evaluated; links to other workbooks are dropped; the rows of a hidden sheet are
+    marked hidden (CRL-137)."""
+
+    format = "xlsx"
+    extensions = (".xlsx",)
+
+    def ingest(self, path: Path) -> SourceDocument:
+        check_package(path, "XLSX")
+        items: list[Item] = []
+        hidden: set[int] = set()
+        chars = 0
+        with path.open("rb") as f:
+            try:
+                workbook = openpyxl.load_workbook(
+                    f, read_only=True, data_only=True, keep_links=False
+                )
+            except Exception as e:  # openpyxl raises many unrelated types for bad files
+                reason = error_reason(e).replace(str(path), path.name)
+                raise IngestError(f"{path.name} is not a readable XLSX file ({reason})") from e
+            try:
+                for sheet in workbook.worksheets:
+                    header: dict[int, str] | None = None
+                    for number, row in _sheet_rows(workbook, sheet):
+                        if not row:
+                            continue
+                        if header is None:
+                            header = row
+                            continue
+                        text = "; ".join(
+                            f"{header.get(column) or f'col{column}'}: {cell}"
+                            for column, cell in sorted(row.items())
+                        )
+                        chars += len(text)
+                        if chars > MAX_TEXT_CHARS:
+                            raise IngestError(
+                                f"{path.name} holds more text than "
+                                f"{MAX_TEXT_CHARS // (1024 * 1024)} MB; split it and retry"
+                            )
+                        if sheet.sheet_state != "visible":
+                            hidden.add(len(items))
+                        locator = f"sheet:{sheet.title}/row:{number}"
+                        items.append((BlockKind.TABLE_CELL, text, locator))
+            finally:
+                workbook.close()
+        return SourceDocument(
+            source_path=str(path),
+            format=self.format,
+            sha256=file_sha256(path),
+            blocks=make_blocks(str(path), items, hidden),
         )

@@ -530,6 +530,40 @@ creation plus `worker.discovery_start_deadline_s` while it waits, and the worker
 plus `worker.discovery_deadline_s` once it has started. Raise `worker.discovery_deadline_s` for a slow model server, and
 `worker.concurrency` or `worker.discovery_start_deadline_s` when long runs keep the worker busy.
 
+### Source formats
+
+Corelata reads sources in these formats, by file extension (uploads, `corelata ingest` and
+`corelata run` alike), entirely on this machine:
+
+| Extension | One unit per | Locator |
+| --- | --- | --- |
+| `.docx` | paragraph or table cell | `table 1 row 2 col 3` for cells |
+| `.pdf` | text box, with its page (scanned pages: below) | `page 4` |
+| `.txt`, `.md`, `.markdown` | paragraph, heading or list item | `para 7` |
+| `.html`, `.htm`, `.xhtml` | block (heading, paragraph, list item, table cell) | `para 7` |
+| `.json` | top-level record or key | `record 3`, `key summary` |
+| `.csv` | row, each value named by its header | `row 42` |
+| `.xlsx` | row of each worksheet, each value named by the sheet's first row | `sheet:Arrivals/row:42` |
+| `.pptx` | text frame or table cell of each slide; the slide's speaker notes | `slide:3`, `slide:3/notes` |
+| `.eml` | the subject; the body's paragraphs; one listing the attachments' names | `subject`, `para:2`, `attachments` |
+
+- **XLSX**: a formula is read as the value the file last saved for it and never computed (a
+  formula the file saved no value for is left out), links to other workbooks are dropped, and the
+  rows of a hidden sheet are kept in the trace but no model reads them (section 5, "Instructions
+  in sources"). Save `.xls` and `.xlsm` workbooks as `.xlsx` first.
+- **PPTX**: the text of a slide hidden from the slide show is treated like a hidden sheet's.
+  Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.
+- **EML**: the plain-text body when the message has one, otherwise its HTML body, read as an
+  HTML file is. Attachments are named, never read: upload one as a source of its own to use it.
+  The `Date` and `From` headers become the source's date and origin hints, as a DOCX file's
+  properties do. Outlook `.msg` files are not read: save the message as `.eml` first.
+- A password-protected or encrypted file (an Office file with a password, an S/MIME or PGP
+  message) is refused: remove the password, or decrypt it, and upload it again. So is a file with
+  no text, such as a workbook of empty sheets.
+- An `.xlsx` or `.pptx` file is a zip archive: one that unpacks to more than 200 MB, or a
+  workbook that holds more than 200 MB of text, is refused before it is read, whatever
+  `api.max_upload_mb` allows.
+
 ### Scanned PDFs
 
 ```yaml

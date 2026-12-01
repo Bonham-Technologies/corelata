@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+import zipfile
 from collections.abc import Collection
 from pathlib import Path
 from typing import Protocol
@@ -50,6 +51,41 @@ def error_reason(e: BaseException) -> str:
     str() quotes its message; its first argument does not."""
     reason = e.args[0] if isinstance(e, KeyError) and e.args else e
     return " ".join(str(reason).split())
+
+
+# The most an Office Open XML file (PPTX, XLSX) may unpack to (CRL-142): the default
+# `api.max_upload_mb`, the most text a CSV source can hold under it. A file that declares more is
+# refused before any part of it is parsed, so a small zip cannot unpack to gigabytes.
+MAX_UNPACKED_BYTES = 200 * 1024 * 1024
+
+# An encrypted Office file is an OLE compound file holding the encrypted package, as are the
+# older binary formats (.xls, .ppt); neither is a zip.
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+def check_package(path: Path, kind: str) -> None:
+    """Refuse an Office Open XML file before a parser opens it (CRL-142): an encrypted one, one
+    that is not a zip, and one whose parts unpack to more than `MAX_UNPACKED_BYTES`. The sizes the
+    zip declares bound what is read: Python's zipfile never returns more of a part than it
+    declares, and fails its CRC check when the part holds more."""
+    with path.open("rb") as f:
+        if f.read(len(_OLE_MAGIC)) == _OLE_MAGIC:
+            raise IngestError(
+                f"{path.name} is password-protected or in the older binary format; remove the "
+                f"password or save it as {kind} and retry"
+            )
+        try:
+            with zipfile.ZipFile(f) as archive:
+                unpacked = sum(info.file_size for info in archive.infolist())
+        except zipfile.BadZipFile as e:
+            raise IngestError(
+                f"{path.name} is not a readable {kind} file ({error_reason(e)})"
+            ) from e
+    if unpacked > MAX_UNPACKED_BYTES:
+        raise IngestError(
+            f"{path.name} unpacks to more than {MAX_UNPACKED_BYTES // (1024 * 1024)} MB; "
+            "split it into smaller files and retry"
+        )
 
 
 def strip_nul(text: str) -> str:
