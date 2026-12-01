@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows
 
 ## 0.1.9 — 2026-11-27
 
-- The web app's and the hosted deployment's build tools now use cross-spawn 7.1.2 instead of 7.0.6, which had a critical advisory (GHSA-ghv9-86vm-4v8m); nothing changes in how Corelata runs. Ticket: CRL-166
+- The web app's and the hosted deployment's build tools now use cross-spawn 7.1.2 instead of 7.0.6, which had a critical advisory (GHSA-ghv9-86vm-4v8m); nothing changes in how Corelata runs. Ticket: CRL-154
 - Searching the sidebar for a name that matches no project now says `No project matches "<term>".` in a status line, instead of showing a blank list. Ticket: CRL-117
 - The web test setup imports the jsdom environment from `vitest/runtime` instead of the deprecated `vitest/environments`, so `pnpm test` no longer prints a deprecation warning for every test file. Ticket: CRL-134
 - Review decisions are now stamped with the database's clock instead of the API host's, so with several API hosts whose clocks disagree a later Accept can no longer sort before an earlier Return and flip the run's review state; and the worker renders a run's exports (the Word document among them) in a background thread, so a slow render no longer stalls the other runs a worker with `worker.concurrency` above 1 is executing. Ticket: CRL-118
