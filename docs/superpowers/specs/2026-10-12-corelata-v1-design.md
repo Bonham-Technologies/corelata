@@ -18,7 +18,7 @@ v1 ships as a **CLI, an HTTP API and a focused web review UI**, packaged as an o
 
 **In scope for v1**
 
-- Ingest of DOCX, PDF, TXT, Markdown, HTML, JSON, CSV and Coglossa exports.
+- Ingest of DOCX, PDF, TXT, Markdown, HTML, JSON, CSV, XLSX, PPTX, EML and Coglossa exports.
 - Value discovery (system proposes candidate value statements) and value gating (system verifies the analyst's statement).
 - Unattended run: gate → writer → conveyance reviewer → auditor, with one bounded revision loop.
 - Structured, versioned standards pack with per-team profiles; ICD 203 + ICD 206 base pack.
@@ -132,11 +132,11 @@ Roles are typed config (`RolesConfig`), each mapped to a model key, each with a 
 
 ### §5.1 Accepted kinds
 
-`file` (DOCX, PDF, TXT, MD, HTML, JSON, CSV) and `coglossa_export`. Kind is detected by extension and sniffed; mismatches are rejected with a clear error.
+`file` (DOCX, PDF, TXT, MD, HTML, JSON, CSV, and since CRL-142 XLSX, PPTX and EML) and `coglossa_export`. Kind is detected by extension and sniffed; mismatches are rejected with a clear error.
 
 ### §5.2 Source units
 
-Every source is split into ordered units with stable ids `u<n>` scoped to the source, a `locator` (`page:3/para:7`, `row:42`, `coglossa:<run_id>/span:p14`), the unit text, and metadata (for Coglossa: reliability tier, flags, agreement). Tables become one unit per row with the header carried in metadata. HTML is reduced to text blocks; scripts and navigation are dropped. JSON becomes one unit per top-level record (array) or one unit per top-level key (object).
+Every source is split into ordered units with stable ids `u<n>` scoped to the source, a `locator` (`page:3/para:7`, `row:42`, `coglossa:<run_id>/span:p14`), the unit text, and metadata (for Coglossa: reliability tier, flags, agreement). Tables become one unit per row with the header carried in metadata. HTML is reduced to text blocks; scripts and navigation are dropped. JSON becomes one unit per top-level record (array) or one unit per top-level key (object). XLSX becomes one unit per worksheet row, the header read as for CSV (`sheet:<name>/row:N`), formulas as their cached values; PPTX one unit per text frame or table cell (`slide:N`) and one per slide's speaker notes (`slide:N/notes`); EML its subject (`subject`), its body's paragraphs (`para:N`) and the names of its attachments, which are not read (`attachments`), with `Date` and `From` as the date and origin hints (CRL-142).
 
 ### §5.3 Coglossa export adapter
 
