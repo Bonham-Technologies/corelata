@@ -914,8 +914,15 @@ async def add_review_event(
     actor: str | None,
     child_run_id: uuid.UUID | None,
 ) -> ReviewEvent:
+    """Stamped with the database's clock (CRL-118): events are ordered by `at`, and the order
+    decides accept versus return, so two API hosts whose clocks disagree must not reorder them."""
     event = ReviewEvent(
-        run_id=run_id, action=action, note=note, actor=actor, child_run_id=child_run_id
+        run_id=run_id,
+        action=action,
+        note=note,
+        actor=actor,
+        child_run_id=child_run_id,
+        at=await db_now(s),
     )
     s.add(event)
     await s.flush()

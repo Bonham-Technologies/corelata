@@ -1,5 +1,6 @@
 import io
 import logging
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -242,6 +243,23 @@ async def test_the_worker_times_runs_by_the_database(services, monkeypatch):
         progress = await service.run_progress(services.db, run_id)
         assert progress.state.value == ended and on_db_clock(progress.finished_at, now)
         assert run_id == cancelled or on_db_clock(progress.started_at, now)
+
+
+async def test_the_exports_render_off_the_event_loop(services, monkeypatch):
+    """CRL-118: the renders (the DOCX among them) run in a worker thread, from the record already
+    loaded, so a slow render does not stall the other runs this worker executes."""
+    real, threads = execute._render, []
+
+    def spy(record, pack):
+        threads.append(threading.get_ident())
+        return real(record, pack)
+
+    monkeypatch.setattr(execute, "_render", spy)
+    run_id = await submit(services)
+    await drain(services)
+    assert threads and threading.get_ident() not in threads
+    assert (await state(services.db, run_id)) is RunState.COMPLETED
+    assert set(await _exports(services, run_id)) == EXPORTS
 
 
 async def test_a_model_failure_ends_failed_with_the_calls_on_record(services, fake_backend):

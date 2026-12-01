@@ -3,6 +3,7 @@ accepted run cannot be returned (CRL-21, R-M16-1)."""
 
 import asyncio
 import uuid
+from datetime import timedelta
 
 import pytest
 from docx import Document
@@ -12,6 +13,7 @@ from corelata import service
 from corelata.schema import ReviewAction, RunState
 from corelata.store import runs
 from corelata.store.models import ReviewEvent, utcnow
+from tests.conftest import db_now, on_db_clock, skew_clock
 from tests.test_service import Svc, _set_state
 
 
@@ -75,6 +77,25 @@ async def test_accept_after_a_failed_rerun_is_allowed_and_decides(svc):
     review = (await service.run_progress(svc.db, run_id)).review
     assert review is not None and (review.decision, review.actor) == ("accepted", "bob")
     assert review.child_run_id is None
+
+
+async def test_review_events_are_ordered_by_the_database_clock(svc, monkeypatch):
+    """CRL-118: a return from an API host whose clock runs ten minutes ahead, then an accept from
+    one ten minutes behind. Both are stamped with the database's `now()`, so the later accept
+    sorts after the earlier return and decides."""
+    _, run_id = await _completed(svc)
+    skew_clock(monkeypatch, timedelta(minutes=10))
+    child = await _review(svc, run_id, ReviewAction.RETURN, note="x", actor="ana")
+    await _set_state(svc.db, child, "failed")
+    skew_clock(monkeypatch, timedelta(minutes=-10))
+    assert await _review(svc, run_id, ReviewAction.ACCEPT, actor="bob") is None
+    now = await db_now(svc.db)
+    async with svc.db.session() as s:
+        events = await runs.load_review_events(s, run_id)
+    assert [(e.action, e.actor) for e in events] == [("return", "ana"), ("accept", "bob")]
+    assert all(on_db_clock(e.at, now) for e in events)
+    review = (await service.run_progress(svc.db, run_id)).review
+    assert review is not None and (review.decision, review.actor) == ("accepted", "bob")
 
 
 async def test_two_returns_at_once_after_a_failed_rerun_make_one_live_rerun(svc):
