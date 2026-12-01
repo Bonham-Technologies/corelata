@@ -380,7 +380,8 @@ All screens sit in the frame (§3). Each has one primary button.
   - one row per source: a checkbox ("Use <name> in this report"), the name, and its kind in words
     ("TXT", "Coglossa run 1234…"); "N of M selected" in a polite live region, as today;
   - **Add sources**: a drop area that takes one or more files by drag and drop or by browsing, with
-    the same accepted types as today (`.docx .pdf .txt .md .html .htm .json .csv`);
+    the same accepted types as today (`.docx .pdf .txt .md .html .htm .json .csv`; CRL-142
+    added `.xlsx .pptx .eml`);
     - an "Add as" `<select>`: **Documents** (default) or **Coglossa exports**, for the files dropped;
     - each file becomes a chip with its name, its size and a remove button;
     - a file over `max_upload_mb` is marked at once: "notes.pdf is 6 MB, and the limit is 4 MB";
