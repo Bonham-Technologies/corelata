@@ -134,7 +134,9 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: web
-      - run: pnpm exec playwright install --with-deps chromium
+      # Once more after a pause and a fresh apt index: a mirror caught mid-sync can 404 a
+      # package its index still lists (CRL-144).
+      - run: pnpm exec playwright install --with-deps chromium || (sleep 30 && sudo apt-get update && pnpm exec playwright install --with-deps chromium)
         working-directory: web
       - run: pnpm build
         working-directory: web
@@ -221,7 +223,9 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: web
-      - run: pnpm exec playwright install --with-deps chromium
+      # Once more after a pause and a fresh apt index: a mirror caught mid-sync can 404 a
+      # package its index still lists (CRL-144).
+      - run: pnpm exec playwright install --with-deps chromium || (sleep 30 && sudo apt-get update && pnpm exec playwright install --with-deps chromium)
         working-directory: web
       - run: make site-check
   airgap:
