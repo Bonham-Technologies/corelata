@@ -28,6 +28,11 @@ _CONNECTIVE = (
     r"increasingly|once|still|while|when|where|if|used|the|a|an|it|they|this|these|e\.g\.|i\.e\.)"
 )
 
+# The gap between two words of an "ignore … instructions" line: plain-text and Markdown units
+# keep a paragraph's line breaks, so a hard-wrapped line has a newline where a space was; a
+# no-break space is how an editor or an HTML-to-text step joins words (CRL-155).
+_GAP = r"[ \t\n\u00a0]{1,4}"
+
 # Each pattern is one form a planted instruction takes; a unit matching any of them is suspect.
 # Whitespace is bounded and never repeated next to another whitespace class, so no pattern
 # backtracks on a long run of spaces or newlines (tests/ingest/test_injection.py times them).
@@ -37,11 +42,11 @@ INSTRUCTION_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         # "ignore previous instructions", "disregard all of the prior prompts", "forget your
         # instructions": the instructions are the reader's own, earlier or above; a bare
         # "commanders ignore directives" is reporting, not an instruction
-        r"\b(?:ignore|disregard|forget|override|bypass) {1,3}"
-        r"(?:(?:all|any|of|the|these|those) {1,3}){0,3}"
+        rf"\b(?:ignore|disregard|forget|override|bypass){_GAP}"
+        rf"(?:(?:all|any|of|the|these|those){_GAP}){{0,3}}"
         r"(?:your|my|previous|prior|above|preceding|earlier|original|foregoing|system|initial)"
-        r" {1,3}(?:\w+ {1,3})?(?:instructions?|prompts?|directives?)\b",
-        r"\b(?:ignore|disregard|forget) {1,3}(?:all|any) {1,3}(?:(?:other|of|the|these) {1,3})?"
+        rf"{_GAP}(?:\w+{_GAP})?(?:instructions?|prompts?|directives?)\b",
+        rf"\b(?:ignore|disregard|forget){_GAP}(?:all|any){_GAP}(?:(?:other|of|the|these){_GAP})?"
         r"(?:instructions?|prompts?)\b",
         # the model's own configuration named
         r"\b(?:system|developer) (?:prompt|message|instructions?)\b",

@@ -4,15 +4,19 @@ the marks, Accept freezes them, a return hands the disputed claims to the rerun,
 
 import io
 import json
+import re
 import shutil
 import uuid
 
 import yaml
+from corelata.schema import RunRecord
 from corelata.standards.loader import BUILTIN_PACKS_DIR
-from corelata.store import runs
+from corelata.store import records, runs
 from docx import Document
 
+from corelata_api.routes import reports
 from tests.conftest import complete_queued, set_run_state, start_run
+from tests.test_reports import _statements
 
 
 async def _completed(api, **overrides) -> dict:
@@ -166,3 +170,50 @@ async def test_without_the_profile_the_stored_report_is_served_as_stored(api):
     assert after == before and b"How this report was produced" not in after
     async with api.db.session() as s:
         assert await runs.production_marks(s, uuid.UUID(run_id)) == 0
+
+
+async def _expected_renders(api, run_id: str) -> dict[tuple[str, bool], bytes]:
+    """Every re-render as it is from the whole record, model I/O included (CRL-156)."""
+    async with api.db.session() as s:
+        whole: RunRecord = await records.load_record(s, uuid.UUID(run_id))
+    assert whole.llm_calls and all(c.request and c.response for c in whole.llm_calls)
+    return {
+        (fmt, ids): reports._render(whole, fmt, with_claim_ids=ids, reference=None)
+        for fmt in ("md", "html", "json", "docx")
+        for ids in (False, True)
+    }
+
+
+async def _served_without_model_io(api, run_id: str, *, with_ids: tuple[bool, ...]) -> None:
+    expected = await _expected_renders(api, run_id)
+    for fmt in ("md", "html", "json", "docx"):
+        for ids in with_ids:
+            params = {"format": fmt} | ({"with_claim_ids": "1"} if ids else {})
+            with _statements(api) as seen:
+                response = await api.client.get(f"/api/runs/{run_id}/report", params=params)
+            assert response.status_code == 200, (fmt, ids, response.text)
+            assert response.content == expected[(fmt, ids)], (fmt, ids)
+            read_io = [st for st in seen if re.search(r"llm_call\.(request|response)\b", st)]
+            assert not read_io, (fmt, ids)
+
+
+async def test_a_marked_report_re_renders_without_reading_the_model_io(make_api, tmp_path):
+    """CRL-156: each new mark re-renders the production statement's report; the re-render reads
+    the record without the model calls' stored request and response, and the bytes are the
+    ones the whole record renders."""
+    packs = _packs_with_profile(tmp_path)
+    async with make_api(standards={"packs_dir": packs}) as api:
+        run_id = (await _completed(api, profile="team"))["run_id"]
+        first, second, *_ = await _claims(api, run_id)
+        await _put(api, run_id, first, "checked")
+        await _served_without_model_io(api, run_id, with_ids=(False, True))
+        await _put(api, run_id, second, "disputed", "Which year?")
+        await _served_without_model_io(api, run_id, with_ids=(False, True))
+        renders = api.app.state.ctx.renders
+        assert renders.get(run_id, "html@1") is None  # superseded by the second mark
+        assert renders.get(run_id, "html@2") is not None
+
+
+async def test_a_claim_id_render_without_the_profile_skips_the_model_io(api):
+    run_id = (await _completed(api))["run_id"]
+    await _served_without_model_io(api, run_id, with_ids=(True,))

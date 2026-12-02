@@ -349,9 +349,9 @@ async def test_a_claim_id_miss_reads_the_run_twice_and_a_hit_once(api, monkeypat
         reads.append("progress")
         return await real_progress(db, run_id)
 
-    async def record(db, run_id):
-        reads.append("record")
-        return await real_record(db, run_id)
+    async def record(db, run_id, *, with_io=True):
+        reads.append("record" if not with_io else "record with model I/O")
+        return await real_record(db, run_id, with_io=with_io)
 
     monkeypatch.setattr(reports.service, "run_progress", progress)
     monkeypatch.setattr(reports.service, "get_run_record", record)
@@ -398,7 +398,7 @@ async def test_concurrent_claim_id_renders_for_65_runs_keep_64_entries(api, monk
         await asyncio.sleep(0)  # let the other requests interleave
         return completed
 
-    async def any_record(db, run_id):
+    async def any_record(db, run_id, *, with_io=True):
         await asyncio.sleep(0)
         return record
 
