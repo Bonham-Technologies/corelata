@@ -9,6 +9,8 @@
   and the `build` job runs the tag gate `deploy/check-release-tag.sh` (CRL-115) and checks the
   tagged commit's ci-status (CRL-163).
 - Every Postgres service image in ci.yml is bundle.sh's digest-pinned POSTGRES_IMAGE (CRL-115).
+- Every `playwright install --with-deps` retries once after refreshing the apt index, so a mirror
+  caught mid-sync (a 404 on a package the index still lists) does not fail the job (CRL-144).
 
 Reads the workflow files as text, so it needs nothing beyond Python's standard library."""
 
@@ -20,6 +22,11 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 CHECKED = ("ci.yml", "hosted.yml", "release.yml")
 BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
 FORK_GUARD = "!github.event.pull_request.head.repo.fork"
+# The install, then once more after a pause and a fresh apt index if it failed.
+PLAYWRIGHT_RETRY = (
+    r"playwright install --with-deps (\S+) \|\| \(sleep \d+ && sudo apt-get update"
+    r" && pnpm exec playwright install --with-deps \1\)"
+)
 
 
 def indent(line: str) -> int:
@@ -128,6 +135,10 @@ def check(name: str) -> list[str]:
         m = re.search(r"image:\s*(postgres:\S+)", line)
         if m and m.group(1) != postgres_pin():
             errors.append(f"{name}:{lineno}: postgres image {m.group(1)} is not {postgres_pin()}")
+    for lineno, line in enumerate(lines, 1):
+        code = re.sub(r"(^|\s)#.*", "", line)
+        if "playwright install --with-deps" in code and not re.search(PLAYWRIGHT_RETRY, code):
+            errors.append(f"{name}:{lineno}: playwright install --with-deps without the apt retry")
     if name == "release.yml":
         errors += check_release(lines)
     return errors
