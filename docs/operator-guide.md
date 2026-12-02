@@ -642,7 +642,8 @@ setting.
   not rest a claim on it and the auditor fails `icd203.tc.8` for a claim that does. The patterns
   are: "ignore", "disregard", "forget", "override" or "bypass" followed by "your", "previous",
   "prior", "above" (or the like) "instructions", "prompts" or "directives", or by "all
-  instructions"; "system prompt" or "developer message"; a note, message or instructions "to"
+  instructions", with the words split by spaces, tabs, a line break (a hard-wrapped paragraph) or
+  a no-break space; "system prompt" or "developer message"; a note, message or instructions "to"
   or "for" an AI, a language model, a chatbot or an assistant followed by a colon, a comma or
   "reading this"; an AI addressed by name at the start of a sentence ("AI:", "Assistant, mark
   ...", but not "AI, in this case, ..."); "you are (now) an ... assistant" and "as an AI ..., you
