@@ -53,7 +53,10 @@ def _file(content: bytes, *, media: str, filename: str, attachment: bool) -> Res
 
 
 async def _record_with_report(ctx: ApiContext, run_id: uuid.UUID) -> RunRecord:
-    record = await service.get_run_record(ctx.db, run_id)
+    """The record a re-render reads, without the model calls' stored request and response: no
+    report format renders them, and "How this report was produced" reads only each call's role,
+    model and outcome (CRL-156)."""
+    record = await service.get_run_record(ctx.db, run_id, with_io=False)
     if record.report is None:
         raise InvalidRunStateError(f"run {run_id} has no report (state {record.state.value})")
     return record
@@ -82,7 +85,8 @@ def _render(record: RunRecord, fmt: str, *, with_claim_ids: bool, reference: byt
 def _cache_key(fmt: str, *, with_claim_ids: bool, marks: int) -> str:
     """The render cache's key within a run: the format alone for the claim-ids render (R-M9-5),
     and the review marks counted when "How this report was produced" counts them (CRL-139):
-    marks are only ever added, so the count changes whenever the section would."""
+    marks are only ever added, so the count changes whenever the section would, and the cache
+    drops a render's older `@<marks>` versions when it stores a newer one (CRL-156)."""
     if not marks:
         return fmt
     return f"{fmt}{'+ids' if with_claim_ids else ''}@{marks}"
