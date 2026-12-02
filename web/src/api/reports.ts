@@ -13,7 +13,17 @@ export const reportKeys = {
 // Every query passes TanStack Query's `signal`, so leaving the page cancels what it was still
 // loading instead of finishing it for nobody (CRL-40).
 
-/** The rendered report with claim ids on (spec §9: default on for HTML in the review UI). */
+/** The rendered report ends with "How this report was produced" (CRL-139), whose last line counts
+ * the review marks: only when the run's profile has `format.production_statement` on, and never
+ * on a check. The engine renders that section's lines as `<ul class="production">`
+ * (engine/tests/test_review_marks.py pins it), and report text cannot make that tag (it is
+ * escaped), so the served report itself says whether a mark changes it (CRL-157). */
+export function countsReviewMarks(html: string | undefined): boolean {
+  return html?.includes('<ul class="production">') ?? false;
+}
+
+/** The rendered report with claim ids on (spec §9: default on for HTML in the review UI). It is
+ * read again only when a mark changes it (`useMarkClaim`, CRL-157). */
 export function useReportHtml(runId: string, enabled = true) {
   return useQuery({
     queryKey: reportKeys.html(runId),

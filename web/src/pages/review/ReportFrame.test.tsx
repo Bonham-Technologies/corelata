@@ -72,19 +72,30 @@ it("clears the highlight when the selection is cleared", () => {
   expect(post).toHaveBeenLastCalledWith(highlight(null, true), "*");
 });
 
-it("re-sends the highlight after a new report loads", () => {
+it("after a new report loads, re-sends the highlight and keeps the reader's place (CRL-157)", () => {
   const { rerender } = render(
     <ReportFrame html={reportHtml} selectedClaim="c3" onSelectClaim={() => {}} />,
   );
   const post = vi.spyOn(frame().contentWindow!, "postMessage");
   deliver({ type: "corelata:ready" });
+  expect(post).toHaveBeenLastCalledWith(highlight("c3", true), "*"); // the first load scrolls to it
+  deliver({ type: "corelata:scrolled", top: 480 }); // the reader scrolls on
+  deliver({ type: "corelata:scrolled", top: Number.NaN }); // junk is ignored
+  deliver({ type: "corelata:scrolled", top: "9" });
   rerender(
     <ReportFrame html={reportHtml + "<!-- v2 -->"} selectedClaim="c3" onSelectClaim={() => {}} />,
   );
   expect(frame().getAttribute("srcdoc")).toContain("<!-- v2 -->");
   deliver({ type: "corelata:ready" }); // the reloaded frame's bridge reports in
-  expect(post).toHaveBeenCalledTimes(2);
-  expect(post).toHaveBeenLastCalledWith(highlight("c3", true), "*");
+  expect(post.mock.calls.slice(1)).toEqual([
+    [highlight("c3", false), "*"],
+    [{ type: "corelata:scroll", top: 480 }, "*"],
+  ]);
+  rerender(
+    <ReportFrame html={reportHtml + "<!-- v2 -->"} selectedClaim="c1" onSelectClaim={() => {}} />,
+  );
+  expect(post).toHaveBeenLastCalledWith(highlight("c1", true), "*"); // a new selection scrolls again
+  expect(post).toHaveBeenCalledTimes(4);
 });
 
 it("ignores messages from other windows and malformed data", () => {

@@ -153,6 +153,9 @@ export function ReviewPage() {
           {html.error ? <ErrorMessage error={html.error} /> : null}
           {html.data ? (
             <ReportFrame
+              // CRL-157: a new copy of this run's report keeps the reader's place; another run's
+              // report (a revision link, back and forward) opens fresh, at its claim or the top
+              key={runId}
               html={html.data}
               selectedClaim={claim}
               onSelectClaim={(id) => update({ claim: id, tab: "provenance" })}
