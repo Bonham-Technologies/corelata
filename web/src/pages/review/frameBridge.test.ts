@@ -73,6 +73,22 @@ it("highlights the claim it is told to, scrolls only on request, and clears", ()
   expect(doc.querySelectorAll(".corelata-highlight")).toHaveLength(0);
 });
 
+it("says how far the report is scrolled, and scrolls back to where it is told (CRL-157)", () => {
+  const { doc, posted, send } = install();
+  const scroller = doc.scrollingElement ?? doc.documentElement; // jsdom has no scrollingElement
+  let top = 0;
+  Object.defineProperty(scroller, "scrollTop", {
+    get: () => top,
+    set: (value: number) => (top = value),
+  });
+  top = 312;
+  doc.dispatchEvent(new Event("scroll"));
+  expect(posted.slice(1)).toEqual([{ type: "corelata:scrolled", top: 312 }]);
+  send({ type: "corelata:scroll", top: 75 });
+  expect(top).toBe(75);
+  expect(posted).toHaveLength(2); // restoring is not a message back
+});
+
 it("makes links inert", () => {
   const { doc, click } = install(
     reportHtml.replace("<article>", '<article><a href="https://example.test/x">out</a>'),
