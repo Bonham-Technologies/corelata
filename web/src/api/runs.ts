@@ -154,8 +154,13 @@ export function useMarkClaim(runId: string) {
     onSuccess: (marks) => {
       queryClient.setQueryData(runKeys.marks(runId), marks);
       const html = reportKeys.html(runId);
-      if (countsReviewMarks(queryClient.getQueryData<string>(html))) {
-        void queryClient.invalidateQueries({ queryKey: html, exact: true });
+      const report = queryClient.getQueryState<string>(html);
+      // A first read still on its way may have been rendered before this mark: it is dropped
+      // and read again (an invalidation alone would wait for it and keep its answer).
+      const unknown = report?.data === undefined && report?.fetchStatus === "fetching";
+      if (unknown || countsReviewMarks(report?.data)) {
+        const filters = { queryKey: html, exact: true };
+        void queryClient.cancelQueries(filters).then(() => queryClient.invalidateQueries(filters));
       }
     },
     onError: (error) => {

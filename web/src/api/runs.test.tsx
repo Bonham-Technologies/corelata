@@ -5,14 +5,16 @@ import { focusManager, type Query } from "@tanstack/react-query";
 import { makeQueryClient, Providers } from "../Providers";
 import { ApiError } from "./client";
 import { projectKeys } from "./projects";
+import { useReportHtml } from "./reports";
 import type { RunProgress } from "./types";
-import { noRuns, RUN_ID, runProgress } from "../test/fixtures";
+import { noRuns, reviewMarks, RUN_ID, runProgress } from "../test/fixtures";
 import { server } from "../test/server";
 import {
   POLL_MS,
   pollInterval,
   runKeys,
   useCancelRun,
+  useMarkClaim,
   useReview,
   useRun,
   useStartRun,
@@ -284,4 +286,33 @@ it("reads the sidebar's project list again when a read, not a stream, sees the r
   invalidate.mockClear();
   await act(() => result.current.refetch()); // already ended: nothing more to tell the sidebar
   expect(invalidate).not.toHaveBeenCalledWith(projects);
+});
+
+it("a mark made while the report's first read is on its way reads it again (CRL-157)", async () => {
+  let checked = 0;
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const reads: number[] = [];
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/report`, async () => {
+      const count = checked; // rendered now, answered later
+      reads.push(count);
+      if (reads.length === 1) await held;
+      return HttpResponse.text(`<ul class="production"><li>Review: ${count} of 3</li></ul>`);
+    }),
+    http.put(`*/api/runs/${RUN_ID}/marks/c1`, () => {
+      checked = 1;
+      return HttpResponse.json(reviewMarks({ checked: 1 }));
+    }),
+  );
+  const { result } = renderHook(
+    () => ({ html: useReportHtml(RUN_ID), mark: useMarkClaim(RUN_ID) }),
+    { wrapper },
+  );
+  await waitFor(() => expect(reads).toEqual([0]));
+  act(() => result.current.mark.mutate({ claimId: "c1", mark: "checked", comment: "" }));
+  await waitFor(() => expect(result.current.mark.isSuccess).toBe(true));
+  release();
+  await waitFor(() => expect(result.current.html.data).toContain("Review: 1 of 3"));
+  expect(reads).toEqual([0, 1]);
 });
