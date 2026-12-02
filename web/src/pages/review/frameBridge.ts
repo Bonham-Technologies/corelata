@@ -2,13 +2,18 @@ import { REPORT_STYLE_HASH } from "virtual:report-style";
 
 /** What runs inside the report frame. The frame is sandboxed without `allow-same-origin`
  * (spec §10.3, M7), so the page cannot reach into it and nothing in it can reach the page; this
- * bridge is the one channel. The frame posts the claim a reader clicked and says when it is
- * ready; the page posts the claim to highlight. */
+ * bridge is the one channel. The frame posts the claim a reader clicked, how far the report is
+ * scrolled, and says when it is ready; the page posts the claim to highlight, and the scroll to
+ * restore when a new copy of the report replaces the one the reader was in (CRL-157). */
 
-export type FrameToHost = { type: "corelata:ready" } | { type: "corelata:select"; claim: string };
+export type FrameToHost =
+  | { type: "corelata:ready" }
+  | { type: "corelata:select"; claim: string }
+  | { type: "corelata:scrolled"; top: number };
 export type HostToFrame =
   | { type: "corelata:highlight"; claim: string | null; scroll: boolean }
-  | { type: "corelata:theme"; theme: "light" | "dark" };
+  | { type: "corelata:theme"; theme: "light" | "dark" }
+  | { type: "corelata:scroll"; top: number };
 
 /** The bridge's own stylesheet, bound to the frame's nonce: the claim highlight, and the two
  * classes that set the report's colour scheme to the app's theme (M18 spec §5.5, R-M18-2). The
@@ -45,8 +50,16 @@ export function installFrameBridge(
     const first = (cited?.getAttribute("data-claim-ids") ?? "").split(/\s+/).filter(Boolean)[0];
     if (first) post({ type: "corelata:select", claim: first });
   });
+  const scroller = doc.scrollingElement ?? doc.documentElement; // the report scrolls as a page
+  doc.addEventListener("scroll", () =>
+    post({ type: "corelata:scrolled", top: scroller.scrollTop }),
+  );
   listen((message) => {
     if (message && message.type === "corelata:theme") return setTheme(message.theme);
+    if (message && message.type === "corelata:scroll") {
+      scroller.scrollTop = message.top;
+      return;
+    }
     if (!message || message.type !== "corelata:highlight") return;
     for (const el of doc.querySelectorAll(".corelata-highlight"))
       el.classList.remove("corelata-highlight");

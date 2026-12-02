@@ -6,7 +6,9 @@ import { type FrameToHost, type HostToFrame, withBridge } from "./frameBridge";
  * its stylesheet stays inside, nothing in it can touch the page, and the bridge script in the
  * document is the only channel (M7). The document carries its own Content-Security-Policy (M9).
  * The page tells the frame which claim to highlight and which theme to show (M18 spec §5.5); the
- * frame tells the page which cited element a reader clicked. */
+ * frame tells the page which cited element a reader clicked, and how far it is scrolled. A new
+ * copy of the report (a review mark it counts, CRL-157) reloads the frame: the reader stays where
+ * they were, with the selected claim highlighted but not scrolled to. */
 export function ReportFrame({
   html,
   selectedClaim,
@@ -32,6 +34,8 @@ export function ReportFrame({
     current.current = selectedClaim;
   });
   const [ready, setReady] = useState(0); // bumps each time a loaded frame's bridge reports in
+  const told = useRef(0); // the `ready` the highlight was last sent for
+  const top = useRef(0); // how far the reader had scrolled the report, as the frame last said
   const srcdoc = useMemo(() => withBridge(html, undefined, builtWith), [html, builtWith]);
 
   useEffect(() => {
@@ -50,21 +54,32 @@ export function ReportFrame({
       ) {
         fromFrame.current = message.claim !== current.current;
         select.current(message.claim);
+      } else if (
+        message.type === "corelata:scrolled" &&
+        typeof message.top === "number" &&
+        Number.isFinite(message.top)
+      ) {
+        top.current = message.top;
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, [builtWith]);
 
-  // The highlight follows the selection, once there is a frame to tell.
+  // The highlight follows the selection, once there is a frame to tell. A frame reloaded with a
+  // new copy of the report goes back to where the reader was instead (CRL-157).
   useEffect(() => {
     if (!ready) return;
-    const message: HostToFrame = {
+    const reloaded = told.current !== 0 && told.current !== ready;
+    told.current = ready;
+    // the frame has no origin to name
+    const post = (message: HostToFrame) => frame.current?.contentWindow?.postMessage(message, "*");
+    post({
       type: "corelata:highlight",
       claim: selectedClaim,
-      scroll: !fromFrame.current,
-    };
-    frame.current?.contentWindow?.postMessage(message, "*"); // the frame has no origin to name
+      scroll: !fromFrame.current && !reloaded,
+    });
+    if (reloaded) post({ type: "corelata:scroll", top: top.current });
     fromFrame.current = false;
   }, [selectedClaim, ready]);
 

@@ -2,6 +2,7 @@ import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/reac
 import { isTerminal } from "../lib/format";
 import { ApiError, client, unwrap } from "./client";
 import { projectKeys, refreshProjects } from "./projects";
+import { countsReviewMarks, reportKeys } from "./reports";
 import type {
   ClaimMark,
   CreateRun,
@@ -138,7 +139,8 @@ export function useReviewMarks(runId: string, enabled = true) {
 }
 
 /** Mark a claim checked or disputed (CRL-139); the answer is the run's marks as they now stand.
- * A refusal (409: the run was accepted or returned meanwhile) re-reads them. */
+ * A report that counts the marks is read again; one that does not is unchanged, so it is not
+ * (CRL-157). A refusal (409: the run was accepted or returned meanwhile) re-reads the marks. */
 export function useMarkClaim(runId: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -149,7 +151,13 @@ export function useMarkClaim(runId: string) {
           body: { mark: body.mark, comment: body.comment },
         }),
       ),
-    onSuccess: (marks) => queryClient.setQueryData(runKeys.marks(runId), marks),
+    onSuccess: (marks) => {
+      queryClient.setQueryData(runKeys.marks(runId), marks);
+      const html = reportKeys.html(runId);
+      if (countsReviewMarks(queryClient.getQueryData<string>(html))) {
+        void queryClient.invalidateQueries({ queryKey: html, exact: true });
+      }
+    },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {
         void queryClient.invalidateQueries({ queryKey: runKeys.marks(runId), exact: true });
