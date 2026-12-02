@@ -74,3 +74,29 @@ def test_the_budget_defaults_to_64_mib_and_must_not_be_negative():
     assert RenderCache().max_bytes == 64 * 1024 * 1024
     with pytest.raises(ValueError, match="must not be negative"):
         RenderCache(max_bytes=-1)
+
+
+def test_a_versioned_key_drops_the_runs_superseded_versions_of_that_render():
+    """CRL-156: `<render>@<marks>` keys grow with every review mark; storing a newer one drops
+    the run's older versions of the same render, and nothing else."""
+    cache = RenderCache(capacity=10)
+    cache.put("r1", "html", b"ids")  # the claim-id render before any mark: another render
+    cache.put("r1", "html@1", b"one")
+    cache.put("r1", "html+ids@1", b"ids-one")
+    cache.put("r1", "md@1", b"md-one")
+    cache.put("r2", "html@1", b"other run")
+    cache.put("r1", "html@2", b"two")
+    assert cache.get("r1", "html@1") is None
+    assert cache.get("r1", "html@2") == b"two"
+    assert cache.get("r1", "html") == b"ids"
+    assert cache.get("r1", "html+ids@1") == b"ids-one"
+    assert cache.get("r1", "md@1") == b"md-one"
+    assert cache.get("r2", "html@1") == b"other run"
+    assert len(cache) == 5 and cache.total_bytes == len(b"idstwoids-onemd-one") + 9
+
+
+def test_a_superseded_version_is_dropped_even_when_the_new_render_is_too_big_to_keep():
+    cache = RenderCache(capacity=10, max_bytes=4)
+    cache.put("r1", "html@1", b"one")
+    cache.put("r1", "html@2", b"too big")
+    assert len(cache) == 0 and cache.total_bytes == 0

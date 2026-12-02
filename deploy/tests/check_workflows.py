@@ -6,7 +6,8 @@
   request comes from a fork, so a fork's code never runs on the org's own machine.
 - Every job has a `timeout-minutes`, so a hung job cannot hold a runner for six hours (CRL-115).
 - release.yml reads only by default; the `publish` job alone may write, it checks out nothing,
-  and the `build` job runs the tag gate `deploy/check-release-tag.sh` (CRL-115).
+  and the `build` job runs the tag gate `deploy/check-release-tag.sh` (CRL-115) and checks the
+  tagged commit's ci-status (CRL-163).
 - Every Postgres service image in ci.yml is bundle.sh's digest-pinned POSTGRES_IMAGE (CRL-115).
 - Every `playwright install --with-deps` retries once after refreshing the apt index, so a mirror
   caught mid-sync (a 404 on a package the index still lists) does not fail the job (CRL-144).
@@ -108,6 +109,8 @@ def check_release(lines: list[str]) -> list[str]:
         errors.append("release.yml: no publish job")
     if not any("deploy/check-release-tag.sh" in line for line in found.get("build", [])):
         errors.append("release.yml: the build job does not run deploy/check-release-tag.sh")
+    if not any("check_name=ci-status" in line for line in found.get("build", [])):
+        errors.append("release.yml: the build job does not gate the tag on ci-status (CRL-163)")
     return errors
 
 

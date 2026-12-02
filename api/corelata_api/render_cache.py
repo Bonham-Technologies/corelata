@@ -2,7 +2,11 @@
 completed run's record never changes, so a render keyed on (run, format) stays valid for the life
 of the process (CRL-9, R-M9-5). It is bounded twice: by entry count and by the bytes it holds
 (`api.render_cache_mb`, CRL-19, R-M10-5); a render larger than the whole budget is served but
-never stored, so one huge report cannot empty the cache."""
+never stored, so one huge report cannot empty the cache.
+
+A key `<render>@<version>` is versioned: storing it drops the run's other versions of that
+render, which can no longer be asked for (a report that counts review marks is keyed on their
+number, and marks are only ever added; CRL-156)."""
 
 from collections import OrderedDict
 
@@ -35,9 +39,13 @@ class RenderCache:
 
     def put(self, run_id: str, fmt: str, content: bytes) -> None:
         key = (run_id, fmt)
-        old = self._items.pop(key, None)
-        if old is not None:
-            self._bytes -= len(old)
+        render, versioned, _ = fmt.partition("@")
+        for stale in [
+            k
+            for k in self._items
+            if k == key or (versioned and k[0] == run_id and k[1].startswith(f"{render}@"))
+        ]:
+            self._bytes -= len(self._items.pop(stale))
         if self._max_bytes == 0 or len(content) > self._max_bytes:
             return
         while self._items and (

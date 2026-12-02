@@ -15,6 +15,7 @@ import {
   reportJson,
   resolvedPack,
   RETURN_NOTE,
+  reviewMarks,
   returnedParent,
   RUN_ID,
   runProgress,
@@ -625,5 +626,73 @@ describe("a revised report (CRL-102)", () => {
     await screen.findByRole("list", { name: "Claims" });
     expect(screen.queryByRole("region", { name: "Original report" })).toBeNull();
     expect(screen.queryByText(/Revision of/)).toBeNull();
+  });
+});
+
+describe("the report after a claim is marked (CRL-157)", () => {
+  /** The report as served while `checked` claims are checked; with `production` it ends with the
+   * section "How this report was produced" (CRL-139), which counts them. */
+  const servedHtml = (production: boolean, checked: number) =>
+    production
+      ? reportHtml.replace(
+          "</article>",
+          '<section class="appendix"><h2>How this report was produced</h2><ul class="production">' +
+            `<li data-claim-ids="">Review: ${checked} of 3 claims checked.</li></ul></section></article>`,
+        )
+      : reportHtml;
+
+  function serve(production: boolean) {
+    let checked = 0;
+    const reads: number[] = [];
+    server.use(
+      http.get(`*/api/runs/${RUN_ID}`, () =>
+        HttpResponse.json(runProgress({ state: "completed", status: "findings_open" })),
+      ),
+      http.get(`*/api/runs/${RUN_ID}/report`, () => {
+        reads.push(checked);
+        return HttpResponse.text(servedHtml(production, checked));
+      }),
+      http.put(`*/api/runs/${RUN_ID}/marks/c3`, () => {
+        checked = 1;
+        const mark = {
+          claim_id: "c3",
+          mark: "checked" as const,
+          comment: "",
+          actor: "ana",
+          at: "2026-11-26T09:00:00Z",
+        };
+        return HttpResponse.json(reviewMarks({ marks: [mark], checked: 1 }));
+      }),
+      ...tabHandlers,
+    );
+    return reads;
+  }
+
+  const srcdoc = () => screen.getByTitle("Report").getAttribute("srcdoc") ?? "";
+
+  async function markC3() {
+    const { router, user } = renderApp(`/runs/${RUN_ID}/review?claim=c3`);
+    const review = await screen.findByRole("region", { name: "Your review of claim c3" });
+    await waitFor(() => expect(screen.getByTitle("Report")).toBeInTheDocument());
+    await user.click(within(review).getByRole("button", { name: "Mark checked" }));
+    await waitFor(() =>
+      expect(within(review).getByRole("status")).toHaveTextContent("Checked by ana"),
+    );
+    return router;
+  }
+
+  it("reads the report again when its profile counts the marks, keeping the claim", async () => {
+    const reads = serve(true);
+    const router = await markC3();
+    await waitFor(() => expect(srcdoc()).toContain("Review: 1 of 3 claims checked."));
+    expect(reads).toEqual([0, 1]);
+    expect(router.state.location.search).toBe("?claim=c3");
+  });
+
+  it("does not read the report again when its profile does not count the marks", async () => {
+    const reads = serve(false);
+    await markC3();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(reads).toEqual([0]);
   });
 });
