@@ -22,6 +22,20 @@ export function stillToCheck(marks: ReviewMarks): string[] {
   return marks.key_judgment_claim_ids.filter((id) => !checked.has(id));
 }
 
+/** The claims marked disputed, in the order the marks list them (CRL-158). */
+export function disputedClaims(marks: ReviewMarks): string[] {
+  return marks.marks.filter((m) => m.mark === "disputed").map((m) => m.claim_id);
+}
+
+/** Whether the team's profile will refuse an Accept now (CRL-158): it requires every key-judgment
+ * claim checked and none disputed, and one is not. The server checks the same (CRL-139). */
+export function acceptBlocked(marks: ReviewMarks | undefined): boolean {
+  return Boolean(
+    marks?.require_key_judgments_checked &&
+    (stillToCheck(marks).length > 0 || disputedClaims(marks).length > 0),
+  );
+}
+
 /** The Download menu's items (M18 spec §5.4): today's four URLs, with plain names, and for a
  * checked report its standards sheet (CRL-94). */
 export function downloads(runId: string, checked = false): [string, string][] {
@@ -63,6 +77,8 @@ export function ReviewActions({
   const [note, setNote] = useState("");
   const noteId = useId();
   const countId = useId();
+  const whyId = useId();
+  const blocked = acceptBlocked(marks);
   const busy = send.isPending;
   const freed = rerunFreed(review); // R-M15-4: Return and Accept are offered again
   const decided = review !== null && !freed;
@@ -148,7 +164,8 @@ export function ReviewActions({
         busyLabel="Accepting…"
         cancelLabel="Cancel"
         busy={busy}
-        confirmDisabled={decided}
+        confirmDisabled={decided || blocked}
+        confirmDescribedBy={blocked ? whyId : undefined}
         onConfirm={accept}
         onCancel={() => {
           send.reset();
@@ -167,12 +184,14 @@ export function ReviewActions({
           </p>
         ) : null}
         {marks?.require_key_judgments_checked ? (
-          <p className="muted">
+          <p className="muted" id={whyId}>
             Your team checks every claim a key judgment rests on, and leaves none disputed, before
             accepting.
             {stillToCheck(marks).length
               ? ` Still to check: ${stillToCheck(marks).join(", ")}.`
               : ""}
+            {disputedClaims(marks).length ? ` Disputed: ${disputedClaims(marks).join(", ")}.` : ""}
+            {blocked ? " Accept report stays off until then." : ""}
           </p>
         ) : null}
       </ConfirmDialog>
