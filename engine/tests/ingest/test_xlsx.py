@@ -380,6 +380,11 @@ def test_a_workbook_whose_only_text_is_in_zero_width_columns_is_refused(tmp_path
         ({"ht": "15"}, True, True),  # a height that is not custom is the default, zero
         ({"ht": "15", "customHeight": "true"}, True, False),
         ({"ht": "0", "customHeight": "1"}, True, True),
+        ({"ht": "nan"}, False, True),  # NaN is no height above zero
+        ({"ht": "NaN", "customHeight": "1"}, True, True),
+        ({"ht": "tall", "customHeight": "1"}, True, True),  # unreadable: the default, zero
+        ({"customHeight": "1"}, True, True),
+        ({"ht": "INF", "customHeight": "1"}, True, False),
     ],
 )
 def test_which_rows_are_hidden(attrs, zero_height, hidden):
@@ -393,6 +398,7 @@ def test_columns_of_zero_width_are_hidden_among_overlapping_spans():
             "C": {"min": "3", "width": "0.0", "customWidth": "1"},
             "D": {"min": "4", "width": "wide"},
             "E": {"min": "5", "width": "9"},
+            "F": {"min": "6", "width": "nan"},
         }
     )
-    assert [c for c in range(1, 7) if hidden(c)] == [1, 2, 3]
+    assert [c for c in range(1, 8) if hidden(c)] == [1, 2, 3, 6]

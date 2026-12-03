@@ -138,13 +138,20 @@ def _cell_text(value: object) -> str:
 _TRUE = ("1", "true")
 
 
+def _size(size: str | None) -> float | None:
+    """A row height or column width, or None when it is missing or unreadable."""
+    try:
+        return None if size is None else float(size)
+    except ValueError:
+        return None
+
+
 def _zero(size: str | None) -> bool:
     """Whether a row height or column width is zero, which hides it in Excel as `hidden` does
-    (CRL-165); a missing or unreadable size is not."""
-    try:
-        return size is not None and float(size) <= 0
-    except ValueError:
-        return False
+    (CRL-165); a missing or unreadable size is not, and a size that is not a number above zero
+    (zero, negative or NaN) is."""
+    value = _size(size)
+    return value is not None and not value > 0
 
 
 def _column_is_hidden(attrs: dict[str, str]) -> bool:
@@ -157,7 +164,10 @@ def _row_is_hidden(attrs: dict[str, str], zero_height: bool) -> bool:
     custom height of its own."""
     if attrs.get("hidden") in _TRUE or _zero(attrs.get("ht")):
         return True
-    return zero_height and not (attrs.get("customHeight") in _TRUE and "ht" in attrs)
+    if not zero_height or attrs.get("customHeight") not in _TRUE:
+        return zero_height
+    height = _size(attrs.get("ht"))
+    return height is None or not height > 0
 
 
 def _hidden_columns(dimensions: dict[str, dict[str, str]]) -> Callable[[int], bool]:
