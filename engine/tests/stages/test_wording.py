@@ -108,6 +108,50 @@ def test_a_confidence_phrase_and_a_likelihood_in_one_sentence_is_a_problem():
     assert CHECK.problems(manner, "likely") == []
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We have high confidence that U.S. forces will likely withdraw.",
+        "We have high confidence that the u.s. forces will likely withdraw.",
+        "With high confidence, Gen. officers will likely resign.",
+        "With high confidence, the No. of ships will likely grow.",
+        "With high confidence, approx. ten ships will likely sail.",
+        "With high confidence, (e.g. tankers) ships will likely sail.",
+        "With high confidence, Maj. Gen. Ivanov will likely resign.",
+        "With high confidence, Dr. Petrova is likely to stay. ",
+        "With high confidence, the No. 5 brigade will likely move.",
+        "With high confidence, approx. 10 ships will likely sail.",
+        "It is likely to stay, we say with high confidence of Gen. ",
+    ],
+)
+def test_an_abbreviation_before_a_lowercase_word_does_not_end_the_sentence(text):
+    """CRL-159: "U.S.", "Gen.", "No." and "approx." are routine in the domain."""
+    assert [p.split(" (")[0] for p in CHECK.problems(text, "likely")] == [
+        "puts a confidence level and a likelihood in one sentence"
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We have high confidence in the U.S. It will likely withdraw.",
+        "We have high confidence in Gen. Smith. It is likely to hold.",
+        "We have high confidence in Plan B. It will likely hold.",
+        "We have high confidence in this. it will likely hold.",
+        "We have high confidence in the plan. Likely it holds.",
+        "We have high confidence in the treaty. likely it holds.",
+        "Is it high confidence? likely not.",
+        ". High confidence. It is likely.",
+        "We have high confidence in the U.S. It is likely. ",
+        "With high confidence the depot is on Airport Dr. We think it is likely staffed.",
+        "With high confidence he was promoted to Gen. It is likely he stays.",
+        "With high confidence, the plan is No. 5. Likely it holds.",
+    ],
+)
+def test_genuinely_separate_sentences_still_split(text):
+    assert CHECK.problems(text, "likely") == []
+
+
 def test_wording_off_the_lexicon_row_and_a_missing_term_are_problems():
     assert CHECK.problems("It will probably and perhaps grow.", None) == [
         "uses probability wording outside the lexicon ('probable', 'perhaps')"
