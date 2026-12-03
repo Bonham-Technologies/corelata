@@ -662,26 +662,60 @@ it("shows how many claims were checked before Accept, and in the Accept dialog (
   const dialog = await screen.findByRole("dialog", { name: "Accept this report?" });
   expect(dialog).toHaveTextContent("1 of 2 claims checked, 1 disputed.");
   expect(dialog).not.toHaveTextContent("Your team checks");
+  // CRL-158: a profile without the rule accepts a report with a disputed claim, as before
+  expect(within(dialog).getByRole("button", { name: "Accept report" })).toBeEnabled();
 });
 
-it("names the key-judgment claims still to check when the team requires them (CRL-139)", async () => {
+it("names the key-judgment claims still to check and keeps Accept off until then (CRL-158)", async () => {
   serveCompleted();
+  let posted = false;
   server.use(
     http.get(`*/api/runs/${RUN_ID}/marks`, () =>
       HttpResponse.json(
         reviewMarks({ require_key_judgments_checked: true, key_judgment_claim_ids: ["c1", "c3"] }),
       ),
     ),
-    http.post(`*/api/runs/${RUN_ID}/review`, () =>
-      HttpResponse.json({ detail: "key-judgment claims not checked: c1, c3" }, { status: 409 }),
+    http.post(`*/api/runs/${RUN_ID}/review`, () => {
+      posted = true;
+      return HttpResponse.json({ action: "accept", child: null });
+    }),
+  );
+  const { user } = renderApp(`/runs/${RUN_ID}/review`);
+  await screen.findByText("0 of 2 claims checked");
+  await user.click(screen.getByRole("button", { name: "Accept" }));
+  const dialog = await screen.findByRole("dialog", { name: "Accept this report?" });
+  expect(dialog).toHaveTextContent("0 of 2 claims checked.");
+  expect(dialog).toHaveTextContent("Still to check: c1, c3.");
+  expect(dialog).not.toHaveTextContent("Disputed:");
+  const confirm = within(dialog).getByRole("button", { name: "Accept report" });
+  expect(confirm).toBeDisabled();
+  expect(confirm).toHaveAccessibleDescription(/Accept report stays off until then\./);
+  await user.click(confirm);
+  expect(posted).toBe(false);
+});
+
+it("keeps Accept off and names the disputed claims when the team requires none (CRL-158)", async () => {
+  serveCompleted();
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/marks`, () =>
+      HttpResponse.json(
+        reviewMarks({
+          marks: [checkedC1, disputedC3],
+          checked: 1,
+          disputed: 1,
+          require_key_judgments_checked: true,
+          key_judgment_claim_ids: ["c1"],
+        }),
+      ),
     ),
   );
   const { user } = renderApp(`/runs/${RUN_ID}/review`);
-  await confirmAccept(user);
-  const dialog = screen.getByRole("dialog", { name: "Accept this report?" });
-  expect(dialog).toHaveTextContent("0 of 2 claims checked.");
-  expect(dialog).toHaveTextContent("Still to check: c1, c3.");
-  expect(await within(dialog).findByRole("alert")).toHaveTextContent("not checked: c1, c3");
+  await screen.findByText("1 of 2 claims checked");
+  await user.click(screen.getByRole("button", { name: "Accept" }));
+  const dialog = await screen.findByRole("dialog", { name: "Accept this report?" });
+  expect(dialog).not.toHaveTextContent("Still to check");
+  expect(dialog).toHaveTextContent("Disputed: c3.");
+  expect(within(dialog).getByRole("button", { name: "Accept report" })).toBeDisabled();
 });
 
 it("says nothing is left to check once every key-judgment claim is checked (CRL-139)", async () => {
@@ -699,6 +733,10 @@ it("says nothing is left to check once every key-judgment claim is checked (CRL-
   const dialog = await screen.findByRole("dialog", { name: "Accept this report?" });
   expect(dialog).toHaveTextContent("Your team checks every claim a key judgment rests on");
   expect(dialog).not.toHaveTextContent("Still to check");
+  expect(dialog).not.toHaveTextContent("stays off");
+  const confirm = within(dialog).getByRole("button", { name: "Accept report" });
+  expect(confirm).toBeEnabled();
+  expect(confirm).not.toHaveAccessibleDescription();
 });
 
 it("returns disputed claims without a note (CRL-139)", async () => {

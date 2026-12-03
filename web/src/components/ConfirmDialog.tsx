@@ -14,6 +14,7 @@ export function ConfirmDialog({
   danger = false,
   busy = false,
   confirmDisabled = false,
+  confirmDescribedBy,
   initialFocusId,
   onConfirm,
   onCancel,
@@ -27,6 +28,8 @@ export function ConfirmDialog({
   danger?: boolean;
   busy?: boolean;
   confirmDisabled?: boolean;
+  /** The id of the text that says why the confirm button is off (CRL-158). */
+  confirmDescribedBy?: string;
   initialFocusId?: string;
   onConfirm: () => void;
   onCancel: () => void;
@@ -73,6 +76,7 @@ export function ConfirmDialog({
           className={danger ? "danger" : "primary"}
           onClick={onConfirm}
           disabled={busy || confirmDisabled}
+          aria-describedby={confirmDescribedBy}
         >
           {busy && busyLabel ? busyLabel : confirmLabel}
         </button>
