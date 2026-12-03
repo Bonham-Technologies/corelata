@@ -558,8 +558,10 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 - **XLSX**: a formula is read as the value the file last saved for it and never computed (a
   formula the file saved no value for is left out), links to other workbooks are dropped, and the
   rows of a hidden sheet, hidden rows and the cells of hidden columns are kept in the trace but no
-  model reads them (section 5, "Instructions in sources"); a hidden row is never the header. Save
-  `.xls` and `.xlsm` workbooks as `.xlsx` first.
+  model reads them (section 5, "Instructions in sources"); a hidden row is never the header. A row
+  of zero height, a column of zero width and, on a sheet that hides rows by default (Excel's "zero
+  height" sheet format), every row without a custom height of its own count as hidden too, since
+  Excel does not show them. Save `.xls` and `.xlsm` workbooks as `.xlsx` first.
 - **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
   treated like a hidden sheet's.
   Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.
