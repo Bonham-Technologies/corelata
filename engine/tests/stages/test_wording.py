@@ -119,6 +119,9 @@ def test_a_confidence_phrase_and_a_likelihood_in_one_sentence_is_a_problem():
         "With high confidence, (e.g. tankers) ships will likely sail.",
         "With high confidence, Maj. Gen. Ivanov will likely resign.",
         "With high confidence, Dr. Petrova is likely to stay. ",
+        "With high confidence, the No. 5 brigade will likely move.",
+        "With high confidence, approx. 10 ships will likely sail.",
+        "It is likely to stay, we say with high confidence of Gen. ",
     ],
 )
 def test_an_abbreviation_before_a_lowercase_word_does_not_end_the_sentence(text):
@@ -140,6 +143,9 @@ def test_an_abbreviation_before_a_lowercase_word_does_not_end_the_sentence(text)
         "Is it high confidence? likely not.",
         ". High confidence. It is likely.",
         "We have high confidence in the U.S. It is likely. ",
+        "With high confidence the depot is on Airport Dr. We think it is likely staffed.",
+        "With high confidence he was promoted to Gen. It is likely he stays.",
+        "With high confidence, the plan is No. 5. Likely it holds.",
     ],
 )
 def test_genuinely_separate_sentences_still_split(text):

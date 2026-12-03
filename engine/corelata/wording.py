@@ -13,9 +13,10 @@ wins, so "very likely" is one term, not "likely", and "almost certainly" is the 
 matches its adverb ("almost certain" -> "almost certainly", "probable" -> "probably"), the
 "(ly)" forms of the ICD 203 table. A sentence ends at ".", "!" or "?" followed by whitespace,
 except a period after an abbreviation followed by a lowercase word (CRL-159): single letters
-("U.S.", "e.g.") or a short known one ("No.", "approx."), so "high confidence that U.S. forces
-will likely withdraw" is one sentence; a title before a name ("Gen. Smith") never ends one. A
-claim's text is checked as stored, one sentence or several."""
+("U.S.", "e.g.") or a short known one ("No.", "approx.", also before a number), so "high
+confidence that U.S. forces will likely withdraw" is one sentence; a title ("Gen. Smith") ends one
+only before a word such as "It" or "We" that starts sentences. A claim's text is checked as
+stored, one sentence or several."""
 
 import re
 from collections.abc import Iterable
@@ -27,11 +28,16 @@ from corelata.standards.schema import Lexicon
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 # The word before a period that, followed by a lowercase word, does not end a sentence: single
-# letters with periods between ("U.S", "e.g", "J") or a short abbreviation of the domain. A title
-# before a name ("Gen. Smith") does not end one whatever follows.
+# letters with periods between ("U.S", "e.g", "J") or a short abbreviation of the domain, which a
+# number may follow too ("No. 5"). A title ("Gen. Smith") does not end one unless a word that
+# starts sentences follows it.
 _INITIALISM = re.compile(r"(?:[^\W\d_]\.)*[^\W\d_]")
 _TITLES = frozenset(
     "adm brig capt cdr col cpl dr gen gov lt maj mr mrs ms pres pvt rep rev sen sgt".split()  # noqa: SIM905
+)
+# Words that start a sentence rather than follow a title: "promoted to Gen. It is likely ..."
+_OPENERS = frozenset(
+    "a an he i in it its our she that the their there these they this those we".split()  # noqa: SIM905
 )
 _ABBREVIATIONS = _TITLES | frozenset(
     "approx cf dept est etc fig inc jr ltd mt no nos sr st vol vs"  # noqa: SIM905
@@ -39,13 +45,20 @@ _ABBREVIATIONS = _TITLES | frozenset(
 )
 
 
-def _continues(head: str, following: str) -> bool:
-    """Whether a sentence goes on past `head`, which ends at a period, into `following`."""
+def _continues(head: str, rest: str) -> bool:
+    """Whether a sentence goes on past `head`, which ends at a period, into `rest`."""
     words = head[:-1].rsplit(None, 1)
     word = words[-1].lstrip("([{\"'\u201c\u2018").casefold() if words else ""
-    if word in _TITLES:
-        return True
-    return following.islower() and (bool(_INITIALISM.fullmatch(word)) or word in _ABBREVIATIONS)
+    following = rest[:1]
+    if word in _TITLES:  # unless a word that starts sentences follows ("Airport Dr. We ...")
+        return not rest.strip() or _first_word(rest) not in _OPENERS
+    if word in _ABBREVIATIONS:
+        return following.islower() or following.isdigit()  # "No. 5", "approx. 10"
+    return following.islower() and bool(_INITIALISM.fullmatch(word))
+
+
+def _first_word(text: str) -> str:
+    return text.split(None, 1)[0].strip("\"'\u201c\u2018,;:").casefold()
 
 
 def _sentences(text: str) -> list[str]:
@@ -54,7 +67,7 @@ def _sentences(text: str) -> list[str]:
     start = 0
     for m in _SENTENCE_END.finditer(text):
         head = text[start : m.start()]
-        if head.endswith(".") and _continues(head, text[m.end() : m.end() + 1]):
+        if head.endswith(".") and _continues(head, text[m.end() :]):
             continue
         out.append(head)
         start = m.end()
