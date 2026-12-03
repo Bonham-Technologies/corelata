@@ -138,13 +138,46 @@ def _cell_text(value: object) -> str:
 _TRUE = ("1", "true")
 
 
+def _size(size: str | None) -> float | None:
+    """A row height or column width, or None when it is missing or unreadable."""
+    try:
+        return None if size is None else float(size)
+    except ValueError:
+        return None
+
+
+def _zero(size: str | None) -> bool:
+    """Whether a row height or column width is zero, which hides it in Excel as `hidden` does
+    (CRL-165); a missing or unreadable size is not, and a size that is not a number above zero
+    (zero, negative or NaN) is."""
+    value = _size(size)
+    return value is not None and not value > 0
+
+
+def _column_is_hidden(attrs: dict[str, str]) -> bool:
+    return attrs.get("hidden") in _TRUE or _zero(attrs.get("width"))
+
+
+def _row_is_hidden(attrs: dict[str, str], zero_height: bool) -> bool:
+    """Whether a row is hidden (CRL-137, CRL-165): `hidden`, a zero height, or a sheet whose
+    rows are hidden by default (`sheetFormatPr zeroHeight`) and a row that sets no non-zero
+    custom height of its own."""
+    if attrs.get("hidden") in _TRUE or _zero(attrs.get("ht")):
+        return True
+    if not zero_height or attrs.get("customHeight") not in _TRUE:
+        return zero_height
+    height = _size(attrs.get("ht"))
+    return height is None or not height > 0
+
+
 def _hidden_columns(dimensions: dict[str, dict[str, str]]) -> Callable[[int], bool]:
-    """Whether a column is hidden (CRL-137), from the sheet's `<col min max hidden>` spans,
-    which may overlap: a column is hidden when a span starting at or before it reaches it."""
+    """Whether a column is hidden (CRL-137, CRL-165), from the sheet's `<col min max hidden
+    width>` spans, which may overlap: a column is hidden when a span starting at or before it
+    reaches it."""
     spans = sorted(
         (int(attrs["min"]), int(attrs.get("max", attrs["min"])))
         for attrs in dimensions.values()
-        if attrs.get("hidden") in _TRUE
+        if _column_is_hidden(attrs)
     )
     starts = [lo for lo, _ in spans]
     reach = list(accumulate((hi for _, hi in spans), max))
@@ -161,8 +194,8 @@ def _sheet_rows(workbook: Any, sheet: Any) -> Iterator[tuple[int, bool, dict[int
     {column: text} without blank ones, and the columns of those that are hidden (CRL-137).
     openpyxl's own row iterator fills every row and column missing between the first and the one
     a row names, so a tiny file naming row 10^12 would never finish; its parser yields only the
-    rows that are there (openpyxl 3.1, read-only mode). It reads the `<cols>` element, which
-    comes before the rows, before it yields the first row."""
+    rows that are there (openpyxl 3.1, read-only mode). It reads the `<sheetFormatPr>` and
+    `<cols>` elements, which come before the rows, before it yields the first row."""
     with sheet._get_source() as src:
         parser = WorkSheetParser(
             src,
@@ -173,12 +206,15 @@ def _sheet_rows(workbook: Any, sheet: Any) -> Iterator[tuple[int, bool, dict[int
             timedelta_formats=workbook._timedelta_formats,
         )
         column_hidden: Callable[[int], bool] | None = None
+        zero_height = False
         for number, cells in parser.parse():
             if column_hidden is None:
                 column_hidden = _hidden_columns(parser.column_dimensions)
+                sheet_format = getattr(parser, "sheet_format", None)
+                zero_height = bool(sheet_format is not None and sheet_format.zeroHeight)
             texts = {c["column"]: _cell_text(c["value"]) for c in cells}
             row = {column: text for column, text in texts.items() if text}
-            row_hidden = parser.row_dimensions.get(str(number), {}).get("hidden") in _TRUE
+            row_hidden = _row_is_hidden(parser.row_dimensions.get(str(number), {}), zero_height)
             yield number, row_hidden, row, {column for column in row if column_hidden(column)}
 
 
@@ -192,8 +228,8 @@ class XlsxIngestor:
     """One unit per row of each worksheet, with the sheet's first row that has a value as its
     header, as the CSV ingestor reads one (CRL-142). Formulas are read as the values the file
     cached, never evaluated; links to other workbooks are dropped; the rows of a hidden sheet,
-    hidden rows and the cells of hidden columns are marked hidden (CRL-137), and a hidden row is
-    never the header."""
+    hidden rows and the cells of hidden columns are marked hidden (CRL-137), as are rows and
+    columns of zero size (CRL-165), and a hidden row is never the header."""
 
     format = "xlsx"
     extensions = (".xlsx",)
