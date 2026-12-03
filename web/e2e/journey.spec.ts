@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { PORT_TEXT } from "./support";
+import { PORT_TEXT, startRun } from "./support";
 
 // The writing page's steps: waiting to start, the six stages, ready to review.
 const STEP_COUNT = 1 + 6 + 1;
@@ -243,4 +243,63 @@ test("the Reports list fits a phone and leaves the statement room beside the sid
     const box = await statement.boundingBox();
     expect(box?.width ?? 0, `statement width at ${width}px`).toBeGreaterThanOrEqual(200);
   }
+});
+
+test("marks one claim checked and one disputed, then returns them with no note (CRL-160)", async ({
+  page,
+  request,
+}) => {
+  const { runId } = await startRun(request, { label: "Marks", maxIterations: 0 });
+  await page.goto(`/runs/${runId}`);
+  await expect(page.getByRole("link", { name: "Review the report" })).toBeVisible({
+    timeout: 90_000,
+  });
+  await page.getByRole("link", { name: "Review the report" }).click();
+  await expect(page).toHaveURL(/\/review$/);
+  const checkedCount = page.getByText(/^\d+ of \d+ claims? checked$/);
+  await expect(checkedCount).toHaveText(/^0 of \d+ claims checked$/);
+
+  // CRL-139: a mark on the selected claim, saved through the API and shown in the claim list
+  const claims = page.getByRole("list", { name: "Claims" }).getByRole("button");
+  expect(await claims.count(), "the report has two claims to mark").toBeGreaterThanOrEqual(2);
+  const firstId = await claims.nth(0).locator(".claim-id").textContent();
+  const secondId = await claims.nth(1).locator(".claim-id").textContent();
+  await claims.nth(0).click();
+  let review = page.getByRole("region", { name: `Your review of claim ${firstId}` });
+  await expect(review.getByRole("status")).toHaveText("Not marked yet");
+  await review.getByRole("button", { name: "Mark checked" }).click();
+  await expect(review.getByRole("status")).toHaveText(/^Checked/);
+  await expect(review.getByRole("button", { name: "Mark checked" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(claims.nth(0)).toContainText("Checked");
+
+  await claims.nth(1).click();
+  review = page.getByRole("region", { name: `Your review of claim ${secondId}` });
+  await review.getByRole("textbox", { name: "Comment" }).fill("Which shippers say so?");
+  await review.getByRole("button", { name: "Mark disputed" }).click();
+  await expect(review.getByRole("status")).toHaveText(/^Disputed/);
+  await expect(claims.nth(1)).toContainText("Disputed");
+  await expect(checkedCount).toHaveText(/^1 of \d+ claims checked$/);
+
+  // the marks outlive a reload: they are the server's, not the page's
+  await page.reload();
+  await expect(checkedCount).toHaveText(/^1 of \d+ claims checked$/);
+
+  // Accept names the marks; Return needs no note while a claim is disputed, and opens the rerun
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  const accept = page.getByRole("dialog", { name: "Accept this report?" });
+  await expect(accept).toContainText(/1 of \d+ claims checked, 1 disputed\./);
+  await accept.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Return with note…" }).click();
+  const back = page.getByRole("dialog", { name: "Return the report to the writer" });
+  await expect(back).toContainText("1 disputed claim goes to the writer with your comments.");
+  await expect(back.getByRole("textbox", { name: "Note for the writer" })).toHaveValue("");
+  await back.getByRole("button", { name: "Return", exact: true }).click();
+  await expect(page).toHaveURL(/\/runs\/[0-9a-f-]+$/);
+  expect(new URL(page.url()).pathname).not.toBe(`/runs/${runId}`);
+  await expect(page.getByRole("link", { name: "Review the report" })).toBeVisible({
+    timeout: 90_000,
+  });
 });

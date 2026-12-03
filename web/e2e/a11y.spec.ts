@@ -173,6 +173,18 @@ for (const theme of ["light", "dark"] as const) {
         .first(),
     ).toBeVisible();
     await expectAccessible(page, `the Claims tab with a quoted passage (${theme})`);
+    // CRL-160: the claim review, before a mark and with a disputed one and its comment
+    const claimReview = page.getByRole("region", { name: /^Your review of claim / });
+    await expect(claimReview.getByRole("status")).toHaveText("Not marked yet");
+    await expectAccessible(page, `the claim review (${theme})`);
+    await claimReview.getByRole("textbox", { name: "Comment" }).fill("Which shippers say so?");
+    await claimReview.getByRole("button", { name: "Mark disputed" }).click();
+    await expect(claimReview.getByRole("status")).toHaveText(/^Disputed/);
+    await expect(claimReview.getByRole("button", { name: "Mark disputed" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expectAccessible(page, `the claim review with a disputed mark (${theme})`);
 
     await page.getByRole("tab", { name: "Standards" }).click();
     await expect(page.getByRole("tabpanel").locator(".rule").first()).toBeVisible();
