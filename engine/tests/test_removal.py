@@ -238,7 +238,8 @@ async def test_a_project_goes_with_everything_in_it(svc, tmp_path, caplog):
     [line] = [r.getMessage() for r in caplog.records if r.name == "corelata.removal"]
     assert line == (
         f"deleted project 'p' ({pid}): 1 source, 1 run, 1 discovery; sources [{sid}]; "
-        f"runs [{run_id}]; discoveries [{did}]; stored files [projects/{pid}/, runs/{run_id}/]"
+        f"runs [{run_id}]; discoveries [{did}]; "
+        f"stored files [projects/{pid}/ (1 object), runs/{run_id}/ (1 object)]"
     )
     with pytest.raises(runs.NotFoundError, match="project 'p' not found"):
         await removal.delete_project(svc.db, svc.storage, "p")
@@ -273,7 +274,9 @@ async def test_what_changed_since_it_was_listed_is_not_deleted(svc):
     assert await _count(svc.db, Run, Run.id == run_id) == 1
 
 
-async def test_a_storage_failure_deletes_no_row_and_running_it_again_finishes(svc, monkeypatch):
+async def test_a_storage_failure_deletes_no_row_and_running_it_again_finishes(
+    svc, monkeypatch, caplog
+):
     pid = await svc.project()
     sid = await svc.source(pid)
     run_id = await _completed_run(svc, pid, [sid])
@@ -287,14 +290,139 @@ async def test_a_storage_failure_deletes_no_row_and_running_it_again_finishes(sv
         real(prefix)
 
     monkeypatch.setattr(svc.storage, "delete_prefix", flaky)
-    with pytest.raises(StorageError, match="disk on fire"):
+    with (
+        caplog.at_level(logging.INFO, logger="corelata.removal"),
+        pytest.raises(StorageError, match="disk on fire"),
+    ):
         await removal.delete_project(svc.db, svc.storage, "p")
     assert calls == [f"projects/{pid}/", f"runs/{run_id}/"]
+    # CRL-162: one audit line all the same, naming what went and what failed
+    [record] = [r for r in caplog.records if r.name == "corelata.removal"]
+    assert record.levelno == logging.ERROR
+    assert record.getMessage() == (
+        f"deleting project 'p' ({pid}): 1 source, 1 run, 0 discoveries failed partway; "
+        "no database row was deleted; "
+        f"stored files removed [projects/{pid}/ (1 object)]; "
+        f"failed at runs/{run_id}/ (its files may be partly gone): "
+        f"cannot delete runs/{run_id}/: disk on fire; "
+        "not attempted [none]"
+    )
+    caplog.clear()
     assert await _count(svc.db, Run, Run.id == run_id) == 1
     assert await _count(svc.db, SourceRow, SourceRow.id == sid) == 1  # its file is gone already
     monkeypatch.setattr(svc.storage, "delete_prefix", real)
     await removal.delete_project(svc.db, svc.storage, "p")
     assert await _count(svc.db, Project, Project.id == pid) == 0
+
+
+async def test_the_audit_line_counts_the_objects_under_each_prefix(svc, caplog):
+    """CRL-162: a source with two runs, one of which stored two files."""
+    pid = await svc.project()
+    sid = await svc.source(pid)
+    first = await _completed_run(svc, pid, [sid])
+    second = await _completed_run(svc, pid, [sid])
+    svc.storage.put(f"runs/{second}/reference/ref.docx", b"ref")
+    with caplog.at_level(logging.INFO, logger="corelata.removal"):
+        await removal.delete_source(svc.db, svc.storage, sid, with_runs=True)
+    [line] = [r.getMessage() for r in caplog.records if r.name == "corelata.removal"]
+    assert line.endswith(
+        f"stored files [projects/{pid}/sources/{sid}/ (1 object), "
+        f"runs/{first}/ (1 object), runs/{second}/ (2 objects)]"
+    )
+
+
+async def test_a_failure_before_any_file_is_lost_writes_no_failure_line(svc, caplog):
+    """A refusal or a lost lock deletes nothing at all: no audit line, only the error."""
+    pid = await svc.project()
+    sid = await svc.source(pid)
+    await _completed_run(svc, pid, [sid])
+    with (
+        caplog.at_level(logging.INFO, logger="corelata.removal"),
+        pytest.raises(service.ConflictError),
+    ):
+        await removal.delete_source(svc.db, svc.storage, sid)
+    assert [r for r in caplog.records if r.name == "corelata.removal"] == []
+    assert await _count(svc.db, Project, Project.id == pid) == 1
+
+
+async def test_a_failure_after_the_files_names_them_all_as_removed(svc, monkeypatch, caplog):
+    """The files are gone and the rows were rolled back: running it again finishes."""
+    pid = await svc.project()
+    sid = await svc.source(pid)
+    run_id = await _completed_run(svc, pid, [sid])
+
+    async def refused(s, run_id):
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(runs, "notify_run", refused)
+    with (
+        caplog.at_level(logging.INFO, logger="corelata.removal"),
+        pytest.raises(RuntimeError, match="went away"),
+    ):
+        await removal.delete_project(svc.db, svc.storage, "p")
+    [line] = [r.getMessage() for r in caplog.records if r.name == "corelata.removal"]
+    assert line == (
+        f"deleting project 'p' ({pid}): 1 source, 1 run, 0 discoveries failed partway; "
+        "no database row was deleted; "
+        f"stored files removed [projects/{pid}/ (1 object), runs/{run_id}/ (1 object)]; "
+        "failed after the stored files: the database went away; not attempted [none]"
+    )
+    monkeypatch.undo()
+    await removal.delete_project(svc.db, svc.storage, "p")
+    assert await _count(svc.db, Project, Project.id == pid) == 0
+
+
+async def test_an_interrupt_after_the_files_is_named_in_the_failure_line(svc, monkeypatch, caplog):
+    """Ctrl-C cancels the removal's task: a CancelledError has no text, so its name stands in."""
+    pid = await svc.project()
+    sid = await svc.source(pid)
+    await _completed_run(svc, pid, [sid])
+
+    async def interrupted(s, run_id):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(runs, "notify_run", interrupted)
+    with (
+        caplog.at_level(logging.INFO, logger="corelata.removal"),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await removal.delete_project(svc.db, svc.storage, "p")
+    [line] = [r.getMessage() for r in caplog.records if r.name == "corelata.removal"]
+    assert line.endswith("failed after the stored files: CancelledError; not attempted [none]")
+    monkeypatch.undo()
+    assert await _count(svc.db, Project, Project.id == pid) == 1
+
+
+async def test_a_failure_at_the_first_prefix_lists_the_rest_as_not_attempted(
+    svc, monkeypatch, caplog
+):
+    pid = await svc.project()
+    sid = await svc.source(pid)
+    run_id = await _completed_run(svc, pid, [sid])
+
+    def refused(prefix: str) -> None:
+        raise StorageError(f"cannot delete {prefix}: read-only volume")
+
+    monkeypatch.setattr(svc.storage, "delete_prefix", refused)
+    with (
+        caplog.at_level(logging.INFO, logger="corelata.removal"),
+        pytest.raises(StorageError),
+    ):
+        await removal.delete_project(svc.db, svc.storage, "p")
+    [line] = [r.getMessage() for r in caplog.records if r.name == "corelata.removal"]
+    assert line.endswith(
+        "stored files removed [none]; "
+        f"failed at projects/{pid}/ (its files may be partly gone): "
+        f"cannot delete projects/{pid}/: read-only volume; "
+        f"not attempted [runs/{run_id}/]"
+    )
+
+
+def test_the_files_part_names_a_bare_key_and_an_empty_list():
+    progress = removal._Progress()
+    progress.removed.append(("projects/p/sources/a.txt", None))
+    assert removal._files(progress.removed) == "projects/p/sources/a.txt (one key)"
+    assert removal._files([]) == "none"
 
 
 _BLOCKED_BY = text(
