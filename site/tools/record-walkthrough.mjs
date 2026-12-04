@@ -108,7 +108,7 @@ await pause(1500);
 const claims = page.getByRole("list", { name: "Claims" });
 mark("claim");
 await claims.getByRole("button").first().click();
-await page.getByRole("list", { name: /^Evidence for / }).waitFor();
+await page.getByRole("region", { name: /^Evidence for / }).waitFor();
 await frame.locator(".corelata-highlight").first().waitFor();
 await pause(1500);
 await shot("04-claims");
