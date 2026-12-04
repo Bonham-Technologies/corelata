@@ -1111,14 +1111,20 @@ removal has finished. A progress page open on a deleted run shows that the repor
 The database rows are deleted first, then the stored files, in one transaction that commits only
 after both: if the database refuses (a review returning one of the runs at that moment, say),
 nothing is deleted; if the files volume or the bucket fails, no row is deleted and the command says
-what failed (`error: cannot delete …`, status 2), though some files may already be gone; if it
-stops after the files, run the same command again, and it finishes.
+what failed (`error: cannot delete …`, status 2), though some files may already be gone (the record
+below names them); if it stops after the files, run the same command again, and it finishes.
 
 **The record.** On success the command prints `deleted source <id> (<name>) of project '<name>':
 N sources, N runs, N discoveries` (or `deleted project '<name>' (<id>): …`) and writes one JSON
-log line on stderr (logger `corelata.removal`) that lists every removed id and storage prefix.
-`docker compose exec` shows it on your terminal, not in `docker compose logs`: keep it with your
-change records if you need an audit trail.
+log line on stderr (logger `corelata.removal`) that lists every removed id and storage prefix,
+each prefix with the number of objects it held, such as `runs/<run-id>/ (2 objects)`. A removal
+that fails once it has started on the stored files writes one line as well, at level `ERROR`:
+`deleting <what> failed partway; no database row was deleted; stored files removed [<prefix> (N
+objects), …]; failed at <prefix>: <error>; not attempted [<prefix>, …]` (`failed after the stored
+files` when every prefix went and the database then failed). Running the same command again
+finishes the job. A removal refused or rolled back before it touched any file writes no line:
+nothing was deleted. `docker compose exec` shows these lines on your terminal, not in `docker
+compose logs`: keep them with your change records if you need an audit trail.
 
 ### Checking an existing report
 

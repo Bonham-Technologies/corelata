@@ -8,7 +8,10 @@ run channel, all in one transaction. The rows go first, so every row lock is tak
 is lost: a removal that loses a lock or a deadlock (a return locks its run, then inserts its
 rerun into the project) is rolled back with every file still there. If removing the files fails,
 the rows are rolled back too; if the commit fails after them, the same command run again finishes
-the job (a missing file is no error). What goes:
+the job (a missing file is no error). Either way one audit line on the `corelata.removal` logger
+records it: on success what went, with each storage prefix's object count; once any stored file
+was touched and the removal then failed, what went from storage, where it failed and what was not
+attempted (CRL-162). What goes:
 
 - a source: its row and units, with every row that shares its stored file (a Coglossa export's
   guide), and the file's directory `projects/<project>/sources/<id>/`; the discoveries that read
@@ -24,7 +27,7 @@ import contextlib
 import logging
 import uuid
 from collections.abc import AsyncIterator, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -90,6 +93,26 @@ def _plural(n: int, word: str) -> str:
     if n == 1:
         return f"{n} {word}"
     return f"{n} {word[:-1]}ies" if word.endswith("y") else f"{n} {word}s"
+
+
+@dataclass
+class _Progress:
+    """How far a removal got with the stored files, for the audit line (CRL-162). `removal` is
+    set once the rows are deleted and the files are next; `removed` holds each prefix done with
+    its object count (None for a bare key, which no listing counts); `at` is the prefix being
+    removed when it failed, if one was."""
+
+    removal: Removal | None = None
+    removed: list[tuple[str, int | None]] = field(default_factory=list)
+    at: str | None = None
+
+
+def _files(removed: Iterable[tuple[str, int | None]]) -> str:
+    parts = [
+        f"{prefix} ({'one key' if count is None else _plural(count, 'object')})"
+        for prefix, count in removed
+    ]
+    return ", ".join(parts) or "none"
 
 
 def summary(removal: Removal) -> str:
@@ -238,6 +261,7 @@ async def _remove(
     *,
     with_runs: bool,
     expected: Removal | None,
+    progress: _Progress,
 ) -> None:
     check(removal, with_runs=with_runs)
     if expected is not None and expected.ids() != removal.ids():
@@ -252,8 +276,14 @@ async def _remove(
             if items:
                 await s.execute(delete(table).where(table.id.in_([i.id for i in items])))
         await s.execute(delete(SourceRow).where(SourceRow.id.in_([i.id for i in removal.sources])))
+    progress.removal = removal
     for prefix in removal.prefixes:
+        progress.at = prefix
+        # counted before it goes: the listing sees what the delete takes (a bare key: no count)
+        count = len(await storage_call(storage.list_keys, prefix)) if prefix.endswith("/") else None
         await storage_call(storage.delete_prefix, prefix)
+        progress.removed.append((prefix, count))
+    progress.at = None
     for run in removal.runs:  # an open progress page gets `event: deleted` (CRL-22)
         await runs.notify_run(s, run.id)
 
@@ -273,15 +303,48 @@ async def _lost_a_lock() -> AsyncIterator[None]:
         ) from e
 
 
-def _audit(removal: Removal) -> None:
+def _audit(removal: Removal, progress: _Progress) -> None:
     log.info(
         "deleted %s; sources [%s]; runs [%s]; discoveries [%s]; stored files [%s]",
         summary(removal),
         ", ".join(str(i.id) for i in removal.sources),
         ", ".join(str(i.id) for i in removal.runs),
         ", ".join(str(i.id) for i in removal.discoveries),
-        ", ".join(removal.prefixes),
+        _files(progress.removed),
     )
+
+
+def _audit_failure(progress: _Progress, error: BaseException) -> None:
+    """The one audit line of a removal that failed once its stored files were touched: the
+    transaction rolled back, so every row is still there, but the files it removed are gone.
+    Running the same command again finishes the job (module docstring)."""
+    removal = progress.removal
+    if removal is None:  # it failed before any file was touched: nothing was deleted at all
+        return
+    done = {prefix for prefix, _ in progress.removed}
+    rest = [p for p in removal.prefixes if p not in done and p != progress.at]
+    where = f"at {progress.at}" if progress.at is not None else "after the stored files"
+    log.error(
+        "deleting %s failed partway; no database row was deleted; stored files removed [%s]; "
+        "failed %s: %s; not attempted [%s]",
+        summary(removal),
+        _files(progress.removed),
+        where,
+        error,
+        ", ".join(rest) or "none",
+    )
+
+
+@contextlib.asynccontextmanager
+async def _audited() -> AsyncIterator[_Progress]:
+    """Yield the removal's progress; on a failure, write the failure's audit line (if any file
+    was touched) and re-raise."""
+    progress = _Progress()
+    try:
+        yield progress
+    except BaseException as e:
+        _audit_failure(progress, e)
+        raise
 
 
 async def delete_source(
@@ -294,14 +357,16 @@ async def delete_source(
 ) -> Removal:
     """Delete the source as the module says. `expected`: the plan the operator confirmed; if
     what would go differs from it now, nothing is deleted (ConflictError)."""
-    async with _lost_a_lock(), db.session() as s, s.begin():
+    async with _audited() as progress, _lost_a_lock(), db.session() as s, s.begin():
         project_id = await s.scalar(select(SourceRow.project_id).where(SourceRow.id == source_id))
         if project_id is None:
             raise runs.NotFoundError(f"source {source_id} not found")
         await _lock_project(s, project_id)
         removal = await _source_removal(s, source_id)
-        await _remove(s, storage, removal, with_runs=with_runs, expected=expected)
-    _audit(removal)
+        await _remove(
+            s, storage, removal, with_runs=with_runs, expected=expected, progress=progress
+        )
+    _audit(removal, progress)
     return removal
 
 
@@ -309,12 +374,12 @@ async def delete_project(
     db: Database, storage: Storage, name: str, *, expected: Removal | None = None
 ) -> Removal:
     """Delete the project and everything in it, as the module says."""
-    async with _lost_a_lock(), db.session() as s, s.begin():
+    async with _audited() as progress, _lost_a_lock(), db.session() as s, s.begin():
         project = await runs.find_project(s, name)
         await _lock_project(s, project.id)
         removal = await _project_removal(s, project)
-        await _remove(s, storage, removal, with_runs=True, expected=expected)
-    _audit(removal)
+        await _remove(s, storage, removal, with_runs=True, expected=expected, progress=progress)
+    _audit(removal, progress)
     return removal
 
 
