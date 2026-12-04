@@ -371,6 +371,27 @@ async def test_a_failure_after_the_files_names_them_all_as_removed(svc, monkeypa
     assert await _count(svc.db, Project, Project.id == pid) == 0
 
 
+async def test_an_interrupt_after_the_files_is_named_in_the_failure_line(svc, monkeypatch, caplog):
+    """Ctrl-C cancels the removal's task: a CancelledError has no text, so its name stands in."""
+    pid = await svc.project()
+    sid = await svc.source(pid)
+    await _completed_run(svc, pid, [sid])
+
+    async def interrupted(s, run_id):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(runs, "notify_run", interrupted)
+    with (
+        caplog.at_level(logging.INFO, logger="corelata.removal"),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await removal.delete_project(svc.db, svc.storage, "p")
+    [line] = [r.getMessage() for r in caplog.records if r.name == "corelata.removal"]
+    assert line.endswith("failed after the stored files: CancelledError; not attempted [none]")
+    monkeypatch.undo()
+    assert await _count(svc.db, Project, Project.id == pid) == 1
+
+
 async def test_a_failure_at_the_first_prefix_lists_the_rest_as_not_attempted(
     svc, monkeypatch, caplog
 ):

@@ -330,7 +330,7 @@ def _audit_failure(progress: _Progress, error: BaseException) -> None:
         summary(removal),
         _files(progress.removed),
         where,
-        error,
+        str(error) or type(error).__name__,  # an interrupt (Ctrl-C: CancelledError) has no text
         ", ".join(rest) or "none",
     )
 
