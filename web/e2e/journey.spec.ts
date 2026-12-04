@@ -76,11 +76,11 @@ test("a new project, upload, suggest value, write, review, return and the revise
   await expect(frame.locator("h1")).toBeVisible();
   const claims = page.getByRole("list", { name: "Claims" });
   await claims.getByRole("button").first().click();
-  await expect(page.getByRole("list", { name: /^Evidence for / })).toBeVisible();
+  await expect(page.getByRole("region", { name: /^Evidence for / })).toBeVisible();
   // CRL-93: the dev stack quotes evidence (evidence_quotes: required); the quote is marked
   await expect(
     page
-      .getByRole("list", { name: /^Evidence for / })
+      .getByRole("region", { name: /^Evidence for / })
       .locator("mark")
       .first(),
   ).toBeVisible();
