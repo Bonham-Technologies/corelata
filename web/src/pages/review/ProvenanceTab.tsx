@@ -108,6 +108,9 @@ export function ProvenanceTab({
   const claim = useClaim(runId, selectedClaim);
   const marks = useReviewMarks(runId, reviewed);
   const markOf = (claimId: string) => marks.data?.marks.find((m) => m.claim_id === claimId);
+  // the section takes its name from its heading and the list its own, so a screen reader does
+  // not announce "Evidence for claim X" three times (CRL-161)
+  const evidenceHeadingId = useId();
   return (
     <div className="provenance">
       {report.isPending ? <Loading what="Loading claims" /> : null}
@@ -145,9 +148,9 @@ export function ProvenanceTab({
       {selectedClaim !== null && claim.isPending ? <Loading what="Loading evidence" /> : null}
       {claim.error ? <ErrorMessage error={claim.error} /> : null}
       {claim.data ? (
-        <section aria-label={`Evidence for claim ${selectedClaim}`} className="evidence">
-          <h3>Evidence for claim {selectedClaim}</h3>
-          <ul aria-label={`Evidence for claim ${selectedClaim}`}>
+        <section aria-labelledby={evidenceHeadingId} className="evidence">
+          <h3 id={evidenceHeadingId}>Evidence for claim {selectedClaim}</h3>
+          <ul aria-label="Passages">
             {claim.data.evidence.map((u) => (
               <li key={u.ref}>
                 <p className="muted">

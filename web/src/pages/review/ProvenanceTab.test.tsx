@@ -48,7 +48,7 @@ it("lists the claims, selects one and shows its evidence with locators and sourc
   expect(items).toHaveLength(2);
   expect(items[1]).toHaveTextContent("Judgment · likely · 2 passages");
   await user.click(within(items[1]!).getByRole("button"));
-  const evidence = await screen.findByRole("list", { name: "Evidence for claim c3" });
+  const evidence = await screen.findByRole("region", { name: "Evidence for claim c3" });
   const units = within(evidence).getAllByRole("listitem");
   expect(units).toHaveLength(2);
   expect(units[0]).toHaveTextContent("port.txt");
@@ -60,11 +60,22 @@ it("lists the claims, selects one and shows its evidence with locators and sourc
   expect(within(items[1]!).getByRole("button")).toHaveAttribute("aria-pressed", "true");
 });
 
+it("names the evidence section by its heading and its list once, as Passages (CRL-161)", async () => {
+  renderWithClient(<Host initial="c3" />);
+  const section = await screen.findByRole("region", { name: "Evidence for claim c3" });
+  const heading = within(section).getByRole("heading", { name: "Evidence for claim c3" });
+  expect(section).toHaveAttribute("aria-labelledby", heading.id);
+  expect(section).not.toHaveAttribute("aria-label");
+  const passages = within(section).getByRole("list", { name: "Passages" });
+  expect(within(passages).getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.queryByRole("list", { name: "Evidence for claim c3" })).toBeNull();
+});
+
 it("marks the quoted words in each unit, and shows the whole unit for a quote it cannot find (CRL-93)", async () => {
   const { user } = renderWithClient(<Host />);
   const list = await screen.findByRole("list", { name: "Claims" });
   await user.click(within(within(list).getAllByRole("listitem")[1]!).getByRole("button"));
-  const evidence = await screen.findByRole("list", { name: "Evidence for claim c3" });
+  const evidence = await screen.findByRole("region", { name: "Evidence for claim c3" });
   const [found, missing] = within(evidence).getAllByRole("blockquote");
   expect(found!.querySelector("mark")).toHaveTextContent(/^waiting times at Varna to fall$/);
   expect(found).toHaveTextContent("Shippers expect waiting times at Varna to fall by a third.");
@@ -74,13 +85,13 @@ it("marks the quoted words in each unit, and shows the whole unit for a quote it
   );
   // a claim without quotes (a run with evidence_quotes off) shows its units unmarked
   await user.click(within(within(list).getAllByRole("listitem")[0]!).getByRole("button"));
-  const plain = await screen.findByRole("list", { name: "Evidence for claim c1" });
+  const plain = await screen.findByRole("region", { name: "Evidence for claim c1" });
   expect(plain.querySelector("mark")).toBeNull();
 });
 
 it("shows the evidence for a claim selected from the report (URL) and a claim lookup error", async () => {
   renderWithClient(<Host initial="c1" />);
-  expect(await screen.findByRole("list", { name: "Evidence for claim c1" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Evidence for claim c1" })).toBeInTheDocument();
   server.use(
     http.get(`*/api/runs/${RUN_ID}/claims/c9`, () =>
       HttpResponse.json({ detail: "claim c9 is not in the report" }, { status: 404 }),
@@ -104,7 +115,7 @@ it("says the evidence is loading while a selected claim's evidence loads (CRL-40
   await user.click(within(within(list).getAllByRole("listitem")[1]!).getByRole("button"));
   expect(await screen.findByText("Loading evidence…")).toHaveAttribute("role", "status");
   held.resolve();
-  expect(await screen.findByRole("list", { name: "Evidence for claim c3" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Evidence for claim c3" })).toBeInTheDocument();
   expect(screen.queryByText("Loading evidence…")).not.toBeInTheDocument();
 });
 
@@ -275,7 +286,7 @@ it("a checked report reads no marks and offers none (CRL-139)", async () => {
     }),
   );
   renderWithClient(<Host initial="c3" reviewed={false} />);
-  expect(await screen.findByRole("list", { name: "Evidence for claim c3" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Evidence for claim c3" })).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Your review of claim c3" })).toBeNull();
   expect(reads).toBe(0);
 });

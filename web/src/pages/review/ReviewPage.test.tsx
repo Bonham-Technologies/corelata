@@ -166,7 +166,7 @@ it("selecting a claim in the Provenance tab puts it in the URL", async () => {
   const list = await screen.findByRole("list", { name: "Claims" });
   await user.click(within(list).getAllByRole("button")[1]!);
   await waitFor(() => expect(router.state.location.search).toBe("?claim=c3"));
-  expect(await screen.findByRole("list", { name: "Evidence for claim c3" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Evidence for claim c3" })).toBeInTheDocument();
 }, 15_000);
 
 it("shows a failed report.json on the header and falls back to a plain title", async () => {
@@ -305,7 +305,7 @@ describe("a checked report (CRL-94)", () => {
     serveCheck();
     const { user } = renderApp(`/runs/${RUN_ID}/review?claim=c3`);
     const main = screen.getByRole("main");
-    await within(main).findByRole("list", { name: "Evidence for claim c3" });
+    await within(main).findByRole("region", { name: "Evidence for claim c3" });
     expectNoEngineWords(main);
     await user.click(screen.getByRole("tab", { name: "Standards" }));
     await within(main).findByRole("list", { name: "Met and not applicable" });
@@ -331,7 +331,7 @@ it("shows no engine word in the header, the banner, the claims and the standards
   serveReview();
   const { user } = renderApp(`/runs/${RUN_ID}/review?claim=c3`);
   const main = screen.getByRole("main");
-  await within(main).findByRole("list", { name: "Evidence for claim c3" });
+  await within(main).findByRole("region", { name: "Evidence for claim c3" });
   expectNoEngineWords(main);
   await user.click(screen.getByRole("tab", { name: "Standards" }));
   await within(main).findByRole("list", { name: "Met and not applicable" });
