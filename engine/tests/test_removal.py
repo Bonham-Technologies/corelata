@@ -303,7 +303,8 @@ async def test_a_storage_failure_deletes_no_row_and_running_it_again_finishes(
         f"deleting project 'p' ({pid}): 1 source, 1 run, 0 discoveries failed partway; "
         "no database row was deleted; "
         f"stored files removed [projects/{pid}/ (1 object)]; "
-        f"failed at runs/{run_id}/: cannot delete runs/{run_id}/: disk on fire; "
+        f"failed at runs/{run_id}/ (its files may be partly gone): "
+        f"cannot delete runs/{run_id}/: disk on fire; "
         "not attempted [none]"
     )
     caplog.clear()
@@ -411,12 +412,13 @@ async def test_a_failure_at_the_first_prefix_lists_the_rest_as_not_attempted(
     [line] = [r.getMessage() for r in caplog.records if r.name == "corelata.removal"]
     assert line.endswith(
         "stored files removed [none]; "
-        f"failed at projects/{pid}/: cannot delete projects/{pid}/: read-only volume; "
+        f"failed at projects/{pid}/ (its files may be partly gone): "
+        f"cannot delete projects/{pid}/: read-only volume; "
         f"not attempted [runs/{run_id}/]"
     )
 
 
-def test_the_files_part_names_a_bare_key_and_what_was_not_attempted():
+def test_the_files_part_names_a_bare_key_and_an_empty_list():
     progress = removal._Progress()
     progress.removed.append(("projects/p/sources/a.txt", None))
     assert removal._files(progress.removed) == "projects/p/sources/a.txt (one key)"

@@ -323,7 +323,12 @@ def _audit_failure(progress: _Progress, error: BaseException) -> None:
         return
     done = {prefix for prefix, _ in progress.removed}
     rest = [p for p in removal.prefixes if p not in done and p != progress.at]
-    where = f"at {progress.at}" if progress.at is not None else "after the stored files"
+    # a prefix that failed may be partly gone already (S3 deletes one key at a time)
+    where = (
+        f"at {progress.at} (its files may be partly gone)"
+        if progress.at is not None
+        else "after the stored files"
+    )
     log.error(
         "deleting %s failed partway; no database row was deleted; stored files removed [%s]; "
         "failed %s: %s; not attempted [%s]",

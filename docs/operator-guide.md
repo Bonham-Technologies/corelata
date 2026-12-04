@@ -1120,8 +1120,9 @@ log line on stderr (logger `corelata.removal`) that lists every removed id and s
 each prefix with the number of objects it held, such as `runs/<run-id>/ (2 objects)`. A removal
 that fails once it has started on the stored files writes one line as well, at level `ERROR`:
 `deleting <what> failed partway; no database row was deleted; stored files removed [<prefix> (N
-objects), …]; failed at <prefix>: <error>; not attempted [<prefix>, …]` (`failed after the stored
-files` when every prefix went and the database then failed). Running the same command again
+objects), …]; failed at <prefix> (its files may be partly gone): <error>; not attempted
+[<prefix>, …]` (`failed after the stored files` when every prefix went and the database then
+failed). Running the same command again
 finishes the job. A removal refused or rolled back before it touched any file writes no line:
 nothing was deleted. `docker compose exec` shows these lines on your terminal, not in `docker
 compose logs`: keep them with your change records if you need an audit trail.
