@@ -168,7 +168,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.getByRole("list", { name: "Claims" }).getByRole("button").first().click();
     await expect(
       page
-        .getByRole("list", { name: /^Evidence for / })
+        .getByRole("region", { name: /^Evidence for / })
         .locator("mark")
         .first(),
     ).toBeVisible();
