@@ -576,7 +576,7 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 - A password-protected or encrypted file (an Office file with a password, an S/MIME or PGP
   message) is refused: remove the password, or decrypt it, and upload it again. So is a file with
   no text, such as a workbook of empty sheets.
-- An `.xlsx` or `.pptx` file is a zip archive: one that unpacks to more than 200 MB, or a
+- A `.docx`, `.xlsx` or `.pptx` file is a zip archive: one that unpacks to more than 200 MB, or a
   workbook that holds more than 200 MB of text, is refused before it is read, whatever
   `api.max_upload_mb` allows.
 
