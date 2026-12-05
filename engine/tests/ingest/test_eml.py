@@ -175,6 +175,20 @@ def test_a_huge_header_is_read_in_bounded_time(tmp_path):
     assert doc.blocks[1].text == "Body."
 
 
+def test_the_attachments_unit_names_at_most_the_cap_then_counts_the_rest(tmp_path, monkeypatch):
+    """CRL-177: a message of 100,000 attachments is one unit of a few names, not 700 KB of them."""
+    monkeypatch.setattr(eml, "MAX_ATTACHMENT_NAMES", 2)
+    msg = _message()
+    msg.set_content("Body.")
+    for name in ("a.pdf", None, "c.pdf", "d.pdf", "e.pdf"):
+        msg.add_attachment(b"x", maintype="application", subtype="pdf", filename=name)
+    doc = ingest_file(_write(tmp_path, msg))
+    assert doc.blocks[-1].text == "Attachments (not read): a.pdf; (unnamed); and 3 more"
+    monkeypatch.setattr(eml, "MAX_ATTACHMENT_NAMES", 5)
+    assert doc.blocks[-1].text != (text := ingest_file(_write(tmp_path, msg)).blocks[-1].text)
+    assert text == "Attachments (not read): a.pdf; (unnamed); c.pdf; d.pdf; e.pdf"
+
+
 def test_a_plain_alternative_that_differs_from_the_html_is_hidden(tmp_path):
     # Mail clients show the HTML part when there is one: it is the body the reader saw, and the
     # plain part's text that the HTML does not carry is kept in the trace, hidden (CRL-178).

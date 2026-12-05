@@ -15,14 +15,17 @@ import openpyxl
 from openpyxl.worksheet._reader import WorkSheetParser
 
 from corelata.ingest.base import (
+    MAX_UNITS,
     MAX_UNPACKED_BYTES,
     IngestError,
+    capped,
     check_package,
     error_reason,
     file_sha256,
     make_blocks,
     read_utf8,
     strip_nul,
+    too_many_units,
 )
 from corelata.schema import BlockKind, SourceDocument
 
@@ -56,6 +59,9 @@ class JsonIngestor:
     format = "json"
     extensions = (".json",)
 
+    def __init__(self, max_units: int = MAX_UNITS) -> None:
+        self.max_units = max_units  # read no further (CRL-177)
+
     def ingest(self, path: Path) -> SourceDocument:
         try:
             data = json.loads(read_utf8(path))
@@ -63,19 +69,19 @@ class JsonIngestor:
             raise IngestError(f"{path.name} is not valid JSON (line {e.lineno}: {e.msg})") from e
         except RecursionError as e:
             raise IngestError(f"{path.name} is nested too deeply to read") from e
-        items: list[Item] = []
+        found: Iterator[Item]
         if isinstance(data, list):
-            items = [
+            found = (
                 (BlockKind.TABLE_CELL, _record_text(r), f"record {i}")
                 for i, r in enumerate(data, start=1)
-            ]
+            )
         elif isinstance(data, dict):
-            items = [
+            found = (
                 (BlockKind.TABLE_CELL, f"{k}: {_scalar(v)}", f"key {k}") for k, v in data.items()
-            ]
+            )
         else:
-            items = [(BlockKind.TABLE_CELL, _scalar(data), "value")]
-        items = [it for it in items if it[1].strip()]
+            found = iter([(BlockKind.TABLE_CELL, _scalar(data), "value")])
+        items = capped((it for it in found if it[1].strip()), self.max_units, path.name)
         return SourceDocument(
             source_path=str(path),
             format=self.format,
@@ -84,31 +90,41 @@ class JsonIngestor:
         )
 
 
+def _csv_items(rows: Iterator[list[str]]) -> Iterator[Item]:
+    """A unit per row with a value, its cells named by the first row's."""
+    header: list[str] | None = None
+    for number, raw in enumerate(rows, start=1):
+        row = [strip_nul(c).strip() for c in raw]
+        if header is None:
+            header = row
+            continue
+        pairs = [
+            f"{header[i] if i < len(header) else f'col{i + 1}'}: {cell}"
+            for i, cell in enumerate(row)
+            if cell
+        ]
+        if pairs:
+            yield (BlockKind.TABLE_CELL, "; ".join(pairs), f"row {number}")
+
+
 class CsvIngestor:
     format = "csv"
     extensions = (".csv",)
+
+    def __init__(self, max_units: int = MAX_UNITS) -> None:
+        self.max_units = max_units  # read no further (CRL-177)
 
     def ingest(self, path: Path) -> SourceDocument:
         text = read_utf8(path)
         # A field may be as long as the file (itself bounded by api.max_upload_mb on uploads).
         _allow_fields_up_to(len(text) + 1)
         reader = csv.reader(io.StringIO(text))
-        try:
-            rows = [[strip_nul(c).strip() for c in row] for row in reader]
+        try:  # rows are read as units are kept, so the cap stops the reading
+            items = capped(_csv_items(reader), self.max_units, path.name)
         except csv.Error as e:
             raise IngestError(
                 f"{path.name} is not a readable CSV file (row {reader.line_num}: {e})"
             ) from e
-        header = rows[0] if rows else []
-        items: list[Item] = []
-        for number, row in enumerate(rows[1:], start=2):
-            pairs = [
-                f"{header[i] if i < len(header) else f'col{i + 1}'}: {cell}"
-                for i, cell in enumerate(row)
-                if cell
-            ]
-            if pairs:
-                items.append((BlockKind.TABLE_CELL, "; ".join(pairs), f"row {number}"))
         return SourceDocument(
             source_path=str(path),
             format=self.format,
@@ -234,6 +250,9 @@ class XlsxIngestor:
     format = "xlsx"
     extensions = (".xlsx",)
 
+    def __init__(self, max_units: int = MAX_UNITS) -> None:
+        self.max_units = max_units  # read no further (CRL-177)
+
     def ingest(self, path: Path) -> SourceDocument:
         check_package(path, "XLSX")
         items: list[Item] = []
@@ -275,6 +294,8 @@ class XlsxIngestor:
                                     f"{path.name} holds more text than "
                                     f"{MAX_TEXT_CHARS // (1024 * 1024)} MB; split it and retry"
                                 )
+                            if len(items) == self.max_units:
+                                raise too_many_units(path.name, self.max_units)
                             if is_hidden:
                                 hidden.add(len(items))
                             locator = f"sheet:{sheet.title}/row:{number}"

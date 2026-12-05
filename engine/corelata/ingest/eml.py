@@ -48,6 +48,10 @@ class _BoundedPolicy(email.policy.EmailPolicy):
 
 _POLICY = _BoundedPolicy()
 
+# The most attachments the `attachments` unit names (CRL-177); it counts the rest. A message of
+# 100,000 parts would otherwise give one unit of 700,000 characters of file names.
+MAX_ATTACHMENT_NAMES = 50
+
 
 def header(msg: Any, name: str) -> str | None:
     """One header, decoded, or None: the parser fails on some malformed values, and a hint is
@@ -201,7 +205,11 @@ class EmlIngestor:
         if not items:  # names of files it does not read are no source's text
             raise IngestError(f"{path.name} contains no usable text")
         if attachments:
-            text = "Attachments (not read): " + "; ".join(attachments)
+            named = attachments[:MAX_ATTACHMENT_NAMES]
+            more = len(attachments) - len(named)
+            text = "Attachments (not read): " + "; ".join(named)
+            if more:
+                text += f"; and {more:,} more"
             items.append((BlockKind.PARAGRAPH, text, "attachments"))
         return SourceDocument(
             source_path=str(path),
