@@ -584,7 +584,8 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   and 20 seconds (a real slide is tens of kilobytes).
 - A source holds at most `ingest.max_units_per_source` units (paragraphs, rows, records; 50,000
   by default): a file that gives more is refused with "split it into smaller files and retry".
-  CSV, XLSX and JSON files stop being read at the cap. Measured, 50,000 CSV rows parse in about
+  A Coglossa export's translation and guide are each held to it too. CSV, XLSX and JSON files
+  stop being read at the cap. Measured, 50,000 CSV rows parse in about
   1.5 seconds and 200 MB of memory, 100,000 in about 3 seconds and 330 MB; uploads are parsed in
   the API process, so a higher cap costs every analyst while a large file is read. An email names
   at most 50 of its attachments, then "and N more".

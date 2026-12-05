@@ -4,6 +4,7 @@ the slide's speaker notes, located `slide:N/notes`. The text of a slide hidden f
 and of a shape hidden on its slide is marked hidden (CRL-137): the trace keeps it and no model
 reads it. Charts, SmartArt and pictures are not read."""
 
+import posixpath
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -102,7 +103,8 @@ def _check_xml(path: Path) -> None:
 
     def is_xml(part: zipfile.ZipInfo) -> bool:
         name = part.filename.lower()
-        content_type = overrides.get("/" + name) or defaults.get(name.rpartition(".")[2], "")
+        ext = posixpath.splitext(name)[1].removeprefix(".")  # as python-pptx's PackURI.ext
+        content_type = overrides.get("/" + name) or defaults.get(ext, "")
         return name.endswith((".xml", ".rels")) or content_type.endswith("xml")
 
     xml = [p for p in parts if is_xml(p)]

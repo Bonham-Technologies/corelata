@@ -291,7 +291,7 @@ def load_sources(
         source = make_source(f"src{len(sources) + 1}", path, ocr=ocr, max_units=max_units)
         sources.append(source)
     for path in coglossa_exports:
-        sources.extend(load_coglossa_export(f"src{len(sources) + 1}", path))
+        sources.extend(load_coglossa_export(f"src{len(sources) + 1}", path, max_units=max_units))
     return sources
 
 

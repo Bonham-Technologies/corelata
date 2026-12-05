@@ -260,6 +260,7 @@ async def _ingest_files(
             path.name,
             _read(path),
             coglossa_export=True,
+            max_units=max_units,
             statement=statement,
         )
     return ids

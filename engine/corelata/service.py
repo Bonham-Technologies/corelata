@@ -348,7 +348,7 @@ def _parse_stored(
     page per CPU: it runs off the event loop so the API keeps answering."""
     with storage.local_file(key) as path:
         if coglossa_export:
-            return load_coglossa_export("src1", path)
+            return load_coglossa_export("src1", path, max_units=max_units)
         return [make_source("src1", path, ocr=ocr, max_units=max_units)]
 
 

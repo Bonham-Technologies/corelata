@@ -217,3 +217,29 @@ def test_a_deck_with_more_text_frames_than_the_cap_is_refused(tmp_path):
     assert len(ingest_file(path, max_units=8).blocks) == 8
     with pytest.raises(IngestError, match=r"frames\.pptx holds more than 7 units"):
         ingest_file(path, max_units=7)
+
+
+def test_an_xml_part_with_no_extension_is_counted(tmp_path, monkeypatch):
+    # python-pptx gives a part with no extension the Default for "" and parses it when that is
+    # XML: a slide named slide2, padded to be the largest part, is counted all the same
+    def rename(parts):
+        moved = {k.replace("slides/slide2.xml", "slides/slide2"): v for k, v in parts.items()}
+        moved["ppt/slides/slide2"] = moved["ppt/slides/slide2"].replace(
+            b"?>", b"?><!--" + b"x" * 200_000 + b"-->", 1
+        )
+        moved["ppt/slides/_rels/slide2.rels"] = moved.pop("ppt/slides/_rels/slide2.xml.rels")
+        moved["ppt/_rels/presentation.xml.rels"] = moved["ppt/_rels/presentation.xml.rels"].replace(
+            b"slides/slide2.xml", b"slides/slide2"
+        )
+        slide = b"application/vnd.openxmlformats-officedocument.presentationml.slide+xml"
+        types = moved["[Content_Types].xml"].replace(b"/ppt/slides/slide2.xml", b"/unused.xml")
+        moved["[Content_Types].xml"] = types.replace(
+            b"<Default ", b'<Default Extension="" ContentType="' + slide + b'"/><Default ', 1
+        )
+        return moved
+
+    path = _rewrite(_deck(tmp_path / "bare-name.pptx"), rename)
+    assert [b.text for b in ingest_file(path).blocks][-1] == "Grouped."  # still a readable deck
+    size = len(zipfile.ZipFile(path).read("ppt/slides/slide2"))
+    monkeypatch.setattr(pptx_ingest, "MAX_XML_PART_BYTES", size - 1)
+    _refused(path, monkeypatch, r"bare-name\.pptx has a slide or other part that unpacks")
