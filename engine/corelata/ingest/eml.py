@@ -1,9 +1,10 @@
 """EML ingestion (CRL-142) with the standard library's email parser. The subject becomes a heading
-(locator `subject`) and the body its paragraphs (`para:N`): the HTML body when the message has one,
-read as an HTML file is, hidden text marked (CRL-137), else the plain-text body. Mail clients show
-the HTML part, so a plain-text alternative's paragraphs that the HTML does not carry are kept as
-hidden units (`plain:N`, CRL-178): the trace keeps them and no model reads them. Attachments
-are named in one unit (`attachments`) and never read. `Date` and `From` become the source's date
+(locator `subject`) and the body its paragraphs (`para:N`): the HTML body, read as an HTML file
+is, hidden text marked (CRL-137), when it is the only body or an alternative of the plain-text one,
+else the plain-text body. Mail clients show the HTML alternative, so a plain-text alternative's
+paragraphs that the HTML does not carry are kept as hidden units (`plain:N`, CRL-178): the trace
+keeps them and no model reads them. Attachments are named in one unit (`attachments`) and never
+read. `Date` and `From` become the source's date
 and origin hints (CRL-96). An encrypted message (S/MIME, PGP) is refused."""
 
 import email
