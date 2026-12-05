@@ -117,3 +117,42 @@ def test_deeply_nested_json_is_an_ingest_error(tmp_path):
     path.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
     with pytest.raises(IngestError, match=r"deep\.json is nested too deeply"):
         ingest_file(path)
+
+
+# CRL-177: a source holds at most `max_units` units, and CSV and JSON stop reading at the cap.
+
+
+def test_a_csv_with_more_rows_than_the_cap_is_refused(tmp_path, monkeypatch, field_limit):
+    # a row past the cap that the reader would fail on: the cap stops it first, so the rows past
+    # it are never read, let alone held in a list
+    field_limit(1000)
+    monkeypatch.setattr(tabular, "_allow_fields_up_to", lambda chars: None)
+    path = tmp_path / "rows.csv"
+    path.write_text("note\na\nb\n\nc\nd\n" + "x" * 5000 + "\n", encoding="utf-8")
+    message = (
+        r"rows\.csv holds more than 3 units \(paragraphs, rows or records\); "
+        r"split it into smaller files and retry"
+    )
+    with pytest.raises(IngestError, match=message):
+        ingest_file(path, max_units=3)
+    exactly = tmp_path / "three.csv"
+    exactly.write_text("note\na\n\nb\nc\n", encoding="utf-8")  # a blank row is no unit
+    assert len(ingest_file(exactly, max_units=3).blocks) == 3
+
+
+def test_a_json_array_with_more_records_than_the_cap_is_refused(tmp_path, monkeypatch):
+    read = []
+    record_text = tabular._record_text
+    monkeypatch.setattr(tabular, "_record_text", lambda r: read.append(r) or record_text(r))
+    path = tmp_path / "records.json"
+    path.write_text(json.dumps(["a", "", "b", "c", "d", "e", "f"]), encoding="utf-8")
+    with pytest.raises(IngestError, match=r"records\.json holds more than 3 units"):
+        ingest_file(path, max_units=3)
+    assert len(read) == 5  # stopped at the fourth unit: an empty record is none
+    exactly = tmp_path / "three.json"
+    exactly.write_text(json.dumps({"a": 1, "b": 2, "c": 3}), encoding="utf-8")
+    assert len(ingest_file(exactly, max_units=3).blocks) == 3
+    keys = tmp_path / "keys.json"
+    keys.write_text(json.dumps({"a": 1, "b": 2, "c": 3, "d": 4}), encoding="utf-8")
+    with pytest.raises(IngestError, match=r"keys\.json holds more than 3 units"):
+        ingest_file(keys, max_units=3)
