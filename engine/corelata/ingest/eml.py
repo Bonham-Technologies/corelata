@@ -119,6 +119,9 @@ def _unshown(plain: list[tuple[BlockKind, str]], shown: list[str]) -> list[Item]
     out = []
     for number, (kind, text) in enumerate(plain, start=1):
         flat = _flat(text)
+        if not flat:  # nothing but addresses and markers: nothing the HTML can be said to carry
+            out.append((kind, text, f"plain:{number}"))
+            continue
         if flat in blocks:
             continue
         if budget >= len(whole):
@@ -129,28 +132,34 @@ def _unshown(plain: list[tuple[BlockKind, str]], shown: list[str]) -> list[Item]
     return out
 
 
-def _alternatives(msg: EmailMessage, html: EmailMessage, plain: EmailMessage) -> bool:
-    """Whether the two parts are versions of one body, in different branches of a
-    multipart/alternative (the HTML often inside a multipart/related with its images), so a mail
-    client shows the HTML and not the plain text."""
+def _html_alternative(msg: EmailMessage, plain: EmailMessage) -> EmailMessage | None:
+    """The HTML version of the plain-text body, if it has one: the HTML in another branch of the
+    innermost multipart/alternative that holds the plain part (often inside a multipart/related
+    with its images), the last such branch, as a mail client prefers. That is what the reader saw
+    in its place."""
+    found = None
     for part in msg.walk():
         if part.get_content_type() != "multipart/alternative":
             continue
-        branches = [{id(p) for p in sub.walk()} for sub in part.iter_parts()]
-        has_html = [id(html) in b for b in branches]
-        has_plain = [id(plain) in b for b in branches]
-        if any(h and not p for h, p in zip(has_html, has_plain, strict=True)) and any(
-            p and not h for h, p in zip(has_html, has_plain, strict=True)
-        ):
-            return True
-    return False
+        branches = list(part.iter_parts())
+        if not any(any(p is plain for p in b.walk()) for b in branches):
+            continue
+        found = None  # an inner alternative holding the plain part wins over an outer one
+        for branch in branches:
+            if any(p is plain for p in branch.walk()):
+                continue
+            html = branch.get_body(preferencelist=("html",))
+            if html is not None:
+                found = html
+    return found
 
 
 def _body(msg: EmailMessage, path: Path) -> tuple[list[Item], set[int]]:
-    html = msg.get_body(preferencelist=("html",))
     plain = msg.get_body(preferencelist=("plain",))
-    if html is not None and plain is not None and not _alternatives(msg, html, plain):
-        html = None  # two bodies a client shows one after the other: read the plain one, as before
+    if plain is None:
+        html = msg.get_body(preferencelist=("html",))
+    else:
+        html = _html_alternative(msg, plain)
     if html is None:
         if plain is None:
             return [], set()
