@@ -115,3 +115,9 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # opentelemetry-api is pinned to api/uv.lock's version only to keep the hosted-modal check
+    # quiet under -W error: fastapi 0.165.0 imports opentelemetry._logs, which 1.46.0 deprecates
+    # (CRL-197). Drop this once a fastapi release stops importing it.
+    ignore:
+      - dependency-name: "opentelemetry-api"
+        versions: [">=1.46"]
