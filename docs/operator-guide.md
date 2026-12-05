@@ -553,7 +553,7 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 | `.csv` | row, each value named by its header | `row 42` |
 | `.xlsx` | row of each worksheet, each value named by the sheet's first row | `sheet:Arrivals/row:42` |
 | `.pptx` | text frame or table cell of each slide; the slide's speaker notes | `slide:3`, `slide:3/notes` |
-| `.eml` | the subject; the body's paragraphs; one listing the attachments' names | `subject`, `para:2`, `attachments` |
+| `.eml` | the subject; the body's paragraphs; a plain-text alternative's paragraphs the HTML body leaves out, hidden; one listing the attachments' names | `subject`, `para:2`, `plain:3`, `attachments` |
 
 - **XLSX**: a formula is read as the value the file last saved for it and never computed (a
   formula the file saved no value for is left out), links to other workbooks are dropped, and the
@@ -565,8 +565,11 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 - **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
   treated like a hidden sheet's.
   Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.
-- **EML**: the plain-text body when the message has one, otherwise its HTML body, read as an
-  HTML file is. Attachments are named, never read: upload one as a source of its own to use it.
+- **EML**: the HTML body when the message has one, read as an HTML file is, since that is what
+  mail clients show; otherwise its plain-text body. When a message has both, the plain-text
+  paragraphs the HTML does not carry (whitespace aside) are kept in the trace, hidden, so no model
+  reads text the reader never saw (section 5, "Instructions in sources"). Attachments are named,
+  never read: upload one as a source of its own to use it.
   The `Date` and `From` headers become the source's date and origin hints, as a DOCX file's
   properties do. Outlook `.msg` files are not read: save the message as `.eml` first.
 - A password-protected or encrypted file (an Office file with a password, an S/MIME or PGP
@@ -638,7 +641,9 @@ setting.
   passages of their own marked `hidden: true` in the trace. No model reads them, so the reviewer
   can see what was withheld without the report resting on it. Stylesheets and classes are not
   evaluated, and other tricks (white text, a zero font size, text off the page) are read as
-  visible text. A file whose only text is hidden is refused as having no usable text.
+  visible text. An email's plain-text alternative is hidden in the same way where it says what
+  its HTML body does not (CRL-178). A file whose only text is hidden is refused as having no
+  usable text.
 - **Visible text that reads as an instruction is flagged.** A passage that matches a short list
   of patterns is marked `suspect: true` and still reaches the models, flagged, so the writer does
   not rest a claim on it and the auditor fails `icd203.tc.8` for a claim that does. The patterns
