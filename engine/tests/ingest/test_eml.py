@@ -351,3 +351,35 @@ def test_an_html_alternative_of_another_part_does_not_replace_the_plain_body(tmp
         ("Varna arrivals", False),
         ("Three tankers arrived.", False),
     ]
+
+
+@pytest.mark.parametrize("inner_sibling", [None, "enriched", "html"])
+def test_a_plain_body_in_a_nested_alternative_pairs_with_the_nearest_html(tmp_path, inner_sibling):
+    # alt[alt[text/plain, ...], text/html]: the inner alternative's HTML if it has one, else the
+    # outer one's; never the plain text visible while a client shows HTML.
+    msg = _message()
+    msg.make_alternative()
+    inner = EmailMessage()
+    inner.make_alternative()
+    plain = EmailMessage()
+    plain.set_content("PLAIN ONLY.\n")
+    inner.attach(plain)
+    if inner_sibling == "enriched":
+        sibling = EmailMessage()
+        sibling.set_content("Enriched.\n", subtype="enriched")
+        inner.attach(sibling)
+    elif inner_sibling == "html":
+        sibling = EmailMessage()
+        sibling.set_content("<p>Inner HTML.</p>", subtype="html")
+        inner.attach(sibling)
+    msg.attach(inner)
+    outer = EmailMessage()
+    outer.set_content("<p>Outer HTML.</p>", subtype="html")
+    msg.attach(outer)
+    shown = "Inner HTML." if inner_sibling == "html" else "Outer HTML."
+    source = make_source("src1", _write(tmp_path, msg))
+    assert [(u.text, u.locator, u.meta.get("hidden", False)) for u in source.units] == [
+        ("Varna arrivals", "subject", False),
+        (shown, "para:1", False),
+        ("PLAIN ONLY.", "plain:1", True),
+    ]
