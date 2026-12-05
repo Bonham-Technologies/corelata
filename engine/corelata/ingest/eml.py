@@ -132,28 +132,27 @@ def _unshown(plain: list[tuple[BlockKind, str]], shown: list[str]) -> list[Item]
     return out
 
 
-def _html_alternative(msg: EmailMessage, plain: EmailMessage) -> EmailMessage | None:
-    """The HTML version of the plain-text body, if it has one: the HTML in another branch of the
-    innermost multipart/alternative that holds the plain part and has one (often inside a
-    multipart/related with its images), the last such branch, as a mail client prefers. That is
-    what the reader saw in its place."""
-    found = None
-    for part in msg.walk():
-        if part.get_content_type() != "multipart/alternative":
-            continue
-        branches = list(part.iter_parts())
-        if not any(any(p is plain for p in b.walk()) for b in branches):
-            continue
-        inner = None
-        for branch in branches:
-            if any(p is plain for p in branch.walk()):
-                continue
-            html = branch.get_body(preferencelist=("html",))
+def _shown_html(part: EmailMessage) -> EmailMessage | None:
+    """The HTML part a mail client shows for `part`, if it shows one: in a multipart/alternative
+    the last branch that has HTML to show, as clients prefer the last version they can display."""
+    if part.get_content_type() == "multipart/alternative":
+        for branch in reversed(list(part.iter_parts())):
+            html = _shown_html(branch)
             if html is not None:
-                inner = html
-        if inner is not None:  # an inner alternative with HTML wins over an outer one
-            found = inner
-    return found
+                return html
+        return None
+    return part.get_body(preferencelist=("html",))
+
+
+def _html_alternative(msg: EmailMessage, plain: EmailMessage) -> EmailMessage | None:
+    """The HTML a mail client shows in place of the plain-text body: what it shows for the
+    outermost multipart/alternative that holds the plain part, if that is HTML."""
+    for part in msg.walk():
+        if part.get_content_type() == "multipart/alternative" and any(
+            p is plain for p in part.walk()
+        ):
+            return _shown_html(part)
+    return None
 
 
 def _body(msg: EmailMessage, path: Path) -> tuple[list[Item], set[int]]:

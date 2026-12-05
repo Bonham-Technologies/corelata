@@ -340,9 +340,11 @@ def test_an_html_alternative_of_another_part_does_not_replace_the_plain_body(tmp
 
 
 @pytest.mark.parametrize("inner_sibling", [None, "enriched", "html"])
-def test_a_plain_body_in_a_nested_alternative_pairs_with_the_nearest_html(tmp_path, inner_sibling):
-    # alt[alt[text/plain, ...], text/html]: the inner alternative's HTML if it has one, else the
-    # outer one's; never the plain text visible while a client shows HTML.
+def test_a_plain_body_in_a_nested_alternative_pairs_with_the_html_a_client_shows(
+    tmp_path, inner_sibling
+):
+    # alt[alt[text/plain, ...], text/html]: a client shows the outer alternative's last branch,
+    # whatever the inner one holds; never the plain text visible while a client shows HTML.
     msg = _message()
     msg.make_alternative()
     inner = EmailMessage()
@@ -362,10 +364,29 @@ def test_a_plain_body_in_a_nested_alternative_pairs_with_the_nearest_html(tmp_pa
     outer = EmailMessage()
     outer.set_content("<p>Outer HTML.</p>", subtype="html")
     msg.attach(outer)
-    shown = "Inner HTML." if inner_sibling == "html" else "Outer HTML."
+    shown = "Outer HTML."  # the outer alternative's last branch, as a client shows it
     source = make_source("src1", _write(tmp_path, msg))
     assert [(u.text, u.locator, u.meta.get("hidden", False)) for u in source.units] == [
         ("Varna arrivals", "subject", False),
         (shown, "para:1", False),
+        ("PLAIN ONLY.", "plain:1", True),
+    ]
+
+
+def test_an_inner_alternative_last_in_the_outer_one_shows_its_own_html(tmp_path):
+    # alt[text/html, alt[text/plain, text/html]]: the last branch is the inner alternative.
+    msg = _message()
+    msg.make_alternative()
+    first = EmailMessage()
+    first.set_content("<p>First HTML.</p>", subtype="html")
+    msg.attach(first)
+    inner = EmailMessage()
+    inner.set_content("PLAIN ONLY.\n")
+    inner.add_alternative("<p>Inner HTML.</p>", subtype="html")
+    msg.attach(inner)
+    source = make_source("src1", _write(tmp_path, msg))
+    assert [(u.text, u.locator, u.meta.get("hidden", False)) for u in source.units] == [
+        ("Varna arrivals", "subject", False),
+        ("Inner HTML.", "para:1", False),
         ("PLAIN ONLY.", "plain:1", True),
     ]
