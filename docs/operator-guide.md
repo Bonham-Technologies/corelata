@@ -566,8 +566,9 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   treated like a hidden sheet's.
   Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.
 - **EML**: the HTML body when the message has one, read as an HTML file is, since that is what
-  mail clients show; otherwise its plain-text body. When a message has both, the plain-text
-  paragraphs the HTML does not carry (whitespace aside) are kept in the trace, hidden, so no model
+  mail clients show; otherwise its plain-text body. When the two are versions of one body
+  (`multipart/alternative`), the plain-text paragraphs the HTML does not carry (leaving aside
+  whitespace, links' addresses, quote markers and bullets) are kept in the trace, hidden, so no model
   reads text the reader never saw (section 5, "Instructions in sources"). Attachments are named,
   never read: upload one as a source of its own to use it.
   The `Date` and `From` headers become the source's date and origin hints, as a DOCX file's

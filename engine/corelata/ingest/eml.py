@@ -10,6 +10,7 @@ import email
 import email.policy
 import email.utils
 import hashlib
+import re
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
@@ -81,8 +82,16 @@ def _text(part: EmailMessage) -> str:
 PLAIN_MATCH_BUDGET_CHARS = 20_000_000
 
 
+# What a plain-text alternative adds to the HTML's text when a mail client writes it: a link's
+# address after its words, quote markers and bullets at the start of a line.
+_URL_RE = re.compile(r"[<\[(]?(?:https?|mailto):\S+?[>\])]?(?=\s|$)")
+_LINE_MARK_RE = re.compile(r"^[ \t]*(?:>[> \t]*|[*\-\u2022][ \t]+)", re.MULTILINE)
+
+
 def _flat(text: str) -> str:
-    return " ".join(text.split())
+    """Text as it is compared across the two parts: links' addresses, quote markers, bullets and
+    the differences in whitespace left out."""
+    return " ".join(_URL_RE.sub(" ", _LINE_MARK_RE.sub("", text)).split())
 
 
 def _part_text(part: EmailMessage, path: Path) -> str:
@@ -119,9 +128,28 @@ def _unshown(plain: list[tuple[BlockKind, str]], shown: list[str]) -> list[Item]
     return out
 
 
+def _alternatives(msg: EmailMessage, html: EmailMessage, plain: EmailMessage) -> bool:
+    """Whether the two parts are versions of one body, in different branches of a
+    multipart/alternative (the HTML often inside a multipart/related with its images), so a mail
+    client shows the HTML and not the plain text."""
+    for part in msg.walk():
+        if part.get_content_type() != "multipart/alternative":
+            continue
+        branches = [{id(p) for p in sub.walk()} for sub in part.iter_parts()]
+        has_html = [id(html) in b for b in branches]
+        has_plain = [id(plain) in b for b in branches]
+        if any(h and not p for h, p in zip(has_html, has_plain, strict=True)) and any(
+            p and not h for h, p in zip(has_html, has_plain, strict=True)
+        ):
+            return True
+    return False
+
+
 def _body(msg: EmailMessage, path: Path) -> tuple[list[Item], set[int]]:
     html = msg.get_body(preferencelist=("html",))
     plain = msg.get_body(preferencelist=("plain",))
+    if html is not None and plain is not None and not _alternatives(msg, html, plain):
+        html = None  # two bodies a client shows one after the other: read the plain one, as before
     if html is None:
         if plain is None:
             return [], set()
