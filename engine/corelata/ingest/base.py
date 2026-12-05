@@ -3,7 +3,7 @@
 import hashlib
 import re
 import zipfile
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import Protocol
 
@@ -57,6 +57,31 @@ def error_reason(e: BaseException) -> str:
 # `api.max_upload_mb`, the most text a CSV source can hold under it. A file that declares more is
 # refused before any part of it is parsed, so a small zip cannot unpack to gigabytes.
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
+
+# The most units one source may hold (CRL-177), the default of `ingest.max_units_per_source`.
+# Measured on make_source in a fresh process: 50,000 CSV rows took 1.4 s and peaked at 203 MB
+# (XLSX: 1.2 s, 194 MB), 100,000 took 3.2 s and 328 MB, about 2.4 KB a unit; a 300-page report
+# holds a few thousand.
+MAX_UNITS = 50_000
+
+
+def too_many_units(name: str, max_units: int) -> IngestError:
+    return IngestError(
+        f"{name} holds more than {max_units:,} units (paragraphs, rows or records); "
+        "split it into smaller files and retry"
+    )
+
+
+def capped[T](items: Iterable[T], max_units: int, name: str) -> list[T]:
+    """The items as a list, refused as soon as there are more than `max_units` (CRL-177), so a
+    file of millions of rows is never held as a list of millions."""
+    kept: list[T] = []
+    for item in items:
+        if len(kept) == max_units:
+            raise too_many_units(name, max_units)
+        kept.append(item)
+    return kept
+
 
 # An encrypted Office file is an OLE compound file holding the encrypted package, as are the
 # older binary formats (.xls, .ppt); neither is a zip.

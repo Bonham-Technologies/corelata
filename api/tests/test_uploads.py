@@ -81,7 +81,9 @@ async def test_the_route_hands_the_store_a_file_and_stores_every_byte(make_api, 
         put(self, key, data)
 
     monkeypatch.setattr(LocalStorage, "put", watching)
-    body = b"The port of Varna handles grain.\n\n" * (2 * CHUNK // 34 + 1)
+    # past two chunks in fewer paragraphs than ingest.max_units_per_source allows (CRL-177)
+    line = b"The port of Varna handles grain, timber and containers on the Black Sea routes.\n\n"
+    body = line * (2 * CHUNK // len(line) + 1)
     async with make_api(api={"max_upload_mb": 3, "progress_poll_s": 0.02}) as api:
         project = (await api.client.post("/api/projects", json={"name": "big"})).json()
         response = await api.client.post(

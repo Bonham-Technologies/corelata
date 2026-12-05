@@ -574,12 +574,21 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   no text, such as a workbook of empty sheets.
 - An `.xlsx` or `.pptx` file is a zip archive: one that unpacks to more than 200 MB, or a
   workbook that holds more than 200 MB of text, is refused before it is read, whatever
-  `api.max_upload_mb` allows.
+  `api.max_upload_mb` allows. A deck is read whole into memory, so a `.pptx` file is also refused
+  when one slide or other XML part unpacks to more than 10 MB, or all of its XML to more than
+  25 MB; pictures and media do not count. That keeps reading a deck under about 600 MB of memory
+  and 20 seconds (a real slide is tens of kilobytes).
+- A source holds at most `ingest.max_units_per_source` units (paragraphs, rows, records; 50,000
+  by default): a file that gives more is refused with "split it into smaller files and retry".
+  CSV, XLSX and JSON files stop being read at the cap. Measured, 50,000 CSV rows parse in about
+  1.5 seconds and 200 MB of memory, 100,000 in about 3 seconds and 330 MB; uploads are parsed in
+  the API process, so a higher cap costs every analyst while a large file is read. An email names
+  at most 50 of its attachments, then "and N more".
 
 ### Scanned PDFs
 
 ```yaml
-ingest: { ocr: off, ocr_languages: [eng] }   # off (the default) or auto
+ingest: { ocr: off, ocr_languages: [eng] }   # off (the default) or auto; max_units_per_source: 50000
 ```
 
 A PDF page that shows a picture and has no text layer (a scan, a photographed or faxed page) has

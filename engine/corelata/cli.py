@@ -28,7 +28,7 @@ from corelata.exports import (
     render_outputs,
     write_outputs,
 )
-from corelata.ingest.base import IngestError
+from corelata.ingest.base import MAX_UNITS, IngestError
 from corelata.ingest.coglossa import load_coglossa_export
 from corelata.ingest.ocr import OcrSettings
 from corelata.ingest.units import make_source
@@ -280,11 +280,16 @@ def _usage(message: str) -> int:
 
 
 def load_sources(
-    paths: list[Path], coglossa_exports: list[Path], ocr: OcrSettings | None = None
+    paths: list[Path],
+    coglossa_exports: list[Path],
+    ocr: OcrSettings | None = None,
+    *,
+    max_units: int = MAX_UNITS,
 ) -> list[Source]:
     sources: list[Source] = []
     for path in paths:
-        sources.append(make_source(f"src{len(sources) + 1}", path, ocr=ocr))
+        source = make_source(f"src{len(sources) + 1}", path, ocr=ocr, max_units=max_units)
+        sources.append(source)
     for path in coglossa_exports:
         sources.extend(load_coglossa_export(f"src{len(sources) + 1}", path))
     return sources
@@ -298,7 +303,13 @@ def _setup(args: argparse.Namespace) -> tuple[CorelataConfig, list[Source], Prom
     validate_prompts(cfg, prompts)
     if not args.inputs and not args.coglossa_export:
         raise IngestError("give at least one input file or --coglossa-export")
-    return cfg, load_sources(args.inputs, args.coglossa_export, cfg.ingest.ocr_settings()), prompts
+    sources = load_sources(
+        args.inputs,
+        args.coglossa_export,
+        cfg.ingest.ocr_settings(),
+        max_units=cfg.ingest.max_units_per_source,
+    )
+    return cfg, sources, prompts
 
 
 def _statement(args: argparse.Namespace) -> str:
@@ -400,9 +411,9 @@ def _check(args: argparse.Namespace) -> int:
         validate_prompts(cfg, prompts)
         if not args.inputs and not args.coglossa_export:
             raise IngestError("give the report and at least one source file or --coglossa-export")
-        ocr = cfg.ingest.ocr_settings()
-        report = make_source(REPORT_ID, args.report, ocr=ocr)
-        sources = load_sources(args.inputs, args.coglossa_export, ocr)
+        ocr, max_units = cfg.ingest.ocr_settings(), cfg.ingest.max_units_per_source
+        report = make_source(REPORT_ID, args.report, ocr=ocr, max_units=max_units)
+        sources = load_sources(args.inputs, args.coglossa_export, ocr, max_units=max_units)
         same = [s.name for s in sources if s.sha256 == report.sha256]
         if same:  # R-CRL94-5: the report is never its own evidence
             raise IngestError(

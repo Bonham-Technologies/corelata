@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from corelata import __version__
 from corelata.config import CorelataConfig, WorkerConfig, config_hash
 from corelata.exports import dump_json
-from corelata.ingest.base import IngestError
+from corelata.ingest.base import MAX_UNITS, IngestError
 from corelata.ingest.coglossa import load_coglossa_export
 from corelata.ingest.ocr import OcrSettings
 from corelata.ingest.registry import check_extension
@@ -342,14 +342,14 @@ def _nothing_left(data: BinaryIO) -> bool:
 
 
 def _parse_stored(
-    storage: Storage, key: str, coglossa_export: bool, ocr: OcrSettings | None
+    storage: Storage, key: str, coglossa_export: bool, ocr: OcrSettings | None, max_units: int
 ) -> list[Source]:
     """Parsing a PDF can take seconds, and reading its scanned pages with OCR a second or two a
     page per CPU: it runs off the event loop so the API keeps answering."""
     with storage.local_file(key) as path:
         if coglossa_export:
             return load_coglossa_export("src1", path)
-        return [make_source("src1", path, ocr=ocr)]
+        return [make_source("src1", path, ocr=ocr, max_units=max_units)]
 
 
 def _sha256(data: bytes | BinaryIO) -> str:
@@ -391,6 +391,7 @@ async def store_source(
     *,
     coglossa_export: bool = False,
     ocr: OcrSettings | None = None,
+    max_units: int = MAX_UNITS,
     statement: Mapping[str, str] | None = None,
 ) -> AddedSources:
     """Store an upload, parse it into units (spec §5) and record it. It gives the new source
@@ -398,7 +399,8 @@ async def store_source(
     be parsed is not kept. `data` is the content, or a binary file read from where it stands
     (the API passes the file Starlette spooled the upload to, so the body is never held in
     memory). `ocr` is `ingest.ocr`'s settings when it is auto: a PDF's scanned pages are read on
-    this request, off the event loop (CRL-95).
+    this request, off the event loop (CRL-95). `max_units` is `ingest.max_units_per_source`: a
+    file that gives more units is refused (CRL-177).
 
     A file the project has already, by sha256 and kind, whatever its name, is neither stored
     nor parsed again: the answer is that source, `existing` (CRL-126). Two identical uploads at
@@ -435,7 +437,9 @@ async def store_source(
     key = prefix + safe_filename(name)
     try:
         await storage_call(storage.put, key, data)
-        parsed = await asyncio.to_thread(_parse_stored, storage, key, coglossa_export, ocr)
+        parsed = await asyncio.to_thread(
+            _parse_stored, storage, key, coglossa_export, ocr, max_units
+        )
         parsed[0] = parsed[0].model_copy(
             update={"name": name, "stated": SourceStatement.model_validate(statement or {})}
         )
@@ -487,6 +491,7 @@ async def add_source(
     *,
     coglossa_export: bool = False,
     ocr: OcrSettings | None = None,
+    max_units: int = MAX_UNITS,
     statement: Mapping[str, str] | None = None,
 ) -> list[uuid.UUID]:
     """`store_source`'s ids: the new sources, or the ones the project has for this file."""
@@ -498,6 +503,7 @@ async def add_source(
         data,
         coglossa_export=coglossa_export,
         ocr=ocr,
+        max_units=max_units,
         statement=statement,
     )
     return added.ids

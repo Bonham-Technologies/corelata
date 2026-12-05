@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from corelata.ingest.base import MAX_UNITS
 from corelata.ingest.html import html_document
 from corelata.ingest.injection import suspect_meta
 from corelata.ingest.ocr import OcrSettings
@@ -91,9 +92,12 @@ def ocr_note(pages: int) -> str:
     return f"text recovered by OCR ({pages} page{'' if pages == 1 else 's'})"
 
 
-def make_source(source_id: str, path: Path, *, ocr: OcrSettings | None = None) -> Source:
-    """`ocr`: the settings of `ingest.ocr: auto`; None (off) refuses scanned PDF pages."""
-    doc = ingest_file(path, ocr=ocr)
+def make_source(
+    source_id: str, path: Path, *, ocr: OcrSettings | None = None, max_units: int = MAX_UNITS
+) -> Source:
+    """`ocr`: the settings of `ingest.ocr: auto`; None (off) refuses scanned PDF pages.
+    `max_units`: `ingest.max_units_per_source`, the most units the file may give (CRL-177)."""
+    doc = ingest_file(path, ocr=ocr, max_units=max_units)
     return Source(
         id=source_id,
         kind=SourceKind.FILE,
