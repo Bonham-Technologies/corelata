@@ -196,8 +196,12 @@ jobs:
       # The overlay pins requirements.txt's versions. -W error makes any new warning fail; the one
       # allowed is Starlette's notice that its TestClient prefers httpx2 over httpx (fastapi's
       # testclient, imported by test_settings.py; httpx is what smoke.py and its tests use).
+      # fastapi imports opentelemetry-api, which the overlay would otherwise resolve fresh; it is
+      # pinned, in requirements.txt too, to api/uv.lock's version (1.46.0 deprecates a module
+      # fastapi 0.165.0 imports, which -W error fails on; CRL-197).
       - run: >-
           CORELATA_FORBID_SKIP=1 uv run --with pyyaml==6.0.4 --with fastapi==0.165.0 --with httpx
+          --with opentelemetry-api==1.45.2
           python -m pytest ../deploy/hosted/modal ../deploy/hosted/test_smoke.py
           -q -p no:cacheprovider --no-cov --rootdir ../deploy/hosted/modal
           -W error
