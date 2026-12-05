@@ -53,7 +53,7 @@ def error_reason(e: BaseException) -> str:
     return " ".join(str(reason).split())
 
 
-# The most an Office Open XML file (PPTX, XLSX) may unpack to (CRL-142): the default
+# The most an Office Open XML file (DOCX, PPTX, XLSX) may unpack to (CRL-142, CRL-176): the default
 # `api.max_upload_mb`, the most text a CSV source can hold under it. A file that declares more is
 # refused before any part of it is parsed, so a small zip cannot unpack to gigabytes.
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
