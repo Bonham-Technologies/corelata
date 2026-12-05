@@ -134,9 +134,9 @@ def _unshown(plain: list[tuple[BlockKind, str]], shown: list[str]) -> list[Item]
 
 def _html_alternative(msg: EmailMessage, plain: EmailMessage) -> EmailMessage | None:
     """The HTML version of the plain-text body, if it has one: the HTML in another branch of the
-    innermost multipart/alternative that holds the plain part (often inside a multipart/related
-    with its images), the last such branch, as a mail client prefers. That is what the reader saw
-    in its place."""
+    innermost multipart/alternative that holds the plain part and has one (often inside a
+    multipart/related with its images), the last such branch, as a mail client prefers. That is
+    what the reader saw in its place."""
     found = None
     for part in msg.walk():
         if part.get_content_type() != "multipart/alternative":
@@ -144,13 +144,15 @@ def _html_alternative(msg: EmailMessage, plain: EmailMessage) -> EmailMessage | 
         branches = list(part.iter_parts())
         if not any(any(p is plain for p in b.walk()) for b in branches):
             continue
-        found = None  # an inner alternative holding the plain part wins over an outer one
+        inner = None
         for branch in branches:
             if any(p is plain for p in branch.walk()):
                 continue
             html = branch.get_body(preferencelist=("html",))
             if html is not None:
-                found = html
+                inner = html
+        if inner is not None:  # an inner alternative with HTML wins over an outer one
+            found = inner
     return found
 
 
