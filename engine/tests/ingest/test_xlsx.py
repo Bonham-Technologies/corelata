@@ -402,3 +402,23 @@ def test_columns_of_zero_width_are_hidden_among_overlapping_spans():
         }
     )
     assert [c for c in range(1, 8) if hidden(c)] == [1, 2, 3, 6]
+
+
+def test_a_workbook_with_more_rows_than_the_cap_is_refused(tmp_path, monkeypatch):
+    """CRL-177: rows are counted as they are read, and reading stops at the cap."""
+    read = []
+    sheet_rows = tabular._sheet_rows
+
+    def counted(workbook, sheet):
+        for row in sheet_rows(workbook, sheet):
+            read.append(row)
+            yield row
+
+    monkeypatch.setattr(tabular, "_sheet_rows", counted)
+    path = _workbook(tmp_path / "rows.xlsx", {"S": [["k"]] + [[f"v{i}"] for i in range(10)]})
+    message = r"rows\.xlsx holds more than 3 units .*; split it into smaller files and retry"
+    with pytest.raises(IngestError, match=message):
+        ingest_file(path, max_units=3)
+    assert len(read) == 5  # the header, the three units and the one past the cap
+    exactly = _workbook(tmp_path / "three.xlsx", {"S": [["k"], ["a"], ["b"]], "T": [["k"], ["c"]]})
+    assert len(ingest_file(exactly, max_units=3).blocks) == 3

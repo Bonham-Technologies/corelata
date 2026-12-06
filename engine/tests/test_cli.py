@@ -159,6 +159,22 @@ def test_run_bad_input_file(config_path, tmp_path, capsys):
     assert "unsupported file type" in capsys.readouterr().err
 
 
+def test_run_and_check_refuse_a_source_past_ingest_max_units_per_source(
+    config_path, inputs, capsys
+):
+    """CRL-177: the CLI reads `ingest.max_units_per_source` from the config file."""
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    config_path.write_text(
+        yaml.safe_dump({**data, "ingest": {"max_units_per_source": 2}}), encoding="utf-8"
+    )
+    assert main(["run", *inputs, "--statement", "s", "--config", str(config_path)]) == 2
+    assert "a.txt holds more than 2 units" in capsys.readouterr().err
+    assert main(["check", inputs[1], inputs[0], "--config", str(config_path)]) == 2
+    assert "a.txt holds more than 2 units" in capsys.readouterr().err
+    assert main(["check", inputs[0], inputs[1], "--config", str(config_path)]) == 2
+    assert "a.txt holds more than 2 units" in capsys.readouterr().err  # the report too
+
+
 def test_run_bad_config(tmp_path, inputs, capsys):
     assert main(["run", *inputs, "--statement", "s", "--config", str(tmp_path / "nope.yaml")]) == 2
     assert "config file not found" in capsys.readouterr().err

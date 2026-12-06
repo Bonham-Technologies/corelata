@@ -3,7 +3,13 @@
 from importlib.metadata import entry_points
 from pathlib import Path, PurePosixPath
 
-from corelata.ingest.base import IngestError, Ingestor, UnsupportedFormatError
+from corelata.ingest.base import (
+    MAX_UNITS,
+    IngestError,
+    Ingestor,
+    UnsupportedFormatError,
+    too_many_units,
+)
 from corelata.ingest.docx import DocxIngestor
 from corelata.ingest.eml import EmlIngestor
 from corelata.ingest.html import HtmlIngestor
@@ -17,17 +23,20 @@ from corelata.schema import BlockKind, SourceDocument
 from corelata.text import clean_text
 
 
-def available_ingestors(ocr: OcrSettings | None = None) -> list[Ingestor]:
-    """`ocr`: the settings of `ingest.ocr: auto`, or None when it is off."""
+def available_ingestors(
+    ocr: OcrSettings | None = None, *, max_units: int = MAX_UNITS
+) -> list[Ingestor]:
+    """`ocr`: the settings of `ingest.ocr: auto`, or None when it is off. `max_units`:
+    `ingest.max_units_per_source`, which the tabular formats stop reading at (CRL-177)."""
     ingestors: list[Ingestor] = [
         TextIngestor(),
         MarkdownIngestor(),
         DocxIngestor(),
         HtmlIngestor(),
         PdfIngestor(ocr),
-        JsonIngestor(),
-        CsvIngestor(),
-        XlsxIngestor(),
+        JsonIngestor(max_units),
+        CsvIngestor(max_units),
+        XlsxIngestor(max_units),
         PptxIngestor(),
         EmlIngestor(),
     ]
@@ -53,10 +62,14 @@ def check_supported(path: Path) -> None:
     check_extension(path.name)
 
 
-def ingest_file(path: Path, *, ocr: OcrSettings | None = None) -> SourceDocument:
+def ingest_file(
+    path: Path, *, ocr: OcrSettings | None = None, max_units: int = MAX_UNITS
+) -> SourceDocument:
+    """`max_units`: `ingest.max_units_per_source` (CRL-177); a file that gives more units than
+    that, in any format, is refused."""
     check_supported(path)
     ext = path.suffix.lower()
-    for ingestor in available_ingestors(ocr):
+    for ingestor in available_ingestors(ocr, max_units=max_units):
         if ext in ingestor.extensions:
             try:
                 doc = ingestor.ingest(path)
@@ -69,6 +82,8 @@ def ingest_file(path: Path, *, ocr: OcrSettings | None = None) -> SourceDocument
                 detail = str(e).replace(str(path), path.name)
                 reason = f"{type(e).__name__}: {detail}" if detail else type(e).__name__
                 raise IngestError(f"{path.name} could not be read ({reason})") from e
+            if sum(b.kind is not BlockKind.BREAK for b in doc.blocks) > max_units:
+                raise too_many_units(path.name, max_units)
             if any(clean_text(b.text) != b.text for b in doc.blocks):  # NUL, form feeds, ...
                 blocks = [b.model_copy(update={"text": clean_text(b.text)}) for b in doc.blocks]
                 doc = doc.model_copy(update={"blocks": blocks})

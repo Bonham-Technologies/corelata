@@ -1,13 +1,17 @@
 """EML ingestion (CRL-142) with the standard library's email parser. The subject becomes a heading
-(locator `subject`) and the body its paragraphs (`para:N`): the plain-text body when the message
-has one, else the HTML body, read as an HTML file is, hidden text marked (CRL-137). Attachments
-are named in one unit (`attachments`) and never read. `Date` and `From` become the source's date
+(locator `subject`) and the body its paragraphs (`para:N`): the HTML body, read as an HTML file
+is, hidden text marked (CRL-137), when it is the only body or an alternative of the plain-text one,
+else the plain-text body. Mail clients show the HTML alternative, so a plain-text alternative's
+paragraphs that the HTML does not carry are kept as hidden units (`plain:N`, CRL-178): the trace
+keeps them and no model reads them. Attachments are named in one unit (`attachments`) and never
+read. `Date` and `From` become the source's date
 and origin hints (CRL-96). An encrypted message (S/MIME, PGP) is refused."""
 
 import email
 import email.policy
 import email.utils
 import hashlib
+import re
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
@@ -44,6 +48,10 @@ class _BoundedPolicy(email.policy.EmailPolicy):
 
 _POLICY = _BoundedPolicy()
 
+# The most attachments the `attachments` unit names (CRL-177); it counts the rest. A message of
+# 100,000 parts would otherwise give one unit of 700,000 characters of file names.
+MAX_ATTACHMENT_NAMES = 50
+
 
 def header(msg: Any, name: str) -> str | None:
     """One header, decoded, or None: the parser fails on some malformed values, and a hint is
@@ -73,24 +81,103 @@ def _text(part: EmailMessage) -> str:
         return payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else ""
 
 
-def _body(msg: EmailMessage, path: Path) -> tuple[list[Item], set[int]]:
-    part = msg.get_body(preferencelist=("plain", "html"))
-    if part is None:
-        return [], set()
+# How many characters the plain-text alternative's paragraphs may scan of the HTML body's text in
+# all, looking for the paragraphs the HTML does not repeat block for block. A paragraph left
+# unchecked once it is spent is kept as hidden, which costs nothing but a trace unit.
+PLAIN_MATCH_BUDGET_CHARS = 20_000_000
+
+
+# What a plain-text alternative adds to the HTML's text when a mail client writes it: a link's
+# address after its words, quote markers and bullets at the start of a line.
+_URL_RE = re.compile(r"[<\[(]?(?:https?|mailto):\S+?[>\])]?(?=\s|$)")
+_LINE_MARK_RE = re.compile(r"^[ \t]*(?:>[> \t]*|[*\-\u2022][ \t]+)", re.MULTILINE)
+
+
+def _flat(text: str) -> str:
+    """Text as it is compared across the two parts: links' addresses, quote markers, bullets and
+    the differences in whitespace left out."""
+    return " ".join(_URL_RE.sub(" ", _LINE_MARK_RE.sub("", text)).split())
+
+
+def _part_text(part: EmailMessage, path: Path) -> str:
     text = _text(part)
     if _PGP_MESSAGE in text:
         raise IngestError(f"{path.name} is encrypted; decrypt it and retry")
-    if part.get_content_subtype() == "html":
-        doc = html_document(text.encode("utf-8"), str(path), "")
-        found = [(b.kind, b.text) for b in doc.blocks]
-        hidden = {i for i, b in enumerate(doc.blocks) if b.provenance.hidden}
+    return text
+
+
+def _plain_items(text: str) -> list[tuple[BlockKind, str]]:
+    return [
+        (BlockKind.BREAK if is_scene_break(p) else BlockKind.PARAGRAPH, p)
+        for p in split_paragraphs(text)
+    ]
+
+
+def _unshown(plain: list[tuple[BlockKind, str]], shown: list[str]) -> list[Item]:
+    """The plain-text paragraphs whose text the HTML body does not carry, whitespace aside, each
+    located by its place in the plain text: a paragraph is carried when it is one of the HTML's
+    blocks or a run of text within them."""
+    blocks = {_flat(t) for t in shown}
+    whole = " ".join(_flat(t) for t in shown)
+    budget = PLAIN_MATCH_BUDGET_CHARS
+    out = []
+    for number, (kind, text) in enumerate(plain, start=1):
+        flat = _flat(text)
+        if not flat:  # nothing but addresses and markers: nothing the HTML can be said to carry
+            out.append((kind, text, f"plain:{number}"))
+            continue
+        if flat in blocks:
+            continue
+        if budget >= len(whole):
+            budget -= len(whole)
+            if flat in whole:
+                continue
+        out.append((kind, text, f"plain:{number}"))
+    return out
+
+
+def _shown_html(part: EmailMessage) -> EmailMessage | None:
+    """The HTML part a mail client shows for `part`, if it shows one: in a multipart/alternative
+    the last branch that has HTML to show, as clients prefer the last version they can display."""
+    if part.get_content_type() == "multipart/alternative":
+        for branch in reversed(list(part.iter_parts())):
+            html = _shown_html(branch)
+            if html is not None:
+                return html
+        return None
+    return part.get_body(preferencelist=("html",))
+
+
+def _html_alternative(msg: EmailMessage, plain: EmailMessage) -> EmailMessage | None:
+    """The HTML a mail client shows in place of the plain-text body: what it shows for the
+    outermost multipart/alternative that holds the plain part, if that is HTML."""
+    for part in msg.walk():
+        if part.get_content_type() == "multipart/alternative" and any(
+            p is plain for p in part.walk()
+        ):
+            return _shown_html(part)
+    return None
+
+
+def _body(msg: EmailMessage, path: Path) -> tuple[list[Item], set[int]]:
+    plain = msg.get_body(preferencelist=("plain",))
+    if plain is None:
+        html = msg.get_body(preferencelist=("html",))
     else:
-        paragraphs = split_paragraphs(text)
-        found = [
-            (BlockKind.BREAK if is_scene_break(p) else BlockKind.PARAGRAPH, p) for p in paragraphs
-        ]
-        hidden = set()
-    return [(kind, text, f"para:{i}") for i, (kind, text) in enumerate(found, start=1)], hidden
+        html = _html_alternative(msg, plain)
+    if html is None:
+        if plain is None:
+            return [], set()
+        found = _plain_items(_part_text(plain, path))
+        return [(kind, text, f"para:{i}") for i, (kind, text) in enumerate(found, start=1)], set()
+    doc = html_document(_part_text(html, path).encode("utf-8"), str(path), "")
+    items: list[Item] = [(b.kind, b.text, f"para:{i}") for i, b in enumerate(doc.blocks, start=1)]
+    hidden = {i for i, b in enumerate(doc.blocks) if b.provenance.hidden}
+    if plain is not None:
+        extra = _unshown(_plain_items(_part_text(plain, path)), [b.text for b in doc.blocks])
+        hidden |= set(range(len(items), len(items) + len(extra)))
+        items += extra
+    return items, hidden
 
 
 class EmlIngestor:
@@ -118,7 +205,11 @@ class EmlIngestor:
         if not items:  # names of files it does not read are no source's text
             raise IngestError(f"{path.name} contains no usable text")
         if attachments:
-            text = "Attachments (not read): " + "; ".join(attachments)
+            named = attachments[:MAX_ATTACHMENT_NAMES]
+            more = len(attachments) - len(named)
+            text = "Attachments (not read): " + "; ".join(named)
+            if more:
+                text += f"; and {more:,} more"
             items.append((BlockKind.PARAGRAPH, text, "attachments"))
         return SourceDocument(
             source_path=str(path),
