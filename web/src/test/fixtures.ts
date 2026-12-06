@@ -248,7 +248,12 @@ export const resolvedPack: ResolvedPack = {
     source_descriptors: [],
   },
   tone: "",
-  format: { docx_reference: null, heading_style: "plain", production_statement: false },
+  format: {
+    docx_reference: null,
+    heading_style: "plain",
+    production_statement: false,
+    likelihood_probe: false,
+  },
 };
 
 export const findings: Finding[] = [

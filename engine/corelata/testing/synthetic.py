@@ -30,7 +30,10 @@ any other in the first draft; the auditor fails icd203.tc.8 for each claim whose
 is suspect, and the writer leaves suspect units uncited once findings are routed back.
 The verifier (CRL-145) answers "not_supported" for a claim whose text says what OVERREACH makes
 the writer add (OVERREACH_CLAIM, citing its first unit, until findings are routed back),
-"partly" for a judgment (it goes beyond what a passage reports) and "supported" otherwise."""
+"partly" for a judgment (it goes beyond what a passage reports) and "supported" otherwise.
+
+The likelihood probe (CRL-146) answers "likely" when the lexicon has it (the synthetic writer's
+term), else the middle term; a test scripts other answers to spread them."""
 
 import re
 from collections.abc import Callable
@@ -371,6 +374,11 @@ def _verifier(p: Payload) -> Payload:
     return {"verdict": "supported", "reason": f"Synthetic: {refs} states it."}
 
 
+def _likelihood_probe(p: Payload) -> Payload:
+    terms = [t["term"] for t in p["likelihood_terms"]]
+    return {"term": "likely" if "likely" in terms else terms[len(terms) // 2]}
+
+
 def _ok(p: Payload) -> Payload:
     return {"ok": True}
 
@@ -418,6 +426,7 @@ _HANDLERS: dict[str, Callable[[Payload], Payload]] = {
     "auditor": _auditor,
     "verifier": _verifier,
     "profiler": _profiler,
+    "likelihood_probe": _likelihood_probe,
     "ping": _ok,
 }
 

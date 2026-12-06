@@ -177,6 +177,24 @@ whose project had none recorded the rule `not_applicable` with the evidence `ini
 this project has no earlier accepted report whose judgments this report could be consistent with
 or change`, whatever the auditor answered.
 
+## Likelihood probe
+
+With `pipeline.likelihood_probe.samples` above 0 (CRL-146; default 0, off), a report run ends
+its loop with one more stage, `likelihood_probe` (its `iteration` the last audited one), between
+the last `auditing` and `rendering`. Its `output` is `{model, samples, judgments}`: the model the
+calls went to (the auditor's) and the calls per key judgment, and for each key judgment probed
+`{key_judgment, writer_term, masked_text, samples, errors, flagged}`: its number (from 1), the
+writer's likelihood term, the text each call read with every estimative word replaced by `___`,
+the term each completed call picked (one of the lexicon's `likelihood` terms, in call order),
+the error of each failed call (absent when none failed) and `flagged`: true when the writer's
+term and the samples lie more than one row of the likelihood table apart. The writer's term is
+the first likelihood term in the key judgment's text, else the `likelihood_term` of the first
+`judgment` claim it rests on (whose text is then the one masked); a key judgment with neither,
+or whose claims cite no unit, is not listed. Each call is an `llm_calls` entry with the role and
+prompt `likelihood_probe`, and `prompt_versions` lists that prompt. The probe is advisory: it
+adds no finding, no degradation and no revision, and a failed call leaves the run as it was.
+Without it the stage, the calls and the prompt are absent and the run is the one made before.
+
 ## Derived views
 
 `corelata trace RUN_DIR` prints a `TraceSummary` (`schema/trace-summary.schema.json`):
@@ -186,7 +204,9 @@ export's `reliability_tier` (CRL-96) and the units marked hidden and suspect (`h
 nothing; `corelata trace` prints each value with "(stated by analyst)"), the gate verdict, a stage timeline with durations, failed and
 open rule ids per iteration, findings open at delivery, usage by role, and the earlier accepted
 reports the run was given (`prior_reports`, absent when none; the review screen's Process tab
-lists them).
+lists them), and the likelihood probe (`likelihood_probe`, CRL-146, absent when the run did not
+probe; `corelata trace` prints each key judgment's writer term, the terms re-estimated and
+`FLAGGED`, and the review screen's Process tab shows them under "Likelihood stability").
 `corelata trace RUN_DIR --claim c1` prints a `ClaimProvenance`
 (`schema/claim-provenance.schema.json`): the claim, its evidence units with source name and
 locator, and where in the report it is cited; the claim carries its `quotes`, which the review
@@ -229,7 +249,9 @@ row with the error, and `metadata.degradations` gets `verification incomplete af
    and conveyor.
 5. Every render is a pure function of `report`, `pack_snapshot`, `sources` and the open
    findings, all of which are in `trace.json`; with `format.production_statement` (CRL-139) also
-   of `llm_calls`, `pack_hash`, `iterations` and `review_marks`, which are there too.
+   of `llm_calls`, `pack_hash`, `iterations` and `review_marks`, which are there too, and with
+   `format.likelihood_probe` (CRL-146) of the `likelihood_probe` stage's output. The probe's
+   own calls are never listed in the section's models line.
 
 ## Compatibility
 

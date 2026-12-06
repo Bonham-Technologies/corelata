@@ -46,6 +46,7 @@ pipeline:                          # spec §7
   evidence_quotes: required        # claims quote their units word for word, checked by the engine; optional or off for weak models (unset: off)
   quote_match_threshold: 1.0       # share of a quote's words that must match the unit in order; 1.0 is exact
   prior_judgments: { max_reports: 3, budget_tokens: 2000 }  # the project's newest accepted reports the writer and auditor read; max_reports: 0 reads none (unset: 0)
+  # likelihood_probe: { samples: 3 }  # re-estimate each key judgment's likelihood from its evidence alone, advisory (unset: 0, off)
 
 # ingest: { ocr: auto, ocr_languages: [eng] }  # read scanned PDF pages with Tesseract (default off)
 # retry: { max_attempts: 4, base_delay_s: 2, max_delay_s: 60 }
