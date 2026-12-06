@@ -1083,6 +1083,12 @@ restrictive marking among the sources the report's claims cite (all the run's so
 claim cites one). The review screen's Sources tab shows each source's stated marking, which source
 set the banner and by what rule; the trace records the same (`docs/trace-format.md`).
 
+Only cited sources count. A source of the run that no claim cites still has its entry in the
+report's sources section, and the writer reads it, yet it does not raise the banner; nor do the
+earlier accepted reports of the project that the writer reads and may quote. Leave out of the run
+any source more restrictive than the report should be, and where earlier reports of the project
+carry a more restrictive marking, run without them (`pipeline.prior_judgments.max_reports: 0`).
+
 Corelata refuses to guess. A run whose sources do not all have a stated marking is refused when
 it is queued, naming each source without one, and stops before any model is called if one slips
 through; so is a run in which some sources state a marking and others do not, even under a pack

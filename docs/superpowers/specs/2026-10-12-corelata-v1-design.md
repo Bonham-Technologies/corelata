@@ -204,7 +204,7 @@ Ordered sections for the v1 product: `title`, `handling_marking`, `key_judgments
 
 ### §6.4 Lexicon
 
-ICD 203 likelihood terms with bands: almost no chance 1–5%, very unlikely 5–20%, unlikely 20–45%, roughly even chance 45–55%, likely 55–80%, very likely 80–95%, almost certain 95–99%. Confidence levels high, moderate, low with the ICD 203 definitions. ICD 206 source descriptor phrases. Handling markings as an allowed list (default `UNCLASSIFIED`, with the customer adding theirs). The auditor fails `icd203.tc.2` when a judgment uses a likelihood term not in the lexicon.
+ICD 203 likelihood terms with bands: almost no chance 1–5%, very unlikely 5–20%, unlikely 20–45%, roughly even chance 45–55%, likely 55–80%, very likely 80–95%, almost certain 95–99%. Confidence levels high, moderate, low with the ICD 203 definitions. ICD 206 source descriptor phrases. Handling markings as an allowed list (default `UNCLASSIFIED`, with the customer adding theirs), which a lexicon may declare ordered so the engine sets the report's marking from its sources' (CRL-169 amendment, end of §6.5). The auditor fails `icd203.tc.2` when a judgment uses a likelihood term not in the lexicon.
 
 ### §6.5 Profile
 

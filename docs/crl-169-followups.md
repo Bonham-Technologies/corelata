@@ -44,6 +44,13 @@ for later. The ticket's scope is in the spec; this file says how the open choice
   ordered pack it stops at its start; use `corelata ingest` and `corelata run --source-id`.
 - `corelata profile extract` may propose handling markings for a profile; under an ordered pack
   such a draft fails to load and must be edited by hand.
-- The source entries of uncited sources still appear in the report's sources section (every run
-  source has an entry), while only cited sources raise the banner, as decided. Revisit with
-  portion marks if a source's entry alone should count.
+- Uncited sources do not raise the banner, as decided, yet the report still carries them: every
+  run source has an entry in the sources section (descriptor, origin, reliability note), the
+  source summary may discuss it, and the writer reads every source's units and digests, so text
+  drawn from an uncited source can reach the report without a citation. A run that includes a
+  source more restrictive than every cited one can therefore deliver a report whose banner is
+  below a source it names. Taking every source of the run (the fallback rule) would close this;
+  until then, leave such a source out of the run. Revisit before or with portion marks.
+- Earlier accepted reports (project memory, CRL-97) do not raise the banner: the writer reads
+  their key judgments and `changes_from_previous` quotes them verbatim, but their markings are
+  not considered. A report that quotes a more restrictive earlier report can carry a lower banner.
