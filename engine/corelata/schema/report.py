@@ -259,7 +259,10 @@ class MarkingBasis(BaseModel):
     source whose stated marking decided it (the first in run order with that marking), the
     stated marking of every source of the run and the marking of every earlier report the writer
     read. When no source carries the marking an earlier report decided it: `source_id` is None
-    and `prior_report_id` names that report (the first, newest first, with the marking)."""
+    and `prior_report_id` names that report (the first, newest first, with the marking). On a
+    return's rerun, whose writer reads the disputed claims' text, the returned report's run id and
+    marking are counted too; when neither a source nor an earlier report carries the marking, the
+    returned report decided it (`source_id` and `prior_report_id` both None)."""
 
     marking: str
     source_id: str | None
@@ -267,6 +270,8 @@ class MarkingBasis(BaseModel):
     sources: dict[str, str]
     prior_reports: dict[str, str] = Field(default_factory=dict, exclude_if=_empty)
     prior_report_id: str | None = Field(None, exclude_if=_none)
+    returned_report_id: str | None = Field(None, exclude_if=_none)
+    returned_report_marking: str | None = Field(None, exclude_if=_none)
 
 
 class ReportStatus(StrEnum):

@@ -313,3 +313,61 @@ it("names the source by its id when the trace does not list it", async () => {
     "Handling marking SECRET, set by src9 (src9): the r.",
   );
 });
+
+it("names the returned report that set a rerun's marking, and its marking (CRL-169)", async () => {
+  const [plain] = runTrace.summary.sources;
+  const trace = {
+    ...runTrace,
+    summary: {
+      ...runTrace.summary,
+      sources: [{ ...plain!, stated: { handling_marking: "CUI" } }],
+    },
+  };
+  const rule =
+    "most restrictive stated marking among all the run's sources and the returned report this " +
+    "run revises";
+  const marking = {
+    marking: "SECRET",
+    source_id: null,
+    rule,
+    sources: { [plain!.id]: "CUI" },
+    returned_report_id: "r-returned",
+    returned_report_marking: "SECRET",
+  };
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+      HttpResponse.json({ ...report, metadata: { ...report.metadata, marking } }),
+    ),
+  );
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  expect(await screen.findByText(/set by/)).toHaveTextContent(
+    `Handling marking SECRET, set by the returned report (r-returned): the ${rule}. The ` +
+      "returned report (r-returned), whose disputed claims the writer read, is marked SECRET.",
+  );
+  const table = screen.getByRole("table", { name: "Sources" });
+  expect(table).not.toHaveTextContent("sets the report's marking");
+});
+
+it("names a returned report the banner counted when a source decided", async () => {
+  const [plain] = runTrace.summary.sources;
+  const marking = {
+    marking: "SECRET",
+    source_id: plain!.id,
+    rule: "r",
+    sources: { [plain!.id]: "SECRET" },
+    returned_report_id: "r-returned",
+    returned_report_marking: "CUI",
+  };
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(runTrace)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+      HttpResponse.json({ ...report, metadata: { ...report.metadata, marking } }),
+    ),
+  );
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  expect(await screen.findByText(/set by/)).toHaveTextContent(
+    `Handling marking SECRET, set by port.txt (${plain!.id}): the r. The returned report ` +
+      "(r-returned), whose disputed claims the writer read, is marked CUI.",
+  );
+});

@@ -483,7 +483,7 @@
       "type": "object"
     },
     "MarkingBasis": {
-      "description": "How the engine set the report's handling marking (CRL-169): the marking, the rule, the\nsource whose stated marking decided it (the first in run order with that marking), the\nstated marking of every source of the run and the marking of every earlier report the writer\nread. When no source carries the marking an earlier report decided it: `source_id` is None\nand `prior_report_id` names that report (the first, newest first, with the marking).",
+      "description": "How the engine set the report's handling marking (CRL-169): the marking, the rule, the\nsource whose stated marking decided it (the first in run order with that marking), the\nstated marking of every source of the run and the marking of every earlier report the writer\nread. When no source carries the marking an earlier report decided it: `source_id` is None\nand `prior_report_id` names that report (the first, newest first, with the marking). On a\nreturn's rerun, whose writer reads the disputed claims' text, the returned report's run id and\nmarking are counted too; when neither a source nor an earlier report carries the marking, the\nreturned report decided it (`source_id` and `prior_report_id` both None).",
       "properties": {
         "marking": {
           "title": "Marking",
@@ -507,6 +507,30 @@
           },
           "title": "Prior Reports",
           "type": "object"
+        },
+        "returned_report_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Returned Report Id"
+        },
+        "returned_report_marking": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Returned Report Marking"
         },
         "rule": {
           "title": "Rule",

@@ -80,7 +80,8 @@ export type SourceStatement = Partial<S["SourceStatement"]>;
  * `MarkingBasis`): the marking, the source whose stated marking decided it, the rule, the stated
  * marking of each source of the run and the marking of each earlier report the writer read. When
  * no source carries the marking, `source_id` is null and `prior_report_id` names the earlier
- * report that decided it. */
+ * report that decided it. On a return's rerun the returned report's id and marking are counted
+ * too; when neither a source nor an earlier report carries the marking, that report decided it. */
 export type MarkingBasis = {
   marking: string;
   source_id: string | null;
@@ -88,6 +89,8 @@ export type MarkingBasis = {
   sources: Record<string, string>;
   prior_reports?: Record<string, string>;
   prior_report_id?: string;
+  returned_report_id?: string;
+  returned_report_marking?: string;
 };
 
 /** The delivered report as `report.json` serves it (the engine's `Report`; not in the OpenAPI

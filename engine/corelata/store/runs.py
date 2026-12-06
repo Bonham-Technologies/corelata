@@ -597,6 +597,14 @@ async def accepted_reports(
     ]
 
 
+async def report_marking(s: AsyncSession, run_id: uuid.UUID) -> str | None:
+    """The handling marking of a run's delivered report (CRL-169), read alone; None when the run
+    has no report or its report records none."""
+    return await s.scalar(
+        select(func.jsonb_extract_path_text(Run.report, "handling_marking")).where(Run.id == run_id)
+    )
+
+
 async def run_sources(
     s: AsyncSession, run_id: uuid.UUID
 ) -> list[tuple[uuid.UUID, dict[str, Any] | None]]:

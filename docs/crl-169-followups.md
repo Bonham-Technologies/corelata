@@ -51,6 +51,22 @@ for later. The ticket's scope is in the spec; this file says how the open choice
 - **R-CRL169-9 (a stated marking that did not set the banner).** Under a pack without an order,
   where some sources state markings, the Sources tab marks each stated marking "not used for the
   report's marking", so a reader does not take it for the banner's basis.
+- **R-CRL169-10 (a return's rerun counts the returned report).** A return with disputed claims
+  gives the rerun's writer each disputed claim's text verbatim as a finding (CRL-139), but the
+  rerun reads its earlier reports afresh with the current configuration, so it may no longer read
+  what raised the returned report's banner (`max_reports` lowered or 0, a newer accept pushing it
+  out, a superseded accept): a SECRET report returned over one claim could come back CUI while
+  carrying that claim's text. Under an ordered pack such a rerun (one with `reviewer_findings`)
+  counts the returned report's marking, which the worker reads from the parent run's report when
+  the rerun starts. A marking off the ordered list, or not recorded (the parent run deleted, its
+  link `SET NULL`), cannot be ranked, so the rerun stops at `ingesting` before any model call and
+  the derivation fails the stage if it meets one; the remedy is a new run rather than a return.
+  The basis records `returned_report_id` and `returned_report_marking`; when neither a source nor
+  an earlier report carries the banner's marking, the returned report decided it (`source_id`
+  null, no `prior_report_id`), and the review screen names it and shows its marking. A return
+  with a note and no disputed claim hands the writer no text of the returned report (the note is
+  the reviewer's own, like any writer guidance), and a rerun after a gate rejection has no report
+  behind it, so neither counts the parent's marking.
 
 ## Later
 

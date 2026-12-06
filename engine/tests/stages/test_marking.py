@@ -10,11 +10,13 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from corelata.schema import PriorJudgment, PriorReport, ReportBody, SourceStatement
-from corelata.stages.context import StageError
+from corelata.stages.context import ReturnedReport, StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.marking import (
     RULE_SOURCES,
     RULE_SOURCES_AND_REPORTS,
+    RULE_SOURCES_AND_RETURNED,
+    RULE_SOURCES_REPORTS_AND_RETURNED,
     apply_marking,
     derive_marking,
     missing_marking_errors,
@@ -54,6 +56,12 @@ def earlier(run_id: str, marking: str | None) -> PriorReport:
         key_judgments=[PriorJudgment(text="Varna grows.", confidence="moderate")],
         handling_marking=marking,
     )
+
+
+def returned(marking: str | None, run_id: str | None = "r-returned") -> ReturnedReport:
+    """The report a return's rerun revises, as the worker reads it: its marking, None when the
+    run or its report is gone."""
+    return ReturnedReport(run_id=run_id, handling_marking=marking)
 
 
 def _body(ctx, cited: dict[str, list[str]]) -> ReportBody:
@@ -272,6 +280,69 @@ def test_an_earlier_report_off_the_list_fails_closed(make_ctx, pack):
     assert run_marking_errors(plain, pack.lexicon, [earlier("r1", None)]) == []
 
 
+async def test_a_returns_rerun_counts_the_returned_reports_marking(make_ctx, fake_backend, pack):
+    """A return hands the rerun's writer each disputed claim's text verbatim (CRL-139), so the
+    returned report's marking counts even when the rerun no longer reads what raised it (an
+    earlier report it no longer reads); the trace names the returned report that decided."""
+    ctx = make_ctx(marked("src1", "CUI"))
+    ctx.pack = ordered(pack)
+    ctx.returned = returned("SECRET")
+    out = await run_writer(ctx, iteration=0, prior=None, findings=[])
+    assert out.handling_marking == "SECRET"
+    assert ctx.marking.model_dump() == {
+        "marking": "SECRET",
+        "source_id": None,
+        "rule": RULE_SOURCES_AND_RETURNED,
+        "sources": {"src1": "CUI"},
+        "returned_report_id": "r-returned",
+        "returned_report_marking": "SECRET",
+    }
+
+
+def test_a_source_or_earlier_report_decides_before_the_returned_report(make_ctx, pack):
+    lexicon = ordered(pack).lexicon
+    ctx = make_ctx(marked("src1", "SECRET"))
+    basis = derive_marking(ctx.sources, lexicon, [earlier("r1", "SECRET")], returned("SECRET"))
+    assert (basis.source_id, basis.prior_report_id) == ("src1", None)
+    assert basis.rule == RULE_SOURCES_REPORTS_AND_RETURNED
+    assert (basis.returned_report_id, basis.returned_report_marking) == ("r-returned", "SECRET")
+    ctx = make_ctx(marked("src1", "CUI"))
+    basis = derive_marking(ctx.sources, lexicon, [earlier("r1", "SECRET")], returned("SECRET"))
+    assert (basis.source_id, basis.prior_report_id) == (None, "r1")
+    # a returned report below the banner is still recorded as counted
+    basis = derive_marking(ctx.sources, lexicon, (), returned("UNCLASSIFIED"))
+    assert (basis.marking, basis.source_id, basis.returned_report_marking) == (
+        "CUI",
+        "src1",
+        "UNCLASSIFIED",
+    )
+
+
+def test_a_returned_report_off_the_list_or_unrecorded_fails_closed(make_ctx, pack):
+    """The returned report's marking unknown (its run or report gone) or off the ordered list
+    stops the run at its start and the derivation, rather than be left out of the banner."""
+    lexicon = ordered(pack).lexicon
+    ctx = make_ctx(marked("src1", "CUI"))
+    for parent in (returned("TOP SECRET"), returned(None), returned(None, run_id=None)):
+        with pytest.raises(StageError, match="returned report .*: handling marking"):
+            derive_marking(ctx.sources, lexicon, (), parent)
+    assert run_marking_errors(ctx.sources, lexicon, (), returned("TOP SECRET")) == [
+        "returned report r-returned: handling marking 'TOP SECRET' is not in the lexicon's "
+        f"ordered list ({', '.join(ORDER)}); start a new run over the sources instead of "
+        "returning this one"
+    ]
+    assert run_marking_errors(ctx.sources, lexicon, (), returned(None, run_id=None)) == [
+        "returned report (deleted): handling marking not recorded; start a new run over the "
+        "sources instead of returning this one"
+    ]
+    assert run_marking_errors(ctx.sources, lexicon, (), returned("SECRET")) == []
+    # without an order the model chooses the marking and the returned report is not checked
+    plain = [marked("src1", "UNCLASSIFIED")]
+    assert run_marking_errors(plain, pack.lexicon, (), returned(None)) == []
+    body = _body(make_ctx(*plain), {"c1": ["src1/u1"]})
+    assert apply_marking(plain, pack.lexicon, body, (), returned(None)) == (body, None)
+
+
 @settings(
     max_examples=200,
     deadline=None,
@@ -280,11 +351,15 @@ def test_an_earlier_report_off_the_list_fails_closed(make_ctx, pack):
 @given(
     markings=st.lists(st.sampled_from(ORDER), min_size=1, max_size=6),
     earlier_markings=st.lists(st.sampled_from(ORDER), max_size=3),
+    returned_marking=st.none() | st.sampled_from(ORDER),
     data=st.data(),
 )
-def test_the_banner_never_falls_below_any_run_source(markings, earlier_markings, data, pack):
-    """Criterion 5, for every source of the run and every earlier report the writer reads:
-    whatever their markings and whichever of the sources the claims cite."""
+def test_the_banner_never_falls_below_any_run_source(
+    markings, earlier_markings, returned_marking, data, pack
+):
+    """Criterion 5, for every source of the run, every earlier report the writer reads and, on a
+    return's rerun, the returned report: whatever their markings and whichever of the sources the
+    claims cite."""
     lexicon = ordered(pack).lexicon
     sources = [marked(f"src{i}", m, f"Unit of source {i}.") for i, m in enumerate(markings, 1)]
     cited = data.draw(st.lists(st.sampled_from(sources), unique_by=lambda s: s.id))
@@ -306,16 +381,22 @@ def test_the_banner_never_falls_below_any_run_source(markings, earlier_markings,
         }
     )
     reports = [earlier(f"r{i}", m) for i, m in enumerate(earlier_markings, 1)]
-    out, basis = apply_marking(sources, lexicon, body, reports)
+    parent = returned(returned_marking) if returned_marking else None
+    out, basis = apply_marking(sources, lexicon, body, reports, parent)
     assert out.handling_marking == basis.marking
     rank = ORDER.index
     stated = [s.stated.handling_marking for s in sources] + earlier_markings
+    stated += [returned_marking] if returned_marking else []
     assert all(rank(basis.marking) >= rank(m) for m in stated)
     assert basis.marking in stated
     if basis.source_id is not None:
         deciding = next(s for s in sources if s.id == basis.source_id)
         assert deciding.stated.handling_marking == basis.marking
-    else:
+    elif basis.prior_report_id is not None:
         deciding = next(r for r in reports if r.run_id == basis.prior_report_id)
         assert deciding.handling_marking == basis.marking
         assert basis.marking not in {s.stated.handling_marking for s in sources}
+    else:
+        assert basis.marking == returned_marking == basis.returned_report_marking
+        assert basis.marking not in {s.stated.handling_marking for s in sources}
+        assert basis.marking not in earlier_markings

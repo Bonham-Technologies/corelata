@@ -10,13 +10,20 @@ import yaml
 
 from corelata import service
 from corelata.schema import (
+    Finding,
     PriorJudgment,
     PriorReport,
     RunKind,
     RunState,
     SourceStatement,
+    Verdict,
 )
-from corelata.stages.marking import RULE_SOURCES, RULE_SOURCES_AND_REPORTS
+from corelata.schema.review import REVIEW_FINDING_RULE
+from corelata.stages.marking import (
+    RULE_SOURCES,
+    RULE_SOURCES_AND_REPORTS,
+    RULE_SOURCES_AND_RETURNED,
+)
 from corelata.standards.loader import (
     PackError,
     find_pack_dir,
@@ -180,6 +187,76 @@ async def test_an_earlier_report_off_the_list_stops_the_run_at_its_start(
         "lexicon's ordered list"
     )
     assert fake_backend.requests == []
+
+
+DISPUTED = Finding(
+    rule_id=REVIEW_FINDING_RULE,
+    verdict=Verdict.FAIL,
+    evidence="The reviewer disputed claim c1: “Varna's capacity will keep growing.”",
+    claim_ids=["c1"],
+    recommendation="Which shippers?",
+    severity="major",
+    route_to="writer",
+    iteration=0,
+)
+
+
+async def test_a_returns_rerun_keeps_the_returned_reports_marking(run, house, fake_backend):
+    """The rerun's writer reads the disputed claim's text from the SECRET returned report; the
+    rerun no longer reads what made that report SECRET, and its sources give CUI. The banner
+    stays SECRET, and the basis names the returned report."""
+    record = await run(
+        marked("src1", "CUI"),
+        cfg=house,
+        parent_run_id="r-returned",
+        parent_marking="SECRET",
+        reviewer_findings=[DISPUTED],
+    )
+    assert record.state is RunState.COMPLETED, record.error
+    assert record.report.handling_marking == "SECRET"
+    basis = record.report.metadata.marking
+    assert (basis.source_id, basis.prior_report_id, basis.rule) == (
+        None,
+        None,
+        RULE_SOURCES_AND_RETURNED,
+    )
+    assert (basis.returned_report_id, basis.returned_report_marking) == ("r-returned", "SECRET")
+    drafting = next(s for s in record.stages if s.stage == "drafting")
+    assert drafting.output["marking"]["returned_report_id"] == "r-returned"
+
+
+@pytest.mark.parametrize(
+    ("marking", "why"),
+    [
+        (None, "not recorded"),
+        ("TOP SECRET", "'TOP SECRET' is not in the lexicon's ordered list"),
+    ],
+)
+async def test_a_returns_rerun_stops_at_its_start_without_the_returned_marking(
+    run, house, fake_backend, marking, why
+):
+    record = await run(
+        marked("src1", "CUI"),
+        cfg=house,
+        parent_run_id="r-returned",
+        parent_marking=marking,
+        reviewer_findings=[DISPUTED],
+    )
+    assert record.state is RunState.FAILED
+    assert record.error.startswith(f"ingesting: returned report r-returned: handling marking {why}")
+    assert fake_backend.requests == []
+
+
+async def test_a_rerun_without_disputed_claims_counts_only_its_own_inputs(run, house):
+    """A note-only return, or a rerun after a gate rejection, hands the writer no text of the
+    parent report, so the parent's marking is not counted."""
+    record = await run(
+        marked("src1", "CUI"), cfg=house, parent_run_id="r-returned", parent_marking="SECRET"
+    )
+    assert record.state is RunState.COMPLETED, record.error
+    assert record.report.handling_marking == "CUI"
+    dumped = record.report.metadata.marking.model_dump()
+    assert "returned_report_id" not in dumped and "returned_report_marking" not in dumped
 
 
 async def test_an_unordered_run_records_no_basis(run):

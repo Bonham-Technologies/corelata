@@ -28,6 +28,16 @@ class StageError(Exception):
         self.stage = stage
 
 
+@dataclass(frozen=True)
+class ReturnedReport:
+    """The report a return's rerun revises (CRL-169): its run id and handling marking, each None
+    when no longer recorded (the run, or its report, is gone). The rerun's writer reads each
+    disputed claim's text from it verbatim (CRL-139), so its marking counts toward the banner."""
+
+    run_id: str | None
+    handling_marking: str | None
+
+
 def ocr_flag(unit: SourceUnit) -> dict[str, Any]:
     """`{"ocr": true, "ocr_confidence": 0-100}` for a unit OCR read from a scanned page (CRL-95),
     so the writer and the auditor can weigh it (icd203.tc.1); nothing for any other unit."""
@@ -78,6 +88,9 @@ class StageContext:
     # CRL-139: the claims of the returned report the reviewer disputed, one finding each; the
     # writer reads them with its first draft. Empty for every run that is not such a rerun.
     reviewer_findings: list[Finding] = field(default_factory=list)
+    # CRL-169: on such a rerun, the report it revises, whose marking the banner counts; None for
+    # every other run.
+    returned: ReturnedReport | None = None
 
     def source(self, source_id: str) -> Source:
         return next(s for s in self.sources if s.id == source_id)

@@ -40,7 +40,7 @@ from corelata.stages.audit import (
     open_findings,
     run_auditor,
 )
-from corelata.stages.context import StageContext, StageError
+from corelata.stages.context import ReturnedReport, StageContext, StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.digest import run_digests, writer_overflow
 from corelata.stages.gate import run_discovery, run_gate
@@ -79,6 +79,10 @@ class RunOptions:
     checked_report: Source | None = None
     # CRL-139: a return's disputed claims, one writer finding each, for the rerun's first draft
     reviewer_findings: list[Finding] = field(default_factory=list)
+    # CRL-169: the handling marking of the parent run's report, which a return's rerun (one with
+    # `reviewer_findings`) counts toward its banner; None when unrecorded (the parent run, or its
+    # report, is gone). Ignored for every other run.
+    parent_marking: str | None = None
 
 
 class RunObserver(Protocol):
@@ -149,6 +153,8 @@ class _Run:
         self.found = options.prior_reports
         given = self._read_prior_reports()
         self.ctx.reviewer_findings = list(options.reviewer_findings)
+        if options.reviewer_findings:
+            self.ctx.returned = ReturnedReport(options.parent_run_id, options.parent_marking)
         if given == []:  # project memory, and the project has no accepted report
             self.ctx.initial_coverage = pack.prior_report_rules()
         self.max_iterations = (
@@ -436,7 +442,11 @@ class _Run:
         if self.checked is None:
             # CRL-169: derived again from the delivered draft, whichever stage wrote it last
             draft, marking = apply_marking(
-                self.ctx.sources, self.ctx.pack.lexicon, draft, self.ctx.prior_reports
+                self.ctx.sources,
+                self.ctx.pack.lexicon,
+                draft,
+                self.ctx.prior_reports,
+                self.ctx.returned,
             )
         still_open = open_findings(findings)
         degraded = still_open or degradations
@@ -556,12 +566,15 @@ class _Run:
         """CRL-169: a report run whose sources do not all state a handling marking, when the pack
         orders its markings or another source states one, stops here, naming each source, before
         any model is called; so does a stated marking the run's lexicon does not list, and, under
-        an ordered list, an earlier report the writer would read whose marking is off it. A check
-        run states nothing over the report it checks."""
+        an ordered list, an earlier report the writer would read whose marking is off it, and a
+        return's rerun whose returned report's marking is off it or unrecorded. A check run states
+        nothing over the report it checks."""
         if self.checked is not None:
             return
-        lexicon = self.ctx.pack.lexicon
-        if errors := run_marking_errors(self.ctx.sources, lexicon, self.ctx.prior_reports):
+        ctx = self.ctx
+        if errors := run_marking_errors(
+            ctx.sources, ctx.pack.lexicon, ctx.prior_reports, ctx.returned
+        ):
             raise StageError("ingesting", "; ".join(errors))
 
     async def _ingest(self) -> dict[str, Any]:

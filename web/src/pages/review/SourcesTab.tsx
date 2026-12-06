@@ -59,8 +59,9 @@ export function referenceLines(
   });
 }
 
-/** Which source, or earlier report, set the report's handling marking, and by what rule
- * (CRL-169): shown when the engine set it from the sources' stated markings. */
+/** Which source, earlier report or returned report set the report's handling marking, and by
+ * what rule (CRL-169): shown when the engine set it from the sources' stated markings. On a
+ * return's rerun it also names the returned report's marking, which the banner counts. */
 function MarkingNote({
   basis,
   sources,
@@ -70,15 +71,25 @@ function MarkingNote({
   sources: SourceSummary[];
   earlier: PriorReport[];
 }) {
-  const id = basis.source_id ?? basis.prior_report_id ?? "";
+  const id = basis.source_id ?? basis.prior_report_id ?? basis.returned_report_id ?? "";
   const name =
-    basis.source_id === null
-      ? `the earlier report ${earlier.find((r) => r.run_id === id)?.title ?? id}`
-      : (sources.find((s) => s.id === id)?.name ?? id);
+    basis.source_id !== null
+      ? (sources.find((s) => s.id === id)?.name ?? id)
+      : basis.prior_report_id
+        ? `the earlier report ${earlier.find((r) => r.run_id === id)?.title ?? id}`
+        : "the returned report";
   return (
     <p className="marking-basis">
       Handling marking <strong dir="auto">{basis.marking}</strong>, set by{" "}
       <span dir="auto">{name}</span> <span className="muted">({id})</span>: the {basis.rule}.
+      {basis.returned_report_marking ? (
+        <>
+          {" "}
+          The returned report <span className="muted">({basis.returned_report_id})</span>, whose
+          disputed claims the writer read, is marked{" "}
+          <strong dir="auto">{basis.returned_report_marking}</strong>.
+        </>
+      ) : null}
     </p>
   );
 }

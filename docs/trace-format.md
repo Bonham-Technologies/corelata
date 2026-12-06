@@ -152,18 +152,28 @@ CRL-169: `stated` may also carry `handling_marking`, the source's handling marki
 (`lexicon.handling_markings_order: least_to_most_restrictive` in `pack_snapshot`), the writer and
 the conveyor are not asked for the report's `handling_marking`: after every writer and conveyor
 reply the engine sets it, and that stage's `output` has `marking`: `{marking, source_id, rule,
-sources, prior_reports, prior_report_id}`. `marking` is the most restrictive marking (latest in
-the list) among every source of the run, cited or not, and every earlier accepted report the
-writer read (below); `sources` holds each source's stated marking and `prior_reports` each such
-report's marking by run id (absent when the run read none). `source_id` is the first source in
-run order with the marking (the deciding source); when no source has it, `source_id` is null and
-`prior_report_id` names the first earlier report, newest first, that has it (absent otherwise).
-`rule` is the rule applied: `most restrictive stated marking among all the run's sources`, or
-`... among all the run's sources and the earlier reports the writer read` when it read some. The
-delivered report's `metadata.marking` holds the same object for the delivered draft. A run whose
-sources do not all state a marking, under an ordered pack or when another of its sources states
-one, fails at `ingesting` before any model call, its error naming each such source; so does a run
-under an ordered pack given an earlier report whose marking is not on the list. Runs under a pack
+sources, prior_reports, prior_report_id, returned_report_id, returned_report_marking}`. `marking`
+is the most restrictive marking (latest in the list) among every source of the run, cited or not,
+every earlier accepted report the writer read (below) and, on a rerun made by a return with
+disputed claims (`reviewer_findings`, above), the returned report, whose disputed claims the
+rerun's writer reads verbatim; `sources` holds each source's stated marking and `prior_reports`
+each such report's marking by run id (absent when the run read none); `returned_report_id` (the
+parent run, `parent_run_id`) and `returned_report_marking` (its report's banner, read from the
+parent run when the rerun starts) are present only on such a rerun. `source_id` is the first
+source in run order with the marking (the deciding source); when no source has it, `source_id` is
+null and `prior_report_id` names the first earlier report, newest first, that has it (absent
+otherwise); when neither a source nor an earlier report has it, both are absent or null and the
+returned report decided it. `rule` is the rule applied: `most restrictive stated marking among
+all the run's sources`, `... among all the run's sources and the earlier reports the writer
+read` when it read some, `... among all the run's sources and the returned report this run
+revises` on such a rerun, and `... among all the run's sources, the earlier reports the writer
+read and the returned report this run revises` when both apply. The delivered report's
+`metadata.marking` holds the same object for the delivered draft. A run whose sources do not all
+state a marking, under an ordered pack or when another of its sources states one, fails at
+`ingesting` before any model call, its error naming each such source; so does a run under an
+ordered pack given an earlier report whose marking is not on the list, and a return's rerun
+whose returned report's marking is not on the list or no longer recorded (its error starts
+`returned report <run id>`, or `returned report (deleted)` when the parent run is gone). Runs under a pack
 without an order, and every older trace, have no `marking` key and the model chose the marking.
 
 `report.source_summary` (CRL-96) is present when the pack's template listed `source_summary`:
