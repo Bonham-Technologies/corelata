@@ -424,6 +424,19 @@ def test_unsupported_input_and_missing_file(setup, capsys, tmp_path):
     assert code == 2 and "at least one input file" in err
 
 
+def test_ingest_refuses_a_source_past_ingest_max_units_per_source(setup, capsys):
+    """CRL-177: `ingest`, and `run` and `discover` with a project, read the cap from the config."""
+    config, doc = setup
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    config.write_text(
+        yaml.safe_dump({**data, "ingest": {"max_units_per_source": 2}}), encoding="utf-8"
+    )
+    args = ("--project", "p", "--config", str(config))
+    for command in (["ingest"], ["run", "--statement", STATEMENT], ["discover"]):
+        code, _, err = _cli(capsys, *command, str(doc), *args)
+        assert code == 2 and "port.txt holds more than 2 units" in err, command
+
+
 def test_an_unmigrated_database_is_refused(setup, capsys, pg_admin, monkeypatch):
     config, doc = setup
     url = create_test_database(pg_admin)

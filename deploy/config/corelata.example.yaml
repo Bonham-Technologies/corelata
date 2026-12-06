@@ -45,6 +45,7 @@ pipeline:                          # spec §7
 ingest:                            # reading uploads (operator guide, "Scanned PDFs")
   ocr: off                         # auto: read scanned PDF pages with Tesseract, which the image has
   ocr_languages: [eng]             # Tesseract codes; each needs its language pack in the image
+  max_units_per_source: 50000      # a file that gives more units (paragraphs, rows, records) is refused
 
 storage: { path: /data/files }     # the `files` volume: uploaded sources, reference documents, exports
 worker:

@@ -135,6 +135,19 @@ async def test_upload_too_large_leaves_no_file(make_api):
         assert (await api.client.get(f"/api/projects/{project['id']}/sources")).json() == []
 
 
+async def test_an_upload_past_ingest_max_units_per_source_is_refused(make_api):
+    """CRL-177: the upload is parsed with the configured cap, and nothing is kept."""
+    async with make_api(ingest={"max_units_per_source": 2}) as api:
+        project = await _project(api)
+        response = await _upload(api, project["id"], "long.txt", b"One.\n\nTwo.\n\nThree.\n")
+        assert response.status_code == 422
+        assert response.json()["detail"] == (
+            "long.txt holds more than 2 units (paragraphs, rows or records); "
+            "split it into smaller files and retry"
+        )
+        assert not list(api.storage_root.rglob("*.txt"))
+
+
 async def test_a_scanned_pdf_is_read_by_ocr_off_the_event_loop(make_api, monkeypatch):
     """CRL-95 (AC1, AC2): with ingest.ocr: auto the upload reads the scanned page before it
     answers, in a worker thread, and records it; with OCR off it is refused with needs_ocr."""
