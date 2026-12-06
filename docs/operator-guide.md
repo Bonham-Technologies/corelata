@@ -553,7 +553,7 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 | `.csv` | row, each value named by its header | `row 42` |
 | `.xlsx` | row of each worksheet, each value named by the sheet's first row | `sheet:Arrivals/row:42` |
 | `.pptx` | text frame or table cell of each slide; the slide's speaker notes | `slide:3`, `slide:3/notes` |
-| `.eml` | the subject; the body's paragraphs; one listing the attachments' names | `subject`, `para:2`, `attachments` |
+| `.eml` | the subject; the body's paragraphs; a plain-text alternative's paragraphs the HTML body leaves out, hidden; one listing the attachments' names | `subject`, `para:2`, `plain:3`, `attachments` |
 
 - **XLSX**: a formula is read as the value the file last saved for it and never computed (a
   formula the file saved no value for is left out), links to other workbooks are dropped, and the
@@ -565,21 +565,35 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 - **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
   treated like a hidden sheet's.
   Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.
-- **EML**: the plain-text body when the message has one, otherwise its HTML body, read as an
-  HTML file is. Attachments are named, never read: upload one as a source of its own to use it.
+- **EML**: the HTML body, read as an HTML file is, when it is the only body or an alternative
+  version of the plain-text body, since that is what mail clients show; otherwise the plain-text
+  body. When the two are versions of one body (`multipart/alternative`), the plain-text paragraphs the HTML does not carry (leaving aside
+  whitespace, links' addresses, quote markers and bullets) are kept in the trace, hidden, so no model
+  reads text the reader never saw (section 5, "Instructions in sources"). Attachments are named,
+  never read: upload one as a source of its own to use it.
   The `Date` and `From` headers become the source's date and origin hints, as a DOCX file's
   properties do. Outlook `.msg` files are not read: save the message as `.eml` first.
 - A password-protected or encrypted file (an Office file with a password, an S/MIME or PGP
   message) is refused: remove the password, or decrypt it, and upload it again. So is a file with
   no text, such as a workbook of empty sheets.
-- An `.xlsx` or `.pptx` file is a zip archive: one that unpacks to more than 200 MB, or a
+- A `.docx`, `.xlsx` or `.pptx` file is a zip archive: one that unpacks to more than 200 MB, or a
   workbook that holds more than 200 MB of text, is refused before it is read, whatever
-  `api.max_upload_mb` allows.
+  `api.max_upload_mb` allows. A deck is read whole into memory, so a `.pptx` file is also refused
+  when one slide or other XML part unpacks to more than 10 MB, or all of its XML to more than
+  25 MB; pictures and media do not count. That keeps reading a deck under about 600 MB of memory
+  and 20 seconds (a real slide is tens of kilobytes).
+- A source holds at most `ingest.max_units_per_source` units (paragraphs, rows, records; 50,000
+  by default): a file that gives more is refused with "split it into smaller files and retry".
+  A Coglossa export's translation and guide are each held to it too. CSV, XLSX and JSON files
+  stop being read at the cap. Measured, 50,000 CSV rows parse in about
+  1.5 seconds and 200 MB of memory, 100,000 in about 3 seconds and 330 MB; uploads are parsed in
+  the API process, so a higher cap costs every analyst while a large file is read. An email names
+  at most 50 of its attachments, then "and N more".
 
 ### Scanned PDFs
 
 ```yaml
-ingest: { ocr: off, ocr_languages: [eng] }   # off (the default) or auto
+ingest: { ocr: off, ocr_languages: [eng] }   # off (the default) or auto; max_units_per_source: 50000
 ```
 
 A PDF page that shows a picture and has no text layer (a scan, a photographed or faxed page) has
@@ -638,7 +652,9 @@ setting.
   passages of their own marked `hidden: true` in the trace. No model reads them, so the reviewer
   can see what was withheld without the report resting on it. Stylesheets and classes are not
   evaluated, and other tricks (white text, a zero font size, text off the page) are read as
-  visible text. A file whose only text is hidden is refused as having no usable text.
+  visible text. An email's plain-text alternative is hidden in the same way where it says what
+  its HTML body does not (CRL-178). A file whose only text is hidden is refused as having no
+  usable text.
 - **Visible text that reads as an instruction is flagged.** A passage that matches a short list
   of patterns is marked `suspect: true` and still reaches the models, flagged, so the writer does
   not rest a claim on it and the auditor fails `icd203.tc.8` for a claim that does. The patterns

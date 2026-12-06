@@ -38,5 +38,6 @@ async def source_from_coglossa(
         f"coglossa-{body.run_id}.json",
         data,
         coglossa_export=True,
+        max_units=ctx.cfg.ingest.max_units_per_source,
     )
     return await added_views(ctx, project_id, added, response)

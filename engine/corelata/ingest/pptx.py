@@ -4,6 +4,8 @@ the slide's speaker notes, located `slide:N/notes`. The text of a slide hidden f
 and of a shape hidden on its slide is marked hidden (CRL-137): the trace keeps it and no model
 reads it. Charts, SmartArt and pictures are not read."""
 
+import posixpath
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,20 @@ from corelata.ingest.base import IngestError, check_package, error_reason, file_
 from corelata.schema import BlockKind, SourceDocument
 
 Item = tuple[BlockKind, str, str | None]
+
+# python-pptx parses every XML part of a deck (slides, layouts, masters, notes, charts and their
+# relationships) into memory when it opens it, and builds an object per shape as the slides are
+# read (CRL-177). Measured in a fresh process on decks of empty shapes, the worst case per byte:
+# about 20 MB of memory and 0.7 s for each MB of XML, all parts held at once (10 MB in one slide:
+# 7 s, 245 MB; 25 MB over 25 slides: 19 s, 505 MB). A part may unpack to at most
+# `MAX_XML_PART_BYTES`, the deck's XML to at most `MAX_XML_BYTES`, so the reader stays under
+# about 600 MB. A real slide is tens of kilobytes; pictures and media are not counted.
+MAX_XML_PART_BYTES = 10 * 1024 * 1024
+MAX_XML_BYTES = 25 * 1024 * 1024
+
+_CT_NS = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+_CT_PARSER = etree.XMLParser(resolve_entities=False, no_network=True)
+_MB = 1024 * 1024
 
 _P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
 _TITLES = frozenset({PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE})
@@ -54,12 +70,63 @@ def _shape_items(shapes: Any, locator: str, hidden: bool = False) -> list[tuple[
     return items
 
 
+def _content_types(data: bytes) -> tuple[dict[str, str], dict[str, str]]:
+    """The package's content types, by extension and by part name, both lowercased as python-pptx
+    reads them; unreadable ones give none, and python-pptx refuses the deck."""
+    try:
+        types = etree.fromstring(data, _CT_PARSER)
+    except etree.XMLSyntaxError:
+        return {}, {}
+    defaults = {
+        e.get("Extension", "").lower(): e.get("ContentType", "")
+        for e in types.iter(_CT_NS + "Default")
+    }
+    overrides = {
+        e.get("PartName", "").lower(): e.get("ContentType", "")
+        for e in types.iter(_CT_NS + "Override")
+    }
+    return defaults, overrides
+
+
+def _check_xml(path: Path) -> None:
+    """Refuse a deck whose XML would hold the reader past its bound before python-pptx parses it
+    (CRL-177). A part is XML when its name or its content type says so: the content types decide
+    how python-pptx reads a part, whatever it is called. `check_package` has refused a file that
+    is not a zip."""
+    defaults: dict[str, str] = {}
+    overrides: dict[str, str] = {}
+    with zipfile.ZipFile(path) as archive:
+        parts = archive.infolist()
+        for part in parts:  # an oversized one is refused below, unread: its name ends in .xml
+            if part.filename == "[Content_Types].xml" and part.file_size <= MAX_XML_PART_BYTES:
+                defaults, overrides = _content_types(archive.read(part))
+
+    def is_xml(part: zipfile.ZipInfo) -> bool:
+        name = part.filename.lower()
+        ext = posixpath.splitext(name)[1].removeprefix(".")  # as python-pptx's PackURI.ext
+        content_type = overrides.get("/" + name) or defaults.get(ext, "")
+        return name.endswith((".xml", ".rels")) or content_type.endswith("xml")
+
+    xml = [p for p in parts if is_xml(p)]
+    if any(p.file_size > MAX_XML_PART_BYTES for p in xml):
+        raise IngestError(
+            f"{path.name} has a slide or other part that unpacks to more than "
+            f"{MAX_XML_PART_BYTES // _MB} MB; split it into smaller files and retry"
+        )
+    if sum(p.file_size for p in xml) > MAX_XML_BYTES:
+        raise IngestError(
+            f"{path.name} unpacks to more than {MAX_XML_BYTES // _MB} MB of slides and other XML; "
+            "split it into smaller files and retry"
+        )
+
+
 class PptxIngestor:
     format = "pptx"
     extensions = (".pptx",)
 
     def ingest(self, path: Path) -> SourceDocument:
         check_package(path, "PPTX")
+        _check_xml(path)
         try:
             deck = Presentation(str(path))
         except Exception as e:  # python-pptx raises several unrelated types for bad files

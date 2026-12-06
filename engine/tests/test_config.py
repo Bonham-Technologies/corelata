@@ -15,6 +15,7 @@ from corelata.config import (
     load_config,
     validate_config,
 )
+from corelata.ingest.base import MAX_UNITS
 from corelata.ingest.ocr import OcrSettings
 from tests.conftest import BASE_CONFIG
 
@@ -522,6 +523,14 @@ def test_ingest_ocr_is_off_by_default_and_auto_gives_its_languages(make_config):
     auto = make_config(ingest={"ocr": "auto", "ocr_languages": ["eng", "chi_sim"]})
     assert auto.ingest.ocr_settings() == OcrSettings(languages=("eng", "chi_sim"))
     assert make_config(ingest=None).ingest.ocr == "off"
+
+
+def test_ingest_max_units_per_source_defaults_to_the_measured_cap(make_config):
+    """CRL-177: a source holds at most this many units; the cap is positive."""
+    assert make_config().ingest.max_units_per_source == MAX_UNITS == 50_000
+    assert make_config(ingest={"max_units_per_source": 10}).ingest.max_units_per_source == 10
+    with pytest.raises(ValidationError, match="max_units_per_source"):
+        make_config(ingest={"max_units_per_source": 0})
 
 
 def test_ingest_ocr_off_written_bare_in_yaml_reads_as_off(tmp_path):

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from corelata.ingest.base import IngestError
 from corelata.ingest.coglossa import CoglossaExportError, load_coglossa_export
 from corelata.schema import BlockKind, SourceKind
 
@@ -127,3 +128,15 @@ def test_spans_and_guide_text_that_read_as_instructions_are_suspect(tmp_path):
     assert main.units[0].meta["suspect"] is True and "suspect" not in main.units[1].meta
     assert guide.units[0].meta == {"part": "summary", "suspect": True}
     assert guide.units[1].meta == {"part": "style_guide"}
+
+
+def test_an_export_past_the_unit_cap_is_refused(tmp_path):
+    """CRL-177: the translation and its guide are each held to `ingest.max_units_per_source`."""
+    path = write(tmp_path, export())
+    main, guide = load_coglossa_export("src1", path, max_units=3)  # 2 spans, 3 guide entries
+    assert (len(main.units), len(guide.units)) == (2, 3)
+    with pytest.raises(IngestError, match=r"holds more than 2 units") as e:
+        load_coglossa_export("src1", path, max_units=2)
+    assert "split it into smaller files and retry" in str(e.value)
+    with pytest.raises(IngestError, match=r"letter\.coglossa\.json holds more than 1 "):
+        load_coglossa_export("src1", path, max_units=1)
