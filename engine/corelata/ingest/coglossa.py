@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from corelata.ingest.base import IngestError, file_sha256, read_utf8
+from corelata.ingest.base import MAX_UNITS, IngestError, file_sha256, read_utf8, too_many_units
 from corelata.ingest.injection import suspect_meta
 from corelata.schema import BlockKind, Source, SourceKind, SourceUnit
 
@@ -85,7 +85,9 @@ def _parse(path: Path) -> CoglossaExport:
         raise CoglossaExportError(f"{path.name}: {where}: {first['msg']}") from e
 
 
-def load_coglossa_export(source_id: str, path: Path) -> list[Source]:
+def load_coglossa_export(source_id: str, path: Path, *, max_units: int = MAX_UNITS) -> list[Source]:
+    """`max_units`: `ingest.max_units_per_source` (CRL-177), which the translation and the guide
+    are each held to, like any other source."""
     export = _parse(path)
     run_id = export.run_id or "unknown"
     units = [
@@ -107,6 +109,8 @@ def load_coglossa_export(source_id: str, path: Path) -> list[Source]:
     ]
     if not units:
         raise CoglossaExportError(f"{path.name} contains no usable text (no spans)")
+    if len(units) > max_units:
+        raise too_many_units(path.name, max_units)
     sha = file_sha256(path)
     main = Source(
         id=source_id,
@@ -131,6 +135,8 @@ def load_coglossa_export(source_id: str, path: Path) -> list[Source]:
     ]
     if not guide_texts:
         return [main]
+    if len(guide_texts) > max_units:
+        raise too_many_units(path.name, max_units)
     guide = Source(
         id=f"{source_id}-guide",
         kind=SourceKind.COGLOSSA_EXPORT,

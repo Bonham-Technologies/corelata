@@ -207,6 +207,7 @@ async def upload_source(
         data,
         coglossa_export=kind is SourceKind.COGLOSSA_EXPORT,
         ocr=ctx.cfg.ingest.ocr_settings(),  # scanned PDF pages are read here, off the loop
+        max_units=ctx.cfg.ingest.max_units_per_source,
         statement=statement,
     )
     return await added_views(ctx, project_id, added, response)

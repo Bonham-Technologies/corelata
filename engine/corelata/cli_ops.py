@@ -12,7 +12,7 @@ from pathlib import Path
 from corelata import removal, service
 from corelata.config import ConfigError, CorelataConfig, default_config_path, load_config
 from corelata.exports import DocxExportError, dump_json, write_outputs
-from corelata.ingest.base import IngestError
+from corelata.ingest.base import MAX_UNITS, IngestError
 from corelata.ingest.ocr import OcrSettings
 from corelata.logs import configure_json_logging, remove_json_logging
 from corelata.prompts.check import validate_prompts
@@ -237,11 +237,20 @@ async def _ingest_files(
     exports: list[Path],
     ocr: OcrSettings | None = None,
     statement: dict[str, str] | None = None,
+    *,
+    max_units: int = MAX_UNITS,
 ) -> list[uuid.UUID]:
     ids: list[uuid.UUID] = []
     for path in inputs:
         ids += await service.add_source(
-            db, storage, project_id, path.name, _read(path), ocr=ocr, statement=statement
+            db,
+            storage,
+            project_id,
+            path.name,
+            _read(path),
+            ocr=ocr,
+            max_units=max_units,
+            statement=statement,
         )
     for path in exports:
         ids += await service.add_source(
@@ -251,6 +260,7 @@ async def _ingest_files(
             path.name,
             _read(path),
             coglossa_export=True,
+            max_units=max_units,
             statement=statement,
         )
     return ids
@@ -284,6 +294,7 @@ def _ingest(args: argparse.Namespace) -> int:
             args.coglossa_export,
             cfg.ingest.ocr_settings(),
             statement,
+            max_units=cfg.ingest.max_units_per_source,
         )
 
     for sid in _with_db(cfg, go):
@@ -330,7 +341,13 @@ def _queue_run(args: argparse.Namespace) -> int:
             await _check_parent(db, parent, args.project)
         pid = await service.create_project(db, args.project)
         ingested = await _ingest_files(
-            db, storage, pid, args.inputs, args.coglossa_export, cfg.ingest.ocr_settings()
+            db,
+            storage,
+            pid,
+            args.inputs,
+            args.coglossa_export,
+            cfg.ingest.ocr_settings(),
+            max_units=cfg.ingest.max_units_per_source,
         )
         # a file the project has already gives its source back (CRL-126): listed once
         ids = list(dict.fromkeys([*source_ids, *ingested]))
@@ -362,7 +379,13 @@ def _queue_discover(args: argparse.Namespace) -> int:
     async def go(db: Database, queue: service.JobQueue) -> uuid.UUID:
         pid = await service.create_project(db, args.project)
         ingested = await _ingest_files(
-            db, storage, pid, args.inputs, args.coglossa_export, cfg.ingest.ocr_settings()
+            db,
+            storage,
+            pid,
+            args.inputs,
+            args.coglossa_export,
+            cfg.ingest.ocr_settings(),
+            max_units=cfg.ingest.max_units_per_source,
         )
         # a file the project has already gives its source back (CRL-126): listed once
         ids = list(dict.fromkeys([*source_ids, *ingested]))

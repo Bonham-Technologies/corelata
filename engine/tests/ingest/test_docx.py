@@ -225,3 +225,38 @@ def test_hidden_runs_become_blocks_marked_hidden(tmp_path):
         {"hidden": True, "suspect": True},
         {"hidden": True},
     ]
+
+
+def _plain_docx(path):
+    document = docx.Document()
+    document.add_paragraph("Arrivals rose.")
+    document.save(str(path))
+    return path
+
+
+def test_a_document_that_unpacks_past_the_cap_is_refused_before_it_is_parsed(tmp_path, monkeypatch):
+    from corelata.ingest import base
+    from corelata.ingest import docx as docx_ingest
+
+    path = _plain_docx(tmp_path / "bomb.docx")
+    monkeypatch.setattr(base, "MAX_UNPACKED_BYTES", 1024)
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("python-docx opened a file past the unpack limit")
+
+    monkeypatch.setattr(docx_ingest.docx, "Document", never)
+    with pytest.raises(IngestError, match=r"bomb\.docx unpacks to more than 0 MB; split it"):
+        DocxIngestor().ingest(path)
+
+
+@pytest.mark.parametrize("name", ["locked.docx", "old.docx"])
+def test_an_encrypted_or_legacy_document_gets_the_password_or_format_message(tmp_path, name):
+    # An encrypted DOCX and a legacy .doc are both OLE compound files.
+    path = tmp_path / name
+    path.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 512)
+    with pytest.raises(
+        IngestError,
+        match=re.escape(name) + r" is password-protected or in the older binary format; remove "
+        r"the password or save it as DOCX and retry",
+    ):
+        DocxIngestor().ingest(path)
