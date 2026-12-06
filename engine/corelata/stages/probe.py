@@ -107,9 +107,12 @@ async def run_likelihood_probe(ctx: StageContext, draft: ReportBody) -> Likeliho
     lexicon = ctx.pack.lexicon
     samples = ctx.cfg.pipeline.likelihood_probe.samples
     model_key = ctx.model_key("auditor")
+    model = ctx.cfg.models[model_key]
+    judgments: list[JudgmentProbe] = []
+    if not lexicon.likelihood:  # no term to offer: an empty enum is no schema at all
+        return LikelihoodProbe(model=model.name or model_key, samples=samples, judgments=judgments)
     output_type = estimate_type(lexicon)
     terms = [t.model_dump() for t in lexicon.likelihood]
-    judgments: list[JudgmentProbe] = []
     for n, term, text, refs in probe_judgments(draft, lexicon):
         known = [r for r in refs if ctx.index.has(r)]
         if not known:
@@ -149,5 +152,4 @@ async def run_likelihood_probe(ctx: StageContext, draft: ReportBody) -> Likeliho
                 flagged=spread_flagged(lexicon, term, picked),
             )
         )
-    model = ctx.cfg.models[model_key]
     return LikelihoodProbe(model=model.name or model_key, samples=samples, judgments=judgments)
