@@ -23,7 +23,8 @@ The derived report keeps the delivered report's title, marking, key judgments, s
 sources, alternatives and gaps (their claim ids follow the claims), and reads its analysis from
 the edited report: every paragraph that holds a claim, under its heading. The sections the
 renders add (cited passages, incomplete stages, open findings, how the report was produced) are
-Corelata's own text and are not read."""
+Corelata's own text, written as lists, and their list items are not read; any other paragraph
+under their headings is the analyst's."""
 
 import difflib
 import re
@@ -108,6 +109,7 @@ class _Delivered:
     lines: dict[str, str] = field(default_factory=dict)  # a rendered line -> its canonical text
     sentences: dict[str, str] = field(default_factory=dict)  # rendered sentence -> canonical
     refs: set[str] = field(default_factory=set)  # every reference-number tail the render wrote
+    other: set[str] = field(default_factory=set)  # render text outside the outline (HTML footer)
 
 
 def _variants(
@@ -127,8 +129,23 @@ def _variants(
     return {norm(h + b + t) for h in heads for b in bodies for t in tails}
 
 
+def _html_footer(report: Report) -> str:
+    """The line the HTML render ends with (`render/templates/report.html.j2`), outside the
+    outline: Corelata's text, never the analyst's."""
+    meta = report.metadata
+    profile = f" · profile {meta.profile}" if meta.profile else ""
+    status = meta.status.value if meta.status else "unknown"
+    return norm(
+        f"Corelata run {meta.run_id or '-'} · pack {meta.pack_name} {meta.pack_hash}{profile}"
+        f" · status {status} · iteration {meta.iteration}"
+    )
+
+
 def _delivered(report: Report, pack: ResolvedPack, sources: list[Source]) -> _Delivered:
     out = _Delivered()
+    footer = _html_footer(report)
+    out.lines[footer] = footer
+    out.other.update(split_sentences(footer))
     generated = False
     seen: Counter[str] = Counter()
     for block in build_outline(report, pack, sources):
@@ -171,7 +188,9 @@ def _canonical(sentence: str, delivered: _Delivered) -> str:
 
 def _read(report: Source, markings: list[str], delivered: _Delivered) -> list[_Sentence]:
     """The edited report's sentences in order: every visible unit's but headings, a line that is
-    only a handling marking, and the sections the renders add (`GENERATED`)."""
+    only a handling marking, and the list items of the sections the renders add (`GENERATED`).
+    The renders write those sections as lists only, so any other unit under one of their headings
+    (a paragraph typed below the last of them) is the analyst's and is read."""
     marking = {norm(m) for m in markings}
     out: list[_Sentence] = []
     heading, generated = "", False
@@ -181,7 +200,7 @@ def _read(report: Source, markings: list[str], delivered: _Delivered) -> list[_S
             heading = _NUMBERED.sub("", text)
             generated = heading in GENERATED
             continue
-        if generated or not text or text in marking:
+        if (generated and unit.kind is BlockKind.LIST_ITEM) or not text or text in marking:
             continue
         if text in delivered.lines:  # a paragraph left as delivered
             parts = split_sentences(delivered.lines[text])
@@ -235,7 +254,7 @@ def align(
     shown = _delivered(delivered.report, pack, sources)
     sentences = _read(report, pack.lexicon.handling_markings, shown)
     keys = [s.text for s in sentences]
-    pool = {s for b in shown.blocks for s in b.sentences}
+    pool = {s for b in shown.blocks for s in b.sentences} | shown.other
     claims = delivered.report.claims
     verbatim: dict[str, list[str]] = {}
     for c in claims:

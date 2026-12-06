@@ -3,13 +3,16 @@ records who wrote each sentence."""
 
 import json
 import shutil
+import tempfile
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 import yaml
 
 from corelata.cli import main
 from corelata.exports import render_outputs
+from corelata.ingest.units import make_source
 from corelata.llm.agent import CallLog
 from corelata.llm.payload import parse_input
 from corelata.llm.types import PermanentBackendError
@@ -76,7 +79,9 @@ def edited_check(make_config, fake_backend):
     """Deliver a run, read its DOCX back as the analyst downloads it, apply the edits, and check
     the edited report against the run."""
 
-    async def _go(*edits, cfg=None, pack=None, marks=(), statement="", observer=None, down=None):
+    async def _go(
+        *edits, cfg=None, pack=None, marks=(), statement="", observer=None, down=None, append=""
+    ):
         cfg = cfg or make_config()
         pack = pack or load_run_pack(cfg, None)
         llm = {"backends": {"fake": fake_backend}, "prompts": PromptLibrary()}
@@ -94,6 +99,12 @@ def edited_check(make_config, fake_backend):
             fake_backend.script(down, *[PermanentBackendError("down")] * 2)
         snapshot = ResolvedPack.model_validate(delivered.pack_snapshot)
         report = apply_edits(delivered_docx(delivered, snapshot), list(edits))
+        if append:  # a paragraph typed at the very end, below the renders' own last section
+            last = report.units[-1]
+            extra = last.model_copy(
+                update={"id": "u-end", "text": append, "kind": BlockKind.PARAGRAPH}
+            )
+            report = report.model_copy(update={"units": [*report.units, extra]})
         final = [f for f in delivered.findings if f.iteration == delivered.iterations]
         check = await run_check(
             cfg,
@@ -195,6 +206,44 @@ async def test_edited_and_added_sentences_are_labelled_and_audited(edited_check)
     # the analysis reads as the edited report: the addition sits in its paragraph
     paragraphs = [p for s in rec.report.analysis for p in s.paragraphs]
     assert paragraphs[-1].claim_ids == ["c3", "e2"]
+
+
+async def test_a_paragraph_added_under_a_generated_section_is_audited(
+    edited_check, fake_backend, make_config
+):
+    """The renders write their own sections (here "Cited passages", the last one) as lists; a
+    paragraph the analyst types below them is the analyst's, not Corelata's, and is audited."""
+    cfg = make_config(pipeline={"evidence_quotes": "required"})
+    added = "Shipping lines will move their hubs to Burgas."
+    _, rec = await edited_check(cfg=cfg, append=added)
+    [structurer] = _requests(fake_backend, "structurer")
+    assert structurer["sentences"] == [added]
+    [mine] = [s for s in rec.report.metadata.edits.sentences if s.text == added]
+    assert mine.origin is SentenceOrigin.ANALYST_ADDED and mine.claim_id == "e1"
+    assert len(_requests(fake_backend, "auditor")) == 1
+    tc8 = next(f for f in rec.findings if f.rule_id == "icd203.tc.8")
+    assert tc8.verdict is Verdict.FAIL and tc8.claim_ids == ["e1"]
+
+
+@pytest.mark.parametrize("fmt", ["docx", "md", "html"])
+async def test_every_render_of_an_unedited_report_reads_as_delivered(
+    edited_check, make_config, fmt
+):
+    """Each render the analyst can download, with every section the renders add (cited passages,
+    how the report was produced) and the HTML footer, aligns with no sentence of the analyst's."""
+    delivered, _ = await edited_check(cfg=make_config(pipeline={"evidence_quotes": "required"}))
+    pack = ResolvedPack.model_validate(delivered.pack_snapshot)
+    pack = pack.model_copy(
+        update={"format": pack.format.model_copy(update={"production_statement": True})}
+    )
+    data = render_outputs(delivered, pack, with_claim_ids=False, formats=(fmt,))[f"report.{fmt}"]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / f"report.{fmt}"
+        path.write_bytes(data if isinstance(data, bytes) else data.encode())
+        report = make_source(REPORT_ID, path)
+    a = align(report, DeliveredRun("d1", delivered.report), pack, delivered.sources)
+    assert [a.sentences[i].text for i in a.new] == []
+    assert a.removed == [] and a.carried == ["c0", "c1", "c2", "c3"]
 
 
 async def test_a_deleted_claim_is_removed_and_flagged_when_a_key_judgment_rested_on_it(
@@ -417,8 +466,8 @@ def _structured(n: int):
 
 
 def test_markdown_renders_and_generated_sections_are_read_as_delivered():
-    """The renders' own appendices are never the analyst's text, and a Markdown copy of the
-    report reads as delivered."""
+    """The renders' own appendices (their list items) are never the analyst's text, and a
+    Markdown copy of the report reads as delivered."""
     delivered = DeliveredRun("d", _paraphrased())
     md = [
         "# Varna",
@@ -434,7 +483,13 @@ def test_markdown_renders_and_generated_sections_are_read_as_delivered():
         "## Audit findings open at delivery",
         "icd203.tc.8 (major): whatever.",
     ]
-    a = align(_report(*md), delivered, PACK, [])
+    report = _report(*md)
+    generated = {"Anything at all here.", "icd203.tc.8 (major): whatever."}
+    units = [
+        u.model_copy(update={"kind": BlockKind.LIST_ITEM}) if u.text in generated else u
+        for u in report.units
+    ]
+    a = align(report.model_copy(update={"units": units}), delivered, PACK, [])
     assert a.new == [] and a.removed == [] and a.carried == ["c1", "c2", "c3", "c4"]
     assert len(a.sentences) == 6
     assert [p.claim_ids for x in derive(a, None).body.analysis for p in x.paragraphs] == [

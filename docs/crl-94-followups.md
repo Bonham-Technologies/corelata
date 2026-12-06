@@ -76,8 +76,10 @@ CRL-168 amendment). The alignment itself is described in `engine/corelata/stages
   ids, list numbers, bullets and bold leads taken off. A delivered claim whose text the writer
   paraphrased in its paragraphs (so no sentence is its text) is carried over while every
   sentence of the paragraphs and items that list it is still there. The sections the renders
-  add (cited passages, incomplete stages, open findings, how the report was produced) are not
-  read.
+  add (cited passages, incomplete stages, open findings, how the report was produced) are
+  written as lists, and their list items are not read; any other paragraph under their headings
+  (one typed below the last of them) is the analyst's and is checked. The HTML render's footer
+  line is delivered text.
 - **R-CRL168-2 (edited or added).** A sentence of the analyst's is `analyst_edited` when a
   delivered sentence that is gone reads like it (`difflib` ratio at least 0.6, `SIMILAR`), and
   its `parent_claim_id` is that sentence's claim (null for delivered text that was no claim).
