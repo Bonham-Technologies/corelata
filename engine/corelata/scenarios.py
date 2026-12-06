@@ -12,7 +12,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from corelata.config import CorelataConfig, PipelineConfig
+from corelata.config import CorelataConfig, PipelineConfig, RoleConfig
 from corelata.ingest.units import source_from_html, source_from_paragraphs
 from corelata.llm.agent import CallLog
 from corelata.llm.types import Backend
@@ -167,6 +167,8 @@ class Scenario(_Strict):
     # project memory (as before); present, it reads them when `pipeline.prior_judgments`
     # (here or in the config) has `max_reports` above 0.
     prior_reports: list[ScenarioPriorReport] | None = None
+    # CRL-145: the run has a verifier; the config's `roles.verifier`, else the auditor's model
+    verifier: bool = False
     expect: ScenarioExpect
 
     @model_validator(mode="after")
@@ -246,6 +248,9 @@ async def run_scenario(
     if scenario.pipeline:
         pipeline = PipelineConfig.model_validate({**cfg.pipeline.model_dump(), **scenario.pipeline})
         cfg = cfg.model_copy(update={"pipeline": pipeline})
+    if scenario.verifier and cfg.roles.verifier is None:
+        verifier = RoleConfig(model=cfg.roles.auditor.model)
+        cfg = cfg.model_copy(update={"roles": cfg.roles.model_copy(update={"verifier": verifier})})
     if scenario.report is not None:
         return await run_check(
             cfg,

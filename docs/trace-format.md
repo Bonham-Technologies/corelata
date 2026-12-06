@@ -193,6 +193,33 @@ locator, and where in the report it is cited; the claim carries its `quotes`, wh
 screen's Claims tab marks inside each evidence passage (the whole passage shows when the browser
 cannot find a quote the engine matched fuzzily).
 
+## Claim verification
+
+With `roles.verifier` set (CRL-145), each iteration has a `verifying` stage after `conveying`
+that asks the verifier about every claim that cites a unit. Its `output` is `{"verdicts": [...]}`,
+one entry per claim in claim order:
+
+| Key | Meaning |
+|---|---|
+| `claim_id` | the claim judged |
+| `verdict` | `supported`, `partly` or `not_supported` |
+| `reason` | the verifier's reason, one line of at most 300 characters |
+| `cited_units` | the refs the verifier read, as the claim cites them |
+| `iteration` | the iteration whose draft was judged |
+| `prompt_id`, `prompt_version` | the prompt used (`verifier`, 1) |
+| `model` | the model id sent to the server |
+
+The delivered report's `metadata.verifications` lists the same entries for the delivered draft;
+it is absent when the run had no verifier or the last verification did not complete. Each call is
+in `llm_calls[]` with `role` `verifier`, and `prompt_versions` lists `verifier`. A
+`not_supported` verdict fails `icd203.tc.8` as an engine check (routed to the writer), with
+`verifier: c3 not supported by src1/u2: <reason>` among its problems and the claim in
+`claim_ids`; when the auditor already failed the rule the problem is appended to its evidence,
+as quote problems are. A verifying stage that still fails after its retry leaves a failed stage
+row with the error, and `metadata.degradations` gets `verification incomplete after N attempts:
+<error>`. A run without a verifier has no `verifying` stage, no verifier entry in
+`prompt_versions` and no `verifications` key.
+
 ## Invariants (spec §8.4)
 
 1. Every claim in a report delivered `clean` has at least one evidence unit ref.

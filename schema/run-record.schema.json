@@ -114,6 +114,57 @@
       "title": "ClaimMark",
       "type": "string"
     },
+    "ClaimVerification": {
+      "description": "One verdict as the run records it: in the `verifying` stage's output (every iteration) and\nin the delivered report's `metadata.verifications` (the delivered draft's).",
+      "properties": {
+        "cited_units": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cited Units",
+          "type": "array"
+        },
+        "claim_id": {
+          "title": "Claim Id",
+          "type": "string"
+        },
+        "iteration": {
+          "title": "Iteration",
+          "type": "integer"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "prompt_id": {
+          "title": "Prompt Id",
+          "type": "string"
+        },
+        "prompt_version": {
+          "title": "Prompt Version",
+          "type": "integer"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/SupportVerdict"
+        }
+      },
+      "required": [
+        "claim_id",
+        "verdict",
+        "reason",
+        "cited_units",
+        "iteration",
+        "prompt_id",
+        "prompt_version",
+        "model"
+      ],
+      "title": "ClaimVerification",
+      "type": "object"
+    },
     "Confidence": {
       "enum": [
         "high",
@@ -858,6 +909,13 @@
             }
           ],
           "default": null
+        },
+        "verifications": {
+          "items": {
+            "$ref": "#/$defs/ClaimVerification"
+          },
+          "title": "Verifications",
+          "type": "array"
         }
       },
       "required": [
@@ -938,6 +996,7 @@
         "structuring",
         "drafting",
         "conveying",
+        "verifying",
         "auditing",
         "rendering",
         "completed",
@@ -1245,6 +1304,15 @@
         "insufficient"
       ],
       "title": "Substance",
+      "type": "string"
+    },
+    "SupportVerdict": {
+      "enum": [
+        "supported",
+        "partly",
+        "not_supported"
+      ],
+      "title": "SupportVerdict",
       "type": "string"
     },
     "Usage": {

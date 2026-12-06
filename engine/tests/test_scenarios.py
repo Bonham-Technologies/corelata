@@ -44,6 +44,7 @@ def test_fixture_directory_has_the_expected_set():
         "thin-material",
         "unsourced-fixed-one-loop",
         "unsourced-unfixable",
+        "unsupported-claim-fixed-one-loop",
     ]
     assert all(s.description for s in SCENARIOS)
 

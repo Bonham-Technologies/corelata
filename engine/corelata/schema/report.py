@@ -5,6 +5,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, model_validator
 
+from corelata.schema.verify import ClaimVerification
+
 
 class Confidence(StrEnum):
     HIGH = "high"
@@ -279,6 +281,10 @@ class ReportMetadata(BaseModel):
     # CRL-97: the earlier accepted reports the writer read, so `changes_from_previous` can name
     # them in the renders; left out when there are none.
     prior_reports: list[PriorReportRef] = Field(default_factory=list, exclude_if=_empty)
+    # CRL-145: the verifier's verdicts on the delivered draft's claims, one per claim that cites a
+    # unit, when `roles.verifier` is set; left out when there are none, so a report made without
+    # the verifier serialises as it did before.
+    verifications: list[ClaimVerification] = Field(default_factory=list, exclude_if=_empty)
 
 
 class Report(ReportBody):

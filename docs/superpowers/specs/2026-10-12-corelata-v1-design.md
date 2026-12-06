@@ -127,6 +127,7 @@ Roles are typed config (`RolesConfig`), each mapped to a model key, each with a 
 | `auditor` | draft `Report`, resolved rules, lexicon, the source units each claim cites | `AuditResult` (findings only) | edit: `AuditResult` has no report field |
 | `profiler` | example reports, plus the base pack's rule ids, template and lexicon so it proposes only valid overrides | `Profile` with `draft: true` | be used in a run |
 | `structurer` (CRL-94) | a finished report's blocks and sentences, template, lexicon, digests, the sources' units | `ReportBody` whose claims are the report's sentences | write words of its own: the engine checks every text against the report |
+| `verifier` (CRL-145, optional) | one claim of the conveyed draft and the units it cites, with their quotes | `ClaimSupport{verdict, reason}` | edit: the engine turns `not_supported` into an `icd203.tc.8` finding (§8.1 amendment) |
 
 ## §5 Ingest and sources
 
@@ -480,6 +481,20 @@ marked `meta.hidden`, which the record keeps and the run's context leaves out (`
 no model request, schema enum or validator sees them; a unit whose text matches the instruction
 heuristic (`ingest/injection.py`) carries `meta.suspect` and reaches the models with
 `"suspect": true`. A source with neither is the same object and its payloads are unchanged.
+
+CRL-145 amendment (claim verification): `roles.verifier` (optional, unset by default) adds a
+role that reads one claim and the units it cites (with their quotes when `evidence_quotes` is on)
+and returns `ClaimSupport{verdict: supported | partly | not_supported, reason}`; it cannot edit.
+The state machine gains `verifying` between `conveying` and `auditing`: one call per claim that
+cites a unit, every iteration, recorded as the stage's output (`ClaimVerification{claim_id,
+verdict, reason, cited_units, iteration, prompt_id, prompt_version, model}`), with the delivered
+draft's verdicts in `ReportMetadata.verifications` (left out of every dump when empty). A
+`not_supported` verdict fails `icd203.tc.8` as an engine check naming the claim (§8.4), routed
+to the writer; it is applied on a degraded audit too (R-M11-6). A verifying failure after the
+stage retry degrades the run like a conveyor failure: "verification incomplete after N attempts:
+<error>" in `metadata.degradations`, the draft audited without verdicts. Unset, the role is left
+out of the config dump and no request, prompt, payload or `config_hash` changes. A check run
+(CRL-94) has no verifier.
 
 ### §8.2 Audit schema
 
