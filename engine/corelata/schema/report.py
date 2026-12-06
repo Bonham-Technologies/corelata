@@ -3,7 +3,7 @@
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, create_model, model_validator
 
 
 class Confidence(StrEnum):
@@ -238,6 +238,29 @@ class ReportBody(ReportBodyWithChanges):
     source_summary: SourceSummaryStatement | None = Field(None, exclude_if=_no_summary)
 
 
+# CRL-169: a writer or conveyor reply when the pack orders its handling markings. The per-call
+# schema does not ask for the marking, so the reply is parsed without it (a stray one the model
+# sends is ignored) and the engine sets it (`stages.marking`). Named like `ReportBody`, as the
+# request names its schema after the type it parses.
+UnmarkedReportBody = create_model(
+    "ReportBody",
+    __base__=ReportBody,
+    __doc__=ReportBody.__doc__,
+    handling_marking=(str, ""),
+)
+
+
+class MarkingBasis(BaseModel):
+    """How the engine set the report's handling marking (CRL-169): the marking, the rule, the
+    source whose stated marking decided it (the first in run order with that marking), and the
+    stated marking of every source the rule considered."""
+
+    marking: str
+    source_id: str
+    rule: str
+    sources: dict[str, str]
+
+
 class ReportStatus(StrEnum):
     CLEAN = "clean"
     FINDINGS_OPEN = "findings_open"
@@ -265,6 +288,10 @@ class PriorReport(PriorReportRef):
     cut: bool = False
 
 
+def _no_basis(basis: "MarkingBasis | None") -> bool:
+    return basis is None
+
+
 class ReportMetadata(BaseModel):
     run_id: str | None = None
     pack_name: str
@@ -279,6 +306,9 @@ class ReportMetadata(BaseModel):
     # CRL-97: the earlier accepted reports the writer read, so `changes_from_previous` can name
     # them in the renders; left out when there are none.
     prior_reports: list[PriorReportRef] = Field(default_factory=list, exclude_if=_empty)
+    # CRL-169: how the engine set the handling marking, when the pack orders its markings; left
+    # out when the model chose it, so such a report serialises as before.
+    marking: MarkingBasis | None = Field(None, exclude_if=_no_basis)
 
 
 class Report(ReportBody):

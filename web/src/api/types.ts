@@ -76,6 +76,16 @@ export type ReportSourceEntry = {
  * stated, which the generated type, read from the model's defaults, does not say. */
 export type SourceStatement = Partial<S["SourceStatement"]>;
 
+/** How the engine set a report's handling marking from its sources' (CRL-169, the engine's
+ * `MarkingBasis`): the marking, the source whose stated marking decided it, the rule, and the
+ * stated marking of each source the rule considered. */
+export type MarkingBasis = {
+  marking: string;
+  source_id: string;
+  rule: string;
+  sources: Record<string, string>;
+};
+
 /** The delivered report as `report.json` serves it (the engine's `Report`; not in the OpenAPI
  * document because the route returns bytes). Only the fields the review screen reads. */
 export type ReportJson = {
@@ -93,5 +103,7 @@ export type ReportJson = {
     open_findings: string[];
     /** Stages the report was delivered without (R-M11-2); absent before M11. */
     degradations?: string[];
+    /** How the engine set the handling marking (CRL-169); absent when the model chose it. */
+    marking?: MarkingBasis;
   };
 };

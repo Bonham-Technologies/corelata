@@ -98,6 +98,14 @@ class Lexicon(_Strict):
     confidence_definitions: dict[Confidence, str]
     source_descriptors: list[str]
     handling_markings: list[str] = Field(min_length=1)
+    # CRL-169: `least_to_most_restrictive` declares `handling_markings` ordered, least restrictive
+    # first. The writer is then not asked for the report's marking: the engine sets it to the most
+    # restrictive marking the analyst stated for the sources the claims cite, and every source of
+    # a run must have one stated. Unset, as in every lexicon before, the model chooses from the
+    # list; it is left out of every dump then, so such a pack hashes as it did.
+    handling_markings_order: Literal["least_to_most_restrictive"] | None = Field(
+        None, exclude_if=_unset
+    )
     # CRL-96: the terms a source entry's `access` takes. A non-empty list asks every source entry
     # for its date of information, origin and access; an empty one (every lexicon before CRL-96)
     # asks for none of them and is left out of every dump, so such a pack hashes as it did.
@@ -114,8 +122,27 @@ class Lexicon(_Strict):
     unlisted_probability_words: list[str] = Field(default_factory=list, exclude_if=_empty)
     confidence_phrases: list[str] = Field(default_factory=list, exclude_if=_empty)
 
+    @model_validator(mode="after")
+    def _one_place_each(self) -> "Lexicon":
+        # an ordered list ranks each marking once; a repeat would leave its rank ambiguous
+        if self.orders_markings:
+            seen: set[str] = set()
+            for marking in self.handling_markings:
+                if marking in seen:
+                    raise ValueError(
+                        f"handling_markings lists '{marking}' twice; an ordered list names each "
+                        "marking once"
+                    )
+                seen.add(marking)
+        return self
+
     def terms(self) -> set[str]:
         return {t.term for t in self.likelihood}
+
+    @property
+    def orders_markings(self) -> bool:
+        """The engine sets the report's handling marking from its sources' (CRL-169)."""
+        return self.handling_markings_order is not None
 
     @property
     def checks_wording(self) -> bool:
@@ -124,9 +151,10 @@ class Lexicon(_Strict):
 
     def model_view(self) -> dict[str, object]:
         """The lexicon as the writer and auditor read it: without the wording lists, which only
-        the engine reads (CRL-136). The prompts call the lexicon the only terms the model may
-        use, so a list of words to avoid would read as permission."""
-        return self.model_dump(exclude=set(WORDING_LISTS))
+        the engine reads (CRL-136), or the markings' order (CRL-169). The prompts call the
+        lexicon the only terms the model may use, so a list of words to avoid would read as
+        permission."""
+        return self.model_dump(exclude={*WORDING_LISTS, "handling_markings_order"})
 
 
 WORDING_LISTS = ("likelihood_alternates", "unlisted_probability_words", "confidence_phrases")

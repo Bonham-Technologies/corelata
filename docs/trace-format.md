@@ -56,7 +56,7 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
 - Delivered: `report` — the final conveyed draft (the writer's when the conveyance was skipped)
   plus `metadata` (`run_id`, `pack_name`, `pack_hash`, `profile`, `iteration`, `status`,
   `open_findings` ids, `degradations`: the stages it was delivered without, M11; absent in older
-  traces, read as empty; `prior_reports`, CRL-97, below).
+  traces, read as empty; `prior_reports`, CRL-97, below; `marking`, CRL-169, below).
 - Review (CRL-139): `review_marks[]` — every mark a reviewer put on a claim of the delivered
   report, in the order they were made (`claim_id`, `mark`: `checked` or `disputed`, `comment`, `actor`, `at`); a
   claim's latest mark is its mark. The worker stores `trace.json` when the run completes, before
@@ -146,6 +146,21 @@ different value, blank included, that stage's `output` has `stated_overrides`: o
 field, model_value, stated_value}` per value the engine wrote over; a drafting or conveying
 output without it changed nothing. A check run states nothing over the report it checks, so its
 sources have no `stated`. Sources with nothing stated, and every older trace, have neither key.
+
+CRL-169: `stated` may also carry `handling_marking`, the source's handling marking from the pack's
+`handling_markings`. When the run's pack declares its markings ordered
+(`lexicon.handling_markings_order: least_to_most_restrictive` in `pack_snapshot`), the writer and
+the conveyor are not asked for the report's `handling_marking`: after every writer and conveyor
+reply the engine sets it, and that stage's `output` has `marking`: `{marking, source_id, rule,
+sources}`, where `marking` is the most restrictive stated marking (latest in the list) among the
+sources the claims cite, `source_id` the first source in run order with it (the deciding source),
+`rule` the rule applied (`most restrictive stated marking among the sources the claims cite`, or
+`... among all the run's sources (no claim cites one)` when no claim cites a source) and `sources`
+each considered source's stated marking. The delivered report's `metadata.marking` holds the same
+object for the delivered draft. A run whose sources do not all state a marking, under an ordered
+pack or when another of its sources states one, fails at `ingesting` before any model call, its
+error naming each such source. Runs under a pack without an order, and every older trace, have
+no `marking` key and the model chose the marking.
 
 `report.source_summary` (CRL-96) is present when the pack's template listed `source_summary`:
 `{strengths_and_weaknesses, key_sources, corroboration, conflicting_sources}`, the two lists

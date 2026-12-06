@@ -83,3 +83,39 @@ async def test_a_run_carries_the_statement_and_keeps_it_after_an_edit(api):
         "origin",
     }
     assert trace["sources"][0]["stated"]["origin"] == "Varna Daily"
+
+
+async def test_a_handling_marking_is_stated_and_a_mix_is_refused_at_queueing(api):
+    """CRL-169: a source's handling marking, by PATCH or as an upload's form field, checked
+    against the pack's list; a run over a source with one and a source without is refused, the
+    error naming the source without."""
+    pid, sid = await project_with_source(api)
+    bad = await _patch(api, pid, sid, handling_marking="SECRET")
+    assert bad.status_code == 422 and "handling marking 'SECRET' is not in" in bad.text
+    edited = await _patch(api, pid, sid, handling_marking="UNCLASSIFIED")
+    assert edited.json()["stated"] == {"handling_marking": "UNCLASSIFIED"}
+    added = await api.client.post(
+        f"/api/projects/{pid}/sources",
+        files={"file": ("rail.txt", b"Rail link opened in 2026.", "text/plain")},
+        data={"origin": "Rail board"},
+    )
+    assert added.status_code == 201, added.text
+    other = added.json()[0]["id"]
+    refused = await api.client.post(
+        "/api/runs",
+        json={"project_id": pid, "source_ids": [sid, other], "value_statement": STATEMENT},
+    )
+    assert refused.status_code == 422
+    assert "source rail.txt: no handling marking is stated" in refused.text
+    again = await api.client.post(
+        f"/api/projects/{pid}/sources",
+        files={"file": ("rail.txt", b"Rail link opened in 2026.", "text/plain")},
+        data={"handling_marking": "UNCLASSIFIED"},
+    )
+    assert again.status_code == 200
+    assert again.json()[0]["stated"]["handling_marking"] == "UNCLASSIFIED"
+    started = await api.client.post(
+        "/api/runs",
+        json={"project_id": pid, "source_ids": [sid, other], "value_statement": STATEMENT},
+    )
+    assert started.status_code == 202, started.text

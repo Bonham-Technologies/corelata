@@ -166,6 +166,38 @@
       "title": "KeyJudgment",
       "type": "object"
     },
+    "MarkingBasis": {
+      "description": "How the engine set the report's handling marking (CRL-169): the marking, the rule, the\nsource whose stated marking decided it (the first in run order with that marking), and the\nstated marking of every source the rule considered.",
+      "properties": {
+        "marking": {
+          "title": "Marking",
+          "type": "string"
+        },
+        "rule": {
+          "title": "Rule",
+          "type": "string"
+        },
+        "source_id": {
+          "title": "Source Id",
+          "type": "string"
+        },
+        "sources": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Sources",
+          "type": "object"
+        }
+      },
+      "required": [
+        "marking",
+        "source_id",
+        "rule",
+        "sources"
+      ],
+      "title": "MarkingBasis",
+      "type": "object"
+    },
     "Paragraph": {
       "properties": {
         "claim_ids": {
@@ -245,6 +277,17 @@
           "default": 0,
           "title": "Iteration",
           "type": "integer"
+        },
+        "marking": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarkingBasis"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "open_findings": {
           "items": {

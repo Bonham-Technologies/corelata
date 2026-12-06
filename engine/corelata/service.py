@@ -52,6 +52,7 @@ from corelata.schema import (
     Usage,
 )
 from corelata.schema.review import accept_blockers, disputed_findings, marks_view
+from corelata.stages.marking import missing_marking_errors
 from corelata.stages.stated import statement_errors
 from corelata.standards.loader import pack_hash, statement_lexicon
 from corelata.standards.schema import Lexicon, ProfileReview, ResolvedPack
@@ -591,16 +592,17 @@ async def _create_run(
 
 async def _check_statements(s: AsyncSession, req: RunRequest, lexicon: Lexicon) -> None:
     """What the analyst states about each of the run's sources must fit the lexicon the run
-    snapshots (CRL-138): a profile may allow a descriptor the run's profile does not."""
+    snapshots (CRL-138): a profile may allow a descriptor the run's profile does not. Every
+    source must state a handling marking when the pack orders its markings or another of the
+    run's sources states one (CRL-169); the error names each that does not."""
     rows = {r.id: r for r in await runs.list_sources(s, req.project_id)}
-    errors = [
-        error
+    named = [
+        (f"source {row.name}", SourceStatement.model_validate(row.stated or {}))
         for sid in req.source_ids
-        if (row := rows.get(sid)) is not None and row.stated
-        for error in statement_errors(
-            SourceStatement.model_validate(row.stated), lexicon, f"source {row.name}"
-        )
+        if (row := rows.get(sid)) is not None
     ]
+    errors = [error for name, stated in named for error in statement_errors(stated, lexicon, name)]
+    errors += missing_marking_errors(named, lexicon)
     if errors:
         raise InvalidRequestError("; ".join([*errors, "change the source or the profile"]))
 

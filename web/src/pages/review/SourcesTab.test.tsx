@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { RUN_ID, runTrace } from "../../test/fixtures";
+import { reportJson as report, RUN_ID, runTrace } from "../../test/fixtures";
 import { renderWithClient } from "../../test/render";
 import { server } from "../../test/server";
 import { expectNoEngineWords } from "../../test/engine-words";
@@ -169,4 +169,58 @@ it("labels a stated value the report does not carry as the model's", () => {
     ),
   ).toEqual([{ label: "Descriptor", value: "x", byAnalyst: false }]);
   expect(referenceLines(undefined, undefined)).toEqual([]);
+});
+
+it("shows each source's stated marking and which source set the report's (CRL-169)", async () => {
+  const [plain, coglossa] = runTrace.summary.sources;
+  const trace = {
+    ...runTrace,
+    summary: {
+      ...runTrace.summary,
+      sources: [
+        { ...plain!, stated: { handling_marking: "SECRET" } },
+        { ...coglossa!, stated: { handling_marking: "CUI" } },
+      ],
+    },
+  };
+  const marking = {
+    marking: "SECRET",
+    source_id: plain!.id,
+    rule: "most restrictive stated marking among the sources the claims cite",
+    sources: { [plain!.id]: "SECRET", [coglossa!.id]: "CUI" },
+  };
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+      HttpResponse.json({ ...report, metadata: { ...report.metadata, marking } }),
+    ),
+  );
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  const note = await screen.findByText(/set by/);
+  expect(note).toHaveTextContent(
+    `Handling marking SECRET, set by port.txt (${plain!.id}): the most restrictive stated ` +
+      "marking among the sources the claims cite.",
+  );
+  const table = screen.getByRole("table", { name: "Sources" });
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows[0]).toHaveTextContent(
+    "Handling marking: SECRET stated by analyst sets the report's marking",
+  );
+  expect(rows[1]).toHaveTextContent("Handling marking: CUI stated by analyst");
+  expect(rows[1]).not.toHaveTextContent("sets the report's marking");
+  expectNoEngineWords(table);
+});
+
+it("names the source by its id when the trace does not list it", async () => {
+  const marking = { marking: "SECRET", source_id: "src9", rule: "r", sources: {} };
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(runTrace)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+      HttpResponse.json({ ...report, metadata: { ...report.metadata, marking } }),
+    ),
+  );
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  expect(await screen.findByText(/set by/)).toHaveTextContent(
+    "Handling marking SECRET, set by src9 (src9): the r.",
+  );
 });

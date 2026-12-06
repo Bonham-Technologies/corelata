@@ -4,6 +4,8 @@ written over the writer's and conveyor's source entries, which may not have the 
 from typing import Any
 
 from corelata.schema import ReportBody, Source, SourceEntry, SourceStatement
+from corelata.schema.source import ENTRY_FIELDS
+from corelata.stages.marking import marking_errors
 from corelata.standards.schema import Lexicon, ResolvedPack
 
 # A source entry's date of information, origin and access: present only when the pack asks for
@@ -13,7 +15,8 @@ DETAIL_FIELDS = ("date_of_information", "origin", "access")
 
 def statement_errors(stated: SourceStatement, lexicon: Lexicon, source: str) -> list[str]:
     """A stated descriptor must be one of the lexicon's source descriptors, and a stated access
-    one of its `source_access` terms, where the lexicon has such a list."""
+    one of its `source_access` terms, where the lexicon has such a list; a stated handling
+    marking one of its `handling_markings` (CRL-169)."""
     errors: list[str] = []
     descriptors = lexicon.source_descriptors
     if stated.descriptor and descriptors and stated.descriptor not in descriptors:
@@ -27,13 +30,14 @@ def statement_errors(stated: SourceStatement, lexicon: Lexicon, source: str) -> 
             f"{source}: access '{stated.access}' is not in the lexicon "
             f"(allowed: {', '.join(terms)})"
         )
-    return errors
+    return errors + marking_errors(stated, lexicon, source)
 
 
 def applied_values(stated: SourceStatement, pack: ResolvedPack) -> dict[str, str]:
     """The stated values a run writes into the source's entry: all of them, less the date,
-    origin and access when the pack asks for no source details (the entry has none then)."""
-    values = stated.values()
+    origin and access when the pack asks for no source details (the entry has none then). The
+    handling marking is not an entry field (CRL-169, `stages.marking`)."""
+    values = {k: v for k, v in stated.values().items() if k in ENTRY_FIELDS}
     if pack.source_details:
         return values
     return {k: v for k, v in values.items() if k not in DETAIL_FIELDS}

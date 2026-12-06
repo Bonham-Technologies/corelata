@@ -428,6 +428,13 @@
           "title": "Descriptor",
           "type": "string"
         },
+        "handling_marking": {
+          "default": "",
+          "description": "The source's handling marking, one of the pack's handling_markings",
+          "maxLength": 200,
+          "title": "Handling Marking",
+          "type": "string"
+        },
         "origin": {
           "default": "",
           "description": "Who originated, authored or published the information",

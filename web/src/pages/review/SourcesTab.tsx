@@ -1,5 +1,10 @@
 import { useReportJson, useTrace } from "../../api/reports";
-import type { ReportSourceEntry, SourceStatement, SourceSummary } from "../../api/types";
+import type {
+  MarkingBasis,
+  ReportSourceEntry,
+  SourceStatement,
+  SourceSummary,
+} from "../../api/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
 import { plural } from "../../lib/words";
@@ -53,6 +58,19 @@ export function referenceLines(
   });
 }
 
+/** Which source set the report's handling marking, and by what rule (CRL-169): shown when the
+ * engine set it from the sources' stated markings. */
+function MarkingNote({ basis, sources }: { basis: MarkingBasis; sources: SourceSummary[] }) {
+  const source = sources.find((s) => s.id === basis.source_id);
+  return (
+    <p className="marking-basis">
+      Handling marking <strong dir="auto">{basis.marking}</strong>, set by{" "}
+      <span dir="auto">{source?.name ?? basis.source_id}</span>{" "}
+      <span className="muted">({basis.source_id})</span>: the {basis.rule}.
+    </p>
+  );
+}
+
 export function SourcesTab({ runId }: { runId: string }) {
   const trace = useTrace(runId);
   const completed = trace.data?.summary.state === "completed";
@@ -61,12 +79,14 @@ export function SourcesTab({ runId }: { runId: string }) {
   if (trace.error) return <ErrorMessage error={trace.error} />;
   const summary = trace.data!.summary;
   const entries = new Map((report.data?.sources ?? []).map((e) => [e.source_id, e]));
+  const basis = report.data?.metadata.marking;
   return (
     <div className="sources-tab">
       <p className="muted">
         Standards pack {summary.pack_name} ({summary.pack_hash.slice(0, 12)})
         {summary.profile ? `, team profile ${summary.profile}` : ""}
       </p>
+      {basis ? <MarkingNote basis={basis} sources={summary.sources} /> : null}
       <table aria-label="Sources">
         <thead>
           <tr>
@@ -113,6 +133,19 @@ export function SourcesTab({ runId }: { runId: string }) {
                     </span>
                   </div>
                 ))}
+                {s.stated?.handling_marking ? (
+                  <div className="reference-line">
+                    <span className="muted">Handling marking:</span>{" "}
+                    <span dir="auto">{s.stated.handling_marking}</span>{" "}
+                    <span className="badge stated">stated by analyst</span>
+                    {basis?.source_id === s.id ? (
+                      <>
+                        {" "}
+                        <span className="badge">sets the report&apos;s marking</span>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
               </td>
             </tr>
           ))}

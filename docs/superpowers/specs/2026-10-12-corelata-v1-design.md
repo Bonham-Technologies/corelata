@@ -40,7 +40,7 @@ or loop, and the run completes `clean` or `findings_open` with a findings sheet
 the writing timeline. `run.kind` defaults to `report` (migration 0009, add-only). The §2.3
 non-goals are unchanged. Rulings R-CRL94-1 to R-CRL94-10 in `docs/crl-94-followups.md`.
 
-**Out of scope for v1** (see §15): PDF rendering, user management and billing, live web collection, multiple report products in the base pack, classification-guide enforcement beyond a handling marking string, bundled models.
+**Out of scope for v1** (see §15): PDF rendering, user management and billing, live web collection, multiple report products in the base pack, classification-guide enforcement beyond ordering handling markings (CRL-169), bundled models.
 
 ## §2 Context and decisions
 
@@ -244,6 +244,20 @@ of a report without one. The base pack is version 1.1.0; `corelata pack diff` be
 1.1.0 lists that rule's `text`, `source` and `evidence_required`, `section_order added:
 ['source_summary']` and `source_access`.
 
+CRL-169 amendment (marking from the sources, phase 1): the lexicon may declare
+`handling_markings_order: least_to_most_restrictive`, which makes `handling_markings` an ordered
+list (least restrictive first, each marking once). The analyst states each source's
+`handling_marking` from that list (with the other source details of CRL-138); the engine, not the
+model, sets the report's marking to the most restrictive stated marking among the sources its
+claims cite (all the run's sources when no claim cites one) and records the rule and the deciding
+source (§8.1). Every source of a run must state a marking under an ordered list, and under an
+unordered one as soon as any source of the run states one: otherwise the run is refused when
+queued, and stops at `ingesting` before any model call, naming each source without one. A
+profile may not add markings to an ordered list (load error). An absent order, as in the base
+pack, is left out of the dump, so such a pack behaves and hashes as before. Corelata orders
+markings; it does not interpret a classification guide, reason about derivative classification
+or combine dissemination controls, and portion marks are phase 2 (§15).
+
 ### §6.6 Snapshot
 
 A run stores the resolved pack as JSON (`run.pack_snapshot`) and its hash (`run.pack_hash`: the first 16 hex characters of the SHA-256 of the key-sorted compact JSON of the resolved pack, excluding `docx_reference_path`; the same convention as `config_hash`). Every finding, draft and rendered report refers to the snapshot, never to the directory. Editing the pack never changes the meaning of an old run.
@@ -419,6 +433,16 @@ renders place it right after the key judgments (or before the appendices when a 
 no key judgments).
 
 Validation at the schema level: every `claim_id` referenced exists in `claims`; every `evidence` unit id exists among the run's units; every `likelihood_term`, if present, is in the lexicon; `handling_marking` is in the allowed list.
+
+CRL-169 amendment: when the lexicon orders its handling markings (§6.4), the writer's and
+conveyor's per-call schema leaves out `handling_marking`, the reply is parsed without it, and the
+engine sets it after every reply to the most restrictive marking the analyst stated for the
+sources the claims cite; the allowed-list check above applies only when the model chooses the
+marking. The stage output and `ReportMetadata.marking` record how (`MarkingBasis{marking,
+source_id, rule, sources}`, the deciding source being the first in run order with the marking);
+`ReportMetadata.marking` is left out when the model chose it. The banner never falls below any
+cited source's stated marking (property test). A check run keeps the marking of the report it
+checks.
 
 M12 amendment (CRL-29): the writer and the conveyor send a per-call variant of `ReportBody`
 (`stages/report_schema.py`) whose `Claim.evidence` items are an enum of the run's unit ids (every
@@ -950,7 +974,10 @@ M6 may slip past the first customer deployment.
   reports in the same project (§7.4). Memory across projects or of reports written outside
   Corelata stays out of scope.
 - Visual information generation (`icd203.tc.9`).
-- Classification guide enforcement beyond the handling marking allowed list.
+- Classification guide enforcement beyond the handling marking allowed list and, since CRL-169,
+  ordering it: the engine sets the banner to the most restrictive stated marking of the cited
+  sources (§6.4). Still out of scope: portion marks (CRL-169 phase 2), derivative-classification
+  reasoning, and combining dissemination controls.
 - User management, billing, cost estimation.
 - Live collection or search.
 - Bundled models.

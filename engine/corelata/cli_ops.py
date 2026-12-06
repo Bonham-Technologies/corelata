@@ -59,6 +59,7 @@ STATEMENT_OPTIONS = {
     "date_of_information": "when the source's information was issued or current",
     "origin": "who originated, authored or published the information",
     "access": "the source's access to what it reports, a term from the lexicon's source_access",
+    "handling_marking": "the source's handling marking, one of the lexicon's handling_markings",
 }
 
 
