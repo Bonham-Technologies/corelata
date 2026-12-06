@@ -1423,7 +1423,9 @@ def test_corelata_check_from_run_usage_errors(config_path, tmp_path, capsys, mon
     report = tmp_path / "r.txt"
     report.write_text("A sentence.", encoding="utf-8")
     base = ["check", str(report), "--config", str(config_path)]
-    assert main([*base, "--from-run", "nope", str(report)]) == 2
+    # the source comes before the options: Python 3.12's argparse takes no positional after them
+    with_source = ["check", str(report), str(report), "--config", str(config_path)]
+    assert main([*with_source, "--from-run", "nope"]) == 2
     assert "give no sources" in capsys.readouterr().err
     assert main([*base, "--from-run", "nope", "--profile", "x"]) == 2
     assert "pack and profile" in capsys.readouterr().err
