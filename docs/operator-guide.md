@@ -1221,6 +1221,10 @@ delivered one, sentence by sentence:
   like any unsourced claim.
 - A delivered claim the edited report no longer has is listed as removed. When a key judgment
   rested on it, the review screen flags it, since that judgment lost part of its support.
+- When the analyst changes part of a claim's text, or one sentence of a paragraph that put
+  several claims in its own words, the sentences left of it are checked again with the
+  analyst's, since the claim they stood for is gone. In the second case the paragraph's claims
+  are listed as removed: which of them a sentence stood for cannot be told.
 
 A rewritten sentence counts as edited when it is still close to the delivered one it replaces;
 otherwise it counts as added. The findings are the delivered audit's, with the new claims'

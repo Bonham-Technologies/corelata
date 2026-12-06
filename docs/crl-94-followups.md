@@ -73,29 +73,42 @@ CRL-168 amendment). The alignment itself is described in `engine/corelata/stages
 - **R-CRL168-1 (what counts as unchanged).** A sentence is unchanged when it is the text of a
   delivered claim, or other delivered text, as one of the renders wrote it: the engine compares
   it with every rendering of the delivered report (`render.outline`), with source numbers, claim
-  ids, list numbers, bullets and bold leads taken off. A delivered claim whose text the writer
-  paraphrased in its paragraphs (so no sentence is its text) is carried over while every
+  ids, list numbers, bullets and bold leads taken off. In a paragraph the analyst changed, digits
+  after its last stop are taken off only when they are the source numbers of the delivered
+  paragraph it is an edit of (one with those numbers that shares a sentence with it, or whose
+  last sentence reads like its last; Word keeps the superscript after whatever the analyst typed
+  before it). Any other digits are the analyst's text, so "rose by 4.1" is never read as a
+  delivered "rose by 4." and is sent to the models as written. A delivered claim whose text the
+  writer paraphrased in its paragraphs (so no sentence is its text) is carried over while every
   sentence of the paragraphs and items that list it is still there. The sections the renders
   add (cited passages, incomplete stages, open findings, how the report was produced) are
   written as lists, and their list items are not read; any other paragraph under their headings
   (one typed below the last of them) is the analyst's and is checked. The HTML render's footer
   line is delivered text.
 - **R-CRL168-2 (edited or added).** A sentence of the analyst's is `analyst_edited` when a
-  delivered sentence that is gone reads like it (`difflib` ratio at least 0.6, `SIMILAR`), and
-  its `parent_claim_id` is that sentence's claim (null for delivered text that was no claim).
-  Otherwise it is `analyst_added`. A delivered claim an edited sentence took the place of is not
-  counted as removed.
+  delivered sentence that is gone reads like it (`difflib` ratio at least 0.6, `SIMILAR`).
+  Otherwise it is `analyst_added`. An edited sentence's `parent_claim_id` is the one delivered
+  claim the gone sentence stood for: the claim it was word for word, or else the one
+  paraphrased claim its paragraph or item listed among those not carried over. It is null for
+  delivered text that was no claim, and when the paragraph listed several such claims, since
+  which one the sentence stood for cannot be told. A delivered claim that is some sentence's
+  parent is not counted as removed; every other claim not carried over is (R-CRL168-8).
 - **R-CRL168-3 (what follows the edit).** The derived report's claims and analysis are the
   edited report's. Its title, marking, key judgments, scope note, sources, alternatives and gaps
   are the delivered report's, with claim ids that follow the claims (a removed claim drops out,
   an edited one takes its parent's place). A key judgment the analyst reworded is therefore read
   as its sentences, as claims, but the judgment itself keeps the delivered wording.
-- **R-CRL168-4 (model calls).** The structurer reads only the new sentences, as a short report
-  of their own, with the run's sources; their claims get fresh ids (`e1`, `e2`, …). The auditor
-  reads a draft holding only the new claims, with the conditional `edited_report` block of
-  `auditor/v6` saying whole-report rules are not applicable to it; as with R-CRL94-10, a report
-  or check run's auditor prompt is byte-identical to before. An edit with no new sentence makes
-  no model call and has no `auditing` stage. A structurer failure fails the check; an auditor
+- **R-CRL168-4 (model calls).** The structurer reads only the sentences to check (the
+  analyst's, and those R-CRL168-8 checks again), as a short report of their own, with the run's
+  sources; their claims get fresh ids (`e1`, `e2`, …). The auditor reads a draft holding only
+  those claims, with the conditional `edited_report` block of `auditor/v6` saying whole-report
+  rules are not applicable to it; as with R-CRL94-10, a report or check run's auditor prompt is
+  byte-identical to before. The draft's analysis paragraphs are cut to the sentences checked,
+  so an unchanged claim that shares a paragraph with an edit is not sent. The draft keeps the
+  delivered title, marking, scope note, sources, gaps and the wording of the key judgments and
+  alternatives that rest on a new claim, as context, with every sentence of a carried claim
+  taken out of them. An edit with nothing to check makes no model call and has no `auditing`
+  stage. A structurer failure fails the check; an auditor
   failure degrades it (R-CRL94-7).
 - **R-CRL168-5 (findings).** For each rule the delta audit's `fail` wins, then a delivered
   `fail` that still names a carried claim (its ids narrowed to the carried claims), then the
@@ -111,6 +124,18 @@ CRL-168 amendment). The alignment itself is described in `engine/corelata/stages
 - **R-CRL168-7 (review marks).** The carried claims' marks are copied onto the check as
   `review_mark` rows with their reviewer and time, so the trace and the production statement
   read them; the check's marks stay closed to new marks (CRL-139).
+- **R-CRL168-8 (text a gone claim stood on).** A delivered claim that is not carried over
+  leaves text behind when the analyst changed part of what it stood on: the other sentence of a
+  two-sentence claim when one was deleted, or the other sentences of a paragraph that paraphrased
+  it when one was rewritten or deleted. Such a sentence, left in an analysis paragraph the
+  analyst changed, is checked again with the analyst's sentences: origin `model` (Corelata wrote
+  it), a new claim, and as `parent_claim_id` the claim it stood for under R-CRL168-2's rule
+  (null when its paragraph listed several). A paragraph left exactly as delivered is not checked
+  again. So no sentence of the analyst's file stands for a claim that is gone without a claim
+  and an audit of its own. A paraphrased claim whose paragraph listed others is therefore
+  counted as removed (flagged when a key judgment rested on it), and the key judgment loses it,
+  even when most of the paragraph is unchanged: which of the paragraph's new claims supports the
+  judgment is for the reviewer to say.
 - **Migration number.** `0014_run_derived_from` has `down_revision` "0012": CRL-169 was being
   built beside it with 0013, and the two are re-chained when they merge.
 

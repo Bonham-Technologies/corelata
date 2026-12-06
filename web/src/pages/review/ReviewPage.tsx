@@ -130,11 +130,12 @@ export function ReviewPage() {
         {run.data!.parent_run_id ? (
           <RevisionOf runId={runId} parentRunId={run.data!.parent_run_id} />
         ) : null}
-        {/* a check of a report the analyst edited after delivery (CRL-168) */}
-        {checked && run.data!.derived_from_run_id ? (
+        {/* a check of a report the analyst edited after delivery (CRL-168); the report keeps
+            its edits when the delivered run is deleted and the link to it is gone */}
+        {checked && (run.data!.derived_from_run_id || json.data?.metadata.edits) ? (
           <EditsSummary
             edits={json.data?.metadata.edits}
-            deliveredRunId={run.data!.derived_from_run_id}
+            deliveredRunId={run.data!.derived_from_run_id ?? null}
           />
         ) : checked ? (
           <p className="muted">

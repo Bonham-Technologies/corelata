@@ -2,6 +2,7 @@
 failure ends the run in `failed` with the error recorded; a conveyor or auditor failure is
 recorded as a degradation and the report is still delivered (R-M11-2). Nothing raises."""
 
+import asyncio
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -522,15 +523,16 @@ class _Run:
     async def _execute_edited(self, report: Source, delivered: DeliveredRun) -> RunRecord:
         """A check of a report the analyst edited after delivery (CRL-168): ingest → structuring
         → auditing → rendering, where the engine aligns the edited report with the delivered one
-        (`stages.edits`), the structurer maps only the analyst's sentences and the auditor reads
-        only them. Every other claim keeps its evidence, quotes, review mark and the delivered
-        audit's verdicts; the engine's own checks run on the whole report. With nothing edited
-        or added, no model reads the report at all."""
+        (`stages.edits`), the structurer maps only the analyst's sentences (and delivered ones
+        left standing for a claim that is gone) and the auditor reads only them. Every other claim
+        keeps its evidence, quotes, review mark and the delivered audit's verdicts; the engine's
+        own checks run on the whole report. With nothing to check, no model reads the report."""
         rec = self.record
         try:
             await self.stage(RunState.INGESTING, 0, self._ingest, lambda d: {"digested": sorted(d)})
-            # the delivered report as rendered: its pack as snapshotted, its sources in full
-            aligned = align(report, delivered, self.pack, rec.sources)
+            # the delivered report as rendered: its pack as snapshotted, its sources in full; off
+            # the event loop, since pairing sentences is CPU work that grows with the edit
+            aligned = await asyncio.to_thread(align, report, delivered, self.pack, rec.sources)
             analyst = aligned.new_report()
 
             async def structure() -> Derived:

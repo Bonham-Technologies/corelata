@@ -46,11 +46,11 @@ a delivered report outside Corelata re-imports it as a check derived from the de
 derived_from_run_id}`; `run.derived_from_run_id`, migration 0014, add-only). The check takes the
 delivered run's sources, pack snapshot, profile and statement, aligns the edit with the delivered
 report, carries every claim found word for word with its evidence, quotes and review mark (no
-model call), and sends only the rewritten and added sentences to the structurer and the
-auditor. `report.metadata.edits` records each sentence's origin (`model`, `analyst_edited`,
+model call), and sends only the rewritten and added sentences, and delivered sentences left
+standing for a claim that is gone, to the structurer and the auditor. `report.metadata.edits` records each sentence's origin (`model`, `analyst_edited`,
 `analyst_added`) and parent claim, and the claims removed, flagged when a key judgment rested on
 one. The review model (accept or return once) is unchanged and there is no in-app editing.
-Rulings R-CRL168-1 to R-CRL168-7 in `docs/crl-94-followups.md`.
+Rulings R-CRL168-1 to R-CRL168-8 in `docs/crl-94-followups.md`.
 
 **Out of scope for v1** (see §15): PDF rendering, user management and billing, live web collection, multiple report products in the base pack, classification-guide enforcement beyond a handling marking string, bundled models.
 

@@ -373,6 +373,39 @@ describe("a checked report (CRL-94)", () => {
     expectNoEngineWords(main);
   });
 
+  it("still counts the analyst's edits once the delivered run is deleted (CRL-168)", async () => {
+    serveReview({
+      ...reportJson,
+      metadata: {
+        ...reportJson.metadata,
+        edits: { unchanged: 2, edited: 0, added: 1, removed: 0, sentences: [] },
+      },
+    });
+    server.use(
+      http.get(`*/api/runs/${RUN_ID}`, () =>
+        HttpResponse.json(
+          runProgress({
+            state: "completed",
+            status: "clean",
+            kind: "check",
+            report_source_id: "s-report",
+            derived_from_run_id: null,
+            max_iterations: 0,
+          }),
+        ),
+      ),
+    );
+    renderApp(`/runs/${RUN_ID}/review`);
+    const main = screen.getByRole("main");
+    const edits = await within(main).findByRole("region", { name: "Analyst's edits" });
+    expect(
+      within(edits).getByText("2 unchanged, 0 edited, 1 added, 0 removed"),
+    ).toBeInTheDocument();
+    expect(within(edits).queryByRole("link")).toBeNull();
+    expect(within(edits).getByText(/since deleted/)).toBeInTheDocument();
+    expect(within(main).queryByText(/written outside Corelata/)).toBeNull();
+  });
+
   it("keeps the Claims, Standards and Sources tabs working, in plain words", async () => {
     serveCheck();
     const { user } = renderApp(`/runs/${RUN_ID}/review?claim=c3`);

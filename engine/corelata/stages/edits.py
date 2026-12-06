@@ -13,11 +13,16 @@ rendered (`render.outline`), so that only what changed costs a model call:
   sentence that is gone and reads like it (`SIMILAR`), `analyst_added` otherwise. It inherits
   nothing; the structurer maps it onto a claim, and the auditor checks it.
 
-A delivered claim none of whose sentences survive, and that no edited sentence took the place
-of, is removed; one a key judgment rested on is flagged. A delivered claim whose text the
-writer did not put in the report word for word (a paraphrase in its paragraphs) stands on the
-paragraphs and items that list it: it is carried over while every sentence of them is still
-there.
+A delivered claim whose text the writer did not put in the report word for word (a paraphrase
+in its paragraphs) stands on the paragraphs and items that list it: it is carried over while
+every sentence of them is still there. A delivered claim that is not carried over has lost text,
+and whatever of that text the analyst left in an analysis paragraph they changed is checked
+again like the analyst's sentences (origin `model`, with a new claim), so no sentence of the
+analyst's file is left standing for a claim that is gone. An edited or re-checked sentence's
+parent is the one delivered claim it stood for: the claim it was word for word, or the one
+paraphrased claim its paragraph listed. When the paragraph listed several, which one a
+sentence stood for cannot be told, and it has no parent. A delivered claim that is no sentence's
+parent is removed; one a key judgment rested on is flagged.
 
 The derived report keeps the delivered report's title, marking, key judgments, scope note,
 sources, alternatives and gaps (their claim ids follow the claims), and reads its analysis from
@@ -71,7 +76,8 @@ GENERATED = frozenset({QUOTES_TITLE, DEGRADATION_TITLE, APPENDIX_TITLE, PRODUCTI
 # The template's own sections; the analysis is read from every other heading.
 TEMPLATE_HEADINGS = frozenset(SECTION_TITLES.values())
 _NUMBERED = re.compile(r"^\d+\.\s+")
-# A sentence ending in its paragraph's source reference numbers, as a DOCX re-read joins them.
+# A sentence ending in its paragraph's source reference numbers, as a DOCX re-read joins them
+# (`_sentences` says when they are set aside).
 _TRAILING_REFS = re.compile(r"^(.*[.!?\"'”’)\]])(\d+(?:,\d+)*)$")
 
 
@@ -94,6 +100,7 @@ class _Block:
     index: int  # its position in that list
     claim_ids: tuple[str, ...]
     sentences: tuple[str, ...]
+    refs: str = ""  # the reference numbers the render wrote after it ("1,3"), if any
 
 
 @dataclass(frozen=True)
@@ -108,7 +115,6 @@ class _Delivered:
     blocks: list[_Block] = field(default_factory=list)
     lines: dict[str, str] = field(default_factory=dict)  # a rendered line -> its canonical text
     sentences: dict[str, str] = field(default_factory=dict)  # rendered sentence -> canonical
-    refs: set[str] = field(default_factory=set)  # every reference-number tail the render wrote
     other: set[str] = field(default_factory=set)  # render text outside the outline (HTML footer)
 
 
@@ -164,10 +170,9 @@ def _delivered(report: Report, pack: ResolvedPack, sources: list[Source]) -> _De
         for role, lead, text, refs, ids, number in items:
             canonical = norm(f"{lead} {text}" if lead else text)
             parts = split_sentences(canonical)
-            out.blocks.append(_Block(role, seen[role], tuple(ids), tuple(parts)))
+            csv = ",".join(map(str, refs))
+            out.blocks.append(_Block(role, seen[role], tuple(ids), tuple(parts), csv))
             seen[role] += 1
-            if refs:
-                out.refs.add(",".join(map(str, refs)))
             for variant in _variants(lead, text, refs, ids, number):
                 out.lines.setdefault(variant, canonical)
                 shown = split_sentences(variant)
@@ -177,13 +182,28 @@ def _delivered(report: Report, pack: ResolvedPack, sources: list[Source]) -> _De
     return out
 
 
-def _canonical(sentence: str, delivered: _Delivered) -> str:
-    if sentence in delivered.sentences:
-        return delivered.sentences[sentence]
-    m = _TRAILING_REFS.match(sentence)
-    if m and m.group(2) in delivered.refs:
-        return m.group(1)
-    return sentence
+def _sentences(text: str, delivered: _Delivered) -> list[str]:
+    """The sentences of a paragraph the analyst changed. A sentence as a render wrote it is that
+    delivered sentence. Word keeps a paragraph's reference numbers (a superscript, read back as
+    digits) after whatever the analyst typed before them, so digits after the paragraph's last
+    stop are set aside only when they are the reference numbers of the delivered paragraph this
+    one is an edit of: one with those numbers that shares a sentence with it or whose last
+    sentence reads like its last. Any other digits ("rose by 4.1") are the analyst's text."""
+    raw = split_sentences(text)
+    parts = [delivered.sentences.get(s, s) for s in raw]
+    # only the last sentence can end in them: no sentence ends at a stop with digits glued to it
+    m = _TRAILING_REFS.match(raw[-1]) if parts[-1] == raw[-1] else None
+    if m is None:
+        return parts
+    body, tail, others = m.group(1), m.group(2), set(parts[:-1])
+    if any(
+        b.refs == tail
+        and (others & set(b.sentences) or _similarity(body, b.sentences[-1]) >= SIMILAR)
+        for b in delivered.blocks
+        if b.sentences
+    ):
+        parts[-1] = body
+    return parts
 
 
 def _read(report: Source, markings: list[str], delivered: _Delivered) -> list[_Sentence]:
@@ -205,7 +225,7 @@ def _read(report: Source, markings: list[str], delivered: _Delivered) -> list[_S
         if text in delivered.lines:  # a paragraph left as delivered
             parts = split_sentences(delivered.lines[text])
         else:
-            parts = [_canonical(s, delivered) for s in split_sentences(text)]
+            parts = _sentences(text, delivered)
         out += [_Sentence(p, i, heading) for p in parts if p]
     return out
 
@@ -224,7 +244,10 @@ class Alignment:
     delivered: DeliveredRun
     claim_at: list[str | None]  # the carried delivered claim each sentence is, if any
     new: list[int]  # the positions of the analyst's sentences, in order
-    parents: dict[int, str | None]  # an edited sentence's position -> the claim it replaced
+    edited: set[int]  # those of them that took the place of a delivered sentence
+    recheck: list[int]  # delivered sentences checked again: the claim they stood in is gone
+    # an edited or re-checked sentence's position -> the one delivered claim it stands for
+    parents: dict[int, str | None]
     carried: list[str]  # delivered claims kept, in the delivered order
     replaced: dict[str, list[int]]  # a delivered claim -> the sentences that took its place
     removed: list[str]
@@ -233,14 +256,20 @@ class Alignment:
     anchors: dict[str, int]  # a carried claim -> the position it is shown at
     paragraph_claims: dict[int, list[str]]  # a unit -> the carried paraphrased claims it shows
 
+    @property
+    def to_check(self) -> list[int]:
+        """The sentences the structurer maps and the auditor reads: the analyst's and those
+        checked again, in the report's order."""
+        return sorted([*self.new, *self.recheck])
+
     def new_report(self) -> Source:
-        """The analyst's sentences as a report of their own, one unit each with the flags of the
+        """The sentences to check as a report of their own, one unit each with the flags of the
         unit it came from: what the structurer is given, so no other sentence reaches it."""
         units = [
             self.report.units[self.sentences[i].unit].model_copy(
                 update={"id": f"u{k}", "text": self.sentences[i].text, "kind": BlockKind.PARAGRAPH}
             )
-            for k, i in enumerate(self.new, start=1)
+            for k, i in enumerate(self.to_check, start=1)
         ]
         return self.report.model_copy(update={"units": units})
 
@@ -300,31 +329,65 @@ def align(
         if n not in paired and k not in paired.values():
             paired[n] = k
 
+    # The delivered claims that are not carried, and the text they stood on: a claim written word
+    # for word stood on its sentences; a paraphrased one on the analysis paragraphs that list it.
+    lost_parts: dict[str, list[str]] = {}  # a sentence -> the lost claims it was word for word
+    for c in claims:
+        if c.id in verbatim and c.id not in carried_set:
+            for part in verbatim[c.id]:
+                lost_parts.setdefault(part, []).append(c.id)
+
+    def lost_paraphrases(block: _Block) -> list[str]:
+        return [
+            cid
+            for cid in dict.fromkeys(block.claim_ids)
+            if cid in listing and cid not in verbatim and cid not in carried_set
+        ]
+
+    def owner(sentence: str, blocks: list[_Block]) -> str | None:
+        """The one lost delivered claim a sentence of these blocks stood for: the claim it was
+        word for word, else the one paraphrased claim the blocks list. None when there is none,
+        or when the blocks list several: which one the sentence stood for cannot be told."""
+        if sentence in lost_parts:
+            return lost_parts[sentence][0]
+        ids = list(dict.fromkeys(cid for b in blocks for cid in lost_paraphrases(b)))
+        return ids[0] if len(ids) == 1 else None
+
     parents: dict[int, str | None] = {}
-    replaced: dict[str, list[int]] = {}
     to_judgment: dict[int, list[int]] = {}
     to_alternative: dict[int, list[int]] = {}
     for n in new:
         if n not in paired:
             continue
         sentence, block = missing[paired[n]]
-        owners = [
-            c.id
-            for c in claims
-            if c.id not in carried_set
-            and (
-                sentence in verbatim[c.id]
-                if c.id in verbatim
-                else any(b is block for b in listing[c.id])
-            )
-        ]
-        parents[n] = owners[0] if owners else None
-        for owner in owners:
-            replaced.setdefault(owner, []).append(n)
+        parents[n] = owner(sentence, [block])
         if block.role == "key_judgments":
             to_judgment.setdefault(block.index, []).append(n)
         elif block.role == "alternatives":
             to_alternative.setdefault(block.index, []).append(n)
+    # A delivered sentence left in an analysis paragraph the analyst changed, where it stood in a
+    # claim that is gone (one cut short, or one a paraphrasing paragraph listed), is checked
+    # again: no claim stands for it any more. A paragraph left as delivered is not.
+    broken = [b for b in dict.fromkeys(b for _, b in missing) if b.role == "para"]
+    taken = set(new)
+    recheck: list[int] = []
+    for i, k in enumerate(keys):
+        unit = report.units[sentences[i].unit]
+        if (
+            claim_at[i] is not None
+            or i in taken
+            or sentences[i].heading in TEMPLATE_HEADINGS
+            or norm(unit.text) in shown.lines
+        ):
+            continue
+        blocks = [b for b in broken if k in b.sentences]
+        if k in lost_parts or any(lost_paraphrases(b) for b in blocks):
+            recheck.append(i)
+            parents[i] = owner(k, blocks)
+    replaced: dict[str, list[int]] = {}
+    for i in sorted(parents):
+        if (parent := parents[i]) is not None:
+            replaced.setdefault(parent, []).append(i)
     removed = [c.id for c in claims if c.id not in carried_set and c.id not in replaced]
 
     anchors: dict[str, int] = {}
@@ -346,6 +409,8 @@ def align(
         delivered=delivered,
         claim_at=claim_at,
         new=new,
+        edited=set(paired),
+        recheck=recheck,
         parents=parents,
         carried=carried,
         replaced=replaced,
@@ -390,19 +455,21 @@ def _mapped(ids: list[str], a: Alignment, new_id: dict[int, str], extra: list[in
     return list(dict.fromkeys(out))
 
 
-def _analysis(a: Alignment, new_id: dict[int, str]) -> list[Section]:
+def _analysis(a: Alignment, new_id: dict[int, str], only_new: bool = False) -> list[Section]:
     """The edited report's analysis: every paragraph (unit) outside the template's own sections
-    that holds a claim, its text as the edited report has it, under its heading."""
+    that holds a claim, its text as the edited report has it, under its heading. `only_new`: only
+    the sentences checked anew (`new_id`), each paragraph cut to them, for the auditor."""
     units: dict[int, list[int]] = {}
     for i, s in enumerate(a.sentences):
-        units.setdefault(s.unit, []).append(i)
+        if not only_new or i in new_id:
+            units.setdefault(s.unit, []).append(i)
     sections: list[Section] = []
     for unit, positions in units.items():
         heading = a.sentences[positions[0]].heading
         if heading in TEMPLATE_HEADINGS:
             continue
         ids = [a.claim_at[i] or new_id.get(i) for i in positions]
-        ids += a.paragraph_claims.get(unit, [])
+        ids += [] if only_new else a.paragraph_claims.get(unit, [])
         claim_ids = list(dict.fromkeys(c for c in ids if c is not None))
         if not claim_ids:
             continue
@@ -420,16 +487,29 @@ def _only(ids: list[str], keep: set[str]) -> list[str]:
     return [c for c in ids if c in keep]
 
 
+def _without(value: object, drop: set[str]) -> object:
+    """`value` (a dumped report part) with every sentence in `drop` taken out of its strings."""
+    if isinstance(value, str):
+        parts = split_sentences(value)
+        return " ".join(p for p in parts if p not in drop) if drop & set(parts) else value
+    if isinstance(value, list):
+        return [_without(v, drop) for v in value]
+    if isinstance(value, dict):
+        return {k: _without(v, drop) for k, v in value.items()}
+    return value
+
+
 def derive(a: Alignment, structured: ReportBody | None) -> Derived:
-    """The derived report from the alignment and the structurer's claims for the analyst's
-    sentences (`structured`, in the order of `a.new`; None when there are none)."""
+    """The derived report from the alignment and the structurer's claims for the sentences to
+    check (`structured`, in the order of `a.to_check`; None when there are none)."""
     delivered = a.delivered.report
     taken = {c.id for c in delivered.claims}
-    ids = new_claim_ids(taken, len(a.new))
-    new_id = dict(zip(a.new, ids, strict=True))
+    to_check = a.to_check
+    ids = new_claim_ids(taken, len(to_check))
+    new_id = dict(zip(to_check, ids, strict=True))
     mapped = list(structured.claims) if structured is not None else []
     new_claims = {
-        n: c.model_copy(update={"id": new_id[n]}) for n, c in zip(a.new, mapped, strict=True)
+        n: c.model_copy(update={"id": new_id[n]}) for n, c in zip(to_check, mapped, strict=True)
     }
     by_id = {c.id: c for c in delivered.claims}
     order = {cid: i for i, cid in enumerate(c.id for c in delivered.claims)}
@@ -474,19 +554,7 @@ def derive(a: Alignment, structured: ReportBody | None) -> Derived:
                 for kj in body.key_judgments
                 if _only(kj.claim_ids, fresh)
             ],
-            "analysis": [
-                s.model_copy(
-                    update={
-                        "paragraphs": [
-                            p.model_copy(update={"claim_ids": _only(p.claim_ids, fresh)})
-                            for p in s.paragraphs
-                            if _only(p.claim_ids, fresh)
-                        ]
-                    }
-                )
-                for s in body.analysis
-                if any(_only(p.claim_ids, fresh) for p in s.paragraphs)
-            ],
+            "analysis": _analysis(a, new_id, only_new=True),
             "alternatives": [
                 alt.model_copy(update={"claim_ids": _only(alt.claim_ids, fresh)})
                 for alt in body.alternatives
@@ -499,13 +567,23 @@ def derive(a: Alignment, structured: ReportBody | None) -> Derived:
             ],
         }
     )
+    # The delivered text the delta keeps for context (title, key judgments, scope note, sources,
+    # alternatives, gaps) holds no sentence of a carried claim: the auditor reads none of them.
+    unchanged = {p for c in body.claims if c.id not in fresh for p in split_sentences(c.text)}
+    context = _without(delta.model_dump(exclude={"claims"}), unchanged)
+    assert isinstance(context, dict)
+    delta = ReportBody.model_validate(context | {"claims": [c.model_dump() for c in delta.claims]})
     in_judgments = {cid for kj in delivered.key_judgments for cid in kj.claim_ids}
+    analysts = set(a.new)
     sentences = []
     for i, s in enumerate(a.sentences):
         if i in new_id:
-            origin = (
-                SentenceOrigin.ANALYST_EDITED if i in a.parents else SentenceOrigin.ANALYST_ADDED
-            )
+            if i in a.edited:
+                origin = SentenceOrigin.ANALYST_EDITED
+            elif i in analysts:
+                origin = SentenceOrigin.ANALYST_ADDED
+            else:  # a delivered sentence checked again
+                origin = SentenceOrigin.MODEL
             sentences.append(
                 EditedSentence(
                     text=s.text,
@@ -521,11 +599,10 @@ def derive(a: Alignment, structured: ReportBody | None) -> Derived:
                     text=s.text, origin=SentenceOrigin.MODEL, claim_id=cid, parent_claim_id=cid
                 )
             )
-    edited = sum(1 for i in a.new if i in a.parents)
     edits = ReportEdits(
         unchanged=len(a.carried),
-        edited=edited,
-        added=len(a.new) - edited,
+        edited=len(a.edited),
+        added=len(a.new) - len(a.edited),
         removed=len(a.removed),
         sentences=sentences,
         removed_claims=[

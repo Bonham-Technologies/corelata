@@ -288,8 +288,10 @@ class EditedSentence(BaseModel):
     )
     parent_claim_id: str | None = Field(
         None,
-        description="The delivered report's claim the sentence is (`model`) or replaced "
-        "(`analyst_edited`); null when it stands for none.",
+        description="The delivered report's claim the sentence is (`model`), or the one it "
+        "stands for when rewritten (`analyst_edited`) or checked again (a `model` sentence with a "
+        "new claim, left where that claim's text changed); null when it stands for none, or for "
+        "one of several its paragraph listed.",
     )
 
 
@@ -307,8 +309,8 @@ class RemovedClaim(BaseModel):
 class ReportEdits(BaseModel):
     """How a report the analyst edited after delivery differs from the delivered one (CRL-168):
     each sentence's origin, the claims removed, and the counts the review screen shows. Only
-    the edited and added sentences were audited; every other claim kept its evidence, quotes and
-    review mark."""
+    the edited and added sentences, and delivered ones left standing for a claim that is gone,
+    were audited; every claim carried over kept its evidence, quotes and review mark."""
 
     unchanged: int = Field(description="Delivered claims carried over unchanged.")
     edited: int = Field(description="Sentences the analyst rewrote, each now a claim.")
