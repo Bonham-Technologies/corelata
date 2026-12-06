@@ -113,7 +113,7 @@ def _broken_ingestor(monkeypatch, error):
         def ingest(self, path):
             raise error(path) if callable(error) else error
 
-    monkeypatch.setattr(registry, "available_ingestors", lambda ocr=None: [Broken()])
+    monkeypatch.setattr(registry, "available_ingestors", lambda ocr=None, **_: [Broken()])
 
 
 def test_any_other_ingestor_exception_becomes_an_ingest_error(tmp_path, monkeypatch):
@@ -161,3 +161,15 @@ def test_the_web_upload_picker_accepts_exactly_the_built_in_extensions(monkeypat
     accepted = re.findall(r'"([^"]+)"', found.group(1))
     assert len(accepted) == len(set(accepted))
     assert set(accepted) == built_in
+
+
+def test_a_source_with_more_units_than_the_cap_is_refused(tmp_path):
+    """CRL-177: every format is capped after it is read, a plugin's as well; a break is no unit."""
+    path = tmp_path / "long.txt"
+    path.write_text("One.\n\nTwo.\n\n* * *\n\nThree.\n", encoding="utf-8")
+    assert len(registry.ingest_file(path, max_units=3).blocks) == 4
+    path.write_text("One.\n\nTwo.\n\nThree.\n\nFour.\n", encoding="utf-8")
+    message = r"long\.txt holds more than 3 units .*; split it into smaller files and retry"
+    with pytest.raises(IngestError, match=message):
+        registry.ingest_file(path, max_units=3)
+    assert len(registry.ingest_file(path).blocks) == 4  # the default cap is far above it

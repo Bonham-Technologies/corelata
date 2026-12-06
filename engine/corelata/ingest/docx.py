@@ -13,7 +13,14 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 
-from corelata.ingest.base import IngestError, file_sha256, is_scene_break, make_blocks, source_meta
+from corelata.ingest.base import (
+    IngestError,
+    check_package,
+    file_sha256,
+    is_scene_break,
+    make_blocks,
+    source_meta,
+)
 from corelata.schema import BlockKind, SourceDocument
 
 Item = tuple[BlockKind, str, str | None]
@@ -146,6 +153,7 @@ class DocxIngestor:
     extensions = (".docx",)
 
     def ingest(self, path: Path) -> SourceDocument:
+        check_package(path, "DOCX")
         try:
             document = docx.Document(str(path))
         except Exception as e:  # python-docx raises several unrelated types for bad files
