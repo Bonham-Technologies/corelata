@@ -22,6 +22,7 @@ from pydantic import (
     field_validator,
 )
 
+from corelata.ingest.base import MAX_UNITS
 from corelata.ingest.ocr import OcrSettings
 
 CONFIG_ENV = "CORELATA_CONFIG"
@@ -266,10 +267,13 @@ _TESSERACT_LANGUAGE = re.compile(r"^[A-Za-z0-9_]{1,40}$")
 class IngestConfig(_Strict):
     """Reading uploads (spec §5). `ocr: auto` reads a PDF's scanned pages (an image and no text
     layer) with Tesseract in the languages listed, in Tesseract's codes (eng, fra, deu, ...),
-    each installed as a language pack; `off` refuses them with needs_ocr (CRL-95)."""
+    each installed as a language pack; `off` refuses them with needs_ocr (CRL-95).
+    `max_units_per_source`: a file that gives more units (paragraphs, rows, records) is refused
+    (CRL-177); the default is measured in `corelata.ingest.base.MAX_UNITS`."""
 
     ocr: Literal["off", "auto"] = "off"
     ocr_languages: list[str] = Field(default_factory=lambda: ["eng"], min_length=1)
+    max_units_per_source: int = Field(default=MAX_UNITS, gt=0)
 
     @field_validator("ocr", mode="before")
     @classmethod
