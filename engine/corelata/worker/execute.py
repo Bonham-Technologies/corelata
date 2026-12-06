@@ -159,6 +159,7 @@ class _Inputs:
     prior_reports: list[PriorReport] | None
     checked_report: Source | None  # a check run's report (CRL-94)
     reviewer_findings: list[Finding]  # a return's disputed claims (CRL-139)
+    parent_marking: str | None  # a return's: the returned report's handling marking (CRL-169)
     derived_from: DeliveredRun | None  # the delivered run an edited report's check reads (CRL-168)
 
 
@@ -220,6 +221,11 @@ async def _begin(svc: WorkerServices, run_id: uuid.UUID) -> _Inputs | None:
             ),
             checked_report=await records.load_checked_report(s, run),
             reviewer_findings=[Finding.model_validate(f) for f in run.reviewer_findings or []],
+            parent_marking=(
+                await runs.report_marking(s, run.parent_run_id)
+                if run.reviewer_findings and run.parent_run_id
+                else None
+            ),
             derived_from=await _delivered_run(s, run),
         )
 
@@ -382,6 +388,7 @@ async def execute_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
                 created_at=inputs.created_at,
                 prior_reports=inputs.prior_reports,
                 reviewer_findings=inputs.reviewer_findings,
+                parent_marking=inputs.parent_marking,
                 derived_from=inputs.derived_from,
             )
             llm = {"backends": svc.backends, "prompts": svc.prompts, "log": observer.calls}

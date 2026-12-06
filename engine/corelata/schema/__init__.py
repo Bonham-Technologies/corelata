@@ -49,6 +49,7 @@ from corelata.schema.report import (
     EditedSentence,
     JudgmentChange,
     KeyJudgment,
+    MarkingBasis,
     Paragraph,
     PriorJudgment,
     PriorReport,
@@ -67,6 +68,7 @@ from corelata.schema.report import (
     SourceEntry,
     SourceEntryCore,
     SourceSummaryStatement,
+    UnmarkedReportBody,
 )
 from corelata.schema.review import (
     REVIEW_FINDING_RULE,
@@ -131,7 +133,9 @@ __all__ = [
     "PriorJudgment",
     "PriorReport",
     "ReportStatus",
+    "MarkingBasis",
     "ReportMetadata",
+    "UnmarkedReportBody",
     "ReportEdits",
     "EditedSentence",
     "RemovedClaim",

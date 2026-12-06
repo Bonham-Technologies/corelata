@@ -11,6 +11,7 @@ const lexicon = {
   ...resolvedPack.lexicon,
   source_descriptors: ["open-source report", "official government publication"],
   source_access: ["direct", "indirect", "unknown"],
+  handling_markings: ["UNCLASSIFIED", "SECRET"],
 };
 
 function serve(list: SourceView[]) {
@@ -48,6 +49,13 @@ it("states a source's details, suggesting the lexicon's terms (CRL-138)", async 
   await waitFor(() => expect(access).toHaveAttribute("list"));
   const terms = document.getElementById(access.getAttribute("list")!)!;
   expect([...terms.querySelectorAll("option")].map((o) => o.value)).toEqual(lexicon.source_access);
+  // CRL-169: the handling marking, from the pack's list
+  const marking = within(dialog).getByLabelText("Handling marking");
+  expect(marking).toHaveValue("");
+  const markings = document.getElementById(marking.getAttribute("list")!)!;
+  expect([...markings.querySelectorAll("option")].map((o) => o.value)).toEqual(
+    lexicon.handling_markings,
+  );
   expectNoEngineWords(dialog);
   await user.type(access, "direct");
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -58,6 +66,7 @@ it("states a source's details, suggesting the lexicon's terms (CRL-138)", async 
     date_of_information: "",
     origin: "Varna Daily",
     access: "direct",
+    handling_marking: "",
   });
   expect(await within(region).findByText("You stated: origin, access")).toBeInTheDocument();
 });
@@ -98,4 +107,7 @@ it("names nothing for a source with nothing stated", () => {
   expect(
     statedText({ ...source, stated: { reliability_note: "x", date_of_information: "2026" } }),
   ).toBe("You stated: reliability note, date of information");
+  expect(statedText({ ...source, stated: { handling_marking: "SECRET" } })).toBe(
+    "You stated: handling marking",
+  );
 });

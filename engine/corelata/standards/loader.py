@@ -279,6 +279,12 @@ def resolve(chain: list[RawPack], profile: Profile | None) -> ResolvedPack:
             if profile.template.source_details is False:
                 source_access = []
             template = template.model_copy(update=changes)
+        if lexicon.orders_markings and profile.lexicon.handling_markings:
+            # CRL-169: where would the profile's markings rank? Refused rather than guessed.
+            raise PackError(
+                f"profile '{profile.name}' adds handling markings to an ordered list; add them "
+                "to the pack's lexicon in their place in the order instead"
+            )
         lexicon = lexicon.model_copy(
             update={
                 "handling_markings": [
@@ -339,14 +345,18 @@ def statement_lexicon(name: str, *, packs_dir: Path | None = None) -> Lexicon:
     """The lexicon an analyst's statement about a source is checked against before a run picks
     a profile (CRL-138): the pack's own, with every source descriptor one of its profiles adds,
     so a descriptor a team profile allows is not refused. A run checks the statement again
-    against the lexicon it snapshots."""
+    against the lexicon it snapshots. The same holds for the handling markings a profile adds
+    (CRL-169), which only a pack that does not order its markings allows."""
     chain = _chain(name, packs_dir)
     base = resolve(chain, None).lexicon
-    added = [
-        d for pack in chain for p in pack.profiles.values() for d in p.lexicon.source_descriptors
-    ]
+    profiles = [p for pack in chain for p in pack.profiles.values()]
+    added = [d for p in profiles for d in p.lexicon.source_descriptors]
     descriptors = list(dict.fromkeys([*base.source_descriptors, *added]))
-    return base.model_copy(update={"source_descriptors": descriptors})
+    marks = [m for p in profiles for m in p.lexicon.handling_markings]
+    markings = list(dict.fromkeys([*base.handling_markings, *marks]))
+    return base.model_copy(
+        update={"source_descriptors": descriptors, "handling_markings": markings}
+    )
 
 
 def resolve_profile(profile: Profile, *, packs_dir: Path | None = None) -> ResolvedPack:

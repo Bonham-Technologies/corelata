@@ -44,6 +44,18 @@
             "title": "File",
             "type": "string"
           },
+          "handling_marking": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handling Marking"
+          },
           "kind": {
             "$ref": "#/components/schemas/SourceKind",
             "default": "file"
@@ -1074,6 +1086,18 @@
             "title": "Handling Markings",
             "type": "array"
           },
+          "handling_markings_order": {
+            "anyOf": [
+              {
+                "const": "least_to_most_restrictive",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handling Markings Order"
+          },
           "likelihood": {
             "items": {
               "$ref": "#/components/schemas/LikelihoodTerm"
@@ -1305,6 +1329,17 @@
             "default": false,
             "title": "Cut",
             "type": "boolean"
+          },
+          "handling_marking": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handling Marking"
           },
           "key_judgments": {
             "items": {
@@ -2351,6 +2386,19 @@
             "description": "A source descriptor phrase from the pack's lexicon",
             "title": "Descriptor"
           },
+          "handling_marking": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The source's handling marking, one of the pack's handling_markings",
+            "title": "Handling Marking"
+          },
           "origin": {
             "anyOf": [
               {
@@ -2411,6 +2459,13 @@
             "description": "A source descriptor phrase from the pack's lexicon",
             "maxLength": 200,
             "title": "Descriptor",
+            "type": "string"
+          },
+          "handling_marking": {
+            "default": "",
+            "description": "The source's handling marking, one of the pack's handling_markings",
+            "maxLength": 200,
+            "title": "Handling Marking",
             "type": "string"
           },
           "origin": {
@@ -3799,7 +3854,7 @@
         ]
       },
       "post": {
-        "description": "Store and parse one upload (spec §5): one source, or two for a Coglossa export that\ncarries a translation guide. Nothing is kept when the file cannot be parsed. With\n`ingest.ocr: auto` a PDF's scanned pages are read by OCR before the answer (CRL-95). A file\nthe project has already (same sha256 and kind) is not added again: 200 with that source\n(CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`\nand `access` are what the analyst states about the source, as `PATCH` sets them (CRL-138);\nfor a file the project has already they are set on that source.",
+        "description": "Store and parse one upload (spec §5): one source, or two for a Coglossa export that\ncarries a translation guide. Nothing is kept when the file cannot be parsed. With\n`ingest.ocr: auto` a PDF's scanned pages are read by OCR before the answer (CRL-95). A file\nthe project has already (same sha256 and kind) is not added again: 200 with that source\n(CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`,\n`access` and `handling_marking` (CRL-169) are what the analyst states about the source, as\n`PATCH` sets them (CRL-138); for a file the project has already they are set on that\nsource.",
         "operationId": "upload_source_api_projects__project_id__sources_post",
         "parameters": [
           {
@@ -4029,7 +4084,7 @@
     },
     "/api/projects/{project_id}/sources/{source_id}": {
       "patch": {
-        "description": "Set what the analyst states about a source (CRL-138): its descriptor and access are\nchecked against the default pack's lexicon, and a run checks them again against its own. A\nrun already queued keeps the values it was queued with.",
+        "description": "Set what the analyst states about a source (CRL-138): its descriptor, access and handling\nmarking (CRL-169) are checked against the default pack's lexicon, and a run checks them again\nagainst its own. A run already queued keeps the values it was queued with.",
         "operationId": "edit_source_api_projects__project_id__sources__source_id__patch",
         "parameters": [
           {

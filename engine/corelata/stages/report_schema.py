@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from pydantic import Field, create_model
+from pydantic.json_schema import SkipJsonSchema
 
 from corelata.schema.report import (
     Claim,
@@ -68,6 +69,7 @@ def report_output_type(
     summary: bool = False,
     prior_run_ids: Sequence[str] = (),
     claim_texts: Sequence[str] = (),
+    marking: bool = True,
 ) -> type[ReportBodyCore]:
     """`unit_refs` are the refs `StageContext.check_refs` accepts: `ctx.index.refs()`, every
     unit of every source, digested or not. `source_ids` are the ids `report_validator` accepts:
@@ -82,7 +84,9 @@ def report_output_type(
     `changes_from_previous`, on `ReportBodyWithChanges`; without them the body is built on
     `ReportBodyCore`, so the schema is the one a run sent before project memory existed.
     `claim_texts` (the structurer of a check run, CRL-94: the sentences of the report it checks)
-    makes `Claim.text` one of them (`ReportSentence`; a plain string above ENUM_LIMIT)."""
+    makes `Claim.text` one of them (`ReportSentence`; a plain string above ENUM_LIMIT).
+    `marking=False` (the lexicon orders its handling markings, CRL-169) leaves `handling_marking`
+    out of the schema: the engine sets it from the sources' stated markings."""
     evidence = enum_list(
         "UnitRef", unit_refs, description=Claim.model_fields["evidence"].description
     )
@@ -123,6 +127,8 @@ def report_output_type(
             source_id=(source_id, ...),
         )
     fields: dict[str, Any] = {"sources": (list[source], ...), "claims": (list[claim], ...)}
+    if not marking:
+        fields["handling_marking"] = (SkipJsonSchema[str], "")
     if prior_run_ids:
         fields["changes_from_previous"] = _changes_field(prior_run_ids)
     if summary:
