@@ -32,7 +32,7 @@ OUR_TABLES = {
     "discovery_source",
     "discovery_candidate",
 }
-HEAD = "0014"
+HEAD = "0013"
 
 
 def _tables(url):
@@ -829,7 +829,7 @@ def test_0012_adds_review_marks_and_reviewer_findings_and_the_downgrade_drops_th
         drop_test_database(pg_admin, url)
 
 
-def test_0014_adds_a_nullable_derived_from_run_id_and_the_downgrade_drops_it(pg_admin):
+def test_0013_adds_a_nullable_derived_from_run_id_and_the_downgrade_drops_it(pg_admin):
     """A 0012 database with a run: the upgrade adds the nullable `run.derived_from_run_id`
     (CRL-168), NULL on the existing run; deleting the run it names sets it NULL (the check stays);
     the downgrade drops the column and keeps the runs."""
@@ -847,7 +847,7 @@ def test_0014_adds_a_nullable_derived_from_run_id_and_the_downgrade_drops_it(pg_
             for run in (delivered, check):
                 conn.execute(text(_RUN_AT_0003), {"id": run, "project": project, "at": at})
             assert "derived_from_run_id" not in _columns(conn, "run")
-        upgrade(url, "0014")
+        upgrade(url, "0013")
         with engine.begin() as conn:
             assert _columns(conn, "run")["derived_from_run_id"] == "YES"
             assert (

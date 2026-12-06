@@ -43,7 +43,7 @@ non-goals are unchanged. Rulings R-CRL94-1 to R-CRL94-10 in `docs/crl-94-followu
 CRL-168 amendment (re-checking an edited report, owner-approved 2026-12-05): an analyst who edits
 a delivered report outside Corelata re-imports it as a check derived from the delivered run
 (`corelata check edited.docx --from-run <run>`, `POST /runs {kind: check, report_source_id,
-derived_from_run_id}`; `run.derived_from_run_id`, migration 0014, add-only). The check takes the
+derived_from_run_id}`; `run.derived_from_run_id`, migration 0013, add-only). The check takes the
 delivered run's sources, pack snapshot, profile and statement, aligns the edit with the delivered
 report, carries every claim found word for word with its evidence, quotes and review mark (no
 model call), and sends only the rewritten and added sentences, and delivered sentences left

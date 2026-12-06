@@ -174,8 +174,19 @@ CRL-168 amendment). The alignment itself is described in `engine/corelata/stages
   checked as an edit, but the structurer and the trace see "rose by 5." A real fix needs DOCX
   ingest to mark superscript runs, so the alignment can tell a reference from the analyst's
   digits; deferred.
-- **Migration number.** `0014_run_derived_from` has `down_revision` "0012": CRL-169 was being
-  built beside it with 0013, and the two are re-chained when they merge.
+- **Migration number.** `0013_run_derived_from` follows "0012". It was built as 0014 while CRL-169
+  was expected to take 0013; CRL-169 needed no migration, so it was renumbered before merge.
+- **Duplicate sentences and fallback binding (QC, final pass).** Every changed sentence is still
+  audited in each case; the carry-over is what can be off. (a) When a claim's own copy is
+  reworded and another analysis paragraph holds the same words, the claim stays carried on that
+  other copy and the edit has no parent; two claims with identical text in two paragraphs can
+  swap their evidence when the first copy is edited. (b) Typing a paraphrased claim's exact text
+  into its paragraph, with a key judgment echoing it, removes the claim and re-checks the
+  sentence (strict, not unsafe). (c) A verbatim claim's paragraph moved under a template heading
+  is treated as removed. (d) A two-sentence claim whose sentences are not adjacent in its
+  paragraph is not carried on an unedited re-import. (e) After a key-judgment rewrite, the delta
+  sent to the auditor can show that judgment with empty text resting on the edit. Fix with
+  position-aware binding if a customer report shows any of them.
 
 ## Later
 
