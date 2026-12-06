@@ -1,7 +1,7 @@
 """The report's handling marking from its sources' (CRL-169). When the pack's lexicon orders its
 handling markings (least restrictive first), the analyst states each source's marking and the
-engine sets the report's to the most restrictive marking among the sources its claims cite. The
-model is not asked for it. Corelata orders markings; it does not interpret a classification
+engine sets the report's to the most restrictive marking among all the run's sources, cited or
+not. The model is not asked for it. Corelata orders markings; it does not interpret a classification
 guide, and it does not combine dissemination controls.
 
 Every step fails closed: a run whose sources do not all state a marking stops before any model is
@@ -14,8 +14,7 @@ from corelata.schema import MarkingBasis, ReportBody, Source, SourceStatement
 from corelata.stages.context import StageError
 from corelata.standards.schema import Lexicon
 
-RULE_CITED = "most restrictive stated marking among the sources the claims cite"
-RULE_ALL = "most restrictive stated marking among all the run's sources (no claim cites one)"
+RULE_SOURCES = "most restrictive stated marking among all the run's sources"
 
 
 def marking_errors(stated: SourceStatement, lexicon: Lexicon, source: str) -> list[str]:
@@ -57,23 +56,13 @@ def run_marking_errors(sources: Sequence[Source], lexicon: Lexicon) -> list[str]
     return errors + missing_marking_errors(named, lexicon)
 
 
-def derive_marking(sources: Sequence[Source], lexicon: Lexicon, body: ReportBody) -> MarkingBasis:
-    """The most restrictive stated marking among the sources `body`'s claims cite, or among all
-    the run's sources when no claim cites one (never fewer sources than cited). The deciding
-    source is the first, in run order, with that marking."""
+def derive_marking(sources: Sequence[Source], lexicon: Lexicon) -> MarkingBasis:
+    """The most restrictive stated marking among all the run's sources, cited or not: every
+    source of a run reaches the report (its entry in the sources section, which carries the
+    analyst's stated descriptor and origin; the source summary; the units and digests the writer
+    reads). The deciding source is the first, in run order, with that marking."""
     rank = {marking: i for i, marking in enumerate(lexicon.handling_markings)}
-    known = {s.id for s in sources}
-    cited: set[str] = set()
-    for claim in body.claims:
-        for ref in claim.evidence:
-            source_id = ref.split("/", 1)[0]
-            if source_id not in known:
-                raise StageError(
-                    "marking", f"claim '{claim.id}' cites '{ref}', a unit of no source of the run"
-                )
-            cited.add(source_id)
-    considered = [s for s in sources if s.id in cited] or list(sources)
-    for s in considered:
+    for s in sources:
         marking = s.stated.handling_marking
         if not marking:
             raise StageError("marking", f"source {s.id} has no stated handling marking")
@@ -83,12 +72,12 @@ def derive_marking(sources: Sequence[Source], lexicon: Lexicon, body: ReportBody
                 f"source {s.id}: '{marking}' is not in the lexicon's ordered list of handling "
                 "markings",
             )
-    deciding = max(considered, key=lambda s: rank[s.stated.handling_marking])
+    deciding = max(sources, key=lambda s: rank[s.stated.handling_marking])
     return MarkingBasis(
         marking=deciding.stated.handling_marking,
         source_id=deciding.id,
-        rule=RULE_CITED if cited else RULE_ALL,
-        sources={s.id: s.stated.handling_marking for s in considered},
+        rule=RULE_SOURCES,
+        sources={s.id: s.stated.handling_marking for s in sources},
     )
 
 
@@ -99,6 +88,6 @@ def apply_marking(
     when the lexicon orders its markings; `body` and None when the model chooses it."""
     if not lexicon.orders_markings:
         return body, None
-    basis = derive_marking(sources, lexicon, body)
+    basis = derive_marking(sources, lexicon)
     fields = {name: getattr(body, name) for name in ReportBody.model_fields}
     return ReportBody(**{**fields, "handling_marking": basis.marking}), basis

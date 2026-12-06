@@ -1,6 +1,6 @@
 """CRL-169: with an ordered list of handling markings the engine, not the model, sets the report's
-marking: the most restrictive of the markings the analyst stated for the sources its claims
-cite."""
+marking: the most restrictive of the markings the analyst stated for the run's sources, cited or
+not."""
 
 import json
 
@@ -12,8 +12,8 @@ from corelata.schema import ReportBody, SourceStatement
 from corelata.stages.context import StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.marking import (
-    RULE_ALL,
-    RULE_CITED,
+    RULE_SOURCES,
+    apply_marking,
     derive_marking,
     missing_marking_errors,
     run_marking_errors,
@@ -145,7 +145,7 @@ async def test_the_writer_schema_drops_the_marking_and_the_engine_sets_it(
     assert ctx.marking.model_dump() == {
         "marking": "SECRET",
         "source_id": "src2",
-        "rule": RULE_CITED,
+        "rule": RULE_SOURCES,
         "sources": {"src1": "CUI", "src2": "SECRET", "src3": "CUI"},
     }
 
@@ -158,7 +158,9 @@ async def test_without_an_order_the_model_still_chooses(make_ctx, fake_backend):
     assert ctx.marking is None
 
 
-async def test_an_uncited_source_does_not_raise_the_banner(make_ctx, fake_backend, pack):
+async def test_an_uncited_source_raises_the_banner(make_ctx, fake_backend, pack):
+    """Every source of the run reaches the report (its entry in the sources section, the source
+    summary, the units the writer reads), so an uncited one counts as much as a cited one."""
     ctx = make_ctx(marked("src1", "CUI"), marked("src2", "SECRET", "Rail link opened."))
     ctx.pack = ordered(pack)
     body = _body(ctx, {"c1": ["src1/u1"], "c2": ["src1/u2"]})
@@ -166,8 +168,10 @@ async def test_an_uncited_source_does_not_raise_the_banner(make_ctx, fake_backen
     data["handling_marking"] = "UNCLASSIFIED"  # a model's stray marking is not kept
     fake_backend.script("writer", json.dumps(data))
     out = await run_writer(ctx, iteration=0, prior=None, findings=[])
-    assert out.handling_marking == "CUI"
-    assert ctx.marking.source_id == "src1" and ctx.marking.sources == {"src1": "CUI"}
+    assert {r.split("/")[0] for c in out.claims for r in c.evidence} == {"src1"}
+    assert out.handling_marking == "SECRET"
+    assert ctx.marking.source_id == "src2"
+    assert ctx.marking.sources == {"src1": "CUI", "src2": "SECRET"}
 
 
 async def test_the_conveyor_cannot_change_the_marking(make_ctx, fake_backend, pack):
@@ -182,34 +186,28 @@ async def test_the_conveyor_cannot_change_the_marking(make_ctx, fake_backend, pa
     assert "handling_marking" not in fake_backend.requests[-1].json_schema["properties"]
 
 
-def test_no_cited_source_falls_back_to_every_source(make_ctx, pack):
+def test_no_cited_source_still_counts_every_source(make_ctx, pack):
     ctx = make_ctx(marked("src1", "CUI"), marked("src2", "SECRET", "Rail link opened."))
-    lexicon = ordered(pack).lexicon
-    body = _body(ctx, {"c1": []})
-    basis = derive_marking(ctx.sources, lexicon, body)
-    assert (basis.marking, basis.source_id, basis.rule) == ("SECRET", "src2", RULE_ALL)
+    basis = derive_marking(ctx.sources, ordered(pack).lexicon)
+    assert (basis.marking, basis.source_id, basis.rule) == ("SECRET", "src2", RULE_SOURCES)
 
 
 def test_the_deciding_source_is_the_first_with_the_marking(make_ctx, pack):
     ctx = make_ctx(marked("src1", "CUI"), marked("src2", "CUI", "Rail link opened."))
-    body = _body(ctx, {"c1": ["src2/u1"], "c2": ["src1/u1"]})
-    basis = derive_marking(ctx.sources, ordered(pack).lexicon, body)
+    basis = derive_marking(ctx.sources, ordered(pack).lexicon)
     assert (basis.marking, basis.source_id) == ("CUI", "src1")
 
 
 def test_derivation_fails_closed(make_ctx, pack):
-    """Unreachable after the start check, but never a silent default: a cited source with no
-    marking, or one off the list, stops the stage."""
+    """Unreachable after the start check, but never a silent default: a source with no marking,
+    or one off the list, stops the stage."""
     lexicon = ordered(pack).lexicon
     ctx = make_ctx(marked("src1", "CUI"), text_source("src2", "Rail link opened."))
     with pytest.raises(StageError, match="source src2 has no stated handling marking"):
-        derive_marking(ctx.sources, lexicon, _body(ctx, {"c1": ["src2/u1"]}))
+        derive_marking(ctx.sources, lexicon)
     ctx = make_ctx(marked("src1", "TOP SECRET"))
     with pytest.raises(StageError, match="'TOP SECRET' is not in the lexicon's ordered list"):
-        derive_marking(ctx.sources, lexicon, _body(ctx, {"c1": ["src1/u1"]}))
-    ctx = make_ctx(marked("src1", "CUI"))
-    with pytest.raises(StageError, match="cites 'src9/u1', a unit of no source of the run"):
-        derive_marking(ctx.sources, lexicon, _body(ctx, {"c1": ["src9/u1"]}))
+        derive_marking(ctx.sources, lexicon)
 
 
 @settings(
@@ -221,8 +219,9 @@ def test_derivation_fails_closed(make_ctx, pack):
     markings=st.lists(st.sampled_from(ORDER), min_size=1, max_size=6),
     data=st.data(),
 )
-def test_the_banner_never_falls_below_a_cited_source(markings, data, pack):
-    """Criterion 5: whatever the sources' markings and whichever of them the claims cite."""
+def test_the_banner_never_falls_below_any_run_source(markings, data, pack):
+    """Criterion 5, for every source of the run: whatever the sources' markings and whichever of
+    them the claims cite."""
     lexicon = ordered(pack).lexicon
     sources = [marked(f"src{i}", m, f"Unit of source {i}.") for i, m in enumerate(markings, 1)]
     cited = data.draw(st.lists(st.sampled_from(sources), unique_by=lambda s: s.id))
@@ -243,10 +242,10 @@ def test_the_banner_never_falls_below_a_cited_source(markings, data, pack):
             ],
         }
     )
-    basis = derive_marking(sources, lexicon, body)
+    out, basis = apply_marking(sources, lexicon, body)
+    assert out.handling_marking == basis.marking
     rank = ORDER.index
-    considered = cited or sources
-    assert all(rank(basis.marking) >= rank(s.stated.handling_marking) for s in considered)
-    assert basis.marking in {s.stated.handling_marking for s in considered}
+    assert all(rank(basis.marking) >= rank(s.stated.handling_marking) for s in sources)
+    assert basis.marking in {s.stated.handling_marking for s in sources}
     deciding = next(s for s in sources if s.id == basis.source_id)
     assert deciding.stated.handling_marking == basis.marking

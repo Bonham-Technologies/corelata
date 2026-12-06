@@ -30,7 +30,7 @@ def _blank(value: str) -> bool:
 # CRL-138: the source entry fields an analyst may state, in the order a source entry has them.
 ENTRY_FIELDS = ("descriptor", "reliability_note", "date_of_information", "origin", "access")
 # CRL-169: and the source's handling marking, which is not part of its entry: with an ordered list
-# of markings the engine sets the report's marking from those of the sources its claims cite.
+# of markings the engine sets the report's marking from those of all the run's sources.
 STATED_FIELDS = (*ENTRY_FIELDS, "handling_marking")
 # Lengths an analyst's statement may take: a descriptor or access term is a lexicon phrase, a
 # date a short phrase, an origin a name, a reliability note a few sentences.

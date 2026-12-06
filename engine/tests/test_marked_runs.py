@@ -1,6 +1,6 @@
 """CRL-169: a pack whose lexicon orders its handling markings, end to end: the pack loads and
 hashes, a run stops at its start when a source states no marking, and a run whose sources do
-state one delivers the most restrictive cited marking with how it was set."""
+state one delivers the most restrictive of their markings with how it was set."""
 
 from pathlib import Path
 
@@ -9,7 +9,7 @@ import yaml
 
 from corelata import service
 from corelata.schema import RunKind, RunState, SourceStatement
-from corelata.stages.marking import RULE_CITED
+from corelata.stages.marking import RULE_SOURCES
 from corelata.standards.loader import (
     PackError,
     find_pack_dir,
@@ -115,9 +115,8 @@ async def test_a_marked_run_delivers_the_derived_marking_with_its_basis(run, hou
     assert record.state is RunState.COMPLETED, record.error
     assert record.report.handling_marking == "SECRET"
     basis = record.report.metadata.marking
-    assert (basis.marking, basis.source_id, basis.rule) == ("SECRET", "src1", RULE_CITED)
-    cited = {r.split("/")[0] for c in record.report.claims for r in c.evidence}
-    assert set(basis.sources) == cited
+    assert (basis.marking, basis.source_id, basis.rule) == ("SECRET", "src1", RULE_SOURCES)
+    assert basis.sources == {"src1": "SECRET", "src2": "CUI"}  # every source of the run
     drafting = next(s for s in record.stages if s.stage == "drafting")
     assert drafting.output["marking"] == basis.model_dump()
     conveying = next(s for s in record.stages if s.stage == "conveying")
