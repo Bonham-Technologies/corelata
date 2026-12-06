@@ -67,12 +67,18 @@ _CHECKS: list[tuple[str, dict[str, object]]] = [
     ("structurer", {"section_order": ["title"], "evidence_quotes": "off"}),
     ("structurer", {"section_order": ["title"], "evidence_quotes": "required"}),
     ("structurer", {"section_order": ["title"], "evidence_quotes": "optional"}),
+    ("verifier", {}),
+    ("verifier", {"evidence_quotes": "required"}),
     ("likelihood_probe", {}),  # CRL-146
 ]
 
 
-def run_prompt_ids() -> list[str]:
-    return ["gate", "discover", "digest", "writer", "conveyor", "auditor"]
+def run_prompt_ids(*, verifier: bool = False) -> list[str]:
+    """The prompts a report run uses, as its trace's `prompt_versions` lists them; `verifier`
+    (CRL-145, `roles.verifier` set) adds the verifier's, so a run without it lists what it did."""
+    return ["gate", "discover", "digest", "writer", "conveyor", "auditor"] + (
+        ["verifier"] if verifier else []
+    )
 
 
 def probe_prompt_ids(samples: int) -> list[str]:

@@ -10,7 +10,15 @@ from corelata.ingest.injection import suspect_flag
 from corelata.ingest.units import UnitIndex
 from corelata.llm.agent import AgentRunner
 from corelata.quotes import QuoteCheck
-from corelata.schema import Digest, Finding, PriorReport, Source, SourceUnit, reliability_tier
+from corelata.schema import (
+    ClaimVerification,
+    Digest,
+    Finding,
+    PriorReport,
+    Source,
+    SourceUnit,
+    reliability_tier,
+)
 from corelata.standards.schema import ResolvedPack
 
 
@@ -67,6 +75,9 @@ class StageContext:
     # CRL-139: the claims of the returned report the reviewer disputed, one finding each; the
     # writer reads them with its first draft. Empty for every run that is not such a rerun.
     reviewer_findings: list[Finding] = field(default_factory=list)
+    # CRL-145: the verifier's verdicts on the draft about to be audited (`stages.verify`); empty
+    # without `roles.verifier`, and when the verifier did not complete for this draft.
+    verifications: list[ClaimVerification] = field(default_factory=list)
 
     def source(self, source_id: str) -> Source:
         return next(s for s in self.sources if s.id == source_id)

@@ -17,6 +17,7 @@ it("knows the terminal states and the stages in order", () => {
     "structuring",
     "drafting",
     "conveying",
+    "verifying",
     "auditing",
     "rendering",
   ]);

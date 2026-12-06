@@ -16,6 +16,7 @@ from corelata.llm.types import OVERSIZE_ERRORS, Backend
 from corelata.prompts.check import check_prompt_ids, probe_prompt_ids, run_prompt_ids
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
+    ClaimVerification,
     DiscoveryResult,
     DraftRecord,
     Finding,
@@ -48,6 +49,7 @@ from corelata.stages.gate import run_discovery, run_gate
 from corelata.stages.prior import select_prior_reports
 from corelata.stages.probe import run_likelihood_probe
 from corelata.stages.structure import REPORT_ID, run_structurer, suspect_claims
+from corelata.stages.verify import run_verifier, verifier_problems
 from corelata.stages.write import run_writer
 from corelata.standards.loader import load_pack, pack_hash
 from corelata.standards.schema import ResolvedPack
@@ -56,6 +58,8 @@ from corelata.standards.schema import ResolvedPack
 DEGRADATION_CHARS = 200
 # The degradation line for an audit the run was delivered without; `scenarios` reads it.
 AUDIT_INCOMPLETE = "audit incomplete"
+# The degradation line for a verification the run went on without (CRL-145).
+VERIFICATION_INCOMPLETE = "verification incomplete"
 
 
 def utcnow() -> datetime:
@@ -173,7 +177,8 @@ class _Run:
             pack_snapshot=pack.model_dump(mode="json"),
             config_hash=config_hash(cfg),
             prompt_versions=prompts.versions(
-                run_prompt_ids() + probe_prompt_ids(cfg.pipeline.likelihood_probe.samples)
+                run_prompt_ids(verifier=cfg.roles.verifier is not None)
+                + probe_prompt_ids(cfg.pipeline.likelihood_probe.samples)
                 if self.checked is None
                 else check_prompt_ids()
             ),
@@ -385,6 +390,7 @@ class _Run:
                     rec.drafts.append(
                         DraftRecord(role="conveyor", iteration=iteration, report=draft)
                     )
+                await self._verify(iteration, draft, degradations)
                 try:
                     outcome: AuditOutcome = await self.stage(
                         RunState.AUDITING,
@@ -404,7 +410,11 @@ class _Run:
                         self._degradation(AUDIT_INCOMPLETE, RunState.AUDITING, iteration, e)
                     )
                     engine = engine_only_findings(
-                        draft, self.ctx.pack, iteration, self.ctx.quote_check()
+                        draft,
+                        self.ctx.pack,
+                        iteration,
+                        self.ctx.quote_check(),
+                        verifier_problems(self.ctx.verifications),
                     )
                     findings = merge_engine_findings(findings, engine)
                     rec.findings.extend(engine)
@@ -425,6 +435,28 @@ class _Run:
             rec.state = RunState.FAILED
             rec.error = str(e)
         return self._finish()
+
+    async def _verify(self, iteration: int, draft: ReportBody, degradations: list[str]) -> None:
+        """`verifying` (CRL-145): with `roles.verifier` set, a verdict for each claim of the
+        draft about to be audited, kept on the context for the audit's engine checks. A failure
+        after the stage retry degrades the run as a conveyor failure does (R-M11-2): the draft
+        is audited without verdicts and the report names the stage as incomplete. Unset, nothing
+        runs and nothing is recorded."""
+        self.ctx.verifications = []
+        if self.ctx.cfg.roles.verifier is None:
+            return
+        done: dict[str, ClaimVerification] = {}  # verdicts a failed attempt already returned
+        try:
+            self.ctx.verifications = await self.stage(
+                RunState.VERIFYING,
+                iteration,
+                lambda: run_verifier(self.ctx, iteration=iteration, draft=draft, done=done),
+                lambda vs: {"verdicts": [v.model_dump(mode="json") for v in vs]},
+            )
+        except (*AGENT_FAILURES, StageError) as e:
+            degradations.append(
+                self._degradation(VERIFICATION_INCOMPLETE, RunState.VERIFYING, iteration, e)
+            )
 
     async def _deliver(
         self, draft: ReportBody, findings: list[Finding], degradations: list[str], iteration: int
@@ -452,6 +484,7 @@ class _Run:
                     PriorReportRef(run_id=r.run_id, title=r.title, accepted_at=r.accepted_at)
                     for r in self.ctx.prior_reports
                 ],
+                verifications=list(self.ctx.verifications),
             ),
         )
         await self._record_stage(

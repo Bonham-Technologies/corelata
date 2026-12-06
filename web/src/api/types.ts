@@ -94,5 +94,23 @@ export type ReportJson = {
     open_findings: string[];
     /** Stages the report was delivered without (R-M11-2); absent before M11. */
     degradations?: string[];
+    /** The verifier's verdicts on the delivered claims (CRL-145); absent without a verifier. */
+    verifications?: ClaimVerification[];
   };
+};
+
+/** CRL-145: whether a claim's cited passages support it, as the verifier judged. */
+export type SupportVerdict = "supported" | "partly" | "not_supported";
+
+/** One verdict as the delivered report's `metadata.verifications` carries it (the engine's
+ * `ClaimVerification`; report.json is not in the OpenAPI document). */
+export type ClaimVerification = {
+  claim_id: string;
+  verdict: SupportVerdict;
+  reason: string;
+  cited_units: string[];
+  iteration: number;
+  prompt_id: string;
+  prompt_version: number;
+  model: string;
 };

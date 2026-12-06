@@ -273,6 +273,25 @@ roles:
   when you have one: a model that checks its own work shares its blind spots. An optional fifth,
   `structurer`, maps a finished report onto the report schema for a check ("Checking an existing
   report", section 7); without it the writer's model does that.
+- `verifier` (CRL-145, optional, off by default) checks claim by claim whether the passages a
+  claim cites support it. Quotes (`pipeline.evidence_quotes`) prove a quoted span is in its
+  passage, not that it supports the claim, and the auditor gives one verdict per rule for the
+  whole report, so one unsupported claim can hide inside a pass. With `roles.verifier: { model:
+  <key> }` every run, after the draft is edited for the reader, makes one small call per claim
+  that cites a passage (the claim and its cited passages, with their quotes) and gets back
+  `supported`, `partly` or `not_supported` with a one-line reason. Any chat model works: the
+  schema is an enum and a string, which every OpenAI-compatible server can enforce. A
+  `not_supported` claim fails `icd203.tc.8` as an engine check naming the claim, routed to the
+  writer like the other engine checks, so it takes a revision; `partly` fails nothing. The
+  review screen's Claims tab shows each claim's verdict, the selected claim's reason, and a
+  filter to the claims not fully supported. When the verifier still fails after its retry, the
+  run goes on, the draft is audited without verdicts and the report lists "verification
+  incomplete" under "Stages incomplete at delivery". Unset, nothing is sent and runs, prompts and
+  the config hash are exactly as before. It costs one call per claim per revision round, made
+  one after another; a small fast model is enough. `corelata doctor` probes its schema on its own
+  line, "model <key> verifier schema". A dedicated checker model such as Bespoke-MiniCheck is
+  your own choice to serve and name here; Corelata ships none (MiniCheck's licence is
+  non-commercial), and it is asked through the same chat prompt as any other model.
 
 ### Standards packs
 

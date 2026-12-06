@@ -1420,7 +1420,7 @@ export interface components {
          * RunState
          * @enum {string}
          */
-        RunState: "created" | "ingesting" | "gating" | "structuring" | "drafting" | "conveying" | "auditing" | "rendering" | "completed" | "gate_rejected" | "failed" | "cancelled";
+        RunState: "created" | "ingesting" | "gating" | "structuring" | "drafting" | "conveying" | "verifying" | "auditing" | "rendering" | "completed" | "gate_rejected" | "failed" | "cancelled";
         /**
          * RunSummary
          * @description One row of `GET /api/runs?project_id=`: enough to list a project's runs and open one.

@@ -510,6 +510,36 @@ export const degradedReportJson: ReportJson = {
   },
 };
 
+/** A report whose run had a verifier (CRL-145): c1 supported, c3 partly. */
+export const verifiedReportJson: ReportJson = {
+  ...reportJson,
+  metadata: {
+    ...reportJson.metadata,
+    verifications: [
+      {
+        claim_id: "c1",
+        verdict: "supported",
+        reason: "The authority's notice names the 2027 terminal.",
+        cited_units: ["src1/u1"],
+        iteration: 1,
+        prompt_id: "verifier",
+        prompt_version: 1,
+        model: "m1",
+      },
+      {
+        claim_id: "c3",
+        verdict: "partly",
+        reason: "The passages expect shorter waits but give no figure of a third.",
+        cited_units: ["src1/u2", "src2/u1"],
+        iteration: 1,
+        prompt_id: "verifier",
+        prompt_version: 1,
+        model: "m1",
+      },
+    ],
+  },
+};
+
 export const claimProvenance: ClaimProvenance = {
   claim: reportJson.claims[1]!,
   evidence: [

@@ -187,6 +187,10 @@ class RolesConfig(_Strict):
     # CRL-94: maps a finished report onto the report schema for a check run; unset, the
     # writer's model does it. Left out of the dump when unset, so `config_hash` is unchanged.
     structurer: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
+    # CRL-145: checks after conveyance, claim by claim, whether the cited passages support each
+    # claim. Unset (the default), no verifier runs: left out of the dump, so `config_hash`, the
+    # prompts and every request are unchanged.
+    verifier: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
 
     def all_roles(self) -> list[tuple[str, str]]:
         roles = [
@@ -199,6 +203,8 @@ class RolesConfig(_Strict):
             roles.append(("profiler", self.profiler.model))
         if self.structurer is not None:
             roles.append(("structurer", self.structurer.model))
+        if self.verifier is not None:
+            roles.append(("verifier", self.verifier.model))
         return roles
 
     def model_for(self, role: str) -> str:
