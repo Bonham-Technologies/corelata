@@ -79,7 +79,9 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   deleted, or a paragraph that paraphrased it was changed, which re-checks every paragraph that
   listed it), or it is delivered text the analyst moved into the analysis from another part. A
   paraphrased claim stands on its analysis paragraphs only: rewording a key judgment that rests
-  on it keeps it. The parent of an edited or
+  on it keeps it. A key judgment's sentence that repeats a claim word for word has a null
+  `claim_id`: the claim is its copy in the analysis, or, with no copy there, stands on the
+  paragraphs that list it like a paraphrase (R-CRL168-9). The parent of an edited or
   re-checked sentence is the one delivered claim it stood for, null when it stood for none or
   its paragraph listed several (`docs/crl-94-followups.md`, R-CRL168-2 and R-CRL168-8). Every
   delivered claim is carried over (a `claim_id`, or listed by a paragraph left as delivered),

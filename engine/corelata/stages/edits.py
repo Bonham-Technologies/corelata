@@ -13,10 +13,15 @@ rendered (`render.outline`), so that only what changed costs a model call:
   sentence that is gone and reads like it (`SIMILAR`), `analyst_added` otherwise. It inherits
   nothing; the structurer maps it onto a claim, and the auditor checks it.
 
-A delivered claim whose text the writer did not put in the report word for word (a paraphrase
-in its paragraphs) stands on the analysis paragraphs that list it: it is carried over while none
+A claim is its sentences in the analysis: a key judgment or alternative that repeats a claim
+word for word is that item's wording, and its copy is the claim only when no analysis paragraph
+states or lists the claim. A delivered claim whose text the writer did not put in the analysis
+word for word (a paraphrase in its paragraphs, whether or not a key judgment repeats the claim)
+stands on the analysis paragraphs that list it: it is carried over while none
 of them misses a sentence. A key judgment or alternative resting on it does not hold it; a
-rewrite of one is a new claim the item rests on as well. A delivered claim that is not carried
+rewrite of one is a new claim the item rests on as well. Sentences are matched to the delivered
+paragraphs by place (`_place`), so an edit to one of two copies of a sentence is charged to the
+paragraph it was made in. A delivered claim that is not carried
 over has lost text, and whatever of that text is left in the analysis (in any paragraph that
 listed the claim, changed or not) is checked again like the analyst's sentences (origin
 `model`, with a new claim), as is delivered text the analyst moved into the analysis from
@@ -250,6 +255,61 @@ def _similarity(a: str, b: str) -> float:
     return matcher.ratio() if matcher.real_quick_ratio() >= SIMILAR else 0.0
 
 
+def _place(
+    blocks: list[_Block], sentences: list[_Sentence]
+) -> tuple[dict[int, int], list[tuple[str, _Block]]]:
+    """Which delivered block each sentence of the edited report stands in (a position -> the
+    block's index), and the delivered sentences that are gone, each with its block. Counted and
+    by place, so a sentence the render wrote twice goes to the block whose copy it is:
+
+    - an analysis paragraph looks for its sentences in the analysis, any other block under the
+      template's own headings;
+    - each block first takes its sentences from the one paragraph (unit) of the edited report
+      that is most like it, a paragraph left as delivered before any other, so an edit to one
+      copy of a sentence is missed by the paragraph it was made in;
+    - what a block still lacks it takes from what is left on its own side (a sentence moved to
+      another paragraph, a paragraph split in two), then from the other side, the analysis
+      paragraphs last: a sentence the analyst deleted from a paragraph is missed there even when
+      the same words stand elsewhere."""
+    keys = [s.text for s in sentences]
+    template = [s.heading in TEMPLATE_HEADINGS for s in sentences]
+    units: dict[int, list[int]] = {}
+    for i, s in enumerate(sentences):
+        units.setdefault(s.unit, []).append(i)
+    need = [list(b.sentences) for b in blocks]
+    free = set(range(len(keys)))
+    block_of: dict[int, int] = {}
+
+    def take(b: int, positions: list[int]) -> None:
+        for i in positions:
+            if i in free and keys[i] in need[b]:
+                need[b].remove(keys[i])
+                free.discard(i)
+                block_of[i] = b
+
+    counted = {u: Counter(keys[i] for i in at) for u, at in units.items()}
+    alike = []
+    for b, block in enumerate(blocks):
+        wanted = Counter(block.sentences)
+        for u, at in units.items():
+            shared = sum((wanted & counted[u]).values())
+            if shared and template[at[0]] == (block.role != "para"):
+                alike.append((wanted != counted[u], -shared, b, u))
+    matched: set[int] = set()
+    for _, _, b, u in sorted(alike):
+        if b not in matched and u in counted:
+            matched.add(b)
+            del counted[u]
+            take(b, units[u])
+    everywhere = list(range(len(keys)))
+    for b, block in enumerate(blocks):
+        take(b, [i for i in everywhere if template[i] == (block.role != "para")])
+    order = sorted(range(len(blocks)), key=lambda b: blocks[b].role == "para")
+    for b in order:
+        take(b, everywhere)
+    return block_of, [(s, blocks[b]) for b in order for s in need[b]]
+
+
 @dataclass
 class Alignment:
     """How the edited report's sentences line up with the delivered report (see the module)."""
@@ -300,16 +360,29 @@ def align(
     keys = [s.text for s in sentences]
     pool = {s for b in shown.blocks for s in b.sentences} | shown.other
     claims = delivered.report.claims
-    verbatim: dict[str, list[str]] = {}
+    paragraphs = [b for b in shown.blocks if b.role == "para"]
+    listing = {c.id: [b for b in paragraphs if c.id in b.claim_ids] for c in claims}
+    block_of, missing = _place(shown.blocks, sentences)
+    broken = {b for _, b in missing}
+    # Where a delivered claim stands. One whose text the analysis has word for word is its
+    # sentences there (`in_analysis`); a copy of them under one of the template's headings (a key
+    # judgment that repeats the claim) is that item's wording, not the claim. Any other claim an
+    # analysis paragraph lists stands on the paragraphs that list it, whether the writer
+    # paraphrased it or its only word-for-word copy is a key judgment or an alternative: those
+    # items rest on it and do not hold it (a rewrite of one is read as a new claim the item rests
+    # on as well: `to_judgment`, `to_alternative`). Only a claim no paragraph lists or states is
+    # its word-for-word copy elsewhere.
+    in_analysis = {s for b in paragraphs for s in b.sentences}
+    verbatim: dict[str, list[str]] = {}  # the claims that are their own sentences
+    anywhere: set[str] = set()  # those of them with no copy in the analysis
     for c in claims:
         parts = split_sentences(c.text)
-        if parts and all(p in pool for p in parts):
+        if parts and all(p in in_analysis for p in parts):
             verbatim[c.id] = parts
-    paragraphs = [b for b in shown.blocks if b.role == "para"]
-    # a paraphrased claim stands on the analysis paragraphs that list it; a key judgment or an
-    # alternative that rests on it does not hold it (a rewrite of one is read as a new claim
-    # the item rests on as well: `to_judgment`, `to_alternative`)
-    listing = {c.id: [b for b in paragraphs if c.id in b.claim_ids] for c in claims}
+        elif parts and not listing[c.id] and all(p in pool for p in parts):
+            verbatim[c.id] = parts
+            anywhere.add(c.id)
+    template = [s.heading in TEMPLATE_HEADINGS for s in sentences]
 
     claim_at: list[str | None] = [None] * len(keys)
     for c in claims:  # a claim written word for word: its sentences, consecutive
@@ -317,27 +390,24 @@ def align(
         if parts is None:
             continue
         n = len(parts)
-        for i in range(len(keys) - n + 1):
-            if keys[i : i + n] == parts and all(a is None for a in claim_at[i : i + n]):
+
+        def elsewhere(i: int, cid: str = c.id, n: int = n) -> bool:
+            """Not the copy in a delivered block that lists the claim: used after one that is."""
+            held = (block_of.get(j) for j in range(i, i + n))
+            return not all(h is not None and cid in shown.blocks[h].claim_ids for h in held)
+
+        starts = [
+            i
+            for i in range(len(keys) - n + 1)
+            if keys[i : i + n] == parts and (c.id in anywhere or not any(template[i : i + n]))
+        ]
+        for i in sorted(starts, key=elsewhere):
+            if all(a is None for a in claim_at[i : i + n]):
                 claim_at[i : i + n] = [c.id] * n
                 break
     new = [i for i, k in enumerate(keys) if claim_at[i] is None and k not in pool]
-    # The delivered sentences that are gone, counted: a sentence the delivered render wrote twice
-    # and the analyst kept once is missing once. The analysis paragraphs count theirs last, so
-    # where a sentence of one is also another part's text (a key judgment's wording), the
-    # paragraph is the one that misses it and the claims it lists are not carried on the other
-    # copy.
-    left = Counter(keys)
-    missing: list[tuple[str, _Block]] = []
-    for b in sorted(shown.blocks, key=lambda b: b.role == "para"):
-        for s in b.sentences:
-            if left[s] > 0:
-                left[s] -= 1
-            else:
-                missing.append((s, b))
-    broken = {b for _, b in missing}
     carried_set = {a for a in claim_at if a is not None}
-    for c in claims:  # a paraphrased claim: no paragraph that lists it misses a sentence
+    for c in claims:  # a claim its paragraphs hold: no paragraph that lists it misses a sentence
         if c.id not in verbatim and not any(b in broken for b in listing[c.id]):
             carried_set.add(c.id)
     carried = [c.id for c in claims if c.id in carried_set]
@@ -398,19 +468,18 @@ def align(
     # wording the analyst typed into the analysis): it stood for no claim where it is now. A
     # sentence that is a carried claim's text, wherever it is, is that claim's and is not.
     verbatim_text = {p for parts in verbatim.values() for p in parts}
+    verbatim_text |= {p for c in claims if c.id in carried_set for p in split_sentences(c.text)}
     taken = set(new)
     recheck: list[int] = []
     for i, k in enumerate(keys):
-        if claim_at[i] is not None or i in taken or sentences[i].heading in TEMPLATE_HEADINGS:
+        if claim_at[i] is not None or i in taken or template[i]:
             continue
-        line = shown.lines.get(norm(report.units[sentences[i].unit].text))
-        if line is not None:  # a paragraph left as delivered: the paragraphs it is
-            parts = tuple(split_sentences(line))
-            blocks = [b for b in paragraphs if b.sentences == parts]
-            lost = [c for c in lost_parts.get(k, []) if any(c in b.claim_ids for b in blocks)]
-        else:
-            blocks = [b for b in paragraphs if k in b.sentences]
-            lost = lost_parts.get(k, [])
+        at = block_of.get(i)
+        blocks = [shown.blocks[at]] if at is not None and shown.blocks[at].role == "para" else []
+        lost = lost_parts.get(k, [])
+        if blocks and norm(report.units[sentences[i].unit].text) in shown.lines:
+            # in a paragraph left as delivered: only a claim that paragraph listed
+            lost = [c for c in lost if c in blocks[0].claim_ids]
         orphan = not blocks and k not in verbatim_text
         if lost or orphan or any(lost_paraphrases(b) for b in blocks):
             recheck.append(i)
@@ -429,14 +498,12 @@ def align(
     for cid in carried:
         if cid in verbatim:
             continue
+        # shown where the paragraphs that list it are, else where an item that rests on it is
+        at = [i for i in sorted(block_of) if shown.blocks[block_of[i]] in listing[cid]]
         own = {s for b in shown.blocks if cid in b.claim_ids for s in b.sentences}
-        paras = {s for b in listing[cid] for s in b.sentences}
-        # shown where its paragraphs are, else where an item that rests on it is
-        at = [i for i, k in enumerate(keys) if k in paras] or [
-            i for i, k in enumerate(keys) if k in own
-        ]
-        anchors[cid] = at[0] if at else len(keys)
-        for unit in dict.fromkeys(sentences[i].unit for i, k in enumerate(keys) if k in paras):
+        first = at or [i for i, k in enumerate(keys) if k in own]
+        anchors[cid] = first[0] if first else len(keys)
+        for unit in dict.fromkeys(sentences[i].unit for i in at):
             paragraph_claims.setdefault(unit, []).append(cid)
     return Alignment(
         report=report,

@@ -82,7 +82,7 @@ CRL-168 amendment). The alignment itself is described in `engine/corelata/stages
   writer paraphrased in its paragraphs (so no sentence is its text) is carried over while no
   analysis paragraph that lists it misses a sentence, counted: a sentence the analyst deleted
   from the paragraph is missed even when the same words stand elsewhere (a key judgment's
-  wording), since the paragraphs count theirs after every other part of the render. A key
+  wording; R-CRL168-9 says which copy is whose). A key
   judgment or alternative that rests on the claim does not hold it: rewording one leaves the
   claim carried, and the rewrite is a new claim the item rests on as well (R-CRL168-3). A claim
   no analysis paragraph lists is carried. The sections the renders
@@ -149,6 +149,23 @@ CRL-168 amendment). The alignment itself is described in `engine/corelata/stages
   counted as removed (flagged when a key judgment rested on it), and the key judgment loses it,
   even when most of the paragraph is unchanged: which of the paragraph's new claims supports the
   judgment is for the reviewer to say.
+- **R-CRL168-9 (a sentence the report has twice).** A claim is its sentences in the analysis.
+  A key judgment or alternative that is word for word a claim's text (the shape a mapped report
+  often has) is that item's wording: the claim is bound to its copy in the analysis, in the
+  paragraph that lists it before any other, and never to the item's copy while the analysis
+  states or lists the claim. When the item's copy is the only word-for-word one, the analysis
+  paragraphs that list the claim hold it exactly as they hold a paraphrase (R-CRL168-1,
+  R-CRL168-8): carried while they stand, with the claim id on them in the derived report, and
+  re-checked when one of them changes. So rewording the key judgment keeps the claim, and
+  rewording the paragraph replaces it even though the key judgment still has the old words.
+  Only a claim no analysis paragraph states or lists is its copy under a template heading. Which
+  delivered paragraph or item a sentence of the edited report belongs to is settled by place,
+  not by first come: an analysis paragraph takes its sentences from the analysis and any other
+  block from the template's sections; each takes them first from the one paragraph of the
+  edited report most like it (one left as delivered before any other), then from what is left
+  over (a sentence moved, a paragraph split or merged). An edit to one of two copies of a
+  sentence is therefore missed by the paragraph it was made in, whose claims go, and the other
+  paragraph keeps its own.
 - **Reference numbers the analyst deleted (open).** A DOCX re-read turns a paragraph's
   superscript source numbers into plain digits after its last stop. If the analyst deletes the
   superscript and types digits there ("rose by 4." with reference 1 becomes "rose by 5.1"), the
