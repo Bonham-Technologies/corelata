@@ -141,6 +141,11 @@ class Run(Base):
     # deleting that source alone is refused rather than silently deleting the check run (its
     # stored files would outlive it); deleting the project still removes both in one statement
     report_source_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("source.id"))
+    # the run whose delivered report a check of an edited report checks (CRL-168, migration
+    # 0014); NULL otherwise, and when that run is deleted
+    derived_from_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("run.id", ondelete="SET NULL")
+    )
     state: Mapped[str] = mapped_column(default="created", index=True)  # RunState
     status: Mapped[str | None]  # ReportStatus, completed runs only
     value_statement: Mapped[str]

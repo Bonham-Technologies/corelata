@@ -7,7 +7,7 @@ import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
 import { NOTE_MAX_LENGTH } from "../../lib/limits";
 import { quoteSpans } from "../../lib/quotes";
-import { CLAIM_KIND, CLAIM_MARK, citedByText, plural } from "../../lib/words";
+import { CLAIM_KIND, CLAIM_MARK, citedByText, plural, SENTENCE_ORIGIN } from "../../lib/words";
 
 /** A unit's text with the words the claim quotes from it marked (CRL-93). A quote the browser
  * cannot find marks nothing; with none found the whole unit reads as before quotes existed. */
@@ -108,6 +108,11 @@ export function ProvenanceTab({
   const claim = useClaim(runId, selectedClaim);
   const marks = useReviewMarks(runId, reviewed);
   const markOf = (claimId: string) => marks.data?.marks.find((m) => m.claim_id === claimId);
+  // CRL-168: in a check of a report the analyst edited, who wrote each claim
+  const originOf = (claimId: string) => {
+    const sentence = report.data?.metadata.edits?.sentences.find((s) => s.claim_id === claimId);
+    return sentence ? SENTENCE_ORIGIN[sentence.origin] : null;
+  };
   // the section takes its name from its heading and the list its own, so a screen reader does
   // not announce "Evidence for claim X" three times (CRL-161)
   const evidenceHeadingId = useId();
@@ -132,6 +137,7 @@ export function ProvenanceTab({
                     CLAIM_KIND[c.kind],
                     c.likelihood_term,
                     plural((c.evidence ?? []).length, "passage"),
+                    originOf(c.id),
                     markOf(c.id) ? CLAIM_MARK[markOf(c.id)!.mark] : null,
                   ]
                     .filter(Boolean)

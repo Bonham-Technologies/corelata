@@ -666,6 +666,11 @@ export interface components {
         /** CreateRun */
         CreateRun: {
             /**
+             * Derived From Run Id
+             * @description With `kind: check`: the completed report run of this project whose delivered report `report_source_id` is, as an analyst edited it (CRL-168). Only the analyst's sentences are audited; the others keep their evidence, quotes and review marks.
+             */
+            derived_from_run_id?: string | null;
+            /**
              * Extra Guidance
              * @default
              */
@@ -691,8 +696,11 @@ export interface components {
              * @description With `kind: check`: the project source holding the report to check.
              */
             report_source_id?: string | null;
-            /** Source Ids */
-            source_ids: string[];
+            /**
+             * Source Ids
+             * @description The run's sources, in order: at least one, except for a check with `derived_from_run_id`, which takes that run's (given, they must be the same).
+             */
+            source_ids?: string[];
             /**
              * Value Statement
              * @default
@@ -1301,6 +1309,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Derived From Run Id
+             * @description For a check of a report the analyst edited after delivery: the run that delivered it (CRL-168); null otherwise.
+             */
+            derived_from_run_id?: string | null;
             /** Error */
             error?: string | null;
             /** Export Error */

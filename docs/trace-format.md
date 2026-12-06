@@ -33,6 +33,16 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   its stages are `ingesting`, `structuring`, `auditing`, `rendering`, its one draft has the role
   `structurer` and claims that are the report's sentences, and it has no `gate`. A report run's
   trace has neither key (read as `"report"`).
+- Edited report (CRL-168): a check of a report the analyst edited after Corelata delivered it
+  also has `derived_from_run_id`, the delivered run. Its `pack_snapshot`, `profile`, `sources`
+  and `value_statement` are that run's. Its one draft (role `structurer`) has the edited report's
+  claims: a sentence identical to a delivered claim is that claim, with the claim's id, evidence
+  and quotes, and was sent to no model; a rewritten or added sentence is a new claim (`e1`,
+  `e2`, …) that the structurer mapped with no evidence carried over. Its `auditing` stage audited
+  only the new claims (absent when there were none), and its `findings` are those findings
+  merged with the delivered run's last audit, with the engine's checks run on the whole report.
+  `review_marks` starts with the marks of the delivered claims that were carried over, each
+  with its reviewer and time. Every other trace has no `derived_from_run_id`.
 - Outcome: `state` (spec §7.2 state machine; terminal states `completed`, `gate_rejected`,
   `failed`, `cancelled` — a `cancelled` run keeps the stages and model calls made before the
   analyst's cancel took effect and has no `report`), `status` (`clean` | `findings_open`, completed runs only), `error`.
@@ -56,7 +66,16 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
 - Delivered: `report` — the final conveyed draft (the writer's when the conveyance was skipped)
   plus `metadata` (`run_id`, `pack_name`, `pack_hash`, `profile`, `iteration`, `status`,
   `open_findings` ids, `degradations`: the stages it was delivered without, M11; absent in older
-  traces, read as empty; `prior_reports`, CRL-97, below).
+  traces, read as empty; `prior_reports`, CRL-97, below; `edits`, CRL-168, below).
+- Edits (CRL-168): on a check of an edited report, `report.metadata.edits` says who wrote each
+  sentence. `sentences[]` lists the edited report's sentences in order, each with `text`,
+  `origin` (`model`: as delivered; `analyst_edited`: the analyst rewrote a delivered sentence;
+  `analyst_added`: the analyst wrote it where nothing was delivered), `claim_id` (the claim of
+  this report it is, or null for delivered text that was no claim) and `parent_claim_id` (the
+  delivered claim it is or replaced, or null). `removed_claims[]` lists the delivered claims the
+  edited report no longer has (`claim_id`, `text`, `key_judgment`: true when a delivered key
+  judgment listed it). `unchanged`, `edited`, `added` and `removed` are the counts the review
+  screen shows. Every other report has no `edits`.
 - Review (CRL-139): `review_marks[]` — every mark a reviewer put on a claim of the delivered
   report, in the order they were made (`claim_id`, `mark`: `checked` or `disputed`, `comment`, `actor`, `at`); a
   claim's latest mark is its mark. The worker stores `trace.json` when the run completes, before

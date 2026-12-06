@@ -1,0 +1,575 @@
+"""A check of a report the analyst edited after delivery (CRL-168).
+
+The analyst downloads the delivered report, edits it in Word and uploads it again. The engine
+reads the edited report sentence by sentence, as a check reads any report
+(`structure.split_sentences`), and aligns those sentences with the delivered report as it was
+rendered (`render.outline`), so that only what changed costs a model call:
+
+- a sentence that is a delivered claim's text is that claim: it keeps its evidence, quotes and
+  review mark, and no model reads it again (origin `model`);
+- a sentence that is other delivered text (a key judgment's wording, the scope note, a source
+  line) stays what it was, no claim (origin `model`);
+- any other sentence is the analyst's: `analyst_edited` when it takes the place of a delivered
+  sentence that is gone and reads like it (`SIMILAR`), `analyst_added` otherwise. It inherits
+  nothing; the structurer maps it onto a claim, and the auditor checks it.
+
+A delivered claim none of whose sentences survive, and that no edited sentence took the place
+of, is removed; one a key judgment rested on is flagged. A delivered claim whose text the
+writer did not put in the report word for word (a paraphrase in its paragraphs) stands on the
+paragraphs and items that list it: it is carried over while every sentence of them is still
+there.
+
+The derived report keeps the delivered report's title, marking, key judgments, scope note,
+sources, alternatives and gaps (their claim ids follow the claims), and reads its analysis from
+the edited report: every paragraph that holds a claim, under its heading. The sections the
+renders add (cited passages, incomplete stages, open findings, how the report was produced) are
+Corelata's own text and are not read."""
+
+import difflib
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+
+from corelata.ingest.units import model_view
+from corelata.render.outline import (
+    APPENDIX_TITLE,
+    DEGRADATION_TITLE,
+    PRODUCTION_TITLE,
+    QUOTES_TITLE,
+    SECTION_TITLES,
+    Heading,
+    Marking,
+    Para,
+    Title,
+    build_outline,
+)
+from corelata.schema import (
+    BlockKind,
+    Claim,
+    EditedSentence,
+    Finding,
+    RemovedClaim,
+    Report,
+    ReportBody,
+    ReportEdits,
+    ReviewMark,
+    Section,
+    SentenceOrigin,
+    Source,
+    Verdict,
+)
+from corelata.schema.report import Paragraph
+from corelata.stages.structure import norm, split_sentences
+from corelata.standards.schema import ResolvedPack
+
+# How alike (difflib's ratio, case set aside) a new sentence and a delivered sentence that is
+# gone must be for the new one to count as the analyst's rewrite of it.
+SIMILAR = 0.6
+# The sections every render adds after the report's own: never the analyst's text to check.
+GENERATED = frozenset({QUOTES_TITLE, DEGRADATION_TITLE, APPENDIX_TITLE, PRODUCTION_TITLE})
+# The template's own sections; the analysis is read from every other heading.
+TEMPLATE_HEADINGS = frozenset(SECTION_TITLES.values())
+_NUMBERED = re.compile(r"^\d+\.\s+")
+# A sentence ending in its paragraph's source reference numbers, as a DOCX re-read joins them.
+_TRAILING_REFS = re.compile(r"^(.*[.!?\"'”’)\]])(\d+(?:,\d+)*)$")
+
+
+@dataclass(frozen=True)
+class DeliveredRun:
+    """The run whose report the analyst edited, as the check reads it: its delivered report,
+    its last audit's findings and its review marks (in the order they were made)."""
+
+    run_id: str
+    report: Report
+    findings: list[Finding] = field(default_factory=list)
+    review_marks: list[ReviewMark] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _Block:
+    """A paragraph or list item of the delivered render, as canonical sentences."""
+
+    role: str  # "para", or the role of the list it is in ("key_judgments", "alternatives", …)
+    index: int  # its position in that list
+    claim_ids: tuple[str, ...]
+    sentences: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _Sentence:
+    text: str  # canonical: whitespace collapsed, the render's reference numbers set aside
+    unit: int  # the edited report's (visible) unit it is in
+    heading: str  # the heading it is under, its number set aside; "" before any
+
+
+@dataclass
+class _Delivered:
+    blocks: list[_Block] = field(default_factory=list)
+    lines: dict[str, str] = field(default_factory=dict)  # a rendered line -> its canonical text
+    sentences: dict[str, str] = field(default_factory=dict)  # rendered sentence -> canonical
+    refs: set[str] = field(default_factory=set)  # every reference-number tail the render wrote
+
+
+def _variants(
+    lead: str, text: str, refs: tuple[int, ...], ids: tuple[str, ...], number: int | None
+) -> set[str]:
+    """The ways a renderer writes one paragraph or item (DOCX, Markdown, HTML; with claim ids
+    or without), whitespace collapsed."""
+    tails = {""}
+    if refs:
+        csv = ",".join(map(str, refs))
+        tails |= {csv, f"^{csv}^"}
+    if ids:
+        shown = ", ".join(ids)
+        tails |= {f"{t} {shown}" for t in tails} | {f"{t} ^[{shown}]" for t in tails}
+    heads = {"", f"{number}. "} if number is not None else {"", "• ", "- "}
+    bodies = {f"{lead} {text}", f"**{lead}** {text}"} if lead else {text}
+    return {norm(h + b + t) for h in heads for b in bodies for t in tails}
+
+
+def _delivered(report: Report, pack: ResolvedPack, sources: list[Source]) -> _Delivered:
+    out = _Delivered()
+    generated = False
+    seen: Counter[str] = Counter()
+    for block in build_outline(report, pack, sources):
+        if isinstance(block, Heading):
+            generated = block.text in GENERATED
+            continue
+        if isinstance(block, Marking | Title) or generated:
+            continue
+        if isinstance(block, Para):
+            items = [("para", "", block.text, block.refs, block.claim_ids, None)]
+        else:
+            items = [
+                (block.role, i.lead, i.text, i.refs, i.claim_ids, n if block.numbered else None)
+                for n, i in enumerate(block.items, start=1)
+            ]
+        for role, lead, text, refs, ids, number in items:
+            canonical = norm(f"{lead} {text}" if lead else text)
+            parts = split_sentences(canonical)
+            out.blocks.append(_Block(role, seen[role], tuple(ids), tuple(parts)))
+            seen[role] += 1
+            if refs:
+                out.refs.add(",".join(map(str, refs)))
+            for variant in _variants(lead, text, refs, ids, number):
+                out.lines.setdefault(variant, canonical)
+                shown = split_sentences(variant)
+                if len(shown) == len(parts):
+                    for a, b in zip(shown, parts, strict=True):
+                        out.sentences.setdefault(a, b)
+    return out
+
+
+def _canonical(sentence: str, delivered: _Delivered) -> str:
+    if sentence in delivered.sentences:
+        return delivered.sentences[sentence]
+    m = _TRAILING_REFS.match(sentence)
+    if m and m.group(2) in delivered.refs:
+        return m.group(1)
+    return sentence
+
+
+def _read(report: Source, markings: list[str], delivered: _Delivered) -> list[_Sentence]:
+    """The edited report's sentences in order: every visible unit's but headings, a line that is
+    only a handling marking, and the sections the renders add (`GENERATED`)."""
+    marking = {norm(m) for m in markings}
+    out: list[_Sentence] = []
+    heading, generated = "", False
+    for i, unit in enumerate(report.units):
+        text = norm(unit.text)
+        if unit.kind is BlockKind.HEADING:
+            heading = _NUMBERED.sub("", text)
+            generated = heading in GENERATED
+            continue
+        if generated or not text or text in marking:
+            continue
+        if text in delivered.lines:  # a paragraph left as delivered
+            parts = split_sentences(delivered.lines[text])
+        else:
+            parts = [_canonical(s, delivered) for s in split_sentences(text)]
+        out += [_Sentence(p, i, heading) for p in parts if p]
+    return out
+
+
+def _similarity(a: str, b: str) -> float:
+    matcher = difflib.SequenceMatcher(None, a.casefold(), b.casefold(), autojunk=False)
+    return matcher.ratio() if matcher.real_quick_ratio() >= SIMILAR else 0.0
+
+
+@dataclass
+class Alignment:
+    """How the edited report's sentences line up with the delivered report (see the module)."""
+
+    report: Source  # the edited report's visible units
+    sentences: list[_Sentence]
+    delivered: DeliveredRun
+    claim_at: list[str | None]  # the carried delivered claim each sentence is, if any
+    new: list[int]  # the positions of the analyst's sentences, in order
+    parents: dict[int, str | None]  # an edited sentence's position -> the claim it replaced
+    carried: list[str]  # delivered claims kept, in the delivered order
+    replaced: dict[str, list[int]]  # a delivered claim -> the sentences that took its place
+    removed: list[str]
+    to_judgment: dict[int, list[int]]  # a key judgment -> the sentences that rewrote its text
+    to_alternative: dict[int, list[int]]
+    anchors: dict[str, int]  # a carried claim -> the position it is shown at
+    paragraph_claims: dict[int, list[str]]  # a unit -> the carried paraphrased claims it shows
+
+    def new_report(self) -> Source:
+        """The analyst's sentences as a report of their own, one unit each with the flags of the
+        unit it came from: what the structurer is given, so no other sentence reaches it."""
+        units = [
+            self.report.units[self.sentences[i].unit].model_copy(
+                update={"id": f"u{k}", "text": self.sentences[i].text, "kind": BlockKind.PARAGRAPH}
+            )
+            for k, i in enumerate(self.new, start=1)
+        ]
+        return self.report.model_copy(update={"units": units})
+
+
+def align(
+    report: Source, delivered: DeliveredRun, pack: ResolvedPack, sources: list[Source]
+) -> Alignment:
+    """Align the edited `report` with the delivered report, rendered with `pack` and the run's
+    `sources` as the analyst received it. Pure: no model is called."""
+    [report] = model_view([report])
+    shown = _delivered(delivered.report, pack, sources)
+    sentences = _read(report, pack.lexicon.handling_markings, shown)
+    keys = [s.text for s in sentences]
+    pool = {s for b in shown.blocks for s in b.sentences}
+    claims = delivered.report.claims
+    verbatim: dict[str, list[str]] = {}
+    for c in claims:
+        parts = split_sentences(c.text)
+        if parts and all(p in pool for p in parts):
+            verbatim[c.id] = parts
+    listing = {c.id: [b for b in shown.blocks if c.id in b.claim_ids] for c in claims}
+
+    claim_at: list[str | None] = [None] * len(keys)
+    for c in claims:  # a claim written word for word: its sentences, consecutive
+        parts = verbatim.get(c.id)
+        if parts is None:
+            continue
+        n = len(parts)
+        for i in range(len(keys) - n + 1):
+            if keys[i : i + n] == parts and all(a is None for a in claim_at[i : i + n]):
+                claim_at[i : i + n] = [c.id] * n
+                break
+    present = set(keys)
+    carried_set = {a for a in claim_at if a is not None}
+    for c in claims:  # a paraphrased claim: the delivered text that lists it, all still there
+        if c.id not in verbatim and all(s in present for b in listing[c.id] for s in b.sentences):
+            carried_set.add(c.id)
+    carried = [c.id for c in claims if c.id in carried_set]
+
+    new = [i for i, k in enumerate(keys) if claim_at[i] is None and k not in pool]
+    left = Counter(keys)
+    missing: list[tuple[str, _Block]] = []
+    for b in shown.blocks:
+        for s in b.sentences:
+            if left[s] > 0:
+                left[s] -= 1
+            else:
+                missing.append((s, b))
+    scored = sorted(
+        (-score, n, k)
+        for n in new
+        for k, (s, _) in enumerate(missing)
+        if (score := _similarity(keys[n], s)) >= SIMILAR
+    )
+    paired: dict[int, int] = {}
+    for _, n, k in scored:
+        if n not in paired and k not in paired.values():
+            paired[n] = k
+
+    parents: dict[int, str | None] = {}
+    replaced: dict[str, list[int]] = {}
+    to_judgment: dict[int, list[int]] = {}
+    to_alternative: dict[int, list[int]] = {}
+    for n in new:
+        if n not in paired:
+            continue
+        sentence, block = missing[paired[n]]
+        owners = [
+            c.id
+            for c in claims
+            if c.id not in carried_set
+            and (
+                sentence in verbatim[c.id]
+                if c.id in verbatim
+                else any(b is block for b in listing[c.id])
+            )
+        ]
+        parents[n] = owners[0] if owners else None
+        for owner in owners:
+            replaced.setdefault(owner, []).append(n)
+        if block.role == "key_judgments":
+            to_judgment.setdefault(block.index, []).append(n)
+        elif block.role == "alternatives":
+            to_alternative.setdefault(block.index, []).append(n)
+    removed = [c.id for c in claims if c.id not in carried_set and c.id not in replaced]
+
+    anchors: dict[str, int] = {}
+    paragraph_claims: dict[int, list[str]] = {}
+    for i, cid in enumerate(claim_at):
+        if cid is not None:
+            anchors.setdefault(cid, i)
+    for cid in carried:
+        if cid in verbatim:
+            continue
+        own = {s for b in listing[cid] for s in b.sentences}
+        paras = {s for b in listing[cid] if b.role == "para" for s in b.sentences}
+        anchors[cid] = next((i for i, k in enumerate(keys) if k in own), len(keys))
+        for unit in dict.fromkeys(sentences[i].unit for i, k in enumerate(keys) if k in paras):
+            paragraph_claims.setdefault(unit, []).append(cid)
+    return Alignment(
+        report=report,
+        sentences=sentences,
+        delivered=delivered,
+        claim_at=claim_at,
+        new=new,
+        parents=parents,
+        carried=carried,
+        replaced=replaced,
+        removed=removed,
+        to_judgment=to_judgment,
+        to_alternative=to_alternative,
+        anchors=anchors,
+        paragraph_claims=paragraph_claims,
+    )
+
+
+def new_claim_ids(taken: set[str], count: int) -> list[str]:
+    """`count` claim ids for the analyst's sentences (e1, e2, …), none the delivered report
+    uses."""
+    out: list[str] = []
+    n = 0
+    while len(out) < count:
+        n += 1
+        if f"e{n}" not in taken:
+            out.append(f"e{n}")
+    return out
+
+
+@dataclass(frozen=True)
+class Derived:
+    """What a check of an edited report delivers and audits."""
+
+    body: ReportBody  # the edited report: carried claims and the analyst's
+    delta: ReportBody  # only the analyst's claims, what the auditor reads
+    edits: ReportEdits
+    review_marks: list[ReviewMark]  # the carried claims' marks, in the order they were made
+
+
+def _mapped(ids: list[str], a: Alignment, new_id: dict[int, str], extra: list[int]) -> list[str]:
+    out: list[str] = []
+    for cid in ids:
+        if cid in a.carried:
+            out.append(cid)
+        else:
+            out += [new_id[n] for n in a.replaced.get(cid, [])]
+    out += [new_id[n] for n in extra]
+    return list(dict.fromkeys(out))
+
+
+def _analysis(a: Alignment, new_id: dict[int, str]) -> list[Section]:
+    """The edited report's analysis: every paragraph (unit) outside the template's own sections
+    that holds a claim, its text as the edited report has it, under its heading."""
+    units: dict[int, list[int]] = {}
+    for i, s in enumerate(a.sentences):
+        units.setdefault(s.unit, []).append(i)
+    sections: list[Section] = []
+    for unit, positions in units.items():
+        heading = a.sentences[positions[0]].heading
+        if heading in TEMPLATE_HEADINGS:
+            continue
+        ids = [a.claim_at[i] or new_id.get(i) for i in positions]
+        ids += a.paragraph_claims.get(unit, [])
+        claim_ids = list(dict.fromkeys(c for c in ids if c is not None))
+        if not claim_ids:
+            continue
+        paragraph = Paragraph(
+            text=" ".join(a.sentences[i].text for i in positions), claim_ids=claim_ids
+        )
+        if sections and sections[-1].heading == heading:
+            sections[-1].paragraphs.append(paragraph)
+        else:
+            sections.append(Section(heading=heading, paragraphs=[paragraph]))
+    return sections
+
+
+def _only(ids: list[str], keep: set[str]) -> list[str]:
+    return [c for c in ids if c in keep]
+
+
+def derive(a: Alignment, structured: ReportBody | None) -> Derived:
+    """The derived report from the alignment and the structurer's claims for the analyst's
+    sentences (`structured`, in the order of `a.new`; None when there are none)."""
+    delivered = a.delivered.report
+    taken = {c.id for c in delivered.claims}
+    ids = new_claim_ids(taken, len(a.new))
+    new_id = dict(zip(a.new, ids, strict=True))
+    mapped = list(structured.claims) if structured is not None else []
+    new_claims = {
+        n: c.model_copy(update={"id": new_id[n]}) for n, c in zip(a.new, mapped, strict=True)
+    }
+    by_id = {c.id: c for c in delivered.claims}
+    order = {cid: i for i, cid in enumerate(c.id for c in delivered.claims)}
+    end = len(a.sentences)
+    placed = [(a.anchors.get(cid, end), 0, order[cid], by_id[cid]) for cid in a.carried]
+    placed += [(n, 1, 0, c) for n, c in new_claims.items()]
+    claims: list[Claim] = [p[3] for p in sorted(placed, key=lambda p: p[:3])]
+    base = delivered.model_dump(exclude={"metadata"})
+    body = ReportBody.model_validate(
+        base
+        | {
+            "claims": [c.model_dump() for c in claims],
+            "key_judgments": [
+                kj.model_copy(
+                    update={"claim_ids": _mapped(kj.claim_ids, a, new_id, a.to_judgment.get(k, []))}
+                ).model_dump()
+                for k, kj in enumerate(delivered.key_judgments)
+            ],
+            "alternatives": [
+                alt.model_copy(
+                    update={
+                        "claim_ids": _mapped(alt.claim_ids, a, new_id, a.to_alternative.get(k, []))
+                    }
+                ).model_dump()
+                for k, alt in enumerate(delivered.alternatives)
+            ],
+            "changes_from_previous": [
+                ch.model_copy(
+                    update={"claim_ids": _mapped(ch.claim_ids, a, new_id, [])}
+                ).model_dump()
+                for ch in delivered.changes_from_previous
+            ],
+            "analysis": [s.model_dump() for s in _analysis(a, new_id)],
+        }
+    )
+    fresh = set(ids)
+    delta = body.model_copy(
+        update={
+            "claims": [c for c in body.claims if c.id in fresh],
+            "key_judgments": [
+                kj.model_copy(update={"claim_ids": _only(kj.claim_ids, fresh)})
+                for kj in body.key_judgments
+                if _only(kj.claim_ids, fresh)
+            ],
+            "analysis": [
+                s.model_copy(
+                    update={
+                        "paragraphs": [
+                            p.model_copy(update={"claim_ids": _only(p.claim_ids, fresh)})
+                            for p in s.paragraphs
+                            if _only(p.claim_ids, fresh)
+                        ]
+                    }
+                )
+                for s in body.analysis
+                if any(_only(p.claim_ids, fresh) for p in s.paragraphs)
+            ],
+            "alternatives": [
+                alt.model_copy(update={"claim_ids": _only(alt.claim_ids, fresh)})
+                for alt in body.alternatives
+                if _only(alt.claim_ids, fresh)
+            ],
+            "changes_from_previous": [
+                ch.model_copy(update={"claim_ids": _only(ch.claim_ids, fresh)})
+                for ch in body.changes_from_previous
+                if _only(ch.claim_ids, fresh)
+            ],
+        }
+    )
+    in_judgments = {cid for kj in delivered.key_judgments for cid in kj.claim_ids}
+    sentences = []
+    for i, s in enumerate(a.sentences):
+        if i in new_id:
+            origin = (
+                SentenceOrigin.ANALYST_EDITED if i in a.parents else SentenceOrigin.ANALYST_ADDED
+            )
+            sentences.append(
+                EditedSentence(
+                    text=s.text,
+                    origin=origin,
+                    claim_id=new_id[i],
+                    parent_claim_id=a.parents.get(i),
+                )
+            )
+        else:
+            cid = a.claim_at[i]
+            sentences.append(
+                EditedSentence(
+                    text=s.text, origin=SentenceOrigin.MODEL, claim_id=cid, parent_claim_id=cid
+                )
+            )
+    edited = sum(1 for i in a.new if i in a.parents)
+    edits = ReportEdits(
+        unchanged=len(a.carried),
+        edited=edited,
+        added=len(a.new) - edited,
+        removed=len(a.removed),
+        sentences=sentences,
+        removed_claims=[
+            RemovedClaim(claim_id=cid, text=by_id[cid].text, key_judgment=cid in in_judgments)
+            for cid in a.removed
+        ],
+    )
+    kept = set(a.carried)
+    marks = [m for m in a.delivered.review_marks if m.claim_id in kept]
+    return Derived(body=body, delta=delta, edits=edits, review_marks=marks)
+
+
+CARRIED_ONLY_REMOVED = (
+    "carried from the delivered report's audit, which failed it only for claims the analyst "
+    "removed or rewrote: {ids}"
+)
+
+
+def merge_findings(
+    pack: ResolvedPack,
+    audited: list[Finding] | None,
+    delivered: list[Finding],
+    carried: set[str],
+) -> list[Finding]:
+    """One finding per rule for the edited report, before the engine's own checks: the audit of
+    the analyst's sentences (`audited`, None when there was none) and the delivered report's
+    last audit, which stands for every claim carried over. A failure of either stands (the
+    delivered one with only the carried claims it named); then a pass or attestation of the
+    analyst's sentences; then the delivered verdict. A delivered failure that named only claims
+    the analyst removed or rewrote no longer stands; without an audit of their replacements the
+    rule reads not applicable."""
+    fresh = {f.rule_id: f for f in audited or []}
+    old = {f.rule_id: f for f in delivered}
+    out: list[Finding] = []
+    for rule in pack.rules:
+        d, p = fresh.get(rule.id), old.get(rule.id)
+        if p is not None:
+            p = p.model_copy(
+                update={
+                    "severity": rule.severity.value,
+                    "route_to": rule.route_to.value,
+                    "iteration": 0,
+                }
+            )
+        stale = p is not None and bool(p.claim_ids) and not set(p.claim_ids) & carried
+        if d is not None and d.verdict is Verdict.FAIL:
+            out.append(d)
+        elif p is not None and p.verdict is Verdict.FAIL and not stale:
+            out.append(p.model_copy(update={"claim_ids": _only(p.claim_ids, carried)}))
+        elif d is not None and (d.verdict is not Verdict.NOT_APPLICABLE or p is None or stale):
+            out.append(d)
+        elif p is not None and p.verdict is Verdict.FAIL:  # stale, and nothing audited instead
+            out.append(
+                p.model_copy(
+                    update={
+                        "verdict": Verdict.NOT_APPLICABLE,
+                        "evidence": CARRIED_ONLY_REMOVED.format(ids=", ".join(p.claim_ids)),
+                        "claim_ids": [],
+                        "cited_units": [],
+                        "recommendation": "",
+                    }
+                )
+            )
+        elif p is not None:
+            out.append(p)
+    return out

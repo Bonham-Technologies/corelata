@@ -65,6 +65,53 @@ later. The ticket's scope is in the spec; this file says how the open choices we
   before (pinned by `test_a_report_runs_auditor_prompt_is_byte_identical_to_before_checks`), and
   a trace's auditor version 6 together with its `kind` still names the exact text.
 
+## Re-checking an edited report (CRL-168)
+
+Rulings made while building the check of a report the analyst edited after delivery (spec §1,
+CRL-168 amendment). The alignment itself is described in `engine/corelata/stages/edits.py`.
+
+- **R-CRL168-1 (what counts as unchanged).** A sentence is unchanged when it is the text of a
+  delivered claim, or other delivered text, as one of the renders wrote it: the engine compares
+  it with every rendering of the delivered report (`render.outline`), with source numbers, claim
+  ids, list numbers, bullets and bold leads taken off. A delivered claim whose text the writer
+  paraphrased in its paragraphs (so no sentence is its text) is carried over while every
+  sentence of the paragraphs and items that list it is still there. The sections the renders
+  add (cited passages, incomplete stages, open findings, how the report was produced) are not
+  read.
+- **R-CRL168-2 (edited or added).** A sentence of the analyst's is `analyst_edited` when a
+  delivered sentence that is gone reads like it (`difflib` ratio at least 0.6, `SIMILAR`), and
+  its `parent_claim_id` is that sentence's claim (null for delivered text that was no claim).
+  Otherwise it is `analyst_added`. A delivered claim an edited sentence took the place of is not
+  counted as removed.
+- **R-CRL168-3 (what follows the edit).** The derived report's claims and analysis are the
+  edited report's. Its title, marking, key judgments, scope note, sources, alternatives and gaps
+  are the delivered report's, with claim ids that follow the claims (a removed claim drops out,
+  an edited one takes its parent's place). A key judgment the analyst reworded is therefore read
+  as its sentences, as claims, but the judgment itself keeps the delivered wording.
+- **R-CRL168-4 (model calls).** The structurer reads only the new sentences, as a short report
+  of their own, with the run's sources; their claims get fresh ids (`e1`, `e2`, …). The auditor
+  reads a draft holding only the new claims, with the conditional `edited_report` block of
+  `auditor/v6` saying whole-report rules are not applicable to it; as with R-CRL94-10, a report
+  or check run's auditor prompt is byte-identical to before. An edit with no new sentence makes
+  no model call and has no `auditing` stage. A structurer failure fails the check; an auditor
+  failure degrades it (R-CRL94-7).
+- **R-CRL168-5 (findings).** For each rule the delta audit's `fail` wins, then a delivered
+  `fail` that still names a carried claim (its ids narrowed to the carried claims), then the
+  delta's `pass` or `attested`, then the delivered verdict. A delivered `fail` that named only
+  removed claims becomes `not_applicable`. The engine's own checks then run on the whole
+  derived report, so an unsourced new claim fails `icd203.tc.8` whatever the auditor said.
+- **R-CRL168-6 (what can be derived from).** The delivered run must be a report run of the same
+  project with a report of its own: a check of a check is refused, as is a run still running.
+  The check takes its sources (a request naming other sources, or a source deleted since, is
+  refused), its pack snapshot, profile, statement and DOCX reference. All refusals are 422.
+  `run.derived_from_run_id` references `run` with ON DELETE SET NULL, so deleting the delivered
+  run leaves the check standing.
+- **R-CRL168-7 (review marks).** The carried claims' marks are copied onto the check as
+  `review_mark` rows with their reviewer and time, so the trace and the production statement
+  read them; the check's marks stay closed to new marks (CRL-139).
+- **Migration number.** `0014_run_derived_from` has `down_revision` "0012": CRL-169 was being
+  built beside it with 0013, and the two are re-chained when they merge.
+
 ## Later
 
 - **Starting a check from the web app.** The API and CLI start checks and the Review screen
@@ -75,3 +122,12 @@ later. The ticket's scope is in the spec; this file says how the open choices we
   started through the API.
 - **Migration number.** 0009 was written beside another branch's 0009; this one merged first,
   and the procrastinate 3.12 upgrade became 0010, then 0011 after CRL-138 took 0010.
+- **Starting an edited-report check from the web app.** The API and CLI start one; the review
+  screen shows the counts, the flagged removals and each edited claim, but no screen uploads the
+  edit yet.
+- **Carried marks on the Claims tab.** A check's Claims tab shows no marks, so the marks carried
+  onto an edited report's check are in its trace and production statement only.
+- **Reworded key judgments.** A key judgment keeps its delivered wording (R-CRL168-3); following
+  the analyst's wording would need the structurer to map key judgments of the edit.
+- **Markdown and HTML edits.** Alignment is exact for the delivered DOCX. A Markdown or HTML
+  edit is lined up as well as its formatting allows; a sentence it cannot match is checked anew.

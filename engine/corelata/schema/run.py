@@ -27,6 +27,10 @@ def _no_source(source: Source | None) -> bool:
     return source is None
 
 
+def _none(value: str | None) -> bool:
+    return value is None
+
+
 class RunKind(StrEnum):
     """What a run does (CRL-94): `report` writes a report from the sources; `check` audits a
     finished report someone else wrote against the pack, without rewriting it."""
@@ -93,6 +97,9 @@ class RunRecord(BaseModel):
     # CRL-94: the finished report a check run audits, as ingested (source id `report`); never
     # one of `sources`, so no claim can cite it. Left out of the dump when there is none.
     checked_report: Source | None = Field(None, exclude_if=_no_source)
+    # CRL-168: the run whose delivered report `checked_report` is, as the analyst edited it; a
+    # check of an edited report. Left out of the dump when there is none.
+    derived_from_run_id: str | None = Field(None, exclude_if=_none)
     digests: list[Digest] = Field(default_factory=list)
     # CRL-97: the project's earlier accepted reports the run was given, newest first, those the
     # budget left out marked `cut`; left out of the dump when there are none.

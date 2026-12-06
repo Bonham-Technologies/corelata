@@ -265,6 +265,63 @@ class PriorReport(PriorReportRef):
     cut: bool = False
 
 
+class SentenceOrigin(StrEnum):
+    """Who wrote a sentence of a report an analyst edited after delivery (CRL-168)."""
+
+    MODEL = "model"  # as Corelata delivered it
+    ANALYST_EDITED = "analyst_edited"  # the analyst rewrote a delivered sentence
+    ANALYST_ADDED = "analyst_added"  # the analyst wrote it; nothing delivered was in its place
+
+
+class EditedSentence(BaseModel):
+    """One sentence of the edited report, in the report's order (CRL-168)."""
+
+    text: str = Field(description="The sentence as the edited report has it.")
+    origin: SentenceOrigin = Field(
+        description="`model`: as delivered; `analyst_edited`: the analyst rewrote a delivered "
+        "sentence; `analyst_added`: the analyst wrote it where nothing was delivered."
+    )
+    claim_id: str | None = Field(
+        None,
+        description="The claim of this report the sentence is; null for delivered text that "
+        "was no claim (a key judgment's wording, the scope note, a source line).",
+    )
+    parent_claim_id: str | None = Field(
+        None,
+        description="The delivered report's claim the sentence is (`model`) or replaced "
+        "(`analyst_edited`); null when it stands for none.",
+    )
+
+
+class RemovedClaim(BaseModel):
+    """A claim of the delivered report the edited report no longer has (CRL-168)."""
+
+    claim_id: str = Field(description="The claim's id in the delivered report.")
+    text: str
+    key_judgment: bool = Field(
+        description="A key judgment of the delivered report rested on the claim: flagged, "
+        "since the judgment lost part of its support."
+    )
+
+
+class ReportEdits(BaseModel):
+    """How a report the analyst edited after delivery differs from the delivered one (CRL-168):
+    each sentence's origin, the claims removed, and the counts the review screen shows. Only
+    the edited and added sentences were audited; every other claim kept its evidence, quotes and
+    review mark."""
+
+    unchanged: int = Field(description="Delivered claims carried over unchanged.")
+    edited: int = Field(description="Sentences the analyst rewrote, each now a claim.")
+    added: int = Field(description="Sentences the analyst added, each now a claim.")
+    removed: int = Field(description="Delivered claims the edited report no longer has.")
+    sentences: list[EditedSentence]
+    removed_claims: list[RemovedClaim] = Field(default_factory=list)
+
+
+def _no_edits(edits: "ReportEdits | None") -> bool:
+    return edits is None
+
+
 class ReportMetadata(BaseModel):
     run_id: str | None = None
     pack_name: str
@@ -279,6 +336,8 @@ class ReportMetadata(BaseModel):
     # CRL-97: the earlier accepted reports the writer read, so `changes_from_previous` can name
     # them in the renders; left out when there are none.
     prior_reports: list[PriorReportRef] = Field(default_factory=list, exclude_if=_empty)
+    # CRL-168: a check of a report the analyst edited after delivery; left out otherwise.
+    edits: ReportEdits | None = Field(None, exclude_if=_no_edits)
 
 
 class Report(ReportBody):

@@ -301,6 +301,78 @@ describe("a checked report (CRL-94)", () => {
     );
   });
 
+  it("counts the analyst's edits, flags a removed claim a key judgment rested on, and marks each edited claim (CRL-168)", async () => {
+    const DELIVERED = "44444444-4444-4444-4444-444444444444";
+    serveReview({
+      ...reportJson,
+      metadata: {
+        ...reportJson.metadata,
+        edits: {
+          unchanged: 1,
+          edited: 1,
+          added: 0,
+          removed: 1,
+          sentences: [
+            {
+              text: reportJson.claims[0]!.text,
+              origin: "model",
+              claim_id: "c1",
+              parent_claim_id: "c1",
+            },
+            {
+              text: reportJson.claims[1]!.text,
+              origin: "analyst_edited",
+              claim_id: "c3",
+              parent_claim_id: "c2",
+            },
+          ],
+          removed_claims: [
+            { claim_id: "c0", text: "Grain exports will grow.", key_judgment: true },
+            { claim_id: "c4", text: "Rail links are slow.", key_judgment: false },
+          ],
+        },
+      },
+    });
+    server.use(
+      http.get(`*/api/runs/${RUN_ID}`, () =>
+        HttpResponse.json(
+          runProgress({
+            state: "completed",
+            status: "clean",
+            kind: "check",
+            report_source_id: "s-report",
+            derived_from_run_id: DELIVERED,
+            max_iterations: 0,
+          }),
+        ),
+      ),
+    );
+    renderApp(`/runs/${RUN_ID}/review`);
+    const main = screen.getByRole("main");
+    const edits = await within(main).findByRole("region", { name: "Analyst's edits" });
+    expect(within(edits).getByRole("link", { name: "Corelata delivered" })).toHaveAttribute(
+      "href",
+      `/runs/${DELIVERED}/review`,
+    );
+    expect(
+      await within(edits).findByText("1 unchanged, 1 edited, 0 added, 1 removed"),
+    ).toBeInTheDocument();
+    const flagged = within(edits).getByRole("list", {
+      name: "Removed claims a key judgment rested on",
+    });
+    expect(
+      within(flagged)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual(["c0 Grain exports will grow."]);
+    expect(within(main).queryByText(/written outside Corelata/)).toBeNull();
+    const claims = await within(main).findByRole("list", { name: "Claims" });
+    const [delivered, edited] = within(claims).getAllByRole("button");
+    expect(delivered).not.toHaveTextContent("by the analyst");
+    expect(edited).toHaveTextContent("Edited by the analyst");
+    expectNoEngineWords(main);
+  });
+
   it("keeps the Claims, Standards and Sources tabs working, in plain words", async () => {
     serveCheck();
     const { user } = renderApp(`/runs/${RUN_ID}/review?claim=c3`);

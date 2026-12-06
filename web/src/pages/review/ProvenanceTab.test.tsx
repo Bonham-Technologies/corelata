@@ -60,6 +60,35 @@ it("lists the claims, selects one and shows its evidence with locators and sourc
   expect(within(items[1]!).getByRole("button")).toHaveAttribute("aria-pressed", "true");
 });
 
+it("marks the claims the analyst wrote in a check of an edited report (CRL-168)", async () => {
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+      HttpResponse.json({
+        ...reportJson,
+        metadata: {
+          ...reportJson.metadata,
+          edits: {
+            unchanged: 0,
+            edited: 0,
+            added: 1,
+            removed: 0,
+            sentences: [
+              { text: "Delivered wording that is no claim.", origin: "model" },
+              { text: reportJson.claims[1]!.text, origin: "analyst_added", claim_id: "c3" },
+            ],
+          },
+        },
+      }),
+    ),
+  );
+  renderWithClient(<Host reviewed={false} />);
+  const list = await screen.findByRole("list", { name: "Claims" });
+  const items = within(list).getAllByRole("listitem");
+  expect(items[0]).toHaveTextContent("Fact · 1 passage");
+  expect(items[0]).not.toHaveTextContent("analyst");
+  expect(items[1]).toHaveTextContent("Judgment · likely · 2 passages · Added by the analyst");
+});
+
 it("names the evidence section by its heading and its list once, as Passages (CRL-161)", async () => {
   renderWithClient(<Host initial="c3" />);
   const section = await screen.findByRole("region", { name: "Evidence for claim c3" });

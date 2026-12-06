@@ -57,6 +57,7 @@ export function runProgress(overrides: Partial<RunProgress> = {}): RunProgress {
     run_id: RUN_ID,
     project_id: project.id,
     parent_run_id: null,
+    derived_from_run_id: null,
     kind: "report",
     report_source_id: null,
     state: "created",

@@ -52,6 +52,11 @@ class RunProgress(BaseModel):
         None,
         description="The project source a check run audits; null for a report run (CRL-94).",
     )
+    derived_from_run_id: str | None = Field(
+        None,
+        description="For a check of a report the analyst edited after delivery: the run that "
+        "delivered it (CRL-168); null otherwise.",
+    )
     state: RunState
     status: ReportStatus | None = None
     # What the run was asked, so a new report can start from it (CRL-84).
