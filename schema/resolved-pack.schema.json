@@ -196,6 +196,11 @@
           "title": "Heading Style",
           "type": "string"
         },
+        "likelihood_probe": {
+          "default": false,
+          "title": "Likelihood Probe",
+          "type": "boolean"
+        },
         "production_statement": {
           "default": false,
           "title": "Production Statement",

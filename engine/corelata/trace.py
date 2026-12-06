@@ -27,6 +27,7 @@ from corelata.schema import (
     Verdict,
     reliability_tier,
 )
+from corelata.schema.probe import LikelihoodProbe, probe_of
 from corelata.stages.audit import open_findings
 
 
@@ -110,6 +111,9 @@ class TraceSummary(BaseModel):
     # CRL-97: the earlier accepted reports the run was given (the Process tab lists them); left
     # out when there are none
     prior_reports: list[PriorReport] = Field(default_factory=list, exclude_if=_empty)
+    # CRL-146: the likelihood probe's terms next to the writer's (the Process tab shows them);
+    # left out when the run did not probe
+    likelihood_probe: LikelihoodProbe | None = Field(None, exclude_if=lambda p: p is None)
 
 
 class EvidenceUnit(BaseModel):
@@ -280,6 +284,7 @@ def summarize(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -
         usage=record.usage,
         prompt_versions=record.prompt_versions,
         prior_reports=record.prior_reports,
+        likelihood_probe=probe_of(record.stages),
     )
 
 
@@ -359,6 +364,20 @@ def run_trace(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -
     return RunTrace(summary=summarize(record, units), drafts=steps, calls=calls)
 
 
+def probe_lines(probe: LikelihoodProbe) -> list[str]:
+    """CRL-146: each probed key judgment, the writer's term and the terms re-estimated."""
+    out = [f"likelihood probe (advisory, {probe.samples} samples per key judgment):"]
+    for j in probe.judgments:
+        line = (
+            f"  key judgment {j.key_judgment}: writer '{j.writer_term}'; re-estimated "
+            f"{', '.join(j.samples) or 'nothing'}"
+        )
+        if j.errors:
+            line += f"; {len(j.errors)} call{'' if len(j.errors) == 1 else 's'} failed"
+        out.append(line + ("  FLAGGED" if j.flagged else ""))
+    return out
+
+
 def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
     """`degradations` are the delivered report's (`metadata.degradations`); the summary model
     does not carry them, so the schemas stay as they are."""
@@ -409,6 +428,8 @@ def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
                 f"  iteration {it.iteration}: failed {failed}; open {len(it.open)}; "
                 f"passed {it.passed}; attested {it.attested}; n/a {it.not_applicable}"
             )
+    if s.likelihood_probe is not None:
+        out += probe_lines(s.likelihood_probe)
     if s.open_findings:
         out.append("open at delivery:")
         out += [f"  {f.id} ({f.severity}): {f.evidence}" for f in s.open_findings]

@@ -32,7 +32,7 @@ OUR_TABLES = {
     "discovery_source",
     "discovery_candidate",
 }
-HEAD = "0012"
+HEAD = "0013"
 
 
 def _tables(url):
@@ -824,6 +824,48 @@ def test_0012_adds_review_marks_and_reviewer_findings_and_the_downgrade_drops_th
             assert "reviewer_findings" not in _columns(conn, "run")
             assert conn.execute(text("SELECT count(*) FROM run")).scalar_one() == 1
         assert "review_mark" not in _tables(url)
+    finally:
+        engine.dispose()
+        drop_test_database(pg_admin, url)
+
+
+def test_0013_adds_a_nullable_derived_from_run_id_and_the_downgrade_drops_it(pg_admin):
+    """A 0012 database with a run: the upgrade adds the nullable `run.derived_from_run_id`
+    (CRL-168), NULL on the existing run; deleting the run it names sets it NULL (the check stays);
+    the downgrade drops the column and keeps the runs."""
+    url = create_test_database(pg_admin)
+    engine = create_engine(to_sqlalchemy_url(url), poolclass=NullPool)
+    try:
+        upgrade(url, "0012")
+        project, delivered, check = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        at = datetime(2026, 12, 6, 9, tzinfo=UTC)
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO project (id, name, created_at) VALUES (:id, 'p', :at)"),
+                {"id": project, "at": at},
+            )
+            for run in (delivered, check):
+                conn.execute(text(_RUN_AT_0003), {"id": run, "project": project, "at": at})
+            assert "derived_from_run_id" not in _columns(conn, "run")
+        upgrade(url, "0013")
+        with engine.begin() as conn:
+            assert _columns(conn, "run")["derived_from_run_id"] == "YES"
+            assert (
+                conn.execute(
+                    text("SELECT count(*) FROM run WHERE derived_from_run_id IS NULL")
+                ).scalar_one()
+                == 2
+            )
+            conn.execute(
+                text("UPDATE run SET derived_from_run_id = :d WHERE id = :c"),
+                {"d": delivered, "c": check},
+            )
+            conn.execute(text("DELETE FROM run WHERE id = :d"), {"d": delivered})
+            assert conn.execute(text("SELECT derived_from_run_id FROM run")).scalar_one() is None
+        downgrade(url, "0012")
+        with engine.connect() as conn:
+            assert "derived_from_run_id" not in _columns(conn, "run")
+            assert conn.execute(text("SELECT count(*) FROM run")).scalar_one() == 1
     finally:
         engine.dispose()
         drop_test_database(pg_admin, url)

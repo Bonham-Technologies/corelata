@@ -151,6 +151,83 @@
       "title": "IterationFindings",
       "type": "object"
     },
+    "JudgmentProbe": {
+      "properties": {
+        "errors": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Errors",
+          "type": "array"
+        },
+        "flagged": {
+          "description": "The writer's term and the samples lie more than one row of the likelihood table apart",
+          "title": "Flagged",
+          "type": "boolean"
+        },
+        "key_judgment": {
+          "description": "The key judgment's number in the report, from 1",
+          "title": "Key Judgment",
+          "type": "integer"
+        },
+        "masked_text": {
+          "description": "What each call read, the writer's term masked",
+          "title": "Masked Text",
+          "type": "string"
+        },
+        "samples": {
+          "description": "The term each completed call picked, in call order",
+          "items": {
+            "type": "string"
+          },
+          "title": "Samples",
+          "type": "array"
+        },
+        "writer_term": {
+          "description": "The likelihood term the writer used",
+          "title": "Writer Term",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key_judgment",
+        "writer_term",
+        "masked_text",
+        "samples",
+        "flagged"
+      ],
+      "title": "JudgmentProbe",
+      "type": "object"
+    },
+    "LikelihoodProbe": {
+      "properties": {
+        "judgments": {
+          "description": "The key judgments probed: those with a likelihood term and cited units",
+          "items": {
+            "$ref": "#/$defs/JudgmentProbe"
+          },
+          "title": "Judgments",
+          "type": "array"
+        },
+        "model": {
+          "description": "The model the calls went to (the auditor's)",
+          "title": "Model",
+          "type": "string"
+        },
+        "samples": {
+          "description": "Calls per key judgment (pipeline.likelihood_probe.samples)",
+          "title": "Samples",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "samples",
+        "judgments"
+      ],
+      "title": "LikelihoodProbe",
+      "type": "object"
+    },
     "PriorJudgment": {
       "properties": {
         "confidence": {
@@ -234,6 +311,7 @@
         "structuring",
         "drafting",
         "conveying",
+        "verifying",
         "auditing",
         "rendering",
         "completed",
@@ -511,6 +589,17 @@
     "iterations": {
       "title": "Iterations",
       "type": "integer"
+    },
+    "likelihood_probe": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LikelihoodProbe"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "max_iterations": {
       "title": "Max Iterations",

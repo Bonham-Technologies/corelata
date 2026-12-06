@@ -215,6 +215,10 @@ class ProfileFormat(_Strict):
     # and its hash, the audit result and how many claims a reviewer checked). Off by default and
     # left out of every dump while off, so a pack without it hashes and renders as before.
     production_statement: bool = Field(False, exclude_if=_off)
+    # CRL-146: with the production statement on, one more line says how many key judgments the
+    # run's likelihood probe flagged (`pipeline.likelihood_probe`). Off by default and left out
+    # of every dump while off, so a pack without it hashes and renders as before.
+    likelihood_probe: bool = Field(False, exclude_if=_off)
 
 
 class ProfileReview(_Strict):

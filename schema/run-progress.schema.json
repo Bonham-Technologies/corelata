@@ -111,6 +111,7 @@
         "structuring",
         "drafting",
         "conveying",
+        "verifying",
         "auditing",
         "rendering",
         "completed",
@@ -231,6 +232,19 @@
       "format": "date-time",
       "title": "Created At",
       "type": "string"
+    },
+    "derived_from_run_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "For a check of a report the analyst edited after delivery: the run that delivered it (CRL-168); null otherwise.",
+      "title": "Derived From Run Id"
     },
     "error": {
       "anyOf": [

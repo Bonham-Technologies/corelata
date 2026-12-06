@@ -4,6 +4,7 @@ import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
 import { formatDateTime, formatDuration, formatInt } from "../../lib/format";
 import { STEP_LABEL } from "../../lib/words";
+import { LikelihoodProbeTable } from "./LikelihoodProbe";
 
 export function describeChanges(changes: DraftChanges | null): string {
   if (changes === null) return "first draft";
@@ -80,6 +81,7 @@ export function ProcessTab({ runId }: { runId: string }) {
         </tbody>
       </table>
       <PriorReports reports={summary.prior_reports} />
+      <LikelihoodProbeTable probe={summary.likelihood_probe} />
       <h3>Drafts</h3>
       <ol aria-label="Drafts">
         {drafts.map((d, i) => (

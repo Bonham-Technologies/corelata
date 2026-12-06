@@ -1,4 +1,13 @@
-import type { ClaimKind, ClaimMark, ReportStatus, RunState, Severity, Verdict } from "../api/types";
+import type {
+  ClaimKind,
+  ClaimMark,
+  ReportStatus,
+  RunState,
+  SentenceOrigin,
+  Severity,
+  SupportVerdict,
+  Verdict,
+} from "../api/types";
 
 /** The words the screens use for the engine's (M18 spec §4). The engine's own words stay in the
  * API, the CLI, the trace, the Process and Sources tabs and Settings ▸ Technical details (§4.4).
@@ -13,6 +22,7 @@ export const STEP_LABEL: Record<RunState, string> = {
   structuring: "Reading the report",
   drafting: "Drafting",
   conveying: "Editing for the reader",
+  verifying: "Checking each claim against its passages",
   auditing: "Checking against the standards",
   rendering: "Preparing the documents",
   completed: "Ready to review",
@@ -42,12 +52,17 @@ export const CHECK_STEPS = [
   "rendering",
   "completed",
 ] as const satisfies readonly RunState[];
-export type ProgressStep = (typeof PROGRESS_STEPS)[number] | (typeof CHECK_STEPS)[number];
+/** The optional verifier's step (CRL-145): listed after editing once a run has reached it, since
+ * only a run whose installation sets a verifier has it. */
+export const VERIFY_STEP = "verifying" satisfies RunState;
+export type ProgressStep =
+  (typeof PROGRESS_STEPS)[number] | (typeof CHECK_STEPS)[number] | typeof VERIFY_STEP;
 
 /** Drafting, editing and checking repeat on a revision (§4.3). */
 export const REVISED_STEPS: ReadonlySet<RunState> = new Set<RunState>([
   "drafting",
   "conveying",
+  "verifying",
   "auditing",
 ]);
 
@@ -71,6 +86,13 @@ export function severityText(severity: string): string {
   return known ?? severity.charAt(0).toUpperCase() + severity.slice(1);
 }
 
+/** CRL-145: the verifier's verdict on whether a claim's cited passages support it. */
+export const SUPPORT: Record<SupportVerdict, string> = {
+  supported: "Supported",
+  partly: "Partly supported",
+  not_supported: "Not supported",
+};
+
 export const CLAIM_KIND: Record<ClaimKind, string> = {
   fact: "Fact",
   judgment: "Judgment",
@@ -85,6 +107,14 @@ export const WAITING_FOR_REVIEW = "waiting for review";
 export const CLAIM_MARK: Record<ClaimMark, string> = {
   checked: "Checked",
   disputed: "Disputed",
+};
+
+/** Who wrote a claim of a report the analyst edited after delivery (CRL-168); a delivered
+ * sentence has no word, since it is as Corelata wrote it. */
+export const SENTENCE_ORIGIN: Record<SentenceOrigin, string | null> = {
+  model: null,
+  analyst_edited: "Edited by the analyst",
+  analyst_added: "Added by the analyst",
 };
 
 export function plural(n: number, one: string, many = `${one}s`): string {

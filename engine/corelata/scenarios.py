@@ -4,6 +4,7 @@ and reports agreement. The synthetic set states exact outcomes; the real-model s
 ranges and rule sets, because a real model may take more than one acceptable path. Loading,
 running and comparing live here so both callers share one truth."""
 
+import tempfile
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -12,8 +13,9 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from corelata.config import CorelataConfig, PipelineConfig
-from corelata.ingest.units import source_from_html, source_from_paragraphs
+from corelata.config import CorelataConfig, PipelineConfig, RoleConfig
+from corelata.exports import render_outputs
+from corelata.ingest.units import make_source, source_from_html, source_from_paragraphs
 from corelata.llm.agent import CallLog
 from corelata.llm.types import Backend
 from corelata.pipeline import AUDIT_INCOMPLETE, RunOptions, run_check, run_report, utcnow
@@ -33,7 +35,9 @@ from corelata.schema import (
     Verdict,
 )
 from corelata.stages.audit import ENGINE_CHECK
+from corelata.stages.edits import DeliveredRun
 from corelata.stages.structure import REPORT_ID
+from corelata.standards.schema import ResolvedPack
 
 
 class ScenarioError(ValueError):
@@ -72,6 +76,33 @@ class ScenarioPriorReport(_Strict):
 
     def prior_report(self) -> PriorReport:
         return PriorReport.model_validate(self.model_dump())
+
+
+class ScenarioDelivered(_Strict):
+    """The run whose delivered report a check of an edited report checks (CRL-168): run first
+    over the scenario's sources, its report rendered as the DOCX an analyst downloads."""
+
+    statement: str = Field(min_length=1)
+    max_iterations: int | None = Field(None, ge=0, le=10)
+
+
+class ScenarioEdit(_Strict):
+    """An analyst's edit of the delivered DOCX: in the one paragraph that contains `old`,
+    `old` becomes `new`; an empty `new` deletes that paragraph."""
+
+    old: str = Field(min_length=1)
+    new: str = ""
+
+
+class ScenarioEdits(_Strict):
+    """How the edited report differs from the delivered one (CRL-168, `ReportEdits`)."""
+
+    unchanged: int
+    edited: int
+    added: int
+    removed: int
+    # the removed claims a key judgment rested on
+    flagged: list[str] = Field(default_factory=list)
 
 
 # An exact expectation and its range form (R-M12-5): a scenario sets one or the other.
@@ -119,6 +150,8 @@ class ScenarioExpect(_Strict):
     report_excludes: list[str] | None = Field(None, min_length=1)
     # CRL-121: the delivered report's `changes_from_previous` names exactly these earlier runs
     changes_from_previous: list[str] | None = None
+    # CRL-168: a check of an edited report's counts and flagged removals
+    edits: ScenarioEdits | None = None
 
     @model_validator(mode="after")
     def _one_form_each(self) -> "ScenarioExpect":
@@ -153,7 +186,8 @@ class ScenarioExpect(_Strict):
 
 class Scenario(_Strict):
     """A run, or with `kind: check` (CRL-94) a check of `report`, a finished report given as
-    paragraphs (a paragraph starting `# ` is a heading), whose statement is optional."""
+    paragraphs (a paragraph starting `# ` is a heading), whose statement is optional; or (CRL-168)
+    a check of the report a run `derived_from` delivers, with the analyst's `edits`."""
 
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9\-]*$")
     description: str = ""
@@ -168,11 +202,19 @@ class Scenario(_Strict):
     # project memory (as before); present, it reads them when `pipeline.prior_judgments`
     # (here or in the config) has `max_reports` above 0.
     prior_reports: list[ScenarioPriorReport] | None = None
+    derived_from: ScenarioDelivered | None = None
+    edits: list[ScenarioEdit] = Field(default_factory=list)
+    # CRL-145: the run has a verifier; the config's `roles.verifier`, else the auditor's model
+    verifier: bool = False
     expect: ScenarioExpect
 
     @model_validator(mode="after")
     def _kind_needs(self) -> "Scenario":
-        if self.kind is RunKind.CHECK and self.report is None:
+        if self.derived_from is not None and (self.kind is RunKind.REPORT or self.report):
+            raise ValueError("derived_from is for a check scenario without a report")
+        if self.edits and self.derived_from is None:
+            raise ValueError("edits need derived_from")
+        if self.kind is RunKind.CHECK and self.report is None and self.derived_from is None:
             raise ValueError("a check scenario needs a report")
         if self.kind is RunKind.REPORT and self.report is not None:
             raise ValueError("only a check scenario has a report")
@@ -247,6 +289,12 @@ async def run_scenario(
     if scenario.pipeline:
         pipeline = PipelineConfig.model_validate({**cfg.pipeline.model_dump(), **scenario.pipeline})
         cfg = cfg.model_copy(update={"pipeline": pipeline})
+    if scenario.verifier and cfg.roles.verifier is None:
+        verifier = RoleConfig(model=cfg.roles.auditor.model)
+        cfg = cfg.model_copy(update={"roles": cfg.roles.model_copy(update={"verifier": verifier})})
+    if scenario.derived_from is not None:
+        llm = {"backends": backends, "prompts": prompts, "log": log}
+        return await _run_edited(scenario, cfg, now=now, **llm)
     if scenario.report is not None:
         return await run_check(
             cfg,
@@ -277,6 +325,85 @@ async def run_scenario(
         backends=backends,
         prompts=prompts,
         log=log,
+        now=now,
+    )
+
+
+def apply_edits(report: Source, edits: list[ScenarioEdit]) -> Source:
+    """`report` with each edit made in the one unit that contains its `old` text."""
+    units = list(report.units)
+    for edit in edits:
+        found = [i for i, u in enumerate(units) if edit.old in u.text]
+        if len(found) != 1:
+            raise ScenarioError(f"edit: {len(found)} paragraphs contain {edit.old!r}, not one")
+        unit = units[found[0]]
+        if edit.new:
+            units[found[0]] = unit.model_copy(
+                update={"text": unit.text.replace(edit.old, edit.new, 1)}
+            )
+        else:
+            del units[found[0]]
+    return report.model_copy(update={"units": units})
+
+
+def delivered_docx(record: RunRecord, pack: ResolvedPack) -> Source:
+    """The run's delivered report as the DOCX an analyst downloads, read back as a report."""
+    data = render_outputs(record, pack, with_claim_ids=False, formats=("docx",))["report.docx"]
+    assert isinstance(data, bytes)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / f"{record.run_id}.docx"
+        path.write_bytes(data)
+        return make_source(REPORT_ID, path)
+
+
+async def _run_edited(
+    scenario: Scenario,
+    cfg: CorelataConfig,
+    *,
+    backends: dict[str, Backend],
+    prompts: PromptLibrary,
+    log: CallLog,
+    now: Callable[[], datetime],
+) -> RunRecord:
+    """CRL-168: run `derived_from`, edit its delivered DOCX, and check the edit against it. The
+    delivered run's model calls are its own, not the check's."""
+    assert scenario.derived_from is not None
+    delivered = await run_report(
+        cfg,
+        scenario_sources(scenario),
+        RunOptions(
+            value_statement=scenario.derived_from.statement,
+            profile=scenario.profile,
+            max_iterations=scenario.derived_from.max_iterations,
+            run_id=f"{scenario.name}-delivered",
+        ),
+        backends=backends,
+        prompts=prompts,
+        log=CallLog(),
+        now=now,
+    )
+    if delivered.report is None:
+        raise ScenarioError(f"{scenario.name}: derived_from delivered no report")
+    pack = ResolvedPack.model_validate(delivered.pack_snapshot)
+    edited = apply_edits(delivered_docx(delivered, pack), scenario.edits)
+    return await run_check(
+        cfg,
+        delivered.sources,
+        edited,
+        RunOptions(
+            value_statement=scenario.statement or delivered.value_statement,
+            profile=scenario.profile,
+            run_id=scenario.name,
+            derived_from=DeliveredRun(
+                run_id=delivered.run_id,
+                report=delivered.report,
+                findings=[f for f in delivered.findings if f.iteration == delivered.iterations],
+            ),
+        ),
+        backends=backends,
+        prompts=prompts,
+        log=log,
+        pack=pack,
         now=now,
     )
 
@@ -375,7 +502,25 @@ def compare(scenario: Scenario, record: RunRecord) -> list[str]:
         named = record.report.changes_from_previous if record.report is not None else []
         actual = sorted({c.prior_run_id for c in named})
         check("changes_from_previous", sorted(set(e.changes_from_previous)), actual)
+    if e.edits is not None:
+        out += _compare_edits(e.edits, record)
     return out
+
+
+def _compare_edits(expected: ScenarioEdits, record: RunRecord) -> list[str]:
+    edits = record.report.metadata.edits if record.report is not None else None
+    if edits is None:
+        return ["edits: the report records no edits"]
+    actual = ScenarioEdits(
+        unchanged=edits.unchanged,
+        edited=edits.edited,
+        added=edits.added,
+        removed=edits.removed,
+        flagged=[r.claim_id for r in edits.removed_claims if r.key_judgment],
+    )
+    if actual == expected:
+        return []
+    return [f"edits: expected {expected.model_dump()}, got {actual.model_dump()}"]
 
 
 def _marked(record: RunRecord, key: str) -> list[str]:

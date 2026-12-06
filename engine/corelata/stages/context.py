@@ -11,6 +11,7 @@ from corelata.ingest.units import UnitIndex
 from corelata.llm.agent import AgentRunner
 from corelata.quotes import QuoteCheck
 from corelata.schema import (
+    ClaimVerification,
     Digest,
     Finding,
     MarkingBasis,
@@ -91,6 +92,9 @@ class StageContext:
     # CRL-169: on such a rerun, the report it revises, whose marking the banner counts; None for
     # every other run.
     returned: ReturnedReport | None = None
+    # CRL-145: the verifier's verdicts on the draft about to be audited (`stages.verify`); empty
+    # without `roles.verifier`, and when the verifier did not complete for this draft.
+    verifications: list[ClaimVerification] = field(default_factory=list)
 
     def source(self, source_id: str) -> Source:
         return next(s for s in self.sources if s.id == source_id)

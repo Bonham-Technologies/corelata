@@ -9,7 +9,7 @@ import json
 import logging
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, BinaryIO, Protocol
 
@@ -225,6 +225,9 @@ class RunRequest:
     report_source_id: uuid.UUID | None = None
     # CRL-139: a return's disputed claims, one writer finding each, for the rerun's first draft
     reviewer_findings: list[Finding] | None = None
+    # CRL-168: a check of `report_source_id`, the report this run delivered as an analyst
+    # edited it; its sources, statement, profile and pack snapshot are that run's.
+    derived_from_run_id: uuid.UUID | None = None
 
 
 # ---------------------------------------------------------------- projects and sources
@@ -572,6 +575,7 @@ async def _create_run(
             kind=req.kind.value,
             report_source_id=req.report_source_id,
             reviewer_findings=req.reviewer_findings,
+            derived_from_run_id=req.derived_from_run_id,
         )
 
     try:
@@ -617,10 +621,12 @@ def _validate(req: RunRequest) -> None:
             raise InvalidRequestError("a check has no parent run")
     elif req.report_source_id is not None:
         raise InvalidRequestError("report_source_id is for a check (kind: check)")
+    elif req.derived_from_run_id is not None:
+        raise InvalidRequestError("derived_from_run_id is for a check (kind: check)")
     elif not req.value_statement.strip():
         raise InvalidRequestError("a run needs a value statement")
     check_run_text(req.value_statement, req.extra_guidance)
-    if not req.source_ids:
+    if not req.source_ids and req.derived_from_run_id is None:
         raise InvalidRequestError("a run needs at least one source")
     if len(set(req.source_ids)) != len(req.source_ids):
         raise InvalidRequestError("a source may be listed only once")
@@ -638,6 +644,8 @@ async def start_run(
 ) -> uuid.UUID:
     """Snapshot the pack, store the run and queue it (spec §7.2 `created`)."""
     _validate(req)
+    if req.derived_from_run_id is not None:
+        return await _start_edited_check(db, storage, queue, cfg, prompts, req)
     # off the event loop: it reads the packs directory and the reference document (CRL-113)
     pack, reference = await asyncio.to_thread(_run_pack_and_reference, cfg, req.profile)
     run_id = await _create_run(
@@ -650,6 +658,73 @@ async def start_run(
         pack_hash_=pack_hash(pack),
         pack_snapshot=pack.model_dump(mode="json"),
         profile=pack.profile,
+        reference=reference,
+    )
+    await _defer_run(db, queue, run_id)
+    return run_id
+
+
+async def _start_edited_check(
+    db: Database,
+    storage: Storage,
+    queue: JobQueue,
+    cfg: CorelataConfig,
+    prompts: PromptLibrary,
+    req: RunRequest,
+) -> uuid.UUID:
+    """A check of a report the analyst edited after delivery (CRL-168): the run that delivered
+    it must be a completed report run of the same project, and the check takes its sources (in
+    its order, so the carried claims' evidence refs still name the same units), its statement
+    unless one is given, its profile and its pack snapshot, as a return's rerun does. Every
+    refusal is a 422."""
+    assert req.derived_from_run_id is not None
+    async with db.session() as s:
+        delivered = await runs.get_run(s, req.derived_from_run_id)
+        source_ids = await runs.run_source_ids(s, delivered.id)
+    if delivered.project_id != req.project_id:
+        raise InvalidRequestError(f"run {delivered.id} belongs to another project")
+    if delivered.kind != RunKind.REPORT.value or not delivered.report:
+        raise InvalidRequestError(
+            f"run {delivered.id} delivered no report of its own; only a completed report run's "
+            "edited report is checked against it"
+        )
+    if len(source_ids) != len(delivered.report.get("sources", [])):
+        raise InvalidRequestError(
+            f"a source of run {delivered.id} was deleted since; check the edited report without "
+            "derived_from_run_id"
+        )
+    if req.source_ids and req.source_ids != source_ids:
+        raise InvalidRequestError(
+            f"a check of an edited report uses the sources of run {delivered.id}, in its order; "
+            "leave source_ids out"
+        )
+    if req.report_source_id in source_ids:
+        raise InvalidRequestError("the report to check cannot also be one of its sources")
+    if req.profile is not None and req.profile != delivered.profile:
+        raise InvalidRequestError(
+            f"a check of an edited report uses the profile of run {delivered.id}"
+        )
+    reference = (
+        await storage_call(storage.get, delivered.docx_reference_key)
+        if delivered.docx_reference_key
+        else None
+    )
+    req = replace(
+        req,
+        source_ids=source_ids,
+        value_statement=req.value_statement.strip() or delivered.value_statement,
+        profile=delivered.profile,
+    )
+    run_id = await _create_run(
+        db,
+        storage,
+        cfg,
+        prompts,
+        req,
+        pack_name=delivered.pack_name,
+        pack_hash_=delivered.pack_hash,
+        pack_snapshot=delivered.pack_snapshot,
+        profile=delivered.profile,
         reference=reference,
     )
     await _defer_run(db, queue, run_id)
@@ -982,6 +1057,7 @@ def _progress(
         parent_run_id=str(run.parent_run_id) if run.parent_run_id else None,
         kind=RunKind(run.kind),
         report_source_id=str(run.report_source_id) if run.report_source_id else None,
+        derived_from_run_id=str(run.derived_from_run_id) if run.derived_from_run_id else None,
         state=RunState(run.state),
         status=run.status,
         value_statement=run.value_statement,

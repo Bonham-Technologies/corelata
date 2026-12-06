@@ -2,6 +2,7 @@
 failure ends the run in `failed` with the error recorded; a conveyor or auditor failure is
 recorded as a degradation and the report is still delivered (R-M11-2). Nothing raises."""
 
+import asyncio
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -13,9 +14,10 @@ from corelata.config import CorelataConfig, config_hash
 from corelata.ingest.units import UnitIndex, model_view
 from corelata.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
 from corelata.llm.types import OVERSIZE_ERRORS, Backend
-from corelata.prompts.check import check_prompt_ids, run_prompt_ids
+from corelata.prompts.check import check_prompt_ids, probe_prompt_ids, run_prompt_ids
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
+    ClaimVerification,
     DiscoveryResult,
     DraftRecord,
     Finding,
@@ -23,6 +25,7 @@ from corelata.schema import (
     PriorReportRef,
     Report,
     ReportBody,
+    ReportEdits,
     ReportMetadata,
     ReportStatus,
     RunKind,
@@ -32,8 +35,10 @@ from corelata.schema import (
     StageResult,
     Substance,
 )
+from corelata.schema.probe import PROBE_STAGE
 from corelata.stages.audit import (
     AuditOutcome,
+    apply_engine_checks,
     decide_next,
     engine_only_findings,
     merge_engine_findings,
@@ -43,10 +48,13 @@ from corelata.stages.audit import (
 from corelata.stages.context import ReturnedReport, StageContext, StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.digest import run_digests, writer_overflow
+from corelata.stages.edits import DeliveredRun, Derived, align, derive, merge_findings
 from corelata.stages.gate import run_discovery, run_gate
 from corelata.stages.marking import apply_marking, run_marking_errors
 from corelata.stages.prior import select_prior_reports
+from corelata.stages.probe import run_likelihood_probe
 from corelata.stages.structure import REPORT_ID, run_structurer, suspect_claims
+from corelata.stages.verify import run_verifier, verifier_problems
 from corelata.stages.write import run_writer
 from corelata.standards.loader import load_pack, pack_hash
 from corelata.standards.schema import ResolvedPack
@@ -55,6 +63,8 @@ from corelata.standards.schema import ResolvedPack
 DEGRADATION_CHARS = 200
 # The degradation line for an audit the run was delivered without; `scenarios` reads it.
 AUDIT_INCOMPLETE = "audit incomplete"
+# The degradation line for a verification the run went on without (CRL-145).
+VERIFICATION_INCOMPLETE = "verification incomplete"
 
 
 def utcnow() -> datetime:
@@ -83,6 +93,9 @@ class RunOptions:
     # `reviewer_findings`) counts toward its banner; None when unrecorded (the parent run, or its
     # report, is gone). Ignored for every other run.
     parent_marking: str | None = None
+    # CRL-168: with a check, the run whose delivered report `checked_report` is, as the analyst
+    # edited it; only the analyst's sentences are mapped and audited.
+    derived_from: DeliveredRun | None = None
 
 
 class RunObserver(Protocol):
@@ -163,11 +176,13 @@ class _Run:
             else options.max_iterations
         )
         self.checked = options.checked_report
+        self.derived_from = options.derived_from
         self.record = RunRecord(
             corelata_version=__version__,
             run_id=options.run_id or secrets.token_hex(6),
             kind=RunKind.REPORT if self.checked is None else RunKind.CHECK,
             checked_report=self.checked,
+            derived_from_run_id=self.derived_from.run_id if self.derived_from else None,
             created_at=options.created_at or now(),
             value_statement=self.ctx.value_statement,
             profile=pack.profile,
@@ -178,7 +193,10 @@ class _Run:
             pack_snapshot=pack.model_dump(mode="json"),
             config_hash=config_hash(cfg),
             prompt_versions=prompts.versions(
-                run_prompt_ids() if self.checked is None else check_prompt_ids()
+                run_prompt_ids(verifier=cfg.roles.verifier is not None)
+                + probe_prompt_ids(cfg.pipeline.likelihood_probe.samples)
+                if self.checked is None
+                else check_prompt_ids()
             ),
             sources=sources,
             prior_reports=given or [],
@@ -327,6 +345,8 @@ class _Run:
         return f"{what} after {n} attempt{'' if n == 1 else 's'}: {first}"
 
     async def execute(self) -> RunRecord:
+        if self.checked is not None and self.derived_from is not None:
+            return await self._execute_edited(self.checked, self.derived_from)
         if self.checked is not None:
             return await self._execute_check(self.checked)
         rec = self.record
@@ -393,6 +413,7 @@ class _Run:
                     rec.drafts.append(
                         DraftRecord(role="conveyor", iteration=iteration, report=draft)
                     )
+                await self._verify(iteration, draft, degradations)
                 try:
                     outcome: AuditOutcome = await self.stage(
                         RunState.AUDITING,
@@ -412,7 +433,11 @@ class _Run:
                         self._degradation(AUDIT_INCOMPLETE, RunState.AUDITING, iteration, e)
                     )
                     engine = engine_only_findings(
-                        draft, self.ctx.pack, iteration, self.ctx.quote_check()
+                        draft,
+                        self.ctx.pack,
+                        iteration,
+                        self.ctx.quote_check(),
+                        verifier_problems(self.ctx.verifications),
                     )
                     findings = merge_engine_findings(findings, engine)
                     rec.findings.extend(engine)
@@ -425,6 +450,7 @@ class _Run:
                 iteration += 1
                 prior = draft
             rec.iterations = iteration
+            await self._probe(draft, iteration)
             await self._deliver(draft, findings, degradations, iteration)
         except RunCancelled:
             rec.state = RunState.CANCELLED
@@ -433,8 +459,35 @@ class _Run:
             rec.error = str(e)
         return self._finish()
 
+    async def _verify(self, iteration: int, draft: ReportBody, degradations: list[str]) -> None:
+        """`verifying` (CRL-145): with `roles.verifier` set, a verdict for each claim of the
+        draft about to be audited, kept on the context for the audit's engine checks. A failure
+        after the stage retry degrades the run as a conveyor failure does (R-M11-2): the draft
+        is audited without verdicts and the report names the stage as incomplete. Unset, nothing
+        runs and nothing is recorded."""
+        self.ctx.verifications = []
+        if self.ctx.cfg.roles.verifier is None:
+            return
+        done: dict[str, ClaimVerification] = {}  # verdicts a failed attempt already returned
+        try:
+            self.ctx.verifications = await self.stage(
+                RunState.VERIFYING,
+                iteration,
+                lambda: run_verifier(self.ctx, iteration=iteration, draft=draft, done=done),
+                lambda vs: {"verdicts": [v.model_dump(mode="json") for v in vs]},
+            )
+        except (*AGENT_FAILURES, StageError) as e:
+            degradations.append(
+                self._degradation(VERIFICATION_INCOMPLETE, RunState.VERIFYING, iteration, e)
+            )
+
     async def _deliver(
-        self, draft: ReportBody, findings: list[Finding], degradations: list[str], iteration: int
+        self,
+        draft: ReportBody,
+        findings: list[Finding],
+        degradations: list[str],
+        iteration: int,
+        edits: ReportEdits | None = None,
     ) -> None:
         """`rendering`: the delivered report with the engine's metadata, then `completed`."""
         rec = self.record
@@ -470,6 +523,8 @@ class _Run:
                     for r in self.ctx.prior_reports
                 ],
                 marking=marking,
+                edits=edits,
+                verifications=list(self.ctx.verifications),
             ),
         )
         await self._record_stage(
@@ -477,6 +532,27 @@ class _Run:
         )
         rec.status = status
         rec.state = RunState.COMPLETED
+
+    async def _probe(self, draft: ReportBody, iteration: int) -> None:
+        """CRL-146: the likelihood probe of the delivered draft's key judgments, recorded as the
+        `likelihood_probe` stage's output; nothing while `pipeline.likelihood_probe.samples` is 0.
+        Advisory: a failed call is recorded in the output and the run goes on unchanged."""
+        if not self.ctx.cfg.pipeline.likelihood_probe.samples:
+            return
+        if await self.observer.cancel_requested():
+            raise RunCancelled
+        started = self.now()
+        probe = await run_likelihood_probe(self.ctx, draft)
+        result = StageResult(
+            stage=PROBE_STAGE,
+            iteration=iteration,
+            ok=True,
+            output=probe.model_dump(mode="json"),
+            started_at=started,
+            finished_at=self.now(),
+        )
+        self.record.stages.append(result)
+        await self.observer.stage_recorded(self.record, result)
 
     async def _execute_check(self, report: Source) -> RunRecord:
         """A check run (CRL-94): ingest → structuring → auditing → rendering, with no gate,
@@ -519,6 +595,80 @@ class _Run:
                 findings = engine_only_findings(draft, self.ctx.pack, 0, self.ctx.quote_check())
             rec.findings.extend(findings)
             await self._deliver(draft, findings, degradations, 0)
+        except RunCancelled:
+            rec.state = RunState.CANCELLED
+        except (*AGENT_FAILURES, StageError) as e:
+            rec.state = RunState.FAILED
+            rec.error = str(e)
+        return self._finish()
+
+    async def _execute_edited(self, report: Source, delivered: DeliveredRun) -> RunRecord:
+        """A check of a report the analyst edited after delivery (CRL-168): ingest → structuring
+        → auditing → rendering, where the engine aligns the edited report with the delivered one
+        (`stages.edits`), the structurer maps only the analyst's sentences (and delivered ones
+        left standing for a claim that is gone) and the auditor reads only them. Every other claim
+        keeps its evidence, quotes, review mark and the delivered audit's verdicts; the engine's
+        own checks run on the whole report. With nothing to check, no model reads the report."""
+        rec = self.record
+        try:
+            await self.stage(RunState.INGESTING, 0, self._ingest, lambda d: {"digested": sorted(d)})
+            # the delivered report as rendered: its pack as snapshotted, its sources in full; off
+            # the event loop, since pairing sentences is CPU work that grows with the edit
+            aligned = await asyncio.to_thread(align, report, delivered, self.pack, rec.sources)
+            analyst = aligned.new_report()
+
+            async def structure() -> Derived:
+                mapped = await run_structurer(self.ctx, analyst) if analyst.units else None
+                return derive(aligned, mapped)
+
+            derived = await self.stage(
+                RunState.STRUCTURING,
+                0,
+                structure,
+                lambda d: {
+                    "title": d.body.title,
+                    "claims": len(d.body.claims),
+                    "unsourced": len(d.body.unsourced_claims()),
+                    **d.edits.model_dump(include={"unchanged", "edited", "added", "removed"}),
+                },
+            )
+            draft = derived.body
+            rec.drafts.append(DraftRecord(role="structurer", iteration=0, report=draft))
+            degradations: list[str] = []
+            audited: list[Finding] | None = None
+            if derived.delta.claims:
+                try:
+                    outcome: AuditOutcome = await self.stage(
+                        RunState.AUDITING,
+                        0,
+                        lambda: run_auditor(
+                            self.ctx,
+                            iteration=0,
+                            draft=derived.delta,
+                            suspect_claims=suspect_claims(analyst, derived.delta),
+                            edited_report=True,
+                        ),
+                        lambda o: {
+                            "open": [f.id for f in open_findings(o.findings)],
+                            "summary": o.summary,
+                        },
+                    )
+                    audited = outcome.findings
+                except (*AGENT_FAILURES, StageError) as e:
+                    degradations.append(
+                        self._degradation(AUDIT_INCOMPLETE, RunState.AUDITING, 0, e)
+                    )
+            carried = set(aligned.carried)
+            merged = merge_findings(self.ctx.pack, audited, delivered.findings, carried)
+            # the engine's own checks run on the whole report (spec §8.4 invariant 1); a rule
+            # neither audit has a finding for still gets the engine's failure (R-M11-6)
+            findings = apply_engine_checks(draft, merged, self.ctx.pack, self.ctx.quote_check())
+            have = {f.rule_id for f in findings}
+            engine = engine_only_findings(draft, self.ctx.pack, 0, self.ctx.quote_check())
+            findings += [f for f in engine if f.rule_id not in have]
+            rec.findings.extend(findings)
+            rec.review_marks = list(derived.review_marks)
+            await self._deliver(draft, findings, degradations, 0, edits=derived.edits)
         except RunCancelled:
             rec.state = RunState.CANCELLED
         except (*AGENT_FAILURES, StageError) as e:
@@ -607,7 +757,7 @@ async def run_report(
         raise ValueError("a run needs a value statement")
     if options.max_iterations is not None and not 0 <= options.max_iterations <= 10:
         raise ValueError("max_iterations must be between 0 and 10")
-    if options.checked_report is not None:
+    if options.checked_report is not None or options.derived_from is not None:
         raise ValueError("a report run checks no report; use run_check")
     pack = pack or load_run_pack(cfg, options.profile)
     return await _Run(

@@ -57,6 +57,7 @@ export function runProgress(overrides: Partial<RunProgress> = {}): RunProgress {
     run_id: RUN_ID,
     project_id: project.id,
     parent_run_id: null,
+    derived_from_run_id: null,
     kind: "report",
     report_source_id: null,
     state: "created",
@@ -248,7 +249,12 @@ export const resolvedPack: ResolvedPack = {
     source_descriptors: [],
   },
   tone: "",
-  format: { docx_reference: null, heading_style: "plain", production_statement: false },
+  format: {
+    docx_reference: null,
+    heading_style: "plain",
+    production_statement: false,
+    likelihood_probe: false,
+  },
 };
 
 export const findings: Finding[] = [
@@ -502,6 +508,36 @@ export const degradedReportJson: ReportJson = {
     ...reportJson.metadata,
     status: "findings_open",
     degradations: [AUDIT_INCOMPLETE],
+  },
+};
+
+/** A report whose run had a verifier (CRL-145): c1 supported, c3 partly. */
+export const verifiedReportJson: ReportJson = {
+  ...reportJson,
+  metadata: {
+    ...reportJson.metadata,
+    verifications: [
+      {
+        claim_id: "c1",
+        verdict: "supported",
+        reason: "The authority's notice names the 2027 terminal.",
+        cited_units: ["src1/u1"],
+        iteration: 1,
+        prompt_id: "verifier",
+        prompt_version: 1,
+        model: "m1",
+      },
+      {
+        claim_id: "c3",
+        verdict: "partly",
+        reason: "The passages expect shorter waits but give no figure of a third.",
+        cited_units: ["src1/u2", "src2/u1"],
+        iteration: 1,
+        prompt_id: "verifier",
+        prompt_version: 1,
+        model: "m1",
+      },
+    ],
   },
 };
 

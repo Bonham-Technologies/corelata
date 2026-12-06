@@ -45,6 +45,7 @@ def test_shipped_scenarios_load_and_are_the_known_set():
         "thin-material",
         "unsourced-fixed-one-loop",
         "unsourced-unfixable",
+        "unsupported-claim-fixed-one-loop",
     ]
     assert all(p.suffix == ".yaml" for p in SCENARIOS_DIR.iterdir() if p.is_file())
 
@@ -66,10 +67,18 @@ def test_the_real_set_ships_in_the_wheel_beside_the_synthetic_set():
 
 
 def test_the_check_set_holds_a_clean_and_an_unsourced_report():
-    """CRL-94: two sample reports checked on the synthetic model."""
+    """CRL-94: two sample reports checked on the synthetic model; CRL-168: and a delivered
+    report the analyst edited."""
     scenarios = load_scenarios(CHECK_SCENARIOS_DIR)
-    assert [s.name for s in scenarios] == ["check-clean-report", "check-unsourced-key-judgment"]
-    assert all(s.kind == "check" and s.report is not None for s in scenarios)
+    assert [s.name for s in scenarios] == [
+        "check-clean-report",
+        "check-edited-report",
+        "check-unsourced-key-judgment",
+    ]
+    assert all(
+        s.kind == "check" and (s.report is not None or s.derived_from is not None)
+        for s in scenarios
+    )
     assert scenarios_path("check") == CHECK_SCENARIOS_DIR
 
 

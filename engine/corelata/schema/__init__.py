@@ -46,6 +46,7 @@ from corelata.schema.report import (
     Claim,
     ClaimKind,
     Confidence,
+    EditedSentence,
     JudgmentChange,
     KeyJudgment,
     MarkingBasis,
@@ -54,13 +55,16 @@ from corelata.schema.report import (
     PriorReport,
     PriorReportRef,
     Quote,
+    RemovedClaim,
     Report,
     ReportBody,
     ReportBodyCore,
     ReportBodyWithChanges,
+    ReportEdits,
     ReportMetadata,
     ReportStatus,
     Section,
+    SentenceOrigin,
     SourceEntry,
     SourceEntryCore,
     SourceSummaryStatement,
@@ -89,6 +93,11 @@ from corelata.schema.source import (
     reliability_tier,
     split_ref,
     unit_ref,
+)
+from corelata.schema.verify import (
+    ClaimSupport,
+    ClaimVerification,
+    SupportVerdict,
 )
 
 __all__ = [
@@ -127,6 +136,10 @@ __all__ = [
     "MarkingBasis",
     "ReportMetadata",
     "UnmarkedReportBody",
+    "ReportEdits",
+    "EditedSentence",
+    "RemovedClaim",
+    "SentenceOrigin",
     "Report",
     "Substance",
     "GateVerdict",
@@ -166,4 +179,7 @@ __all__ = [
     "DraftLimits",
     "DraftRuleOverride",
     "ProfileDraft",
+    "SupportVerdict",
+    "ClaimSupport",
+    "ClaimVerification",
 ]

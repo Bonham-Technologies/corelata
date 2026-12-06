@@ -273,6 +273,25 @@ roles:
   when you have one: a model that checks its own work shares its blind spots. An optional fifth,
   `structurer`, maps a finished report onto the report schema for a check ("Checking an existing
   report", section 7); without it the writer's model does that.
+- `verifier` (CRL-145, optional, off by default) checks claim by claim whether the passages a
+  claim cites support it. Quotes (`pipeline.evidence_quotes`) prove a quoted span is in its
+  passage, not that it supports the claim, and the auditor gives one verdict per rule for the
+  whole report, so one unsupported claim can hide inside a pass. With `roles.verifier: { model:
+  <key> }` every run, after the draft is edited for the reader, makes one small call per claim
+  that cites a passage (the claim and its cited passages, with their quotes) and gets back
+  `supported`, `partly` or `not_supported` with a one-line reason. Any chat model works: the
+  schema is an enum and a string, which every OpenAI-compatible server can enforce. A
+  `not_supported` claim fails `icd203.tc.8` as an engine check naming the claim, routed to the
+  writer like the other engine checks, so it takes a revision; `partly` fails nothing. The
+  review screen's Claims tab shows each claim's verdict, the selected claim's reason, and a
+  filter to the claims not fully supported. When the verifier still fails after its retry, the
+  run goes on, the draft is audited without verdicts and the report lists "verification
+  incomplete" under "Stages incomplete at delivery". Unset, nothing is sent and runs, prompts and
+  the config hash are exactly as before. It costs one call per claim per revision round, made
+  one after another; a small fast model is enough. `corelata doctor` probes its schema on its own
+  line, "model <key> verifier schema". A dedicated checker model such as Bespoke-MiniCheck is
+  your own choice to serve and name here; Corelata ships none (MiniCheck's licence is
+  non-commercial), and it is asked through the same chat prompt as any other model.
 
 ### Standards packs
 
@@ -321,6 +340,7 @@ config/packs/icd203-base/
   extends: icd203-base
   format:
     production_statement: true          # end every render with "How this report was produced"
+    likelihood_probe: true              # and add the likelihood probe's line to it (CRL-146)
   review:
     require_key_judgments_checked: true # Accept only once the key judgments' claims are checked
   ```
@@ -328,7 +348,9 @@ config/packs/icd203-base/
   `format.production_statement: true` ends the Markdown, HTML and Word renders with a section
   "How this report was produced": the model each role used, the standards pack with its version,
   the profile and the pack hash, the audit result (findings open at delivery, stages incomplete)
-  and "N of M claims checked by <reviewer>". The download is re-rendered once reviewers have
+  and "N of M claims checked by <reviewer>"; with `format.likelihood_probe: true` too, a run that
+  ran the likelihood probe (`pipeline.likelihood_probe`) adds "Likelihood probe (advisory): ...;
+  N of M key judgments flagged as unstable." The download is re-rendered once reviewers have
   marked claims, so it counts the marks made since the report was written.
   `review.require_key_judgments_checked: true` makes **Accept** (and `corelata review --accept`)
   refuse, naming the claims, until every claim a key judgment rests on is marked checked and no
@@ -414,6 +436,7 @@ pipeline:
   evidence_quotes: required
   quote_match_threshold: 1.0
   prior_judgments: { max_reports: 3, budget_tokens: 2000 }
+  likelihood_probe: { samples: 0 }
 ```
 
 - `max_iterations` (default 2, up to 10) bounds the audit loop: after the first draft the auditor
@@ -484,6 +507,25 @@ pipeline:
   (v3 and later) and `auditor` (v4 and later) prompts ask for and read them, and say what the
   versions before them said when a run read none; a `prompts_dir` override of either should mention
   `INPUT_JSON.prior_reports` and `changes_from_previous` itself.
+- `likelihood_probe` (CRL-146) shows how stable each key judgment's likelihood term ("likely",
+  "roughly even chance", ...) is when it is re-estimated from the evidence alone. Language
+  models are poorly calibrated on words of estimative probability, and the engine's wording check
+  (`icd203.tc.2`) says only that a term is on the lexicon's row, not that the evidence warrants
+  it. With `samples` above 0 (3 is typical; at most 10), after the last audit every key judgment
+  is sent `samples` times, in independent calls to the auditor's model, as its text with every
+  estimative word masked plus the passages its claims cite, and each call picks one of the
+  lexicon's likelihood terms (the schema's enum is exactly those terms). The trace and the review
+  screen's Process tab ("Likelihood stability") show the terms next to the writer's, and flag a
+  judgment whose terms lie more than one row of the likelihood table apart. It is advisory
+  only: no finding, no revision, and a failed call is recorded without failing or degrading the
+  run. It costs `samples` calls per key judgment on the auditor's server, made one after another,
+  at the auditor model's `temperature` (at a very low temperature the samples say little about
+  stability). `0` (the default, and what a config without the key gets) is off: the run, its
+  requests, its `config_hash` and its trace are what Corelata made before. A profile that wants
+  the result in the renders sets `format.likelihood_probe: true` beside
+  `format.production_statement: true`, which adds one line to "How this report was produced";
+  without it the renders are unchanged whether the probe ran or not. A `prompts_dir` override
+  of the probe goes in `prompts/likelihood_probe/v<N>.j2` and must return `{"term": ...}`.
 
 ### Uploads and the API
 
@@ -1251,7 +1293,57 @@ Through the API, upload the report as a project source like any other, then
 screen shows the checked report with its Claims, Standards and Sources tabs and a **Standards
 sheet (CSV)** download; a check has nothing to accept or return, so those buttons are hidden and
 the API refuses a review of it (409). Under the bench, `corelata bench --scenarios check` plays
-two sample reports, one clean and one with an unsourced key judgment.
+two sample reports, one clean and one with an unsourced key judgment, and an edited report
+(below).
+
+#### A report the analyst edited after delivery
+
+An analyst who reworks a delivered report in Word can have the edit checked again without
+paying for a full check (CRL-168). Give the edited DOCX and the run that delivered the report:
+
+```sh
+docker compose exec api corelata check /data/files/assessment-edited.docx \
+  --from-run /data/files/run-assessment --out /data/files/check-edited
+```
+
+`--from-run` takes the run's output directory (as `corelata run --out` or `corelata export RUN_ID
+--out DIR` wrote it), or its id under `corelata-out/`. The check uses
+that run's sources, standards pack, profile and value statement (`--statement` replaces the
+last), so give no sources, `--pack` or `--profile`. Corelata lines the edited report up with the
+delivered one, sentence by sentence:
+
+- A sentence that is a delivered claim, word for word, keeps that claim's passages, quotes and
+  review mark. No model reads it again.
+- A sentence the analyst rewrote ("edited") or wrote where nothing was ("added") becomes a new
+  claim with no evidence carried over. The structurer maps only these sentences onto the
+  sources, and the auditor checks only them. One that no source supports fails `icd203.tc.8`
+  like any unsourced claim.
+- A delivered claim the edited report no longer has is listed as removed. When a key judgment
+  rested on it, the review screen flags it, since that judgment lost part of its support.
+- When the analyst changes part of a claim's text, or one sentence of a paragraph that put
+  several claims in its own words, the sentences left of it are checked again with the
+  analyst's, since the claim they stood for is gone. In the second case the paragraph's claims
+  are listed as removed: which of them a sentence stood for cannot be told.
+
+A rewritten sentence counts as edited when it is still close to the delivered one it replaces;
+otherwise it counts as added. The findings are the delivered audit's, with the new claims'
+findings in their place and the engine's own checks run on the whole edited report. The
+delivered report's key judgments, scope note, alternatives and gaps are read as delivered; only
+the claims and the analysis follow the edit. With the profile's `format.production_statement`,
+the statement says "N of M sentences edited by the analyst after drafting". `trace.json` records
+who wrote each sentence (`report.metadata.edits`, `docs/trace-format.md`).
+
+Through the API, upload the edited report as a source and `POST /api/runs` with
+`{"project_id", "kind": "check", "report_source_id": <its source id>, "derived_from_run_id":
+<the delivered run>}`; `source_ids` may be left out. A run of another project, a run that
+delivered no report of its own (a check, or one still running), different sources or profile,
+or a source of the delivered run deleted since, is refused (422). The review screen shows "N
+unchanged, N edited, N added, N removed", links the delivered report, and marks each claim the
+analyst edited or added in the Claims tab.
+
+Alignment is exact for a DOCX that Corelata delivered and the analyst edited. A Markdown or HTML
+edit is lined up as well as its formatting allows; a sentence it cannot match counts as edited or
+added and is checked anew, so nothing goes unchecked.
 
 Limits: a reference list at the end of a report is checked sentence by sentence like the rest,
 so leave it out of the uploaded file if its lines are not assertions; an abbreviation followed by
