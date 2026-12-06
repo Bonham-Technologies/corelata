@@ -28,6 +28,7 @@ from corelata.schema import (
     DiscoveryState,
     Finding,
     PriorReport,
+    Report,
     RunRecord,
     RunState,
     Source,
@@ -42,6 +43,7 @@ from corelata.service import (
     reruns_ended,
 )
 from corelata.stages.context import StageError
+from corelata.stages.edits import DeliveredRun
 from corelata.standards.loader import PackError
 from corelata.standards.schema import ResolvedPack
 from corelata.storage import Storage, StorageError, storage_call
@@ -157,6 +159,7 @@ class _Inputs:
     prior_reports: list[PriorReport] | None
     checked_report: Source | None  # a check run's report (CRL-94)
     reviewer_findings: list[Finding]  # a return's disputed claims (CRL-139)
+    derived_from: DeliveredRun | None  # the delivered run an edited report's check reads (CRL-168)
 
 
 async def _begin(svc: WorkerServices, run_id: uuid.UUID) -> _Inputs | None:
@@ -217,7 +220,26 @@ async def _begin(svc: WorkerServices, run_id: uuid.UUID) -> _Inputs | None:
             ),
             checked_report=await records.load_checked_report(s, run),
             reviewer_findings=[Finding.model_validate(f) for f in run.reviewer_findings or []],
+            derived_from=await _delivered_run(s, run),
         )
+
+
+async def _delivered_run(s: AsyncSession, run: Run) -> DeliveredRun | None:
+    """The run whose delivered report a check of an edited report checks (CRL-168): its report,
+    its last audit's findings and its review marks, read in the claim's transaction; None for
+    every other run, and when that run has no report (the service refuses one without)."""
+    if run.derived_from_run_id is None:
+        return None
+    delivered = await runs.get_run(s, run.derived_from_run_id)
+    if not delivered.report:
+        return None
+    findings = await runs.load_findings(s, delivered.id)
+    return DeliveredRun(
+        run_id=str(delivered.id),
+        report=Report.model_validate(delivered.report),
+        findings=[f for f in findings if f.iteration == delivered.iteration],
+        review_marks=await runs.load_review_marks(s, delivered.id),
+    )
 
 
 async def _accepted_reports(
@@ -360,6 +382,7 @@ async def execute_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
                 created_at=inputs.created_at,
                 prior_reports=inputs.prior_reports,
                 reviewer_findings=inputs.reviewer_findings,
+                derived_from=inputs.derived_from,
             )
             llm = {"backends": svc.backends, "prompts": svc.prompts, "log": observer.calls}
             if inputs.checked_report is not None:

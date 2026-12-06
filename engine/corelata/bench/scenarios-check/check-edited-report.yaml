@@ -1,0 +1,31 @@
+name: check-edited-report
+description: A delivered report the analyst edited in Word is checked again; only the rewritten and added sentences are audited, the unsourced addition fails, and the deleted key-judgment claim is flagged.
+kind: check
+derived_from:
+  statement: Varna port capacity expansion matters to shippers
+edits:
+  - old: financed by a state bank.
+    new: financed by a state bank in 2024.
+  - old: rose 40 percent.
+    new: rose 40 percent. Shipping lines will move their hubs to Burgas.
+  - old: It is likely that Varna port capacity expansion matters to shippers
+sources:
+  - id: src1
+    name: port.txt
+    paragraphs:
+      - The port of Varna expanded its container capacity in 2025.
+      - Capacity expansion was financed by a state bank.
+      - Container traffic through Varna rose 40 percent.
+expect:
+  state: completed
+  status: findings_open
+  iterations: 0
+  edits:
+    unchanged: 2
+    edited: 1
+    added: 1
+    removed: 1
+    flagged: [c0]
+  failing_rules:
+    0: [icd203.as.5, icd203.tc.8, icd206.src.2]
+  open_findings: [icd203.as.5@0, icd203.tc.8@0, icd206.src.2@0]

@@ -385,6 +385,19 @@
       },
       "CreateRun": {
         "properties": {
+          "derived_from_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `kind: check`: the completed report run of this project whose delivered report `report_source_id` is, as an analyst edited it (CRL-168). Only the analyst's sentences are audited; the others keep their evidence, quotes and review marks.",
+            "title": "Derived From Run Id"
+          },
           "extra_guidance": {
             "default": "",
             "maxLength": 8000,
@@ -451,11 +464,11 @@
             "title": "Report Source Id"
           },
           "source_ids": {
+            "description": "The run's sources, in order: at least one, except for a check with `derived_from_run_id`, which takes that run's (given, they must be the same).",
             "items": {
               "format": "uuid",
               "type": "string"
             },
-            "minItems": 1,
             "title": "Source Ids",
             "type": "array"
           },
@@ -467,8 +480,7 @@
           }
         },
         "required": [
-          "project_id",
-          "source_ids"
+          "project_id"
         ],
         "title": "CreateRun",
         "type": "object"
@@ -1931,6 +1943,18 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "derived_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a check of a report the analyst edited after delivery: the run that delivered it (CRL-168); null otherwise.",
+            "title": "Derived From Run Id"
           },
           "error": {
             "anyOf": [

@@ -3,7 +3,7 @@
 model each role used, the standards pack and its hash, the audit result and how many claims a
 reviewer checked."""
 
-from corelata.schema import ClaimMark, RunKind, RunRecord
+from corelata.schema import ClaimMark, ReportEdits, RunKind, RunRecord, SentenceOrigin
 from corelata.schema.probe import PROBE_STAGE, LikelihoodProbe, probe_of
 from corelata.schema.review import checked_by, current_marks
 from corelata.standards.schema import ResolvedPack
@@ -40,9 +40,14 @@ def _models(record: RunRecord) -> str:
 def production_lines(record: RunRecord, pack: ResolvedPack) -> list[str] | None:
     """The section's lines, or None when the profile leaves it off, the run has no report, or
     the run is a check: a check's report was written elsewhere (CRL-94), so neither its models
-    nor review marks (which a check cannot have) say how it was produced."""
+    nor review marks (which a check cannot have) say how it was produced. A check of a report
+    Corelata delivered and the analyst edited (CRL-168) has the section, with a line on how much
+    of it the analyst wrote; its models are those that read the analyst's sentences."""
     report = record.report
-    if not pack.format.production_statement or report is None or record.kind is RunKind.CHECK:
+    if not pack.format.production_statement or report is None:
+        return None
+    edits = report.metadata.edits
+    if record.kind is RunKind.CHECK and edits is None:
         return None
     profile = f", profile {pack.profile}" if pack.profile else ""
     meta = report.metadata
@@ -68,10 +73,22 @@ def production_lines(record: RunRecord, pack: ResolvedPack) -> list[str] | None:
         f"Audit: {audit} after {_plural(record.iterations, 'revision')}.",
         f"Review: {review}.",
     ]
+    if edits is not None:
+        lines.append(f"Edits: {edited_line(edits)}.")
     probe = probe_of(record.stages) if pack.format.likelihood_probe else None
     if probe is not None:
         lines.append(probe_line(probe))
     return lines
+
+
+def edited_line(edits: ReportEdits) -> str:
+    """ "2 of 14 sentences edited by the analyst after drafting" (CRL-168): the sentences the
+    analyst rewrote or added, of all the edited report's sentences."""
+    by_analyst = sum(1 for s in edits.sentences if s.origin is not SentenceOrigin.MODEL)
+    return (
+        f"{by_analyst} of {_plural(len(edits.sentences), 'sentence')} edited by the analyst "
+        "after drafting"
+    )
 
 
 def probe_line(probe: LikelihoodProbe) -> str:

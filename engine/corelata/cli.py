@@ -47,8 +47,9 @@ from corelata.prompts.check import validate_prompts
 from corelata.prompts.library import PromptLibrary
 from corelata.render.docx import RenderError
 from corelata.scenarios import ScenarioError, load_scenarios
-from corelata.schema import ReportStatus, RunRecord, RunState, Source
+from corelata.schema import ReportStatus, RunKind, RunRecord, RunState, Source
 from corelata.service import InvalidRequestError, check_run_text
+from corelata.stages.edits import DeliveredRun
 from corelata.stages.structure import REPORT_ID
 from corelata.standards.diff import diff_packs, format_diff
 from corelata.standards.loader import PackError, chain_profiles, load_pack, validate_pack
@@ -132,6 +133,13 @@ def build_parser() -> argparse.ArgumentParser:
     chk.add_argument("--out", type=Path, help="output directory (default corelata-out/<run_id>)")
     chk.add_argument(
         "--claim-ids", action="store_true", help="show claim ids in report.md and report.html"
+    )
+    chk.add_argument(
+        "--from-run",
+        metavar="RUN",
+        help="the report is this run's delivered report, edited by an analyst: audit only the "
+        "edited and added sentences, with that run's sources and pack (its output directory, or "
+        "its run id under corelata-out/)",
     )
 
     disc = sub.add_parser("discover", help="propose value statements for the sources")
@@ -399,6 +407,8 @@ def _run(args: argparse.Namespace) -> int:
 def _check(args: argparse.Namespace) -> int:
     """`corelata check` (CRL-94): audit a finished report against the pack, in-process. Exit 0
     when every rule passes, 3 with findings open, 1 failed, 2 usage."""
+    if args.from_run is not None:
+        return _check_edited(args)
     try:
         statement = ""
         if args.statement or args.statement_file:
@@ -429,6 +439,75 @@ def _check(args: argparse.Namespace) -> int:
         return _usage(str(e))
     run_id = secrets.token_hex(6)
     out_dir = args.out or Path("corelata-out") / run_id
+    options = RunOptions(run_id=run_id, value_statement=statement, profile=args.profile)
+    return _execute_check(args, cfg, prompts, pack, sources, report, options, out_dir)
+
+
+def _delivered_record(name: str) -> RunRecord:
+    """`--from-run` (CRL-168): a run's output directory, or a run id under corelata-out/."""
+    path = Path(name)
+    if not path.is_dir():
+        path = Path("corelata-out") / name
+    record = load_record(path)
+    if record.kind is not RunKind.REPORT or record.report is None:
+        raise TraceError(f"{path}: run {record.run_id} delivered no report of its own")
+    return record
+
+
+def _check_edited(args: argparse.Namespace) -> int:
+    """`corelata check REPORT --from-run RUN` (CRL-168): REPORT is RUN's delivered report as an
+    analyst edited it. The check uses RUN's sources, pack snapshot, profile and (unless given)
+    statement; only the analyst's sentences reach a model."""
+    try:
+        if args.inputs or args.coglossa_export:
+            raise ConfigError("--from-run checks against that run's sources; give no sources")
+        if args.pack or args.profile:
+            raise ConfigError("--from-run checks with that run's pack and profile")
+        delivered = _delivered_record(args.from_run)
+        statement = delivered.value_statement
+        if args.statement or args.statement_file:
+            statement = _statement(args)
+        check_run_text(statement, "")
+        cfg, issues = load_config(args.config)
+        for issue in issues:
+            print(f"{issue.level}: {issue.message}", file=sys.stderr)
+        prompts = PromptLibrary(cfg.prompts_dir)
+        validate_prompts(cfg, prompts)
+        ocr, max_units = cfg.ingest.ocr_settings(), cfg.ingest.max_units_per_source
+        report = make_source(REPORT_ID, args.report, ocr=ocr, max_units=max_units)
+        same = [s.name for s in delivered.sources if s.sha256 == report.sha256]
+        if same:  # R-CRL94-5: the report is never its own evidence
+            raise IngestError(f"{same[0]} is a source of run {delivered.run_id}, not its report")
+    except (ConfigError, InvalidRequestError, IngestError, TraceError, OSError) as e:
+        return _usage(str(e))
+    pack = ResolvedPack.model_validate(delivered.pack_snapshot)
+    run_id = secrets.token_hex(6)
+    out_dir = args.out or Path("corelata-out") / run_id
+    assert delivered.report is not None
+    options = RunOptions(
+        run_id=run_id,
+        value_statement=statement,
+        profile=delivered.profile,
+        derived_from=DeliveredRun(
+            run_id=delivered.run_id,
+            report=delivered.report,
+            findings=[f for f in delivered.findings if f.iteration == delivered.iterations],
+            review_marks=delivered.review_marks,
+        ),
+    )
+    return _execute_check(args, cfg, prompts, pack, delivered.sources, report, options, out_dir)
+
+
+def _execute_check(
+    args: argparse.Namespace,
+    cfg: CorelataConfig,
+    prompts: PromptLibrary,
+    pack: ResolvedPack,
+    sources: list[Source],
+    report: Source,
+    options: RunOptions,
+    out_dir: Path,
+) -> int:
     try:
         if out_dir.exists() and not out_dir.is_dir():
             raise NotADirectoryError("not a directory")
@@ -437,7 +516,6 @@ def _check(args: argparse.Namespace) -> int:
         return _usage(f"cannot write to {out_dir}: {e.strerror or e}")
     backends = build_backends(cfg)
     log = CallLog(store_io=cfg.audit.store_llm_io)
-    options = RunOptions(run_id=run_id, value_statement=statement, profile=args.profile)
     llm = {"backends": backends, "prompts": prompts, "log": log}
 
     async def go() -> RunRecord:

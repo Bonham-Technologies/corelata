@@ -1236,7 +1236,57 @@ Through the API, upload the report as a project source like any other, then
 screen shows the checked report with its Claims, Standards and Sources tabs and a **Standards
 sheet (CSV)** download; a check has nothing to accept or return, so those buttons are hidden and
 the API refuses a review of it (409). Under the bench, `corelata bench --scenarios check` plays
-two sample reports, one clean and one with an unsourced key judgment.
+two sample reports, one clean and one with an unsourced key judgment, and an edited report
+(below).
+
+#### A report the analyst edited after delivery
+
+An analyst who reworks a delivered report in Word can have the edit checked again without
+paying for a full check (CRL-168). Give the edited DOCX and the run that delivered the report:
+
+```sh
+docker compose exec api corelata check /data/files/assessment-edited.docx \
+  --from-run /data/files/run-assessment --out /data/files/check-edited
+```
+
+`--from-run` takes the run's output directory (as `corelata run --out` or `corelata export RUN_ID
+--out DIR` wrote it), or its id under `corelata-out/`. The check uses
+that run's sources, standards pack, profile and value statement (`--statement` replaces the
+last), so give no sources, `--pack` or `--profile`. Corelata lines the edited report up with the
+delivered one, sentence by sentence:
+
+- A sentence that is a delivered claim, word for word, keeps that claim's passages, quotes and
+  review mark. No model reads it again.
+- A sentence the analyst rewrote ("edited") or wrote where nothing was ("added") becomes a new
+  claim with no evidence carried over. The structurer maps only these sentences onto the
+  sources, and the auditor checks only them. One that no source supports fails `icd203.tc.8`
+  like any unsourced claim.
+- A delivered claim the edited report no longer has is listed as removed. When a key judgment
+  rested on it, the review screen flags it, since that judgment lost part of its support.
+- When the analyst changes part of a claim's text, or one sentence of a paragraph that put
+  several claims in its own words, the sentences left of it are checked again with the
+  analyst's, since the claim they stood for is gone. In the second case the paragraph's claims
+  are listed as removed: which of them a sentence stood for cannot be told.
+
+A rewritten sentence counts as edited when it is still close to the delivered one it replaces;
+otherwise it counts as added. The findings are the delivered audit's, with the new claims'
+findings in their place and the engine's own checks run on the whole edited report. The
+delivered report's key judgments, scope note, alternatives and gaps are read as delivered; only
+the claims and the analysis follow the edit. With the profile's `format.production_statement`,
+the statement says "N of M sentences edited by the analyst after drafting". `trace.json` records
+who wrote each sentence (`report.metadata.edits`, `docs/trace-format.md`).
+
+Through the API, upload the edited report as a source and `POST /api/runs` with
+`{"project_id", "kind": "check", "report_source_id": <its source id>, "derived_from_run_id":
+<the delivered run>}`; `source_ids` may be left out. A run of another project, a run that
+delivered no report of its own (a check, or one still running), different sources or profile,
+or a source of the delivered run deleted since, is refused (422). The review screen shows "N
+unchanged, N edited, N added, N removed", links the delivered report, and marks each claim the
+analyst edited or added in the Claims tab.
+
+Alignment is exact for a DOCX that Corelata delivered and the analyst edited. A Markdown or HTML
+edit is lined up as well as its formatting allows; a sentence it cannot match counts as edited or
+added and is checked anew, so nothing goes unchecked.
 
 Limits: a reference list at the end of a report is checked sentence by sentence like the rest,
 so leave it out of the uploaded file if its lines are not assertions; an abbreviation followed by

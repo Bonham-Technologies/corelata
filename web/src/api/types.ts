@@ -77,6 +77,26 @@ export type ReportSourceEntry = {
  * stated, which the generated type, read from the model's defaults, does not say. */
 export type SourceStatement = Partial<S["SourceStatement"]>;
 
+/** Who wrote a sentence of a report the analyst edited after delivery (CRL-168; the engine's
+ * `SentenceOrigin`, in `schema/report.schema.json`). */
+export type SentenceOrigin = "model" | "analyst_edited" | "analyst_added";
+
+/** How a report the analyst edited after delivery differs from the delivered one (CRL-168; the
+ * engine's `ReportEdits`). */
+export type ReportEdits = {
+  unchanged: number;
+  edited: number;
+  added: number;
+  removed: number;
+  sentences: {
+    text: string;
+    origin: SentenceOrigin;
+    claim_id?: string | null;
+    parent_claim_id?: string | null;
+  }[];
+  removed_claims?: { claim_id: string; text: string; key_judgment: boolean }[];
+};
+
 /** The delivered report as `report.json` serves it (the engine's `Report`; not in the OpenAPI
  * document because the route returns bytes). Only the fields the review screen reads. */
 export type ReportJson = {
@@ -94,6 +114,8 @@ export type ReportJson = {
     open_findings: string[];
     /** Stages the report was delivered without (R-M11-2); absent before M11. */
     degradations?: string[];
+    /** A check of a report the analyst edited after delivery (CRL-168); absent otherwise. */
+    edits?: ReportEdits;
     /** The verifier's verdicts on the delivered claims (CRL-145); absent without a verifier. */
     verifications?: ClaimVerification[];
   };

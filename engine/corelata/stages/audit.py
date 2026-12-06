@@ -316,12 +316,17 @@ async def run_auditor(
     iteration: int,
     draft: ReportBody,
     suspect_claims: list[str] | None = None,
+    edited_report: bool = False,
 ) -> AuditOutcome:
     """`suspect_claims` marks a check run (CRL-94, R-CRL94-10): the ids of the claims whose
     sentences come from a passage of the checked report that reads as an instruction. Given, the
     prompt says the draft is untrusted text from the party being judged and the payload lists
-    them; None (a report run) leaves the request exactly as before."""
+    them; None (a report run) leaves the request exactly as before. `edited_report` (CRL-168):
+    the draft holds only the sentences an analyst edited or added after delivery, and the prompt
+    says so."""
     check = {} if suspect_claims is None else {"checked_report": True}
+    if edited_report:
+        check["edited_report"] = True
     units = cited_unit_payload(ctx, draft)
     cited = [u["ref"] for u in units]
     output_type = audit_output_type(ctx.pack, cited, [c.id for c in draft.claims])

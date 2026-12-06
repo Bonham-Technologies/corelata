@@ -3,6 +3,7 @@ import type {
   ClaimMark,
   ReportStatus,
   RunState,
+  SentenceOrigin,
   Severity,
   SupportVerdict,
   Verdict,
@@ -106,6 +107,14 @@ export const WAITING_FOR_REVIEW = "waiting for review";
 export const CLAIM_MARK: Record<ClaimMark, string> = {
   checked: "Checked",
   disputed: "Disputed",
+};
+
+/** Who wrote a claim of a report the analyst edited after delivery (CRL-168); a delivered
+ * sentence has no word, since it is as Corelata wrote it. */
+export const SENTENCE_ORIGIN: Record<SentenceOrigin, string | null> = {
+  model: null,
+  analyst_edited: "Edited by the analyst",
+  analyst_added: "Added by the analyst",
 };
 
 export function plural(n: number, one: string, many = `${one}s`): string {

@@ -127,6 +127,7 @@ async def load_record(
         prompt_versions=run.prompt_versions,
         sources=await load_sources(s, run_id, refs=None if with_units else ()),
         checked_report=await load_checked_report(s, run, with_units=with_units),
+        derived_from_run_id=str(run.derived_from_run_id) if run.derived_from_run_id else None,
         digests=[Digest.model_validate(d) for d in run.digests],
         prior_reports=[PriorReport.model_validate(p) for p in run.prior_reports or []],
         gate=GateVerdict.model_validate(run.gate) if run.gate else None,
@@ -178,4 +179,7 @@ async def save_outcome(
     )
     if record.report is not None:
         await runs.replace_claims(s, run.id, record.report, source_ids)
+    # CRL-168: the delivered claims' marks a check of an edited report carried over; any other
+    # run has none yet (marks come after delivery)
+    await runs.carry_review_marks(s, run.id, record.review_marks)
     await s.flush()
