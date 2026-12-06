@@ -1,6 +1,7 @@
 import { useReportJson, useTrace } from "../../api/reports";
 import type {
   MarkingBasis,
+  PriorReport,
   ReportSourceEntry,
   SourceStatement,
   SourceSummary,
@@ -58,15 +59,26 @@ export function referenceLines(
   });
 }
 
-/** Which source set the report's handling marking, and by what rule (CRL-169): shown when the
- * engine set it from the sources' stated markings. */
-function MarkingNote({ basis, sources }: { basis: MarkingBasis; sources: SourceSummary[] }) {
-  const source = sources.find((s) => s.id === basis.source_id);
+/** Which source, or earlier report, set the report's handling marking, and by what rule
+ * (CRL-169): shown when the engine set it from the sources' stated markings. */
+function MarkingNote({
+  basis,
+  sources,
+  earlier,
+}: {
+  basis: MarkingBasis;
+  sources: SourceSummary[];
+  earlier: PriorReport[];
+}) {
+  const id = basis.source_id ?? basis.prior_report_id ?? "";
+  const name =
+    basis.source_id === null
+      ? `the earlier report ${earlier.find((r) => r.run_id === id)?.title ?? id}`
+      : (sources.find((s) => s.id === id)?.name ?? id);
   return (
     <p className="marking-basis">
       Handling marking <strong dir="auto">{basis.marking}</strong>, set by{" "}
-      <span dir="auto">{source?.name ?? basis.source_id}</span>{" "}
-      <span className="muted">({basis.source_id})</span>: the {basis.rule}.
+      <span dir="auto">{name}</span> <span className="muted">({id})</span>: the {basis.rule}.
     </p>
   );
 }
@@ -86,7 +98,13 @@ export function SourcesTab({ runId }: { runId: string }) {
         Standards pack {summary.pack_name} ({summary.pack_hash.slice(0, 12)})
         {summary.profile ? `, team profile ${summary.profile}` : ""}
       </p>
-      {basis ? <MarkingNote basis={basis} sources={summary.sources} /> : null}
+      {basis ? (
+        <MarkingNote
+          basis={basis}
+          sources={summary.sources}
+          earlier={summary.prior_reports ?? []}
+        />
+      ) : null}
       <table aria-label="Sources">
         <thead>
           <tr>
@@ -142,6 +160,13 @@ export function SourcesTab({ runId }: { runId: string }) {
                       <>
                         {" "}
                         <span className="badge">sets the report&apos;s marking</span>
+                      </>
+                    ) : null}
+                    {report.data && !basis ? (
+                      <>
+                        {" "}
+                        {/* the model chose the marking: the pack does not order its markings */}
+                        <span className="muted">not used for the report&apos;s marking</span>
                       </>
                     ) : null}
                   </div>

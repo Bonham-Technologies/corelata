@@ -3,16 +3,18 @@ marking: the most restrictive of the markings the analyst stated for the run's s
 not."""
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from corelata.schema import ReportBody, SourceStatement
+from corelata.schema import PriorJudgment, PriorReport, ReportBody, SourceStatement
 from corelata.stages.context import StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.marking import (
     RULE_SOURCES,
+    RULE_SOURCES_AND_REPORTS,
     apply_marking,
     derive_marking,
     missing_marking_errors,
@@ -41,6 +43,17 @@ def ordered(pack, markings=ORDER):
 def marked(source_id: str, marking: str, *texts: str, name: str | None = None):
     source = text_source(source_id, *(texts or PORT), name=name or f"{source_id}.txt")
     return source.model_copy(update={"stated": SourceStatement(handling_marking=marking)})
+
+
+def earlier(run_id: str, marking: str | None) -> PriorReport:
+    """An earlier accepted report of the project, as the writer is given it, carrying `marking`."""
+    return PriorReport(
+        run_id=run_id,
+        title=f"Report {run_id}",
+        accepted_at=datetime(2026, 11, 12, tzinfo=UTC),
+        key_judgments=[PriorJudgment(text="Varna grows.", confidence="moderate")],
+        handling_marking=marking,
+    )
 
 
 def _body(ctx, cited: dict[str, list[str]]) -> ReportBody:
@@ -210,6 +223,55 @@ def test_derivation_fails_closed(make_ctx, pack):
         derive_marking(ctx.sources, lexicon)
 
 
+async def test_an_earlier_report_the_writer_reads_raises_the_banner(make_ctx, fake_backend, pack):
+    """`changes_from_previous` quotes an earlier report's key judgments verbatim, so its marking
+    counts as a source's does; the trace names the earlier report that decided."""
+    ctx = make_ctx(marked("src1", "CUI"))
+    ctx.pack = ordered(pack)
+    ctx.prior_reports = [earlier("r-newer", "CUI"), earlier("r-older", "SECRET")]
+    out = await run_writer(ctx, iteration=0, prior=None, findings=[])
+    assert out.handling_marking == "SECRET"
+    assert ctx.marking.model_dump() == {
+        "marking": "SECRET",
+        "source_id": None,
+        "prior_report_id": "r-older",
+        "rule": RULE_SOURCES_AND_REPORTS,
+        "sources": {"src1": "CUI"},
+        "prior_reports": {"r-newer": "CUI", "r-older": "SECRET"},
+    }
+
+
+def test_a_source_decides_before_an_earlier_report_with_the_same_marking(make_ctx, pack):
+    ctx = make_ctx(marked("src1", "UNCLASSIFIED"), marked("src2", "SECRET", "Rail link opened."))
+    lexicon = ordered(pack).lexicon
+    basis = derive_marking(ctx.sources, lexicon, [earlier("r1", "SECRET")])
+    assert (basis.marking, basis.source_id, basis.prior_report_id) == ("SECRET", "src2", None)
+    assert basis.rule == RULE_SOURCES_AND_REPORTS
+    # without earlier reports the basis dumps as it did, naming no report
+    plain = derive_marking(ctx.sources, lexicon).model_dump()
+    assert "prior_reports" not in plain and "prior_report_id" not in plain
+
+
+def test_an_earlier_report_off_the_list_fails_closed(make_ctx, pack):
+    """An earlier report accepted under another list, or carrying no marking, stops the run at
+    its start and the derivation, rather than be left out of the banner."""
+    lexicon = ordered(pack).lexicon
+    ctx = make_ctx(marked("src1", "CUI"))
+    for marking in ("TOP SECRET", None):
+        with pytest.raises(StageError, match="earlier report r1: handling marking"):
+            derive_marking(ctx.sources, lexicon, [earlier("r1", marking)])
+    errors = run_marking_errors(ctx.sources, lexicon, [earlier("r1", "TOP SECRET")])
+    assert errors == [
+        "earlier report r1: handling marking 'TOP SECRET' is not in the lexicon's ordered list "
+        f"({', '.join(ORDER)}); run without project memory "
+        "(pipeline.prior_judgments.max_reports: 0) or add the marking to the list"
+    ]
+    assert run_marking_errors(ctx.sources, lexicon, [earlier("r1", "SECRET")]) == []
+    # without an order the model chooses the marking and earlier reports are not checked
+    plain = [marked("src1", "UNCLASSIFIED")]
+    assert run_marking_errors(plain, pack.lexicon, [earlier("r1", None)]) == []
+
+
 @settings(
     max_examples=200,
     deadline=None,
@@ -217,11 +279,12 @@ def test_derivation_fails_closed(make_ctx, pack):
 )
 @given(
     markings=st.lists(st.sampled_from(ORDER), min_size=1, max_size=6),
+    earlier_markings=st.lists(st.sampled_from(ORDER), max_size=3),
     data=st.data(),
 )
-def test_the_banner_never_falls_below_any_run_source(markings, data, pack):
-    """Criterion 5, for every source of the run: whatever the sources' markings and whichever of
-    them the claims cite."""
+def test_the_banner_never_falls_below_any_run_source(markings, earlier_markings, data, pack):
+    """Criterion 5, for every source of the run and every earlier report the writer reads:
+    whatever their markings and whichever of the sources the claims cite."""
     lexicon = ordered(pack).lexicon
     sources = [marked(f"src{i}", m, f"Unit of source {i}.") for i, m in enumerate(markings, 1)]
     cited = data.draw(st.lists(st.sampled_from(sources), unique_by=lambda s: s.id))
@@ -242,10 +305,17 @@ def test_the_banner_never_falls_below_any_run_source(markings, data, pack):
             ],
         }
     )
-    out, basis = apply_marking(sources, lexicon, body)
+    reports = [earlier(f"r{i}", m) for i, m in enumerate(earlier_markings, 1)]
+    out, basis = apply_marking(sources, lexicon, body, reports)
     assert out.handling_marking == basis.marking
     rank = ORDER.index
-    assert all(rank(basis.marking) >= rank(s.stated.handling_marking) for s in sources)
-    assert basis.marking in {s.stated.handling_marking for s in sources}
-    deciding = next(s for s in sources if s.id == basis.source_id)
-    assert deciding.stated.handling_marking == basis.marking
+    stated = [s.stated.handling_marking for s in sources] + earlier_markings
+    assert all(rank(basis.marking) >= rank(m) for m in stated)
+    assert basis.marking in stated
+    if basis.source_id is not None:
+        deciding = next(s for s in sources if s.id == basis.source_id)
+        assert deciding.stated.handling_marking == basis.marking
+    else:
+        deciding = next(r for r in reports if r.run_id == basis.prior_report_id)
+        assert deciding.handling_marking == basis.marking
+        assert basis.marking not in {s.stated.handling_marking for s in sources}

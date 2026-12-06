@@ -2,14 +2,21 @@
 hashes, a run stops at its start when a source states no marking, and a run whose sources do
 state one delivers the most restrictive of their markings with how it was set."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import yaml
 
 from corelata import service
-from corelata.schema import RunKind, RunState, SourceStatement
-from corelata.stages.marking import RULE_SOURCES
+from corelata.schema import (
+    PriorJudgment,
+    PriorReport,
+    RunKind,
+    RunState,
+    SourceStatement,
+)
+from corelata.stages.marking import RULE_SOURCES, RULE_SOURCES_AND_REPORTS
 from corelata.standards.loader import (
     PackError,
     find_pack_dir,
@@ -49,6 +56,26 @@ def ordered_pack(root: Path, *, profiles: dict | None = None, order: bool = True
 def house(tmp_path, make_config):
     ordered_pack(tmp_path / "packs")
     return make_config(standards={"packs_dir": str(tmp_path / "packs"), "default_pack": "house"})
+
+
+@pytest.fixture
+def remembering(tmp_path, make_config):
+    """`house` with project memory on, as the example config has it."""
+    ordered_pack(tmp_path / "packs")
+    return make_config(
+        standards={"packs_dir": str(tmp_path / "packs"), "default_pack": "house"},
+        pipeline={"prior_judgments": {"max_reports": 3, "budget_tokens": 2000}},
+    )
+
+
+def earlier(run_id: str, marking: str | None) -> PriorReport:
+    return PriorReport(
+        run_id=run_id,
+        title="Varna capacity",
+        accepted_at=datetime(2026, 11, 12, 9, tzinfo=UTC),
+        key_judgments=[PriorJudgment(text="Varna's capacity will keep growing.", confidence="low")],
+        handling_marking=marking,
+    )
 
 
 def marked(source_id: str, marking: str, *texts: str):
@@ -123,6 +150,36 @@ async def test_a_marked_run_delivers_the_derived_marking_with_its_basis(run, hou
     assert conveying.output["marking"]["marking"] == "SECRET"
     for draft in record.drafts:
         assert draft.report.handling_marking == "SECRET"
+
+
+async def test_an_earlier_report_raises_the_delivered_banner(run, remembering):
+    """The writer quotes the earlier report's judgments in `changes_from_previous`, so a SECRET
+    earlier report makes a SECRET report out of CUI sources, and the basis names it."""
+    record = await run(
+        marked("src1", "CUI"), cfg=remembering, prior_reports=[earlier("r-earlier", "SECRET")]
+    )
+    assert record.state is RunState.COMPLETED, record.error
+    assert record.report.changes_from_previous
+    assert record.report.handling_marking == "SECRET"
+    basis = record.report.metadata.marking
+    assert (basis.source_id, basis.prior_report_id) == (None, "r-earlier")
+    assert basis.rule == RULE_SOURCES_AND_REPORTS
+    assert basis.prior_reports == {"r-earlier": "SECRET"}
+    assert [r.handling_marking for r in record.prior_reports] == ["SECRET"]
+
+
+async def test_an_earlier_report_off_the_list_stops_the_run_at_its_start(
+    run, remembering, fake_backend
+):
+    record = await run(
+        marked("src1", "CUI"), cfg=remembering, prior_reports=[earlier("r-earlier", "TOP SECRET")]
+    )
+    assert record.state is RunState.FAILED
+    assert record.error.startswith(
+        "ingesting: earlier report r-earlier: handling marking 'TOP SECRET' is not in the "
+        "lexicon's ordered list"
+    )
+    assert fake_backend.requests == []
 
 
 async def test_an_unordered_run_records_no_basis(run):

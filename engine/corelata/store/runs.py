@@ -561,13 +561,15 @@ async def accepted_reports(
     """The project's newest accepted reports (CRL-97): its completed runs whose stored review
     decision is an accept (`ReviewState`; a live return wins over an accept, R-M9-1), newest
     accept first (ties by id), at most `limit`, never `exclude` (the run that reads them). Only
-    each report's title and key judgments are read, not the report."""
+    each report's title, key judgments and handling marking (CRL-169) are read, not the
+    report."""
     at = _review_field("at")
     query = (
         select(
             Run.id,
             func.jsonb_extract_path_text(Run.report, "title").label("title"),
             func.jsonb_extract_path(Run.report, "key_judgments", type_=JSONB).label("judgments"),
+            func.jsonb_extract_path_text(Run.report, "handling_marking").label("marking"),
             at.label("at"),
         )
         .where(
@@ -589,6 +591,7 @@ async def accepted_reports(
                 PriorJudgment(text=kj["text"], confidence=kj["confidence"])
                 for kj in row.judgments or []
             ],
+            handling_marking=row.marking,
         )
         for row in await s.execute(query)
     ]

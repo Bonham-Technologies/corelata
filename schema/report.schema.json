@@ -167,19 +167,45 @@
       "type": "object"
     },
     "MarkingBasis": {
-      "description": "How the engine set the report's handling marking (CRL-169): the marking, the rule, the\nsource whose stated marking decided it (the first in run order with that marking), and the\nstated marking of every source the rule considered.",
+      "description": "How the engine set the report's handling marking (CRL-169): the marking, the rule, the\nsource whose stated marking decided it (the first in run order with that marking), the\nstated marking of every source of the run and the marking of every earlier report the writer\nread. When no source carries the marking an earlier report decided it: `source_id` is None\nand `prior_report_id` names that report (the first, newest first, with the marking).",
       "properties": {
         "marking": {
           "title": "Marking",
           "type": "string"
+        },
+        "prior_report_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prior Report Id"
+        },
+        "prior_reports": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Prior Reports",
+          "type": "object"
         },
         "rule": {
           "title": "Rule",
           "type": "string"
         },
         "source_id": {
-          "title": "Source Id",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Source Id"
         },
         "sources": {
           "additionalProperties": {

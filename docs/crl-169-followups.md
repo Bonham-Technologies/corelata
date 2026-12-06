@@ -9,13 +9,20 @@ for later. The ticket's scope is in the spec; this file says how the open choice
   `handling_markings_order: least_to_most_restrictive` rather than a boolean, so the direction is
   written where the list is. Unset, it is left out of every dump and the pack hashes as before.
   An ordered list names each marking once.
-- **R-CRL169-2 (cited sources, and none cited).** The banner is the most restrictive stated
-  marking among the sources the claims cite, as the owner decided. When no claim cites any
-  source, the engine takes every source of the run rather than no marking: never fewer sources
-  than the rule names, and the trace says which rule applied.
+- **R-CRL169-2 (every source of the run, cited or not).** The ticket's wording, and the first
+  build, took the most restrictive stated marking among the sources the claims cite. Review found
+  that this under-marks by construction, with no model misbehaviour: every run source has an entry
+  in the report's sources section carrying the analyst's stated descriptor, origin and reliability
+  note, the source summary may name it as a key or conflicting source, and the writer reads its
+  units and digests, so text from an uncited source can reach the report. A run with an uncited
+  SECRET source and cited CUI sources would deliver a CUI report that names and describes the
+  SECRET source. The banner is therefore the most restrictive stated marking among all the run's
+  sources, which departs from the ticket's "cited by any claim" toward the stricter reading: the
+  banner never falls below anything the report carries. Narrowing it back to cited sources needs
+  portion marks and a sources section limited to cited sources (phase 2).
 - **R-CRL169-3 (the deciding source).** Among sources sharing the deciding marking, the first in
-  run order is named; the trace lists every considered source's marking, so the others are
-  visible too.
+  run order is named; the trace lists every source's marking, so the others are visible too. A
+  source decides before an earlier report with the same marking (R-CRL169-8).
 - **R-CRL169-4 (a mix, under any pack).** A run in which some sources state a marking and others
   do not is refused under an unordered pack too: the analyst started stating markings, and a
   silent gap is what the ticket forbids. A run with no stated marking under an unordered pack
@@ -31,6 +38,19 @@ for later. The ticket's scope is in the spec; this file says how the open choice
 - **R-CRL169-7 (a model's stray marking).** A writer or conveyor reply is parsed without the
   marking under an ordered pack; one the model sends anyway is ignored, as the engine sets the
   field after every reply and again on the delivered draft.
+- **R-CRL169-8 (earlier reports raise the banner).** Under an ordered pack the earlier accepted
+  reports the writer reads (project memory, CRL-97; the ones `budget_tokens` cut are not read and
+  do not count) raise the banner like sources: `changes_from_previous` quotes their key judgments
+  verbatim. Each report's marking is read from the accepted report with its judgments. One whose
+  marking is not on the ordered list (accepted under another list) or not recorded cannot be
+  ranked, so the run stops at `ingesting` before any model call, and the derivation fails the
+  stage if one reaches it; the operator adds the marking to the list or runs without project
+  memory. The basis records each report's marking (`prior_reports`) and, when no source carries
+  the banner's marking, the deciding report (`prior_report_id`, the first with it, newest first;
+  `source_id` is then null). The review screen names that report by its title.
+- **R-CRL169-9 (a stated marking that did not set the banner).** Under a pack without an order,
+  where some sources state markings, the Sources tab marks each stated marking "not used for the
+  report's marking", so a reader does not take it for the banner's basis.
 
 ## Later
 
@@ -44,13 +64,3 @@ for later. The ticket's scope is in the spec; this file says how the open choice
   ordered pack it stops at its start; use `corelata ingest` and `corelata run --source-id`.
 - `corelata profile extract` may propose handling markings for a profile; under an ordered pack
   such a draft fails to load and must be edited by hand.
-- Uncited sources do not raise the banner, as decided, yet the report still carries them: every
-  run source has an entry in the sources section (descriptor, origin, reliability note), the
-  source summary may discuss it, and the writer reads every source's units and digests, so text
-  drawn from an uncited source can reach the report without a citation. A run that includes a
-  source more restrictive than every cited one can therefore deliver a report whose banner is
-  below a source it names. Taking every source of the run (the fallback rule) would close this;
-  until then, leave such a source out of the run. Revisit before or with portion marks.
-- Earlier accepted reports (project memory, CRL-97) do not raise the banner: the writer reads
-  their key judgments and `changes_from_previous` quotes them verbatim, but their markings are
-  not considered. A report that quotes a more restrictive earlier report can carry a lower banner.

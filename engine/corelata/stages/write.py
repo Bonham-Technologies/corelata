@@ -267,11 +267,12 @@ async def run_writer(
 
 def keep_stated(ctx: StageContext, body: ReportBody) -> ReportBody:
     """`body` with the analyst's stated source values written over the model's (CRL-138), and
-    with the handling marking the engine derives from the sources' stated markings when the
-    lexicon orders them (CRL-169); what was overwritten is left on `ctx.stated_overrides`, and
-    how the marking was set on `ctx.marking`, for the stage's trace output."""
+    with the handling marking the engine derives from the sources' stated markings and those of
+    the earlier reports the writer read, when the lexicon orders them (CRL-169); what was
+    overwritten is left on `ctx.stated_overrides`, and how the marking was set on `ctx.marking`,
+    for the stage's trace output."""
     body, ctx.stated_overrides = apply_stated(ctx.sources, ctx.pack, body)
-    body, ctx.marking = apply_marking(ctx.sources, ctx.pack.lexicon, body)
+    body, ctx.marking = apply_marking(ctx.sources, ctx.pack.lexicon, body, ctx.prior_reports)
     return body
 
 

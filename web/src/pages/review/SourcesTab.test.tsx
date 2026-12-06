@@ -186,7 +186,7 @@ it("shows each source's stated marking and which source set the report's (CRL-16
   const marking = {
     marking: "SECRET",
     source_id: plain!.id,
-    rule: "most restrictive stated marking among the sources the claims cite",
+    rule: "most restrictive stated marking among all the run's sources",
     sources: { [plain!.id]: "SECRET", [coglossa!.id]: "CUI" },
   };
   server.use(
@@ -199,7 +199,7 @@ it("shows each source's stated marking and which source set the report's (CRL-16
   const note = await screen.findByText(/set by/);
   expect(note).toHaveTextContent(
     `Handling marking SECRET, set by port.txt (${plain!.id}): the most restrictive stated ` +
-      "marking among the sources the claims cite.",
+      "marking among all the run's sources.",
   );
   const table = screen.getByRole("table", { name: "Sources" });
   const rows = within(table).getAllByRole("row").slice(1);
@@ -208,6 +208,95 @@ it("shows each source's stated marking and which source set the report's (CRL-16
   );
   expect(rows[1]).toHaveTextContent("Handling marking: CUI stated by analyst");
   expect(rows[1]).not.toHaveTextContent("sets the report's marking");
+  expect(table).not.toHaveTextContent("not used for the report's marking");
+  expectNoEngineWords(table);
+});
+
+it("names the earlier report that set the report's marking (CRL-169)", async () => {
+  const [plain] = runTrace.summary.sources;
+  const earlier = {
+    run_id: "r-earlier",
+    title: "Varna capacity",
+    accepted_at: "2026-11-12T09:00:00Z",
+    cut: false,
+    key_judgments: [],
+    handling_marking: "SECRET",
+  };
+  const trace = {
+    ...runTrace,
+    summary: {
+      ...runTrace.summary,
+      sources: [{ ...plain!, stated: { handling_marking: "CUI" } }],
+      prior_reports: [earlier],
+    },
+  };
+  const rule =
+    "most restrictive stated marking among all the run's sources and the earlier reports";
+  const marking = {
+    marking: "SECRET",
+    source_id: null,
+    rule,
+    sources: { [plain!.id]: "CUI" },
+    prior_reports: { "r-earlier": "SECRET" },
+    prior_report_id: "r-earlier",
+  };
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+      HttpResponse.json({ ...report, metadata: { ...report.metadata, marking } }),
+    ),
+  );
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  expect(await screen.findByText(/set by/)).toHaveTextContent(
+    `Handling marking SECRET, set by the earlier report Varna capacity (r-earlier): the ${rule}.`,
+  );
+  const table = screen.getByRole("table", { name: "Sources" });
+  expect(table).toHaveTextContent("Handling marking: CUI stated by analyst");
+  expect(table).not.toHaveTextContent("sets the report's marking");
+});
+
+it("names an earlier report by its id when the trace does not list it", async () => {
+  const marking = {
+    marking: "SECRET",
+    source_id: null,
+    rule: "r",
+    sources: {},
+    prior_reports: { "r-gone": "SECRET" },
+    prior_report_id: "r-gone",
+  };
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(runTrace)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+      HttpResponse.json({ ...report, metadata: { ...report.metadata, marking } }),
+    ),
+  );
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  expect(await screen.findByText(/set by/)).toHaveTextContent(
+    "Handling marking SECRET, set by the earlier report r-gone (r-gone): the r.",
+  );
+});
+
+it("says a stated marking did not set the report's when the marking was not derived", async () => {
+  const [plain] = runTrace.summary.sources;
+  const trace = {
+    ...runTrace,
+    summary: {
+      ...runTrace.summary,
+      sources: [{ ...plain!, stated: { handling_marking: "UNCLASSIFIED" } }],
+    },
+  };
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () => HttpResponse.json(report)),
+  );
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  const table = await screen.findByRole("table", { name: "Sources" });
+  const row = within(table).getAllByRole("row")[1]!;
+  expect(await within(row).findByText("not used for the report's marking")).toBeInTheDocument();
+  expect(row).toHaveTextContent(
+    "Handling marking: UNCLASSIFIED stated by analyst not used for the report's marking",
+  );
+  expect(screen.queryByText(/set by/)).toBeNull();
   expectNoEngineWords(table);
 });
 

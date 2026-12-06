@@ -160,8 +160,12 @@ class JudgmentChange(BaseModel):
     claim_ids: list[str] = Field(default_factory=list)
 
 
-def _empty(items: list) -> bool:
+def _empty(items: list | dict) -> bool:
     return not items
+
+
+def _none(value: object) -> bool:
+    return value is None
 
 
 class ReportBodyCore(BaseModel):
@@ -252,13 +256,17 @@ UnmarkedReportBody = create_model(
 
 class MarkingBasis(BaseModel):
     """How the engine set the report's handling marking (CRL-169): the marking, the rule, the
-    source whose stated marking decided it (the first in run order with that marking), and the
-    stated marking of every source the rule considered."""
+    source whose stated marking decided it (the first in run order with that marking), the
+    stated marking of every source of the run and the marking of every earlier report the writer
+    read. When no source carries the marking an earlier report decided it: `source_id` is None
+    and `prior_report_id` names that report (the first, newest first, with the marking)."""
 
     marking: str
-    source_id: str
+    source_id: str | None
     rule: str
     sources: dict[str, str]
+    prior_reports: dict[str, str] = Field(default_factory=dict, exclude_if=_empty)
+    prior_report_id: str | None = Field(None, exclude_if=_none)
 
 
 class ReportStatus(StrEnum):
@@ -286,10 +294,9 @@ class PriorReport(PriorReportRef):
 
     key_judgments: list[PriorJudgment]
     cut: bool = False
-
-
-def _no_basis(basis: "MarkingBasis | None") -> bool:
-    return basis is None
+    # CRL-169: the earlier report's handling marking, which raises the new report's when the pack
+    # orders its markings; left out when unknown (every record before it).
+    handling_marking: str | None = Field(None, exclude_if=_none)
 
 
 class ReportMetadata(BaseModel):
@@ -308,7 +315,7 @@ class ReportMetadata(BaseModel):
     prior_reports: list[PriorReportRef] = Field(default_factory=list, exclude_if=_empty)
     # CRL-169: how the engine set the handling marking, when the pack orders its markings; left
     # out when the model chose it, so such a report serialises as before.
-    marking: MarkingBasis | None = Field(None, exclude_if=_no_basis)
+    marking: MarkingBasis | None = Field(None, exclude_if=_none)
 
 
 class Report(ReportBody):

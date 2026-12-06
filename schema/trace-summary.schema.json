@@ -181,6 +181,18 @@
           "title": "Cut",
           "type": "boolean"
         },
+        "handling_marking": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Handling Marking"
+        },
         "key_judgments": {
           "items": {
             "$ref": "#/$defs/PriorJudgment"

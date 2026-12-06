@@ -991,6 +991,8 @@ export interface components {
              * @default false
              */
             cut: boolean;
+            /** Handling Marking */
+            handling_marking?: string | null;
             /** Key Judgments */
             key_judgments: components["schemas"]["PriorJudgment"][];
             /** Run Id */

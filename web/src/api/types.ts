@@ -77,13 +77,17 @@ export type ReportSourceEntry = {
 export type SourceStatement = Partial<S["SourceStatement"]>;
 
 /** How the engine set a report's handling marking from its sources' (CRL-169, the engine's
- * `MarkingBasis`): the marking, the source whose stated marking decided it, the rule, and the
- * stated marking of each source the rule considered. */
+ * `MarkingBasis`): the marking, the source whose stated marking decided it, the rule, the stated
+ * marking of each source of the run and the marking of each earlier report the writer read. When
+ * no source carries the marking, `source_id` is null and `prior_report_id` names the earlier
+ * report that decided it. */
 export type MarkingBasis = {
   marking: string;
-  source_id: string;
+  source_id: string | null;
   rule: string;
   sources: Record<string, string>;
+  prior_reports?: Record<string, string>;
+  prior_report_id?: string;
 };
 
 /** The delivered report as `report.json` serves it (the engine's `Report`; not in the OpenAPI

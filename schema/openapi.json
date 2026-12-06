@@ -1241,6 +1241,17 @@
             "title": "Cut",
             "type": "boolean"
           },
+          "handling_marking": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handling Marking"
+          },
           "key_judgments": {
             "items": {
               "$ref": "#/components/schemas/PriorJudgment"

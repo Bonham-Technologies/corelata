@@ -435,7 +435,9 @@ class _Run:
         marking = None
         if self.checked is None:
             # CRL-169: derived again from the delivered draft, whichever stage wrote it last
-            draft, marking = apply_marking(self.ctx.sources, self.ctx.pack.lexicon, draft)
+            draft, marking = apply_marking(
+                self.ctx.sources, self.ctx.pack.lexicon, draft, self.ctx.prior_reports
+            )
         still_open = open_findings(findings)
         degraded = still_open or degradations
         status = ReportStatus.FINDINGS_OPEN if degraded else ReportStatus.CLEAN
@@ -553,11 +555,13 @@ class _Run:
     def _check_markings(self) -> None:
         """CRL-169: a report run whose sources do not all state a handling marking, when the pack
         orders its markings or another source states one, stops here, naming each source, before
-        any model is called; so does a stated marking the run's lexicon does not list. A check
+        any model is called; so does a stated marking the run's lexicon does not list, and, under
+        an ordered list, an earlier report the writer would read whose marking is off it. A check
         run states nothing over the report it checks."""
         if self.checked is not None:
             return
-        if errors := run_marking_errors(self.ctx.sources, self.ctx.pack.lexicon):
+        lexicon = self.ctx.pack.lexicon
+        if errors := run_marking_errors(self.ctx.sources, lexicon, self.ctx.prior_reports):
             raise StageError("ingesting", "; ".join(errors))
 
     async def _ingest(self) -> dict[str, Any]:

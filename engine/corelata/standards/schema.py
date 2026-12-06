@@ -101,8 +101,9 @@ class Lexicon(_Strict):
     # CRL-169: `least_to_most_restrictive` declares `handling_markings` ordered, least restrictive
     # first. The writer is then not asked for the report's marking: the engine sets it to the most
     # restrictive marking the analyst stated for the run's sources (and that of each earlier
-    # report the writer reads), and every source of a run must have one stated. Unset, as in every lexicon before, the model chooses from the
-    # list; it is left out of every dump then, so such a pack hashes as it did.
+    # report the writer reads), and every source of a run must have one stated. Unset, as in
+    # every lexicon before, the model chooses from the list; it is left out of every dump then,
+    # so such a pack hashes as it did.
     handling_markings_order: Literal["least_to_most_restrictive"] | None = Field(
         None, exclude_if=_unset
     )
