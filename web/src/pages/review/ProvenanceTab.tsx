@@ -125,7 +125,7 @@ export function ProvenanceTab({
         <SupportFilter on={onlyDoubtful} count={doubted.length} onChange={setOnlyDoubtful} />
       ) : null}
       {report.data && onlyDoubtful && doubted.length === 0 ? (
-        <p className="muted">Every claim is supported by the passages it cites.</p>
+        <p className="muted">The verifier found no claim partly or not supported.</p>
       ) : null}
       {report.data ? (
         <ul aria-label="Claims" className="claims">

@@ -3,13 +3,20 @@ import json
 from pydantic import BaseModel, Field
 
 from corelata.llm.schema import strict_json_schema
-from corelata.schema import DigestOutput, DiscoveryResult, GateVerdict, ProfileDraft, ReportBody
+from corelata.schema import (
+    ClaimSupport,
+    DigestOutput,
+    DiscoveryResult,
+    GateVerdict,
+    ProfileDraft,
+    ReportBody,
+)
 from corelata.stages.audit_schema import audit_output_type
 from corelata.stages.report_schema import report_output_type
 from corelata.standards.loader import load_pack
 
 REFS = ["src1/u1", "src1/u2", "src2/u1"]
-STATIC = [GateVerdict, DiscoveryResult, ReportBody, DigestOutput, ProfileDraft]
+STATIC = [GateVerdict, DiscoveryResult, ReportBody, DigestOutput, ProfileDraft, ClaimSupport]
 
 
 def _nodes(node):

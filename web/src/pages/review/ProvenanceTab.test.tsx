@@ -347,17 +347,18 @@ describe("with the verifier's verdicts (CRL-145)", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
   });
 
-  it("says every claim is supported when the filter finds none", async () => {
+  it("says the verifier doubted none when the filter finds none", async () => {
+    // c1 supported, c3 without a verdict (as a claim that cites no passage is): the message must
+    // not say every claim is supported
     server.use(
       http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
         HttpResponse.json({
           ...verifiedReportJson,
           metadata: {
             ...verifiedReportJson.metadata,
-            verifications: verifiedReportJson.metadata.verifications!.map((v) => ({
-              ...v,
-              verdict: "supported",
-            })),
+            verifications: verifiedReportJson.metadata.verifications!.filter(
+              (v) => v.verdict === "supported",
+            ),
           },
         }),
       ),
@@ -366,7 +367,7 @@ describe("with the verifier's verdicts (CRL-145)", () => {
     await user.click(
       await screen.findByRole("checkbox", { name: "Only claims not fully supported (0)" }),
     );
-    expect(screen.getByText("Every claim is supported by the passages it cites.")).toBeVisible();
+    expect(screen.getByText("The verifier found no claim partly or not supported.")).toBeVisible();
     expect(
       within(screen.getByRole("list", { name: "Claims" })).queryAllByRole("listitem"),
     ).toHaveLength(0);
