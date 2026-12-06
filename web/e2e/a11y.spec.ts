@@ -173,6 +173,14 @@ for (const theme of ["light", "dark"] as const) {
         .first(),
     ).toBeVisible();
     await expectAccessible(page, `the Claims tab with a quoted passage (${theme})`);
+    // CRL-145: the verifier's verdicts, and the list filtered to the claims it doubts
+    await expect(page.getByRole("region", { name: /^Evidence for / })).toContainText(
+      "by its passages, the verifier says:",
+    );
+    await page.getByRole("checkbox", { name: /^Only claims not fully supported/ }).check();
+    await expect(page.getByRole("list", { name: "Claims" })).toContainText("Partly supported");
+    await expectAccessible(page, `the Claims tab filtered to doubtful claims (${theme})`);
+    await page.getByRole("checkbox", { name: /^Only claims not fully supported/ }).uncheck();
     // CRL-160: the claim review, before a mark and with a disputed one and its comment
     const claimReview = page.getByRole("region", { name: /^Your review of claim / });
     await expect(claimReview.getByRole("status")).toHaveText("Not marked yet");

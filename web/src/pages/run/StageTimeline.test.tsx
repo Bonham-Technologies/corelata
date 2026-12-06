@@ -169,3 +169,43 @@ it("lists a check's own steps: reading the report, then the standards (CRL-94)",
   render(<StageDetails progress={progress} />);
   expect(screen.getByText(/^Reading the report: /)).toBeInTheDocument();
 });
+
+it("lists the verifier's step after editing once a run reaches it (CRL-145)", () => {
+  const live = runProgress({
+    state: "verifying",
+    iteration: 1,
+    stages: [
+      stage("ingesting", 0),
+      stage("gating", 0),
+      stage("drafting", 0),
+      stage("conveying", 0),
+      stage("verifying", 0),
+      stage("auditing", 0),
+      stage("drafting", 1),
+      stage("conveying", 1),
+    ],
+  });
+  expect(stepRows(live).map((r) => [r.step, r.status, r.revision])).toEqual([
+    ["created", "done", ""],
+    ["ingesting", "done", ""],
+    ["gating", "done", ""],
+    ["drafting", "done", ""],
+    ["conveying", "done", ""],
+    ["verifying", "now", "revision 1 of 2"],
+    ["auditing", "done", ""],
+    ["rendering", "pending", ""],
+    ["completed", "pending", ""],
+  ]);
+  expect(stepRows(live)[5]!.label).toBe("Checking each claim against its passages");
+  const failed = runProgress({
+    state: "completed",
+    stages: [stage("conveying", 0), stage("verifying", 0, false, "verifier: down")],
+  });
+  render(<StageDetails progress={failed} />);
+  expect(screen.getByRole("list", { name: "Stage details" })).toHaveTextContent(
+    "Checking each claim against its passages: 3.0 s · verifier: down",
+  );
+  // a run without a verifier lists the steps it always did
+  const plain = runProgress({ state: "auditing", stages: [stage("conveying", 0)] });
+  expect(stepRows(plain).map((r) => r.step)).not.toContain("verifying");
+});
