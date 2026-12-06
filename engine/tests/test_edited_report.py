@@ -49,6 +49,7 @@ from corelata.schema import (
 )
 from corelata.stages.edits import (
     CARRIED_ONLY_REMOVED,
+    TEMPLATE_HEADINGS,
     DeliveredRun,
     align,
     derive,
@@ -256,6 +257,77 @@ async def test_one_edit_in_a_paraphrased_paragraph_checks_the_whole_paragraph_ag
         "e1",
         "e2",
         "e3",
+    ]
+
+
+def _paraphrased_judgment(report: Report) -> Report:
+    """The key judgment's claim c0 paraphrased in its paragraph."""
+    [section] = report.analysis
+    first, *rest = section.paragraphs
+    first = first.model_copy(update={"text": "Shippers will likely care about the bigger port."})
+    return report.model_copy(
+        update={"analysis": [section.model_copy(update={"paragraphs": [first, *rest]})]}
+    )
+
+
+async def test_a_reworded_key_judgment_keeps_the_paraphrased_claim_it_rests_on(
+    edited_check, fake_backend
+):
+    """End to end: only the key judgment's new wording is read; c0 keeps its evidence and its
+    paragraph."""
+    rewrite = "Varna port capacity expansion matters to some shippers."
+    delivered, rec = await edited_check(
+        edit("confidence. " + STATEMENT + "1", "confidence. " + rewrite),
+        reshape=_paraphrased_judgment,
+    )
+    [structurer] = _requests(fake_backend, "structurer")
+    assert structurer["sentences"] == [rewrite]
+    edits = rec.report.metadata.edits
+    assert (edits.unchanged, edits.edited, edits.added, edits.removed) == (4, 1, 0, 0)
+    old = {c.id: c for c in delivered.report.claims}
+    assert {c.id: c for c in rec.report.claims}["c0"] == old["c0"]
+    assert rec.report.key_judgments[0].claim_ids == ["c0", "e1"]
+    paragraphs = [(p.text, p.claim_ids) for s in rec.report.analysis for p in s.paragraphs]
+    assert paragraphs[0] == ("Shippers will likely care about the bigger port.", ["c0"])
+
+
+def _paraphrased_twice(report: Report) -> Report:
+    """c1 paraphrased in two paragraphs, the second shared with c2."""
+    [section] = report.analysis
+    first, _, _, last = section.paragraphs
+    one = Paragraph(text="Varna added container capacity.", claim_ids=["c1"])
+    two = Paragraph(text="A state bank paid for the new capacity.", claim_ids=["c2", "c1"])
+    return report.model_copy(
+        update={"analysis": [section.model_copy(update={"paragraphs": [first, one, two, last]})]}
+    )
+
+
+async def test_a_claim_lost_in_one_paragraph_is_checked_again_where_it_was_left_as_delivered(
+    edited_check, fake_backend
+):
+    """End to end: the paragraph the analyst left alone is read again because c1, the claim it
+    stood for, went with the other paragraph's edit; the unchanged claims are not sent."""
+    rewrite = "A state bank paid for most of the new capacity."
+    _, rec = await edited_check(
+        edit("A state bank paid for the new capacity.", rewrite), reshape=_paraphrased_twice
+    )
+    [structurer] = _requests(fake_backend, "structurer")
+    [auditor] = _requests(fake_backend, "auditor")
+    assert structurer["sentences"] == ["Varna added container capacity.", rewrite]
+    for unchanged in (C0, C3):
+        assert unchanged not in json.dumps(structurer)
+        assert unchanged not in json.dumps(auditor["draft"])
+    edits = rec.report.metadata.edits
+    assert (edits.unchanged, edits.edited, edits.added, edits.removed) == (2, 1, 0, 1)
+    assert [r.claim_id for r in edits.removed_claims] == ["c2"]
+    shown = {s.text: (s.origin.value, s.claim_id, s.parent_claim_id) for s in edits.sentences}
+    assert shown["Varna added container capacity."] == ("model", "e1", "c1")
+    assert shown[rewrite] == ("analyst_edited", "e2", None)
+    assert [(p.text, p.claim_ids) for s in rec.report.analysis for p in s.paragraphs] == [
+        (C0, ["c0"]),
+        ("Varna added container capacity.", ["e1"]),
+        (rewrite, ["e2"]),
+        (C3, ["c3"]),
     ]
 
 
@@ -585,6 +657,19 @@ def _accounted(a, derived) -> None:
     assert sorted([*a.carried, *a.removed, *a.replaced]) == sorted(ids)
     assert set(a.replaced) == parents - {None}
     assert not set(a.removed) & parents
+    _kept(a, derived)
+
+
+def _kept(a, derived) -> None:
+    """No paragraph of the analyst's file outside the template's own sections is missing from the
+    derived report's analysis."""
+    units: dict[int, list[str]] = {}
+    for s in a.sentences:
+        if s.heading not in TEMPLATE_HEADINGS:
+            units.setdefault(s.unit, []).append(s.text)
+    assert [p.text for s in derived.body.analysis for p in s.paragraphs] == [
+        " ".join(t) for t in units.values()
+    ]
 
 
 def test_one_edit_in_a_paraphrased_paragraph_checks_its_other_sentences_again():
@@ -652,6 +737,117 @@ def test_a_paraphrased_paragraph_of_one_claim_is_the_parent_of_its_sentences():
         2:
     ] == [("model", "e1", "c1"), ("analyst_edited", "e2", "c1")]
     assert derived.body.key_judgments[0].claim_ids == ["e1", "e2"]
+    _accounted(a, derived)
+
+
+def _two(first: Paragraph, second: Paragraph, kj: tuple[str, ...]) -> DeliveredRun:
+    """A delivered report of two paraphrased claims in two paragraphs."""
+    report = _one_paragraph(
+        "x", ("c1", "Capacity expanded."), ("c2", "A bank financed it."), kj=kj
+    ).report
+    [section] = report.analysis
+    section = section.model_copy(update={"paragraphs": [first, second]})
+    return DeliveredRun("d", report.model_copy(update={"analysis": [section]}))
+
+
+def test_a_reworded_key_judgment_leaves_the_paraphrased_claim_it_rests_on_carried():
+    """QC repro: a paraphrased claim stands on its analysis paragraphs, not on the key judgment
+    that rests on it. Rewording the key judgment keeps the claim, its paragraph and its evidence;
+    the rewrite is a new claim the key judgment rests on as well."""
+    delivered = _two(
+        Paragraph(text="The port grew a lot.", claim_ids=["c1"]),
+        Paragraph(text="Its bank paid.", claim_ids=["c2"]),
+        kj=("c1",),
+    )
+    report = _report(
+        "# Varna",
+        "# Key judgments",
+        "Moderate confidence. Varna grows quickly.",
+        "# Port",
+        "The port grew a lot.",
+        "Its bank paid.",
+    )
+    a = align(report, delivered, PACK, [])
+    assert a.carried == ["c1", "c2"] and a.removed == [] and a.replaced == {}
+    assert a.recheck == [] and [a.sentences[i].text for i in a.new] == ["Varna grows quickly."]
+    derived = derive(a, _structured(1))
+    edits = derived.edits
+    assert (edits.unchanged, edits.edited, edits.added, edits.removed) == (2, 1, 0, 0)
+    assert [(s.origin.value, s.claim_id, s.parent_claim_id) for s in edits.sentences][1] == (
+        "analyst_edited",
+        "e1",
+        None,
+    )
+    assert derived.body.key_judgments[0].claim_ids == ["c1", "e1"]
+    assert [(p.text, p.claim_ids) for s in derived.body.analysis for p in s.paragraphs] == [
+        ("The port grew a lot.", ["c1"]),
+        ("Its bank paid.", ["c2"]),
+    ]
+    assert [c.id for c in derived.body.claims] == ["e1", "c1", "c2"]
+    _accounted(a, derived)
+
+
+def test_a_claim_lost_in_one_paragraph_is_checked_again_in_every_paragraph_that_lists_it():
+    """QC repro: c1 is listed by two paragraphs and the analyst edits one. c1 is gone, so the
+    paragraph left as delivered, which stood on it alone, is checked again and stays in the
+    derived report with c1 as its parent."""
+    delivered = _two(
+        Paragraph(text="The port grew a lot.", claim_ids=["c1"]),
+        Paragraph(text="Its bank paid. Growth continued apace.", claim_ids=["c2", "c1"]),
+        kj=("c2",),
+    )
+    report = _report(*HEAD, "The port grew a lot.", "Its bank paid. Growth continued slowly.")
+    a = align(report, delivered, PACK, [])
+    assert [a.sentences[i].text for i in a.recheck] == ["The port grew a lot.", "Its bank paid."]
+    assert a.carried == [] and a.replaced == {"c1": [a.recheck[0]]} and a.removed == ["c2"]
+    derived = derive(a, _structured(3))
+    edits = derived.edits
+    assert (edits.unchanged, edits.edited, edits.added, edits.removed) == (0, 1, 0, 1)
+    assert [(s.text, s.origin.value, s.claim_id, s.parent_claim_id) for s in edits.sentences][
+        2:
+    ] == [
+        ("The port grew a lot.", "model", "e1", "c1"),
+        ("Its bank paid.", "model", "e2", None),
+        ("Growth continued slowly.", "analyst_edited", "e3", None),
+    ]
+    assert [(r.claim_id, r.key_judgment) for r in edits.removed_claims] == [("c2", True)]
+    assert [(p.text, p.claim_ids) for s in derived.body.analysis for p in s.paragraphs] == [
+        ("The port grew a lot.", ["e1"]),
+        ("Its bank paid. Growth continued slowly.", ["e2", "e3"]),
+    ]
+    _accounted(a, derived)
+
+
+def test_a_sentence_deleted_from_a_paragraph_is_missed_though_its_text_stands_elsewhere():
+    """QC repro: the key judgment and the paragraph share a sentence; the analyst deletes it from
+    the paragraph. The key judgment's copy does not stand for it: the paraphrased claim is gone
+    and the paragraph's other sentence is checked again."""
+    delivered = _one_paragraph("Varna grows. Its bank paid.", ("c1", "Capacity expanded."), kj=())
+    a = align(_report(*HEAD, "Its bank paid."), delivered, PACK, [])
+    assert a.carried == [] and [a.sentences[i].text for i in a.recheck] == ["Its bank paid."]
+    assert a.replaced == {"c1": a.recheck} and a.removed == []
+    _accounted(a, derive(a, _structured(1)))
+
+
+def test_no_paragraph_of_the_analysts_file_is_left_out_of_the_derived_report():
+    """Delivered text the analyst moved into the analysis from elsewhere (a key judgment's
+    wording) stood for no claim there and is checked; a second copy of a carried claim's
+    sentence is that claim's text, keeps no claim of its own and is not checked; both stay."""
+    delivered = _one_paragraph("The port grew.", ("c1", "The port grew."))
+    a = align(
+        _report(*HEAD, "The port grew.", "The port grew.", "Varna grows."), delivered, PACK, []
+    )
+    assert a.carried == ["c1"] and a.new == []
+    assert [a.sentences[i].text for i in a.recheck] == ["Varna grows."]
+    derived = derive(a, _structured(1))
+    assert [(p.text, p.claim_ids) for s in derived.body.analysis for p in s.paragraphs] == [
+        ("The port grew.", ["c1"]),
+        ("The port grew.", []),
+        ("Varna grows.", ["e1"]),
+    ]
+    assert [(s.origin.value, s.claim_id, s.parent_claim_id) for s in derived.edits.sentences][
+        -1
+    ] == ("model", "e1", None)
     _accounted(a, derived)
 
 
@@ -810,7 +1006,10 @@ def test_markdown_renders_and_generated_sections_are_read_as_delivered():
     a = align(report.model_copy(update={"units": units}), delivered, PACK, [])
     assert a.new == [] and a.removed == [] and a.carried == ["c1", "c2", "c3", "c4"]
     assert len(a.sentences) == 6
-    assert [p.claim_ids for x in derive(a, None).body.analysis for p in x.paragraphs] == [
+    # the key judgment's wording typed as a paragraph of the analysis stands for no claim there
+    assert [a.sentences[i].text for i in a.recheck] == ["Varna grows."]
+    assert [p.claim_ids for x in derive(a, _structured(1)).body.analysis for p in x.paragraphs] == [
+        ["e1"],
         ["c1", "c2"],
         ["c3"],
     ]

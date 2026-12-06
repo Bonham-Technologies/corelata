@@ -37,8 +37,9 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   also has `derived_from_run_id`, the delivered run. Its `pack_snapshot`, `profile`, `sources`
   and `value_statement` are that run's. Its one draft (role `structurer`) has the edited report's
   claims: a sentence identical to a delivered claim is that claim, with the claim's id, evidence
-  and quotes, and was sent to no model; a rewritten or added sentence, and a delivered sentence
-  left in a changed paragraph standing for a claim that is gone, is a new claim (`e1`, `e2`, …)
+  and quotes, and was sent to no model; a rewritten or added sentence, a delivered sentence of
+  the analysis standing for a claim that is gone (in any paragraph that listed it, changed or
+  not), and delivered text the analyst moved into the analysis, is a new claim (`e1`, `e2`, …)
   that the structurer mapped with no evidence carried over. Its `auditing` stage audited only
   the new claims (absent when there were none), and its `findings` are those findings
   merged with the delivered run's last audit, with the engine's checks run on the whole report.
@@ -75,13 +76,18 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   this report it is, or null for delivered text that was no claim) and `parent_claim_id` (the
   delivered claim it is or stands for, or null). A `model` sentence with a new claim id (`e1`, …)
   was checked again: the delivered claim it stood in is gone (part of that claim's text was
-  deleted, or the paragraph that paraphrased it was changed). The parent of an edited or
+  deleted, or a paragraph that paraphrased it was changed, which re-checks every paragraph that
+  listed it), or it is delivered text the analyst moved into the analysis from another part. A
+  paraphrased claim stands on its analysis paragraphs only: rewording a key judgment that rests
+  on it keeps it. The parent of an edited or
   re-checked sentence is the one delivered claim it stood for, null when it stood for none or
   its paragraph listed several (`docs/crl-94-followups.md`, R-CRL168-2 and R-CRL168-8). Every
   delivered claim is carried over (a `claim_id`, or listed by a paragraph left as delivered),
   some sentence's `parent_claim_id`, or in `removed_claims[]`, which lists the delivered claims
   the edited report no longer has (`claim_id`, `text`, `key_judgment`: true when a delivered key
-  judgment listed it). `unchanged`, `edited`, `added` and `removed` are the counts the review
+  judgment listed it). Every paragraph of the edited report's analysis is in the derived
+  report's `analysis`, one that holds no claim with empty `claim_ids`. The HTML render's footer
+  line is not read. `unchanged`, `edited`, `added` and `removed` are the counts the review
   screen shows. Every other report has no `edits`.
 - Review (CRL-139): `review_marks[]` — every mark a reviewer put on a claim of the delivered
   report, in the order they were made (`claim_id`, `mark`: `checked` or `disputed`, `comment`, `actor`, `at`); a

@@ -79,18 +79,24 @@ CRL-168 amendment). The alignment itself is described in `engine/corelata/stages
   last sentence reads like its last; Word keeps the superscript after whatever the analyst typed
   before it). Any other digits are the analyst's text, so "rose by 4.1" is never read as a
   delivered "rose by 4." and is sent to the models as written. A delivered claim whose text the
-  writer paraphrased in its paragraphs (so no sentence is its text) is carried over while every
-  sentence of the paragraphs and items that list it is still there. The sections the renders
+  writer paraphrased in its paragraphs (so no sentence is its text) is carried over while no
+  analysis paragraph that lists it misses a sentence, counted: a sentence the analyst deleted
+  from the paragraph is missed even when the same words stand elsewhere (a key judgment's
+  wording), since the paragraphs count theirs after every other part of the render. A key
+  judgment or alternative that rests on the claim does not hold it: rewording one leaves the
+  claim carried, and the rewrite is a new claim the item rests on as well (R-CRL168-3). A claim
+  no analysis paragraph lists is carried. The sections the renders
   add (cited passages, incomplete stages, open findings, how the report was produced) are
   written as lists, and their list items are not read; any other paragraph under their headings
   (one typed below the last of them) is the analyst's and is checked. The HTML render's footer
-  line is delivered text.
+  line is Corelata's text and is not read.
 - **R-CRL168-2 (edited or added).** A sentence of the analyst's is `analyst_edited` when a
   delivered sentence that is gone reads like it (`difflib` ratio at least 0.6, `SIMILAR`).
   Otherwise it is `analyst_added`. An edited sentence's `parent_claim_id` is the one delivered
   claim the gone sentence stood for: the claim it was word for word, or else the one
-  paraphrased claim its paragraph or item listed among those not carried over. It is null for
-  delivered text that was no claim, and when the paragraph listed several such claims, since
+  paraphrased claim its analysis paragraph listed among those not carried over. It is null for
+  delivered text that was no claim (a key judgment's or alternative's wording), and when the
+  paragraph listed several such claims, since
   which one the sentence stood for cannot be told. A delivered claim that is some sentence's
   parent is not counted as removed; every other claim not carried over is (R-CRL168-8).
 - **R-CRL168-3 (what follows the edit).** The derived report's claims and analysis are the
@@ -127,15 +133,30 @@ CRL-168 amendment). The alignment itself is described in `engine/corelata/stages
 - **R-CRL168-8 (text a gone claim stood on).** A delivered claim that is not carried over
   leaves text behind when the analyst changed part of what it stood on: the other sentence of a
   two-sentence claim when one was deleted, or the other sentences of a paragraph that paraphrased
-  it when one was rewritten or deleted. Such a sentence, left in an analysis paragraph the
-  analyst changed, is checked again with the analyst's sentences: origin `model` (Corelata wrote
-  it), a new claim, and as `parent_claim_id` the claim it stood for under R-CRL168-2's rule
-  (null when its paragraph listed several). A paragraph left exactly as delivered is not checked
-  again. So no sentence of the analyst's file stands for a claim that is gone without a claim
-  and an audit of its own. A paraphrased claim whose paragraph listed others is therefore
+  it when one was rewritten or deleted. Such a sentence is checked again with the analyst's
+  sentences: origin `model` (Corelata wrote it), a new claim, and as `parent_claim_id` the claim
+  it stood for under R-CRL168-2's rule (null when its paragraph listed several). That holds in
+  every analysis paragraph that listed a paraphrased claim that is gone, including one the
+  analyst left exactly as delivered: a claim two paragraphs list goes with an edit to either,
+  and the other paragraph is read again. Delivered text that was no analysis paragraph's (a key
+  judgment's wording the analyst typed into the analysis) stood for no claim where it is now
+  and is checked again too, with no parent. A sentence that is a carried claim's text, wherever
+  it stands, is that claim's (criterion 2) and is never checked again. So no sentence of the
+  analyst's file stands for a claim that is gone without a claim and an audit of its own, and
+  every paragraph of the analyst's analysis is in the derived report: one that holds no claim
+  (a second copy of a carried claim's sentence, or a delivered paragraph that listed none) is
+  kept with no claim ids. A paraphrased claim whose paragraph listed others is therefore
   counted as removed (flagged when a key judgment rested on it), and the key judgment loses it,
   even when most of the paragraph is unchanged: which of the paragraph's new claims supports the
   judgment is for the reviewer to say.
+- **Reference numbers the analyst deleted (open).** A DOCX re-read turns a paragraph's
+  superscript source numbers into plain digits after its last stop. If the analyst deletes the
+  superscript and types digits there ("rose by 4." with reference 1 becomes "rose by 5.1"), the
+  text reads the same as an edit that kept the reference ("rose by 5." and its 1), and R-CRL168-1
+  sets the digits aside when the paragraph reads like the delivered one. The sentence is still
+  checked as an edit, but the structurer and the trace see "rose by 5." A real fix needs DOCX
+  ingest to mark superscript runs, so the alignment can tell a reference from the analyst's
+  digits; deferred.
 - **Migration number.** `0014_run_derived_from` has `down_revision` "0012": CRL-169 was being
   built beside it with 0013, and the two are re-chained when they merge.
 
