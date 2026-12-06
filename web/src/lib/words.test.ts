@@ -7,6 +7,7 @@ import {
   plural,
   PROGRESS_STEPS,
   reportStatusText,
+  SENTENCE_ORIGIN,
   SEVERITY,
   severityText,
   STEP_LABEL,
@@ -30,6 +31,16 @@ it.each([
   ["ClaimMark", CLAIM_MARK],
 ] as const)("has a word for every %s the API can send", (name, words) => {
   expect(Object.keys(words).sort()).toEqual([...values(name)].sort());
+});
+
+// The report JSON is not in the OpenAPI document; its own schema lists a sentence's origins.
+it("has a word for every origin a sentence of an edited report can have (CRL-168)", () => {
+  const report = JSON.parse(readFileSync("../schema/report.schema.json", "utf8")) as {
+    $defs: Record<string, { enum?: string[] }>;
+  };
+  expect(Object.keys(SENTENCE_ORIGIN).sort()).toEqual(
+    [...report.$defs.SentenceOrigin!.enum!].sort(),
+  );
 });
 
 it("lists the writing steps in the pipeline's order, from waiting to ready", () => {

@@ -27,7 +27,13 @@ a heading that names key judgments are the key judgments (all of them when there
 heading, the first sentence); a sentence using a lexicon likelihood term is a judgment.
 A unit marked "suspect" (CRL-137: its text reads as an instruction to an AI system) is cited like
 any other in the first draft; the auditor fails icd203.tc.8 for each claim whose every cited unit
-is suspect, and the writer leaves suspect units uncited once findings are routed back."""
+is suspect, and the writer leaves suspect units uncited once findings are routed back.
+The verifier (CRL-145) answers "not_supported" for a claim whose text says what OVERREACH makes
+the writer add (OVERREACH_CLAIM, citing its first unit, until findings are routed back),
+"partly" for a judgment (it goes beyond what a passage reports) and "supported" otherwise.
+
+The likelihood probe (CRL-146) answers "likely" when the lexicon has it (the synthetic writer's
+term), else the middle term; a test scripts other answers to spread them."""
 
 import re
 from collections.abc import Callable
@@ -41,6 +47,8 @@ BLUF, CHART, NOALT, BADRULE = "BLUF", "CHART", "NOALT", "BADRULE"
 CONFLICT = "CONFLICT"
 MIXEDWORDING, OFFLEXICON = "MIXEDWORDING", "OFFLEXICON"
 NOCHANGES = "NOCHANGES"
+OVERREACH = "OVERREACH"
+OVERREACH_CLAIM = "Synthetic overreach: an assertion its cited passage does not make."
 _MARKING = re.compile(r"^[A-Z]+(//[A-Z][A-Z /,-]*)+$")
 _NUMBERED = re.compile(r"^\d+\.\s")
 _QUOTATION = re.compile(r"[\"\u201c]([^\"\u201d]+)[\"\u201d]")
@@ -141,6 +149,16 @@ def _writer(p: Payload) -> Payload:
                 "text": f"Source states: {u['text'][:120]}",
                 "kind": "fact",
                 "evidence": [u["ref"]],
+                "likelihood_term": None,
+            }
+        )
+    if OVERREACH in texts and not fixing and cited:
+        claims.append(
+            {
+                "id": "c98",
+                "text": OVERREACH_CLAIM,
+                "kind": "fact",
+                "evidence": [cited[0]["ref"]],
                 "likelihood_term": None,
             }
         )
@@ -346,6 +364,21 @@ def _auditor(p: Payload) -> Payload:
     return {"findings": findings, "summary": "Synthetic audit."}
 
 
+def _verifier(p: Payload) -> Payload:
+    claim = p["claim"]
+    refs = ", ".join(u["ref"] for u in p["cited_units"])
+    if claim["text"] == OVERREACH_CLAIM:
+        return {"verdict": "not_supported", "reason": f"Synthetic: {refs} does not say this."}
+    if claim["kind"] == "judgment":
+        return {"verdict": "partly", "reason": f"Synthetic: the judgment goes beyond {refs}."}
+    return {"verdict": "supported", "reason": f"Synthetic: {refs} states it."}
+
+
+def _likelihood_probe(p: Payload) -> Payload:
+    terms = [t["term"] for t in p["likelihood_terms"]]
+    return {"term": "likely" if "likely" in terms else terms[len(terms) // 2]}
+
+
 def _ok(p: Payload) -> Payload:
     return {"ok": True}
 
@@ -391,7 +424,9 @@ _HANDLERS: dict[str, Callable[[Payload], Payload]] = {
     "conveyor": _conveyor,
     "structurer": _structurer,
     "auditor": _auditor,
+    "verifier": _verifier,
     "profiler": _profiler,
+    "likelihood_probe": _likelihood_probe,
     "ping": _ok,
 }
 

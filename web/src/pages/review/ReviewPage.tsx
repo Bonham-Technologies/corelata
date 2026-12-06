@@ -17,6 +17,7 @@ import { StatusText } from "../../components/StatusText";
 import { Tabs } from "../../components/Tabs";
 import { reportStatus } from "../../lib/status";
 import { AuditTab, minorIssueCount } from "./AuditTab";
+import { EditsSummary } from "./EditsSummary";
 import { ProcessTab } from "./ProcessTab";
 import { ProvenanceTab } from "./ProvenanceTab";
 import { ReportFrame } from "./ReportFrame";
@@ -129,7 +130,14 @@ export function ReviewPage() {
         {run.data!.parent_run_id ? (
           <RevisionOf runId={runId} parentRunId={run.data!.parent_run_id} />
         ) : null}
-        {checked ? (
+        {/* a check of a report the analyst edited after delivery (CRL-168); the report keeps
+            its edits when the delivered run is deleted and the link to it is gone */}
+        {checked && (run.data!.derived_from_run_id || json.data?.metadata.edits) ? (
+          <EditsSummary
+            edits={json.data?.metadata.edits}
+            deliveredRunId={run.data!.derived_from_run_id ?? null}
+          />
+        ) : checked ? (
           <p className="muted">
             A finished report written outside Corelata, checked against the standards as it was
             uploaded. Nothing in it was rewritten.

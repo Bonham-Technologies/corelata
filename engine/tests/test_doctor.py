@@ -18,8 +18,10 @@ from corelata.doctor import (
     PING_SCHEMA,
     PROBE_PAYLOAD,
     PROBE_SYSTEM,
+    VERIFY_PROBE_SYSTEM,
     audit_probe_input,
     run_doctor,
+    verify_probe_payload,
 )
 from corelata.ingest import ocr
 from corelata.llm.agent import AgentRunner, CallLog
@@ -36,7 +38,7 @@ from corelata.llm.types import (
 )
 from corelata.prompts.library import PromptLibrary
 from corelata.quotes import quote_found
-from corelata.schema import CheckStatus, GateVerdict
+from corelata.schema import CheckStatus, ClaimSupport, GateVerdict
 from corelata.stages.audit import auditor_payload
 from corelata.stages.audit_schema import audit_output_type
 from corelata.standards.loader import PACK_NAME_MAX_LENGTH, PACK_NAME_PATTERN, load_pack
@@ -97,7 +99,7 @@ async def test_a_healthy_installation(tmp_path, server, monkeypatch, pg_url):
     )
     names = [c.name for c in report.checks]
     assert names.index("model fake-model auditor schema") == names.index("model fake-model") + 1
-    assert "0012" in checks["database"].message
+    assert "0013" in checks["database"].message
     assert f":{make_url(pg_url).password}@" not in checks["database"].message  # redacted
 
 
@@ -1496,3 +1498,98 @@ async def test_a_different_auditor_passes(tmp_path, server):
     check = _by_name(await run_doctor(path, probe=False))["roles"]
     assert check.status is CheckStatus.PASS
     assert check.message == "the auditor (checking) is a different model from the writer (drafting)"
+
+
+async def test_without_a_verifier_no_verifier_probe_is_sent(tmp_path, server, monkeypatch):
+    """CRL-145: `roles.verifier` unset, doctor sends what it sent before."""
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    report = await run_doctor(_config(tmp_path, server.base_url))
+    assert not [c for c in report.checks if "verifier" in c.name]
+    assert [r["response_format"]["json_schema"]["name"] for r in server.requests[1:]] == [
+        "GateVerdict",
+        "AuditByRule",
+    ]
+
+
+async def test_the_verifier_probe_sends_the_schema_a_run_sends(tmp_path, server, monkeypatch):
+    """CRL-145: with `roles.verifier` set, its model gets a `ClaimSupport` probe on its own line,
+    the request a run's verifier call makes (`stages.verify.verifier_payload`)."""
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    roles = {r: {"model": "fake-model"} for r in ("gate", "writer", "conveyor", "auditor")}
+    path = _config(tmp_path, server.base_url, roles={**roles, "verifier": {"model": "fake-model"}})
+    report = await run_doctor(path)
+    checks = _by_name(report)
+    line = checks["model fake-model verifier schema"]
+    assert line.status is CheckStatus.PASS
+    assert line.message == "json_schema output works (ClaimSupport)"
+    names = [c.name for c in report.checks]
+    assert names.index("model fake-model verifier schema") == names.index("model fake-model") + 2
+    verify = server.requests[-1]
+    assert verify["response_format"]["json_schema"]["name"] == "ClaimSupport"
+    assert verify["response_format"]["json_schema"]["schema"] == strict_json_schema(
+        ClaimSupport.model_json_schema()
+    )
+    payload = verify_probe_payload(False)
+    assert [m["content"] for m in verify["messages"]] == [
+        VERIFY_PROBE_SYSTEM,
+        render_input(payload),
+    ]
+    assert payload == {
+        "task": "verifier",
+        "claim": {
+            "id": "c1",
+            "text": AUDIT_PROBE_DRAFT.claims[0].text,
+            "kind": "fact",
+            "likelihood_term": None,
+        },
+        "cited_units": [AUDIT_PROBE_UNITS[0]],
+    }
+    assert verify_probe_payload(True)["cited_units"] == [
+        {**AUDIT_PROBE_UNITS[0], "quotes": [AUDIT_PROBE_QUOTES["c1"]["text"]]}
+    ]
+
+
+async def test_only_the_verifiers_model_gets_the_verifier_probe(tmp_path, monkeypatch):
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    path = _config(
+        tmp_path,
+        "http://127.0.0.1:9/v1",
+        models={
+            "a": {"backend": "local", "context_window": 4096},
+            "b": {"backend": "local", "context_window": 4096},
+        },
+        roles={
+            "gate": {"model": "a"},
+            "writer": {"model": "a"},
+            "conveyor": {"model": "a"},
+            "auditor": {"model": "b"},
+            "verifier": {"model": "a"},
+        },
+        pipeline={"evidence_quotes": "required"},
+    )
+    backend = FakeBackend(models=("a", "b"))
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    names = [c.name for c in report.checks if c.name.startswith("model ")]
+    assert names == ["model a", "model a verifier schema", "model b", "model b auditor schema"]
+    assert [r.schema_name for r in backend.requests if r.model == "a"] == [
+        "Ping",
+        "GateVerdict",
+        "ClaimSupport",
+    ]
+    sent = parse_input([m.model_dump() for m in backend.requests[2].messages])
+    assert sent == verify_probe_payload(True)
+
+
+async def test_a_reply_that_is_not_a_verdict_fails_the_verifier_probe(tmp_path, monkeypatch):
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    roles = {r: {"model": "fake-model"} for r in ("gate", "writer", "conveyor", "auditor")}
+    path = _config(
+        tmp_path, "http://127.0.0.1:9/v1", roles={**roles, "verifier": {"model": "fake-model"}}
+    )
+    backend = FakeBackend()
+    backend.script("verifier", '{"verdict": "maybe"}', '{"verdict": "maybe", "reason": "x"}')
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    line = _by_name(report)["model fake-model verifier schema"]
+    assert line.status is CheckStatus.FAIL
+    assert "not a ClaimSupport" in line.message
+    assert line.fix == "set models.fake-model.structured_output to json_object or none"

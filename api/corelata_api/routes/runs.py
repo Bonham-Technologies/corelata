@@ -19,7 +19,11 @@ router = APIRouter(tags=["runs"])
 # OpenAPI schema, which the web app's textareas follow.
 class CreateRun(BaseModel):
     project_id: uuid.UUID
-    source_ids: list[uuid.UUID] = Field(min_length=1)
+    source_ids: list[uuid.UUID] = Field(
+        default_factory=list,
+        description="The run's sources, in order: at least one, except for a check with "
+        "`derived_from_run_id`, which takes that run's (given, they must be the same).",
+    )
     # CRL-94: required for a report run (the service answers 422 without one), optional for a
     # check.
     value_statement: str = Field("", max_length=VALUE_STATEMENT_MAX_LENGTH)
@@ -30,6 +34,13 @@ class CreateRun(BaseModel):
     )
     report_source_id: uuid.UUID | None = Field(
         None, description="With `kind: check`: the project source holding the report to check."
+    )
+    derived_from_run_id: uuid.UUID | None = Field(
+        None,
+        description="With `kind: check`: the completed report run of this project whose "
+        "delivered report `report_source_id` is, as an analyst edited it (CRL-168). Only the "
+        "analyst's sentences are audited; the others keep their evidence, quotes and review "
+        "marks.",
     )
     profile: str | None = None
     max_iterations: int | None = Field(None, ge=0, le=10)
@@ -77,6 +88,7 @@ async def create_run(body: CreateRun, ctx: Ctx) -> RunProgress:
         parent_run_id=body.parent_run_id,
         kind=body.kind,
         report_source_id=body.report_source_id,
+        derived_from_run_id=body.derived_from_run_id,
     )
     run_id = await service.start_run(ctx.db, ctx.storage, ctx.queue, ctx.cfg, ctx.prompts, req)
     return await service.run_progress(

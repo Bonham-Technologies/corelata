@@ -666,6 +666,11 @@ export interface components {
         /** CreateRun */
         CreateRun: {
             /**
+             * Derived From Run Id
+             * @description With `kind: check`: the completed report run of this project whose delivered report `report_source_id` is, as an analyst edited it (CRL-168). Only the analyst's sentences are audited; the others keep their evidence, quotes and review marks.
+             */
+            derived_from_run_id?: string | null;
+            /**
              * Extra Guidance
              * @default
              */
@@ -691,8 +696,11 @@ export interface components {
              * @description With `kind: check`: the project source holding the report to check.
              */
             report_source_id?: string | null;
-            /** Source Ids */
-            source_ids: string[];
+            /**
+             * Source Ids
+             * @description The run's sources, in order: at least one, except for a check with `derived_from_run_id`, which takes that run's (given, they must be the same).
+             */
+            source_ids?: string[];
             /**
              * Value Statement
              * @default
@@ -878,6 +886,36 @@ export interface components {
             /** Passed */
             passed: number;
         };
+        /** JudgmentProbe */
+        JudgmentProbe: {
+            /** Errors */
+            errors?: string[];
+            /**
+             * Flagged
+             * @description The writer's term and the samples lie more than one row of the likelihood table apart
+             */
+            flagged: boolean;
+            /**
+             * Key Judgment
+             * @description The key judgment's number in the report, from 1
+             */
+            key_judgment: number;
+            /**
+             * Masked Text
+             * @description What each call read, the writer's term masked
+             */
+            masked_text: string;
+            /**
+             * Samples
+             * @description The term each completed call picked, in call order
+             */
+            samples: string[];
+            /**
+             * Writer Term
+             * @description The likelihood term the writer used
+             */
+            writer_term: string;
+        };
         /**
          * LatestRun
          * @description A project's newest run by `(created_at, id)` (M18 spec §7.1).
@@ -914,6 +952,24 @@ export interface components {
             source_descriptors: string[];
             /** Unlisted Probability Words */
             unlisted_probability_words?: string[];
+        };
+        /** LikelihoodProbe */
+        LikelihoodProbe: {
+            /**
+             * Judgments
+             * @description The key judgments probed: those with a likelihood term and cited units
+             */
+            judgments: components["schemas"]["JudgmentProbe"][];
+            /**
+             * Model
+             * @description The model the calls went to (the auditor's)
+             */
+            model: string;
+            /**
+             * Samples
+             * @description Calls per key judgment (pipeline.likelihood_probe.samples)
+             */
+            samples: number;
         };
         /** LikelihoodTerm */
         LikelihoodTerm: {
@@ -1013,6 +1069,11 @@ export interface components {
              * @enum {string}
              */
             heading_style: "plain" | "numbered";
+            /**
+             * Likelihood Probe
+             * @default false
+             */
+            likelihood_probe: boolean;
             /**
              * Production Statement
              * @default false
@@ -1301,6 +1362,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Derived From Run Id
+             * @description For a check of a report the analyst edited after delivery: the run that delivered it (CRL-168); null otherwise.
+             */
+            derived_from_run_id?: string | null;
             /** Error */
             error?: string | null;
             /** Export Error */
@@ -1367,7 +1433,7 @@ export interface components {
          * RunState
          * @enum {string}
          */
-        RunState: "created" | "ingesting" | "gating" | "structuring" | "drafting" | "conveying" | "auditing" | "rendering" | "completed" | "gate_rejected" | "failed" | "cancelled";
+        RunState: "created" | "ingesting" | "gating" | "structuring" | "drafting" | "conveying" | "verifying" | "auditing" | "rendering" | "completed" | "gate_rejected" | "failed" | "cancelled";
         /**
          * RunSummary
          * @description One row of `GET /api/runs?project_id=`: enough to list a project's runs and open one.
@@ -1650,6 +1716,7 @@ export interface components {
             gate: components["schemas"]["GateVerdict"] | null;
             /** Iterations */
             iterations: number;
+            likelihood_probe?: components["schemas"]["LikelihoodProbe"] | null;
             /** Max Iterations */
             max_iterations: number;
             /** Open Findings */

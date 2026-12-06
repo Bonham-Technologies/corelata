@@ -33,6 +33,18 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   its stages are `ingesting`, `structuring`, `auditing`, `rendering`, its one draft has the role
   `structurer` and claims that are the report's sentences, and it has no `gate`. A report run's
   trace has neither key (read as `"report"`).
+- Edited report (CRL-168): a check of a report the analyst edited after Corelata delivered it
+  also has `derived_from_run_id`, the delivered run. Its `pack_snapshot`, `profile`, `sources`
+  and `value_statement` are that run's. Its one draft (role `structurer`) has the edited report's
+  claims: a sentence identical to a delivered claim is that claim, with the claim's id, evidence
+  and quotes, and was sent to no model; a rewritten or added sentence, a delivered sentence of
+  the analysis standing for a claim that is gone (in any paragraph that listed it, changed or
+  not), and delivered text the analyst moved into the analysis, is a new claim (`e1`, `e2`, …)
+  that the structurer mapped with no evidence carried over. Its `auditing` stage audited only
+  the new claims (absent when there were none), and its `findings` are those findings
+  merged with the delivered run's last audit, with the engine's checks run on the whole report.
+  `review_marks` starts with the marks of the delivered claims that were carried over, each
+  with its reviewer and time. Every other trace has no `derived_from_run_id`.
 - Outcome: `state` (spec §7.2 state machine; terminal states `completed`, `gate_rejected`,
   `failed`, `cancelled` — a `cancelled` run keeps the stages and model calls made before the
   analyst's cancel took effect and has no `report`), `status` (`clean` | `findings_open`, completed runs only), `error`.
@@ -56,7 +68,29 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
 - Delivered: `report` — the final conveyed draft (the writer's when the conveyance was skipped)
   plus `metadata` (`run_id`, `pack_name`, `pack_hash`, `profile`, `iteration`, `status`,
   `open_findings` ids, `degradations`: the stages it was delivered without, M11; absent in older
-  traces, read as empty; `prior_reports`, CRL-97, below).
+  traces, read as empty; `prior_reports`, CRL-97, below; `edits`, CRL-168, below).
+- Edits (CRL-168): on a check of an edited report, `report.metadata.edits` says who wrote each
+  sentence. `sentences[]` lists the edited report's sentences in order, each with `text`,
+  `origin` (`model`: as delivered; `analyst_edited`: the analyst rewrote a delivered sentence;
+  `analyst_added`: the analyst wrote it where nothing was delivered), `claim_id` (the claim of
+  this report it is, or null for delivered text that was no claim) and `parent_claim_id` (the
+  delivered claim it is or stands for, or null). A `model` sentence with a new claim id (`e1`, …)
+  was checked again: the delivered claim it stood in is gone (part of that claim's text was
+  deleted, or a paragraph that paraphrased it was changed, which re-checks every paragraph that
+  listed it), or it is delivered text the analyst moved into the analysis from another part. A
+  paraphrased claim stands on its analysis paragraphs only: rewording a key judgment that rests
+  on it keeps it. A key judgment's sentence that repeats a claim word for word has a null
+  `claim_id`: the claim is its copy in the analysis, or, with no copy there, stands on the
+  paragraphs that list it like a paraphrase (R-CRL168-9). The parent of an edited or
+  re-checked sentence is the one delivered claim it stood for, null when it stood for none or
+  its paragraph listed several (`docs/crl-94-followups.md`, R-CRL168-2 and R-CRL168-8). Every
+  delivered claim is carried over (a `claim_id`, or listed by a paragraph left as delivered),
+  some sentence's `parent_claim_id`, or in `removed_claims[]`, which lists the delivered claims
+  the edited report no longer has (`claim_id`, `text`, `key_judgment`: true when a delivered key
+  judgment listed it). Every paragraph of the edited report's analysis is in the derived
+  report's `analysis`, one that holds no claim with empty `claim_ids`. The HTML render's footer
+  line is not read. `unchanged`, `edited`, `added` and `removed` are the counts the review
+  screen shows. Every other report has no `edits`.
 - Review (CRL-139): `review_marks[]` — every mark a reviewer put on a claim of the delivered
   report, in the order they were made (`claim_id`, `mark`: `checked` or `disputed`, `comment`, `actor`, `at`); a
   claim's latest mark is its mark. The worker stores `trace.json` when the run completes, before
@@ -177,6 +211,24 @@ whose project had none recorded the rule `not_applicable` with the evidence `ini
 this project has no earlier accepted report whose judgments this report could be consistent with
 or change`, whatever the auditor answered.
 
+## Likelihood probe
+
+With `pipeline.likelihood_probe.samples` above 0 (CRL-146; default 0, off), a report run ends
+its loop with one more stage, `likelihood_probe` (its `iteration` the last audited one), between
+the last `auditing` and `rendering`. Its `output` is `{model, samples, judgments}`: the model the
+calls went to (the auditor's) and the calls per key judgment, and for each key judgment probed
+`{key_judgment, writer_term, masked_text, samples, errors, flagged}`: its number (from 1), the
+writer's likelihood term, the text each call read with every estimative word replaced by `___`,
+the term each completed call picked (one of the lexicon's `likelihood` terms, in call order),
+the error of each failed call (absent when none failed) and `flagged`: true when the writer's
+term and the samples lie more than one row of the likelihood table apart. The writer's term is
+the first likelihood term in the key judgment's text, else the `likelihood_term` of the first
+`judgment` claim it rests on (whose text is then the one masked); a key judgment with neither,
+or whose claims cite no unit, is not listed. Each call is an `llm_calls` entry with the role and
+prompt `likelihood_probe`, and `prompt_versions` lists that prompt. The probe is advisory: it
+adds no finding, no degradation and no revision, and a failed call leaves the run as it was.
+Without it the stage, the calls and the prompt are absent and the run is the one made before.
+
 ## Derived views
 
 `corelata trace RUN_DIR` prints a `TraceSummary` (`schema/trace-summary.schema.json`):
@@ -186,12 +238,41 @@ export's `reliability_tier` (CRL-96) and the units marked hidden and suspect (`h
 nothing; `corelata trace` prints each value with "(stated by analyst)"), the gate verdict, a stage timeline with durations, failed and
 open rule ids per iteration, findings open at delivery, usage by role, and the earlier accepted
 reports the run was given (`prior_reports`, absent when none; the review screen's Process tab
-lists them).
+lists them), and the likelihood probe (`likelihood_probe`, CRL-146, absent when the run did not
+probe; `corelata trace` prints each key judgment's writer term, the terms re-estimated and
+`FLAGGED`, and the review screen's Process tab shows them under "Likelihood stability").
 `corelata trace RUN_DIR --claim c1` prints a `ClaimProvenance`
 (`schema/claim-provenance.schema.json`): the claim, its evidence units with source name and
 locator, and where in the report it is cited; the claim carries its `quotes`, which the review
 screen's Claims tab marks inside each evidence passage (the whole passage shows when the browser
 cannot find a quote the engine matched fuzzily).
+
+## Claim verification
+
+With `roles.verifier` set (CRL-145), each iteration has a `verifying` stage after `conveying`
+that asks the verifier about every claim that cites a unit. Its `output` is `{"verdicts": [...]}`,
+one entry per claim in claim order:
+
+| Key | Meaning |
+|---|---|
+| `claim_id` | the claim judged |
+| `verdict` | `supported`, `partly` or `not_supported` |
+| `reason` | the verifier's reason, one line of at most 300 characters |
+| `cited_units` | the refs the verifier read, as the claim cites them |
+| `iteration` | the iteration whose draft was judged |
+| `prompt_id`, `prompt_version` | the prompt used (`verifier`, 1) |
+| `model` | the model id sent to the server |
+
+The delivered report's `metadata.verifications` lists the same entries for the delivered draft;
+it is absent when the run had no verifier or the last verification did not complete. Each call is
+in `llm_calls[]` with `role` `verifier`, and `prompt_versions` lists `verifier`. A
+`not_supported` verdict fails `icd203.tc.8` as an engine check (routed to the writer), with
+`verifier: c3 not supported by src1/u2: <reason>` among its problems and the claim in
+`claim_ids`; when the auditor already failed the rule the problem is appended to its evidence,
+as quote problems are. A verifying stage that still fails after its retry leaves a failed stage
+row with the error, and `metadata.degradations` gets `verification incomplete after N attempts:
+<error>`. A run without a verifier has no `verifying` stage, no verifier entry in
+`prompt_versions` and no `verifications` key.
 
 ## Invariants (spec §8.4)
 
@@ -202,7 +283,9 @@ cannot find a quote the engine matched fuzzily).
    and conveyor.
 5. Every render is a pure function of `report`, `pack_snapshot`, `sources` and the open
    findings, all of which are in `trace.json`; with `format.production_statement` (CRL-139) also
-   of `llm_calls`, `pack_hash`, `iterations` and `review_marks`, which are there too.
+   of `llm_calls`, `pack_hash`, `iterations` and `review_marks`, which are there too, and with
+   `format.likelihood_probe` (CRL-146) of the `likelihood_probe` stage's output. The probe's
+   own calls are never listed in the section's models line.
 
 ## Compatibility
 

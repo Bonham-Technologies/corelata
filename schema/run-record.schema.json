@@ -114,6 +114,57 @@
       "title": "ClaimMark",
       "type": "string"
     },
+    "ClaimVerification": {
+      "description": "One verdict as the run records it: in the `verifying` stage's output (every iteration) and\nin the delivered report's `metadata.verifications` (the delivered draft's).",
+      "properties": {
+        "cited_units": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cited Units",
+          "type": "array"
+        },
+        "claim_id": {
+          "title": "Claim Id",
+          "type": "string"
+        },
+        "iteration": {
+          "title": "Iteration",
+          "type": "integer"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "prompt_id": {
+          "title": "Prompt Id",
+          "type": "string"
+        },
+        "prompt_version": {
+          "title": "Prompt Version",
+          "type": "integer"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/SupportVerdict"
+        }
+      },
+      "required": [
+        "claim_id",
+        "verdict",
+        "reason",
+        "cited_units",
+        "iteration",
+        "prompt_id",
+        "prompt_version",
+        "model"
+      ],
+      "title": "ClaimVerification",
+      "type": "object"
+    },
     "Confidence": {
       "enum": [
         "high",
@@ -186,6 +237,52 @@
         "report"
       ],
       "title": "DraftRecord",
+      "type": "object"
+    },
+    "EditedSentence": {
+      "description": "One sentence of the edited report, in the report's order (CRL-168).",
+      "properties": {
+        "claim_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The claim of this report the sentence is; null for delivered text that was no claim (a key judgment's wording, the scope note, a source line).",
+          "title": "Claim Id"
+        },
+        "origin": {
+          "$ref": "#/$defs/SentenceOrigin",
+          "description": "`model`: as delivered; `analyst_edited`: the analyst rewrote a delivered sentence; `analyst_added`: the analyst wrote it where nothing was delivered."
+        },
+        "parent_claim_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The delivered report's claim the sentence is (`model`), or the one it stands for when rewritten (`analyst_edited`) or checked again (a `model` sentence with a new claim, left where that claim's text changed); null when it stands for none, or for one of several its paragraph listed.",
+          "title": "Parent Claim Id"
+        },
+        "text": {
+          "description": "The sentence as the edited report has it.",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "origin"
+      ],
+      "title": "EditedSentence",
       "type": "object"
     },
     "Finding": {
@@ -603,6 +700,32 @@
       "title": "Quote",
       "type": "object"
     },
+    "RemovedClaim": {
+      "description": "A claim of the delivered report the edited report no longer has (CRL-168).",
+      "properties": {
+        "claim_id": {
+          "description": "The claim's id in the delivered report.",
+          "title": "Claim Id",
+          "type": "string"
+        },
+        "key_judgment": {
+          "description": "A key judgment of the delivered report rested on the claim: flagged, since the judgment lost part of its support.",
+          "title": "Key Judgment",
+          "type": "boolean"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "claim_id",
+        "text",
+        "key_judgment"
+      ],
+      "title": "RemovedClaim",
+      "type": "object"
+    },
     "Report": {
       "properties": {
         "alternatives": {
@@ -788,6 +911,54 @@
       "title": "ReportBody",
       "type": "object"
     },
+    "ReportEdits": {
+      "description": "How a report the analyst edited after delivery differs from the delivered one (CRL-168):\neach sentence's origin, the claims removed, and the counts the review screen shows. Only\nthe edited and added sentences, and delivered ones left standing for a claim that is gone,\nwere audited; every claim carried over kept its evidence, quotes and review mark.",
+      "properties": {
+        "added": {
+          "description": "Sentences the analyst added, each now a claim.",
+          "title": "Added",
+          "type": "integer"
+        },
+        "edited": {
+          "description": "Sentences the analyst rewrote, each now a claim.",
+          "title": "Edited",
+          "type": "integer"
+        },
+        "removed": {
+          "description": "Delivered claims the edited report no longer has.",
+          "title": "Removed",
+          "type": "integer"
+        },
+        "removed_claims": {
+          "items": {
+            "$ref": "#/$defs/RemovedClaim"
+          },
+          "title": "Removed Claims",
+          "type": "array"
+        },
+        "sentences": {
+          "items": {
+            "$ref": "#/$defs/EditedSentence"
+          },
+          "title": "Sentences",
+          "type": "array"
+        },
+        "unchanged": {
+          "description": "Delivered claims carried over unchanged.",
+          "title": "Unchanged",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "unchanged",
+        "edited",
+        "added",
+        "removed",
+        "sentences"
+      ],
+      "title": "ReportEdits",
+      "type": "object"
+    },
     "ReportMetadata": {
       "properties": {
         "degradations": {
@@ -796,6 +967,17 @@
           },
           "title": "Degradations",
           "type": "array"
+        },
+        "edits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportEdits"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "iteration": {
           "default": 0,
@@ -858,6 +1040,13 @@
             }
           ],
           "default": null
+        },
+        "verifications": {
+          "items": {
+            "$ref": "#/$defs/ClaimVerification"
+          },
+          "title": "Verifications",
+          "type": "array"
         }
       },
       "required": [
@@ -938,6 +1127,7 @@
         "structuring",
         "drafting",
         "conveying",
+        "verifying",
         "auditing",
         "rendering",
         "completed",
@@ -968,6 +1158,16 @@
       ],
       "title": "Section",
       "type": "object"
+    },
+    "SentenceOrigin": {
+      "description": "Who wrote a sentence of a report an analyst edited after delivery (CRL-168).",
+      "enum": [
+        "model",
+        "analyst_edited",
+        "analyst_added"
+      ],
+      "title": "SentenceOrigin",
+      "type": "string"
     },
     "Source": {
       "properties": {
@@ -1247,6 +1447,15 @@
       "title": "Substance",
       "type": "string"
     },
+    "SupportVerdict": {
+      "enum": [
+        "supported",
+        "partly",
+        "not_supported"
+      ],
+      "title": "SupportVerdict",
+      "type": "string"
+    },
     "Usage": {
       "properties": {
         "by_role": {
@@ -1316,6 +1525,18 @@
       "format": "date-time",
       "title": "Created At",
       "type": "string"
+    },
+    "derived_from_run_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Derived From Run Id"
     },
     "digests": {
       "items": {

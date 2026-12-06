@@ -104,3 +104,67 @@ async def test_check_requests_are_validated(api):
     other = await post(report_source_id=str(uuid.uuid4()))
     assert other.status_code == 404 and "not in project" in other.json()["detail"]
     assert api.queue.jobs == []
+
+
+async def _delivered(api) -> tuple[str, str, bytes]:
+    """CRL-168: a completed report run and its delivered DOCX, as the analyst downloads it."""
+    pid, sid = await project_with_source(api)
+    run = await api.client.post(
+        "/api/runs", json={"project_id": pid, "source_ids": [sid], "value_statement": "Varna"}
+    )
+    assert await complete_queued(api) == 1
+    run_id = run.json()["run_id"]
+    docx = await api.client.get(f"/api/runs/{run_id}/report", params={"format": "docx"})
+    assert docx.status_code == 200
+    return pid, run_id, docx.content
+
+
+async def _upload(api, pid: str, data: bytes) -> str:
+    upload = await api.client.post(
+        f"/api/projects/{pid}/sources",
+        files={"file": ("edited.docx", data, "application/octet-stream")},
+    )
+    assert upload.status_code == 201, upload.text
+    return upload.json()[0]["id"]
+
+
+async def test_a_check_of_an_edited_report_derives_from_the_delivered_run(api):
+    """CRL-168 criterion 1: `{kind: check, report_source_id, derived_from_run_id}` is accepted
+    without sources (the delivered run's are used), and the review screen reads the counts."""
+    pid, delivered, docx = await _delivered(api)
+    rid = await _upload(api, pid, docx)
+    started = await api.client.post(
+        "/api/runs",
+        json={
+            "project_id": pid,
+            "kind": "check",
+            "report_source_id": rid,
+            "derived_from_run_id": delivered,
+        },
+    )
+    assert started.status_code == 202, started.text
+    run = started.json()
+    assert run["derived_from_run_id"] == delivered and run["value_statement"] == "Varna"
+    first = (await api.client.get(f"/api/runs/{delivered}")).json()
+    assert run["source_ids"] == first["source_ids"]
+    assert await complete_queued(api) == 1
+    report = (
+        await api.client.get(f"/api/runs/{run['run_id']}/report", params={"format": "json"})
+    ).json()
+    edits = report["metadata"]["edits"]
+    assert edits["unchanged"] == len(report["claims"]) and edits["edited"] == 0
+    trace = (await api.client.get(f"/api/runs/{run['run_id']}/exports/trace.json")).json()
+    assert trace["derived_from_run_id"] == delivered
+
+
+async def test_a_check_of_an_edited_report_from_another_project_is_refused(api):
+    """CRL-168 criterion 1: a run id from another project is a 422."""
+    _, delivered, docx = await _delivered(api)
+    other, _ = await project_with_source(api, "q")
+    rid = await _upload(api, other, docx)
+    body = {"project_id": other, "kind": "check", "report_source_id": rid}
+    refused = await api.client.post("/api/runs", json={**body, "derived_from_run_id": delivered})
+    assert refused.status_code == 422 and "another project" in refused.json()["detail"]
+    bare = await api.client.post("/api/runs", json=body)
+    assert bare.status_code == 422 and "at least one source" in bare.json()["detail"]
+    assert api.queue.jobs == []

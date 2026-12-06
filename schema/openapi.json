@@ -385,6 +385,19 @@
       },
       "CreateRun": {
         "properties": {
+          "derived_from_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `kind: check`: the completed report run of this project whose delivered report `report_source_id` is, as an analyst edited it (CRL-168). Only the analyst's sentences are audited; the others keep their evidence, quotes and review marks.",
+            "title": "Derived From Run Id"
+          },
           "extra_guidance": {
             "default": "",
             "maxLength": 8000,
@@ -451,11 +464,11 @@
             "title": "Report Source Id"
           },
           "source_ids": {
+            "description": "The run's sources, in order: at least one, except for a check with `derived_from_run_id`, which takes that run's (given, they must be the same).",
             "items": {
               "format": "uuid",
               "type": "string"
             },
-            "minItems": 1,
             "title": "Source Ids",
             "type": "array"
           },
@@ -467,8 +480,7 @@
           }
         },
         "required": [
-          "project_id",
-          "source_ids"
+          "project_id"
         ],
         "title": "CreateRun",
         "type": "object"
@@ -934,6 +946,54 @@
         "title": "IterationFindings",
         "type": "object"
       },
+      "JudgmentProbe": {
+        "properties": {
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "flagged": {
+            "description": "The writer's term and the samples lie more than one row of the likelihood table apart",
+            "title": "Flagged",
+            "type": "boolean"
+          },
+          "key_judgment": {
+            "description": "The key judgment's number in the report, from 1",
+            "title": "Key Judgment",
+            "type": "integer"
+          },
+          "masked_text": {
+            "description": "What each call read, the writer's term masked",
+            "title": "Masked Text",
+            "type": "string"
+          },
+          "samples": {
+            "description": "The term each completed call picked, in call order",
+            "items": {
+              "type": "string"
+            },
+            "title": "Samples",
+            "type": "array"
+          },
+          "writer_term": {
+            "description": "The likelihood term the writer used",
+            "title": "Writer Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_judgment",
+          "writer_term",
+          "masked_text",
+          "samples",
+          "flagged"
+        ],
+        "title": "JudgmentProbe",
+        "type": "object"
+      },
       "LatestRun": {
         "description": "A project's newest run by `(created_at, id)` (M18 spec §7.1).",
         "properties": {
@@ -1057,6 +1117,35 @@
           "handling_markings"
         ],
         "title": "Lexicon",
+        "type": "object"
+      },
+      "LikelihoodProbe": {
+        "properties": {
+          "judgments": {
+            "description": "The key judgments probed: those with a likelihood term and cited units",
+            "items": {
+              "$ref": "#/components/schemas/JudgmentProbe"
+            },
+            "title": "Judgments",
+            "type": "array"
+          },
+          "model": {
+            "description": "The model the calls went to (the auditor's)",
+            "title": "Model",
+            "type": "string"
+          },
+          "samples": {
+            "description": "Calls per key judgment (pipeline.likelihood_probe.samples)",
+            "title": "Samples",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model",
+          "samples",
+          "judgments"
+        ],
+        "title": "LikelihoodProbe",
         "type": "object"
       },
       "LikelihoodTerm": {
@@ -1284,6 +1373,11 @@
             ],
             "title": "Heading Style",
             "type": "string"
+          },
+          "likelihood_probe": {
+            "default": false,
+            "title": "Likelihood Probe",
+            "type": "boolean"
           },
           "production_statement": {
             "default": false,
@@ -1850,6 +1944,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "derived_from_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a check of a report the analyst edited after delivery: the run that delivered it (CRL-168); null otherwise.",
+            "title": "Derived From Run Id"
+          },
           "error": {
             "anyOf": [
               {
@@ -2039,6 +2145,7 @@
           "structuring",
           "drafting",
           "conveying",
+          "verifying",
           "auditing",
           "rendering",
           "completed",
@@ -2722,6 +2829,16 @@
           "iterations": {
             "title": "Iterations",
             "type": "integer"
+          },
+          "likelihood_probe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LikelihoodProbe"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "max_iterations": {
             "title": "Max Iterations",

@@ -3,7 +3,13 @@ import { http, HttpResponse } from "msw";
 import { useState } from "react";
 import { reportKeys } from "../../api/reports";
 import { deferred } from "../../test/deferred";
-import { claimProvenance, reportJson, reviewMarks, RUN_ID } from "../../test/fixtures";
+import {
+  claimProvenance,
+  reportJson,
+  reviewMarks,
+  RUN_ID,
+  verifiedReportJson,
+} from "../../test/fixtures";
 import { renderWithClient } from "../../test/render";
 import { server } from "../../test/server";
 import { ProvenanceTab } from "./ProvenanceTab";
@@ -58,6 +64,35 @@ it("lists the claims, selects one and shows its evidence with locators and sourc
     screen.getByText("Cited in: Key judgments, item 1; Analysis, section 1, paragraph 2"),
   ).toBeInTheDocument();
   expect(within(items[1]!).getByRole("button")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("marks the claims the analyst wrote in a check of an edited report (CRL-168)", async () => {
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+      HttpResponse.json({
+        ...reportJson,
+        metadata: {
+          ...reportJson.metadata,
+          edits: {
+            unchanged: 0,
+            edited: 0,
+            added: 1,
+            removed: 0,
+            sentences: [
+              { text: "Delivered wording that is no claim.", origin: "model" },
+              { text: reportJson.claims[1]!.text, origin: "analyst_added", claim_id: "c3" },
+            ],
+          },
+        },
+      }),
+    ),
+  );
+  renderWithClient(<Host reviewed={false} />);
+  const list = await screen.findByRole("list", { name: "Claims" });
+  const items = within(list).getAllByRole("listitem");
+  expect(items[0]).toHaveTextContent("Fact · 1 passage");
+  expect(items[0]).not.toHaveTextContent("analyst");
+  expect(items[1]).toHaveTextContent("Judgment · likely · 2 passages · Added by the analyst");
 });
 
 it("names the evidence section by its heading and its list once, as Passages (CRL-161)", async () => {
@@ -299,4 +334,81 @@ it("shows a marks error", async () => {
   );
   renderWithClient(<Host />);
   expect(await screen.findByRole("alert")).toHaveTextContent("marks unavailable");
+});
+
+describe("with the verifier's verdicts (CRL-145)", () => {
+  beforeEach(() => {
+    server.use(
+      http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+        HttpResponse.json(verifiedReportJson),
+      ),
+    );
+  });
+
+  it("shows each claim's verdict, and the selected claim's with the reason", async () => {
+    const { user } = renderWithClient(<Host />);
+    const list = await screen.findByRole("list", { name: "Claims" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Fact · 1 passage · Supported");
+    expect(items[1]).toHaveTextContent("Judgment · likely · 2 passages · Partly supported");
+    await user.click(within(items[1]!).getByRole("button"));
+    const evidence = await screen.findByRole("region", { name: "Evidence for claim c3" });
+    expect(evidence).toHaveTextContent(
+      "Partly supported by its passages, the verifier says: The passages expect shorter waits " +
+        "but give no figure of a third.",
+    );
+  });
+
+  it("filters the list to the claims not fully supported, and says when there are none", async () => {
+    const { user } = renderWithClient(<Host />);
+    const filter = await screen.findByRole("checkbox", {
+      name: "Only claims not fully supported (1)",
+    });
+    expect(filter).not.toBeChecked();
+    await user.click(filter);
+    const list = screen.getByRole("list", { name: "Claims" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([expect.stringContaining("c3")]);
+    await user.click(filter);
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("says the verifier doubted none when the filter finds none", async () => {
+    // c1 supported, c3 without a verdict (as a claim that cites no passage is): the message must
+    // not say every claim is supported
+    server.use(
+      http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+        HttpResponse.json({
+          ...verifiedReportJson,
+          metadata: {
+            ...verifiedReportJson.metadata,
+            verifications: verifiedReportJson.metadata.verifications!.filter(
+              (v) => v.verdict === "supported",
+            ),
+          },
+        }),
+      ),
+    );
+    const { user } = renderWithClient(<Host />);
+    await user.click(
+      await screen.findByRole("checkbox", { name: "Only claims not fully supported (0)" }),
+    );
+    expect(screen.getByText("The verifier found no claim partly or not supported.")).toBeVisible();
+    expect(
+      within(screen.getByRole("list", { name: "Claims" })).queryAllByRole("listitem"),
+    ).toHaveLength(0);
+  });
+});
+
+it("shows no filter and no verdicts for a run made without a verifier (CRL-145)", async () => {
+  const { user } = renderWithClient(<Host />);
+  const list = await screen.findByRole("list", { name: "Claims" });
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(list).not.toHaveTextContent("Supported");
+  await user.click(within(within(list).getAllByRole("listitem")[0]!).getByRole("button"));
+  const evidence = await screen.findByRole("region", { name: "Evidence for claim c1" });
+  expect(evidence.querySelector(".support-note")).toBeNull();
 });

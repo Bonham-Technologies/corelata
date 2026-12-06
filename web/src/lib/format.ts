@@ -8,6 +8,7 @@ export const STAGES = [
   "structuring",
   "drafting",
   "conveying",
+  "verifying",
   "auditing",
   "rendering",
 ] as const;

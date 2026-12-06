@@ -6,6 +6,7 @@ import {
   PROGRESS_STEPS,
   REVISED_STEPS,
   STEP_LABEL,
+  VERIFY_STEP,
   type ProgressStep,
 } from "../../lib/words";
 
@@ -37,12 +38,23 @@ function stageStatus(progress: RunProgress, stage: Stage, attempts: StageResult[
   return "pending";
 }
 
+/** The report run's steps, with the verifier's after editing once the run has reached it
+ * (CRL-145): a run without a verifier lists the steps it always did. */
+function withVerifying(progress: RunProgress, steps: readonly ProgressStep[]): ProgressStep[] {
+  const reached =
+    progress.state === VERIFY_STEP || (progress.stages ?? []).some((s) => s.stage === VERIFY_STEP);
+  if (!reached) return [...steps];
+  const at = steps.indexOf("conveying") + 1;
+  return [...steps.slice(0, at), VERIFY_STEP, ...steps.slice(at)];
+}
+
 /** One row per step (spec §4.3): waiting to start, the six stages, ready to review. A stage is
  * now when it is the run's state; done when its last attempt succeeded; failed when its last
  * attempt failed; not yet otherwise. */
 export function stepRows(progress: RunProgress): StepRow[] {
   const stages = progress.stages ?? [];
-  const steps: readonly ProgressStep[] = progress.kind === "check" ? CHECK_STEPS : PROGRESS_STEPS;
+  const steps: readonly ProgressStep[] =
+    progress.kind === "check" ? CHECK_STEPS : withVerifying(progress, PROGRESS_STEPS);
   return steps.map((step) => {
     const attempts = stages.filter((s) => s.stage === step);
     let status: StepStatus;

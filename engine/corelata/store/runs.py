@@ -454,6 +454,7 @@ async def create_run(
     kind: str = "report",
     report_source_id: uuid.UUID | None = None,
     reviewer_findings: list[Finding] | None = None,
+    derived_from_run_id: uuid.UUID | None = None,
 ) -> Run:
     """A run row plus its ordered sources; every source, and a check run's report (CRL-94),
     must belong to the project. Each source's statement is copied as it stands now (CRL-138),
@@ -467,6 +468,7 @@ async def create_run(
         project_id=project_id,
         kind=kind,
         report_source_id=report_source_id,
+        derived_from_run_id=derived_from_run_id,
         parent_run_id=parent_run_id,
         value_statement=value_statement,
         extra_guidance=extra_guidance,
@@ -951,6 +953,23 @@ async def add_review_mark(
     """Record one review mark (CRL-139); rows are only ever added."""
     s.add(ReviewMarkRow(run_id=run_id, claim_id=claim_id, mark=mark, comment=comment, actor=actor))
     await s.flush()
+
+
+async def carry_review_marks(s: AsyncSession, run_id: uuid.UUID, marks: list[ReviewMark]) -> None:
+    """Copy marks made on another run's claims onto `run_id`, each with its actor and time, in
+    the order given (CRL-168: a check of an edited report keeps the delivered claims' marks)."""
+    for m in marks:
+        s.add(
+            ReviewMarkRow(
+                run_id=run_id,
+                claim_id=m.claim_id,
+                mark=m.mark.value,
+                comment=m.comment,
+                actor=m.actor,
+                at=m.at,
+            )
+        )
+        await s.flush()  # one at a time: their row ids keep the order they were made in
 
 
 async def load_review_marks(s: AsyncSession, run_id: uuid.UUID) -> list[ReviewMark]:
