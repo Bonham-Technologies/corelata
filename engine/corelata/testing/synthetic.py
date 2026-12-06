@@ -27,7 +27,9 @@ a heading that names key judgments are the key judgments (all of them when there
 heading, the first sentence); a sentence using a lexicon likelihood term is a judgment.
 A unit marked "suspect" (CRL-137: its text reads as an instruction to an AI system) is cited like
 any other in the first draft; the auditor fails icd203.tc.8 for each claim whose every cited unit
-is suspect, and the writer leaves suspect units uncited once findings are routed back."""
+is suspect, and the writer leaves suspect units uncited once findings are routed back.
+The likelihood probe (CRL-146) answers "likely" when the lexicon has it (the synthetic writer's
+term), else the middle term; a test scripts other answers to spread them."""
 
 import re
 from collections.abc import Callable
@@ -346,6 +348,11 @@ def _auditor(p: Payload) -> Payload:
     return {"findings": findings, "summary": "Synthetic audit."}
 
 
+def _likelihood_probe(p: Payload) -> Payload:
+    terms = [t["term"] for t in p["likelihood_terms"]]
+    return {"term": "likely" if "likely" in terms else terms[len(terms) // 2]}
+
+
 def _ok(p: Payload) -> Payload:
     return {"ok": True}
 
@@ -392,6 +399,7 @@ _HANDLERS: dict[str, Callable[[Payload], Payload]] = {
     "structurer": _structurer,
     "auditor": _auditor,
     "profiler": _profiler,
+    "likelihood_probe": _likelihood_probe,
     "ping": _ok,
 }
 

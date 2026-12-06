@@ -4,6 +4,7 @@ model each role used, the standards pack and its hash, the audit result and how 
 reviewer checked."""
 
 from corelata.schema import ClaimMark, RunKind, RunRecord
+from corelata.schema.probe import PROBE_STAGE, LikelihoodProbe, probe_of
 from corelata.schema.review import checked_by, current_marks
 from corelata.standards.schema import ResolvedPack
 
@@ -25,7 +26,7 @@ def names(people: list[str]) -> str:
 def _models(record: RunRecord) -> str:
     by_role: dict[str, list[str]] = {}
     for call in record.llm_calls:
-        if call.ok:
+        if call.ok and call.role != PROBE_STAGE:  # CRL-146: its own line, when asked for
             models = by_role.setdefault(call.role, [])
             if call.model not in models:
                 models.append(call.model)
@@ -61,9 +62,23 @@ def production_lines(record: RunRecord, pack: ResolvedPack) -> list[str] | None:
         review += f" by {who}"
     if disputed := len(marked) - len(checked):
         review += f"; {disputed} disputed"
-    return [
+    lines = [
         _models(record),
         f"Standards pack: {pack.name} {pack.version}{profile} (hash {record.pack_hash}).",
         f"Audit: {audit} after {_plural(record.iterations, 'revision')}.",
         f"Review: {review}.",
     ]
+    probe = probe_of(record.stages) if pack.format.likelihood_probe else None
+    if probe is not None:
+        lines.append(probe_line(probe))
+    return lines
+
+
+def probe_line(probe: LikelihoodProbe) -> str:
+    """CRL-146: the line `format.likelihood_probe` adds to the section."""
+    flagged = len(probe.flagged)
+    return (
+        "Likelihood probe (advisory): each key judgment's likelihood re-estimated "
+        f"{_plural(probe.samples, 'time')} by {probe.model} from its cited evidence alone; "
+        f"{flagged} of {_plural(len(probe.judgments), 'key judgment')} flagged as unstable."
+    )

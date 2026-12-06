@@ -574,6 +574,23 @@ before) dumps, hashes and runs as before. The base pack, version 1.2.0, fills th
 203 table: row 2 as alternates ("remote" only in phrases such as "remote chance"), common
 off-table words ("possibly", "perhaps", "certainly", ...) and "high/moderate/low confidence".
 
+CRL-146 amendment (likelihood probe, advisory): `pipeline.likelihood_probe.samples` (default 0,
+off; at most 10, typically 3) re-estimates each key judgment's likelihood term after the last
+audit of a report run, before rendering: `samples` independent calls to the auditor's model
+(role and prompt `likelihood_probe`) each read only the judgment's text with every estimative
+word the lexicon lists masked (`___`) and the units its claims cite, and pick one term from an
+enum that is exactly the lexicon's `likelihood` terms. The writer's term is the first likelihood
+term in the key judgment's text, else the `likelihood_term` of the first `judgment` claim it rests
+on. The `likelihood_probe` stage's output records the writer's term, the masked text, the terms
+picked and failed calls per key judgment, and flags one whose terms lie more than one row of the
+table apart; the trace summary and the review screen's Process tab show it. It is no engine
+check: no finding, no revision loop, no degradation, and only this one model (the multi-model
+question stays closed). Off, the config section is left out of the dump (`config_hash` is
+unchanged), no request is added or changed and `prompt_versions` does not list the prompt.
+Renders are unchanged unless the profile sets `format.likelihood_probe` (left out of the dump
+while false) beside `format.production_statement`, which adds one line to "How this report was
+produced"; the probe's calls never appear in its models line.
+
 ## §9 Rendering and exports
 
 Markdown and HTML renderers are pure functions of `Report` + resolved template + lexicon. DOCX uses python-docx; if the profile names a `docx_reference`, its styles are used, otherwise a neutral built-in reference. Rendered documents show claim ids as unobtrusive superscripts when `--with-claim-ids` is passed (default on for HTML in the review UI, off for DOCX downloads). A sources section lists each source with its descriptor, and for Coglossa sources the Coglossa run id. Open findings, when present, render as an appendix headed "Audit findings open at delivery".

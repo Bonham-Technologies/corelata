@@ -13,7 +13,7 @@ from corelata.config import CorelataConfig, config_hash
 from corelata.ingest.units import UnitIndex, model_view
 from corelata.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
 from corelata.llm.types import OVERSIZE_ERRORS, Backend
-from corelata.prompts.check import check_prompt_ids, run_prompt_ids
+from corelata.prompts.check import check_prompt_ids, probe_prompt_ids, run_prompt_ids
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
     DiscoveryResult,
@@ -32,6 +32,7 @@ from corelata.schema import (
     StageResult,
     Substance,
 )
+from corelata.schema.probe import PROBE_STAGE
 from corelata.stages.audit import (
     AuditOutcome,
     decide_next,
@@ -45,6 +46,7 @@ from corelata.stages.convey import run_conveyor
 from corelata.stages.digest import run_digests, writer_overflow
 from corelata.stages.gate import run_discovery, run_gate
 from corelata.stages.prior import select_prior_reports
+from corelata.stages.probe import run_likelihood_probe
 from corelata.stages.structure import REPORT_ID, run_structurer, suspect_claims
 from corelata.stages.write import run_writer
 from corelata.standards.loader import load_pack, pack_hash
@@ -171,7 +173,9 @@ class _Run:
             pack_snapshot=pack.model_dump(mode="json"),
             config_hash=config_hash(cfg),
             prompt_versions=prompts.versions(
-                run_prompt_ids() if self.checked is None else check_prompt_ids()
+                run_prompt_ids() + probe_prompt_ids(cfg.pipeline.likelihood_probe.samples)
+                if self.checked is None
+                else check_prompt_ids()
             ),
             sources=sources,
             prior_reports=given or [],
@@ -413,6 +417,7 @@ class _Run:
                 iteration += 1
                 prior = draft
             rec.iterations = iteration
+            await self._probe(draft, iteration)
             await self._deliver(draft, findings, degradations, iteration)
         except RunCancelled:
             rec.state = RunState.CANCELLED
@@ -454,6 +459,27 @@ class _Run:
         )
         rec.status = status
         rec.state = RunState.COMPLETED
+
+    async def _probe(self, draft: ReportBody, iteration: int) -> None:
+        """CRL-146: the likelihood probe of the delivered draft's key judgments, recorded as the
+        `likelihood_probe` stage's output; nothing while `pipeline.likelihood_probe.samples` is 0.
+        Advisory: a failed call is recorded in the output and the run goes on unchanged."""
+        if not self.ctx.cfg.pipeline.likelihood_probe.samples:
+            return
+        if await self.observer.cancel_requested():
+            raise RunCancelled
+        started = self.now()
+        probe = await run_likelihood_probe(self.ctx, draft)
+        result = StageResult(
+            stage=PROBE_STAGE,
+            iteration=iteration,
+            ok=True,
+            output=probe.model_dump(mode="json"),
+            started_at=started,
+            finished_at=self.now(),
+        )
+        self.record.stages.append(result)
+        await self.observer.stage_recorded(self.record, result)
 
     async def _execute_check(self, report: Source) -> RunRecord:
         """A check run (CRL-94): ingest → structuring → auditing → rendering, with no gate,
