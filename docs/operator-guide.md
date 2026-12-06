@@ -273,6 +273,25 @@ roles:
   when you have one: a model that checks its own work shares its blind spots. An optional fifth,
   `structurer`, maps a finished report onto the report schema for a check ("Checking an existing
   report", section 7); without it the writer's model does that.
+- `verifier` (CRL-145, optional, off by default) checks claim by claim whether the passages a
+  claim cites support it. Quotes (`pipeline.evidence_quotes`) prove a quoted span is in its
+  passage, not that it supports the claim, and the auditor gives one verdict per rule for the
+  whole report, so one unsupported claim can hide inside a pass. With `roles.verifier: { model:
+  <key> }` every run, after the draft is edited for the reader, makes one small call per claim
+  that cites a passage (the claim and its cited passages, with their quotes) and gets back
+  `supported`, `partly` or `not_supported` with a one-line reason. Any chat model works: the
+  schema is an enum and a string, which every OpenAI-compatible server can enforce. A
+  `not_supported` claim fails `icd203.tc.8` as an engine check naming the claim, routed to the
+  writer like the other engine checks, so it takes a revision; `partly` fails nothing. The
+  review screen's Claims tab shows each claim's verdict, the selected claim's reason, and a
+  filter to the claims not fully supported. When the verifier still fails after its retry, the
+  run goes on, the draft is audited without verdicts and the report lists "verification
+  incomplete" under "Stages incomplete at delivery". Unset, nothing is sent and runs, prompts and
+  the config hash are exactly as before. It costs one call per claim per revision round, made
+  one after another; a small fast model is enough. `corelata doctor` probes its schema on its own
+  line, "model <key> verifier schema". A dedicated checker model such as Bespoke-MiniCheck is
+  your own choice to serve and name here; Corelata ships none (MiniCheck's licence is
+  non-commercial), and it is asked through the same chat prompt as any other model.
 
 ### Standards packs
 
@@ -321,6 +340,7 @@ config/packs/icd203-base/
   extends: icd203-base
   format:
     production_statement: true          # end every render with "How this report was produced"
+    likelihood_probe: true              # and add the likelihood probe's line to it (CRL-146)
   review:
     require_key_judgments_checked: true # Accept only once the key judgments' claims are checked
   ```
@@ -328,7 +348,9 @@ config/packs/icd203-base/
   `format.production_statement: true` ends the Markdown, HTML and Word renders with a section
   "How this report was produced": the model each role used, the standards pack with its version,
   the profile and the pack hash, the audit result (findings open at delivery, stages incomplete)
-  and "N of M claims checked by <reviewer>". The download is re-rendered once reviewers have
+  and "N of M claims checked by <reviewer>"; with `format.likelihood_probe: true` too, a run that
+  ran the likelihood probe (`pipeline.likelihood_probe`) adds "Likelihood probe (advisory): ...;
+  N of M key judgments flagged as unstable." The download is re-rendered once reviewers have
   marked claims, so it counts the marks made since the report was written.
   `review.require_key_judgments_checked: true` makes **Accept** (and `corelata review --accept`)
   refuse, naming the claims, until every claim a key judgment rests on is marked checked and no
@@ -414,6 +436,7 @@ pipeline:
   evidence_quotes: required
   quote_match_threshold: 1.0
   prior_judgments: { max_reports: 3, budget_tokens: 2000 }
+  likelihood_probe: { samples: 0 }
 ```
 
 - `max_iterations` (default 2, up to 10) bounds the audit loop: after the first draft the auditor
@@ -484,6 +507,25 @@ pipeline:
   (v3 and later) and `auditor` (v4 and later) prompts ask for and read them, and say what the
   versions before them said when a run read none; a `prompts_dir` override of either should mention
   `INPUT_JSON.prior_reports` and `changes_from_previous` itself.
+- `likelihood_probe` (CRL-146) shows how stable each key judgment's likelihood term ("likely",
+  "roughly even chance", ...) is when it is re-estimated from the evidence alone. Language
+  models are poorly calibrated on words of estimative probability, and the engine's wording check
+  (`icd203.tc.2`) says only that a term is on the lexicon's row, not that the evidence warrants
+  it. With `samples` above 0 (3 is typical; at most 10), after the last audit every key judgment
+  is sent `samples` times, in independent calls to the auditor's model, as its text with every
+  estimative word masked plus the passages its claims cite, and each call picks one of the
+  lexicon's likelihood terms (the schema's enum is exactly those terms). The trace and the review
+  screen's Process tab ("Likelihood stability") show the terms next to the writer's, and flag a
+  judgment whose terms lie more than one row of the likelihood table apart. It is advisory
+  only: no finding, no revision, and a failed call is recorded without failing or degrading the
+  run. It costs `samples` calls per key judgment on the auditor's server, made one after another,
+  at the auditor model's `temperature` (at a very low temperature the samples say little about
+  stability). `0` (the default, and what a config without the key gets) is off: the run, its
+  requests, its `config_hash` and its trace are what Corelata made before. A profile that wants
+  the result in the renders sets `format.likelihood_probe: true` beside
+  `format.production_statement: true`, which adds one line to "How this report was produced";
+  without it the renders are unchanged whether the probe ran or not. A `prompts_dir` override
+  of the probe goes in `prompts/likelihood_probe/v<N>.j2` and must return `{"term": ...}`.
 
 ### Uploads and the API
 

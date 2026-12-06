@@ -48,6 +48,7 @@ from corelata.prompts.check import validate_prompts
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
     CheckStatus,
+    ClaimSupport,
     DoctorCheck,
     DoctorReport,
     GateVerdict,
@@ -56,6 +57,7 @@ from corelata.schema import (
 )
 from corelata.stages.audit import auditor_payload
 from corelata.stages.audit_schema import audit_output_type, to_audit_output
+from corelata.stages.verify import verifier_payload
 from corelata.standards.loader import PACK_NAME_MAX_LENGTH, PACK_NAME_PATTERN, PackError, list_packs
 from corelata.storage import (
     ProbeLeftover,
@@ -181,6 +183,29 @@ def audit_probe_input(quoting: bool) -> tuple[ReportBody, list[dict[str, Any]]]:
         for u in AUDIT_PROBE_UNITS
     ]
     return AUDIT_PROBE_DRAFT.model_copy(update={"claims": claims}), units
+
+
+# CRL-145: the verifier probe sends the verifier's real schema (`ClaimSupport`, an enum verdict and
+# a reason) with the auditor probe's first claim and the unit it cites, in the shape a run sends
+# (`stages.verify.verifier_payload`), so the synthetic responder answers it.
+VERIFY_PROBE_SYSTEM = (
+    "You check whether the passages in INPUT_JSON.cited_units support INPUT_JSON.claim.\n"
+    "Return your verdict and a one-sentence reason as one JSON object."
+)
+
+
+def verify_probe_payload(quoting: bool) -> dict[str, Any]:
+    """The verifier probe's input; with `quoting` the unit lists the claim's quote, as in a run
+    with `pipeline.evidence_quotes` on."""
+    draft, units = audit_probe_input(quoting)
+    claim = draft.claims[0]
+    cited = [
+        {"ref": u["ref"], "text": u["text"]}
+        | ({"quotes": [q.text for q in claim.quotes if q.ref == u["ref"]]} if quoting else {})
+        for u in units
+        if u["ref"] in claim.evidence
+    ]
+    return verifier_payload(claim, cited)
 
 
 PING_OK = "test completion succeeded"
@@ -522,6 +547,15 @@ async def _backend(
                     audit, lambda a=audit, k=key, m=model: _auditor_schema(cfg, a, k, m, backend)
                 )
             )
+        # CRL-145: the verifier's schema, when the role is set, on its own line likewise
+        verifier = cfg.roles.verifier
+        if verifier is not None and key == verifier.model and pinged:
+            verify = f"model {key} verifier schema"
+            checks.append(
+                await _aguard(
+                    verify, lambda v=verify, k=key, m=model: _verifier_schema(cfg, v, k, m, backend)
+                )
+            )
     return checks
 
 
@@ -786,6 +820,27 @@ async def _auditor_schema(
         works=f"AuditByRule, {rules} {noun}",
         needs=f"an AuditByRule needs about 60 tokens per rule ({rules} here) plus any reasoning "
         "the model emits first",
+    )
+    return check
+
+
+async def _verifier_schema(
+    cfg: CorelataConfig, label: str, key: str, model: ModelConfig, backend: Backend
+) -> DoctorCheck:
+    """CRL-145: the verifier's schema, `ClaimSupport`, sent as a run sends it; passes only on a
+    reply that parses as one."""
+    quoting = cfg.pipeline.evidence_quotes is not EvidenceQuotes.OFF
+    check, _ = await _probe(
+        label,
+        key,
+        model,
+        backend,
+        ClaimSupport,
+        VERIFY_PROBE_SYSTEM,
+        verify_probe_payload(quoting),
+        ClaimSupport.model_validate_json,
+        works="ClaimSupport",
+        needs="a ClaimSupport needs about 80 tokens plus any reasoning the model emits first",
     )
     return check
 

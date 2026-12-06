@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { PORT_TEXT, startRun } from "./support";
 
-// The writing page's steps: waiting to start, the six stages, ready to review.
-const STEP_COUNT = 1 + 6 + 1;
+// The writing page's steps: waiting to start, the six stages and the verifier's (the dev stack
+// sets one, CRL-145), ready to review.
+const STEP_COUNT = 1 + 7 + 1;
 
 function watchRequests(page: Page, origin: string): string[] {
   const foreign: string[] = [];

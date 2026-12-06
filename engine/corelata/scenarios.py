@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from corelata.config import CorelataConfig, PipelineConfig
+from corelata.config import CorelataConfig, PipelineConfig, RoleConfig
 from corelata.exports import render_outputs
 from corelata.ingest.units import make_source, source_from_html, source_from_paragraphs
 from corelata.llm.agent import CallLog
@@ -203,6 +203,8 @@ class Scenario(_Strict):
     prior_reports: list[ScenarioPriorReport] | None = None
     derived_from: ScenarioDelivered | None = None
     edits: list[ScenarioEdit] = Field(default_factory=list)
+    # CRL-145: the run has a verifier; the config's `roles.verifier`, else the auditor's model
+    verifier: bool = False
     expect: ScenarioExpect
 
     @model_validator(mode="after")
@@ -286,6 +288,9 @@ async def run_scenario(
     if scenario.pipeline:
         pipeline = PipelineConfig.model_validate({**cfg.pipeline.model_dump(), **scenario.pipeline})
         cfg = cfg.model_copy(update={"pipeline": pipeline})
+    if scenario.verifier and cfg.roles.verifier is None:
+        verifier = RoleConfig(model=cfg.roles.auditor.model)
+        cfg = cfg.model_copy(update={"roles": cfg.roles.model_copy(update={"verifier": verifier})})
     if scenario.derived_from is not None:
         llm = {"backends": backends, "prompts": prompts, "log": log}
         return await _run_edited(scenario, cfg, now=now, **llm)

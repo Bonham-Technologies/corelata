@@ -211,6 +211,24 @@ whose project had none recorded the rule `not_applicable` with the evidence `ini
 this project has no earlier accepted report whose judgments this report could be consistent with
 or change`, whatever the auditor answered.
 
+## Likelihood probe
+
+With `pipeline.likelihood_probe.samples` above 0 (CRL-146; default 0, off), a report run ends
+its loop with one more stage, `likelihood_probe` (its `iteration` the last audited one), between
+the last `auditing` and `rendering`. Its `output` is `{model, samples, judgments}`: the model the
+calls went to (the auditor's) and the calls per key judgment, and for each key judgment probed
+`{key_judgment, writer_term, masked_text, samples, errors, flagged}`: its number (from 1), the
+writer's likelihood term, the text each call read with every estimative word replaced by `___`,
+the term each completed call picked (one of the lexicon's `likelihood` terms, in call order),
+the error of each failed call (absent when none failed) and `flagged`: true when the writer's
+term and the samples lie more than one row of the likelihood table apart. The writer's term is
+the first likelihood term in the key judgment's text, else the `likelihood_term` of the first
+`judgment` claim it rests on (whose text is then the one masked); a key judgment with neither,
+or whose claims cite no unit, is not listed. Each call is an `llm_calls` entry with the role and
+prompt `likelihood_probe`, and `prompt_versions` lists that prompt. The probe is advisory: it
+adds no finding, no degradation and no revision, and a failed call leaves the run as it was.
+Without it the stage, the calls and the prompt are absent and the run is the one made before.
+
 ## Derived views
 
 `corelata trace RUN_DIR` prints a `TraceSummary` (`schema/trace-summary.schema.json`):
@@ -220,12 +238,41 @@ export's `reliability_tier` (CRL-96) and the units marked hidden and suspect (`h
 nothing; `corelata trace` prints each value with "(stated by analyst)"), the gate verdict, a stage timeline with durations, failed and
 open rule ids per iteration, findings open at delivery, usage by role, and the earlier accepted
 reports the run was given (`prior_reports`, absent when none; the review screen's Process tab
-lists them).
+lists them), and the likelihood probe (`likelihood_probe`, CRL-146, absent when the run did not
+probe; `corelata trace` prints each key judgment's writer term, the terms re-estimated and
+`FLAGGED`, and the review screen's Process tab shows them under "Likelihood stability").
 `corelata trace RUN_DIR --claim c1` prints a `ClaimProvenance`
 (`schema/claim-provenance.schema.json`): the claim, its evidence units with source name and
 locator, and where in the report it is cited; the claim carries its `quotes`, which the review
 screen's Claims tab marks inside each evidence passage (the whole passage shows when the browser
 cannot find a quote the engine matched fuzzily).
+
+## Claim verification
+
+With `roles.verifier` set (CRL-145), each iteration has a `verifying` stage after `conveying`
+that asks the verifier about every claim that cites a unit. Its `output` is `{"verdicts": [...]}`,
+one entry per claim in claim order:
+
+| Key | Meaning |
+|---|---|
+| `claim_id` | the claim judged |
+| `verdict` | `supported`, `partly` or `not_supported` |
+| `reason` | the verifier's reason, one line of at most 300 characters |
+| `cited_units` | the refs the verifier read, as the claim cites them |
+| `iteration` | the iteration whose draft was judged |
+| `prompt_id`, `prompt_version` | the prompt used (`verifier`, 1) |
+| `model` | the model id sent to the server |
+
+The delivered report's `metadata.verifications` lists the same entries for the delivered draft;
+it is absent when the run had no verifier or the last verification did not complete. Each call is
+in `llm_calls[]` with `role` `verifier`, and `prompt_versions` lists `verifier`. A
+`not_supported` verdict fails `icd203.tc.8` as an engine check (routed to the writer), with
+`verifier: c3 not supported by src1/u2: <reason>` among its problems and the claim in
+`claim_ids`; when the auditor already failed the rule the problem is appended to its evidence,
+as quote problems are. A verifying stage that still fails after its retry leaves a failed stage
+row with the error, and `metadata.degradations` gets `verification incomplete after N attempts:
+<error>`. A run without a verifier has no `verifying` stage, no verifier entry in
+`prompt_versions` and no `verifications` key.
 
 ## Invariants (spec §8.4)
 
@@ -236,7 +283,9 @@ cannot find a quote the engine matched fuzzily).
    and conveyor.
 5. Every render is a pure function of `report`, `pack_snapshot`, `sources` and the open
    findings, all of which are in `trace.json`; with `format.production_statement` (CRL-139) also
-   of `llm_calls`, `pack_hash`, `iterations` and `review_marks`, which are there too.
+   of `llm_calls`, `pack_hash`, `iterations` and `review_marks`, which are there too, and with
+   `format.likelihood_probe` (CRL-146) of the `likelihood_probe` stage's output. The probe's
+   own calls are never listed in the section's models line.
 
 ## Compatibility
 

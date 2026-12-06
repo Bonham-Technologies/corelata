@@ -46,6 +46,7 @@ class RunState(StrEnum):
     STRUCTURING = "structuring"  # a check run maps the report it checks (CRL-94)
     DRAFTING = "drafting"
     CONVEYING = "conveying"
+    VERIFYING = "verifying"  # the optional verifier checks each claim's support (CRL-145)
     AUDITING = "auditing"
     RENDERING = "rendering"
     COMPLETED = "completed"

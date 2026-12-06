@@ -92,6 +92,11 @@ from corelata.schema.source import (
     split_ref,
     unit_ref,
 )
+from corelata.schema.verify import (
+    ClaimSupport,
+    ClaimVerification,
+    SupportVerdict,
+)
 
 __all__ = [
     "BlockKind",
@@ -170,4 +175,7 @@ __all__ = [
     "DraftLimits",
     "DraftRuleOverride",
     "ProfileDraft",
+    "SupportVerdict",
+    "ClaimSupport",
+    "ClaimVerification",
 ]

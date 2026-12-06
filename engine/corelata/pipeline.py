@@ -14,9 +14,10 @@ from corelata.config import CorelataConfig, config_hash
 from corelata.ingest.units import UnitIndex, model_view
 from corelata.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
 from corelata.llm.types import OVERSIZE_ERRORS, Backend
-from corelata.prompts.check import check_prompt_ids, run_prompt_ids
+from corelata.prompts.check import check_prompt_ids, probe_prompt_ids, run_prompt_ids
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
+    ClaimVerification,
     DiscoveryResult,
     DraftRecord,
     Finding,
@@ -34,6 +35,7 @@ from corelata.schema import (
     StageResult,
     Substance,
 )
+from corelata.schema.probe import PROBE_STAGE
 from corelata.stages.audit import (
     AuditOutcome,
     apply_engine_checks,
@@ -49,7 +51,9 @@ from corelata.stages.digest import run_digests, writer_overflow
 from corelata.stages.edits import DeliveredRun, Derived, align, derive, merge_findings
 from corelata.stages.gate import run_discovery, run_gate
 from corelata.stages.prior import select_prior_reports
+from corelata.stages.probe import run_likelihood_probe
 from corelata.stages.structure import REPORT_ID, run_structurer, suspect_claims
+from corelata.stages.verify import run_verifier, verifier_problems
 from corelata.stages.write import run_writer
 from corelata.standards.loader import load_pack, pack_hash
 from corelata.standards.schema import ResolvedPack
@@ -58,6 +62,8 @@ from corelata.standards.schema import ResolvedPack
 DEGRADATION_CHARS = 200
 # The degradation line for an audit the run was delivered without; `scenarios` reads it.
 AUDIT_INCOMPLETE = "audit incomplete"
+# The degradation line for a verification the run went on without (CRL-145).
+VERIFICATION_INCOMPLETE = "verification incomplete"
 
 
 def utcnow() -> datetime:
@@ -180,7 +186,10 @@ class _Run:
             pack_snapshot=pack.model_dump(mode="json"),
             config_hash=config_hash(cfg),
             prompt_versions=prompts.versions(
-                run_prompt_ids() if self.checked is None else check_prompt_ids()
+                run_prompt_ids(verifier=cfg.roles.verifier is not None)
+                + probe_prompt_ids(cfg.pipeline.likelihood_probe.samples)
+                if self.checked is None
+                else check_prompt_ids()
             ),
             sources=sources,
             prior_reports=given or [],
@@ -392,6 +401,7 @@ class _Run:
                     rec.drafts.append(
                         DraftRecord(role="conveyor", iteration=iteration, report=draft)
                     )
+                await self._verify(iteration, draft, degradations)
                 try:
                     outcome: AuditOutcome = await self.stage(
                         RunState.AUDITING,
@@ -411,7 +421,11 @@ class _Run:
                         self._degradation(AUDIT_INCOMPLETE, RunState.AUDITING, iteration, e)
                     )
                     engine = engine_only_findings(
-                        draft, self.ctx.pack, iteration, self.ctx.quote_check()
+                        draft,
+                        self.ctx.pack,
+                        iteration,
+                        self.ctx.quote_check(),
+                        verifier_problems(self.ctx.verifications),
                     )
                     findings = merge_engine_findings(findings, engine)
                     rec.findings.extend(engine)
@@ -424,6 +438,7 @@ class _Run:
                 iteration += 1
                 prior = draft
             rec.iterations = iteration
+            await self._probe(draft, iteration)
             await self._deliver(draft, findings, degradations, iteration)
         except RunCancelled:
             rec.state = RunState.CANCELLED
@@ -431,6 +446,28 @@ class _Run:
             rec.state = RunState.FAILED
             rec.error = str(e)
         return self._finish()
+
+    async def _verify(self, iteration: int, draft: ReportBody, degradations: list[str]) -> None:
+        """`verifying` (CRL-145): with `roles.verifier` set, a verdict for each claim of the
+        draft about to be audited, kept on the context for the audit's engine checks. A failure
+        after the stage retry degrades the run as a conveyor failure does (R-M11-2): the draft
+        is audited without verdicts and the report names the stage as incomplete. Unset, nothing
+        runs and nothing is recorded."""
+        self.ctx.verifications = []
+        if self.ctx.cfg.roles.verifier is None:
+            return
+        done: dict[str, ClaimVerification] = {}  # verdicts a failed attempt already returned
+        try:
+            self.ctx.verifications = await self.stage(
+                RunState.VERIFYING,
+                iteration,
+                lambda: run_verifier(self.ctx, iteration=iteration, draft=draft, done=done),
+                lambda vs: {"verdicts": [v.model_dump(mode="json") for v in vs]},
+            )
+        except (*AGENT_FAILURES, StageError) as e:
+            degradations.append(
+                self._degradation(VERIFICATION_INCOMPLETE, RunState.VERIFYING, iteration, e)
+            )
 
     async def _deliver(
         self,
@@ -464,6 +501,7 @@ class _Run:
                     for r in self.ctx.prior_reports
                 ],
                 edits=edits,
+                verifications=list(self.ctx.verifications),
             ),
         )
         await self._record_stage(
@@ -471,6 +509,27 @@ class _Run:
         )
         rec.status = status
         rec.state = RunState.COMPLETED
+
+    async def _probe(self, draft: ReportBody, iteration: int) -> None:
+        """CRL-146: the likelihood probe of the delivered draft's key judgments, recorded as the
+        `likelihood_probe` stage's output; nothing while `pipeline.likelihood_probe.samples` is 0.
+        Advisory: a failed call is recorded in the output and the run goes on unchanged."""
+        if not self.ctx.cfg.pipeline.likelihood_probe.samples:
+            return
+        if await self.observer.cancel_requested():
+            raise RunCancelled
+        started = self.now()
+        probe = await run_likelihood_probe(self.ctx, draft)
+        result = StageResult(
+            stage=PROBE_STAGE,
+            iteration=iteration,
+            ok=True,
+            output=probe.model_dump(mode="json"),
+            started_at=started,
+            finished_at=self.now(),
+        )
+        self.record.stages.append(result)
+        await self.observer.stage_recorded(self.record, result)
 
     async def _execute_check(self, report: Source) -> RunRecord:
         """A check run (CRL-94): ingest → structuring → auditing → rendering, with no gate,

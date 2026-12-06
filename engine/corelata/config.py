@@ -187,6 +187,10 @@ class RolesConfig(_Strict):
     # CRL-94: maps a finished report onto the report schema for a check run; unset, the
     # writer's model does it. Left out of the dump when unset, so `config_hash` is unchanged.
     structurer: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
+    # CRL-145: checks after conveyance, claim by claim, whether the cited passages support each
+    # claim. Unset (the default), no verifier runs: left out of the dump, so `config_hash`, the
+    # prompts and every request are unchanged.
+    verifier: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
 
     def all_roles(self) -> list[tuple[str, str]]:
         roles = [
@@ -199,6 +203,8 @@ class RolesConfig(_Strict):
             roles.append(("profiler", self.profiler.model))
         if self.structurer is not None:
             roles.append(("structurer", self.structurer.model))
+        if self.verifier is not None:
+            roles.append(("verifier", self.verifier.model))
         return roles
 
     def model_for(self, role: str) -> str:
@@ -244,6 +250,20 @@ class PriorJudgmentsConfig(_Strict):
     budget_tokens: int = Field(2000, ge=100)
 
 
+class LikelihoodProbeConfig(_Strict):
+    """CRL-146: after the last audit, each key judgment's likelihood term is re-estimated
+    `samples` times by the auditor's model from the judgment, its term masked, and its cited
+    units alone; the trace and the review screen show the spread next to the writer's term.
+    Advisory only: no finding, no revision. 0 (the default) is off, and the run is the one
+    Corelata made before the probe existed; 3 is a typical value."""
+
+    samples: int = Field(0, ge=0, le=10)
+
+
+def _probe_off(probe: LikelihoodProbeConfig) -> bool:
+    return probe.samples == 0
+
+
 class PipelineConfig(_Strict):
     """Spec §7.2 and §7.4."""
 
@@ -259,6 +279,10 @@ class PipelineConfig(_Strict):
     # (exact, after case, whitespace and punctuation are set aside) unless sources are noisy.
     quote_match_threshold: float = Field(1.0, ge=0.5, le=1.0)
     prior_judgments: PriorJudgmentsConfig = Field(default_factory=PriorJudgmentsConfig)
+    # CRL-146: left out of the dump while off, so an existing config's hash is unchanged.
+    likelihood_probe: LikelihoodProbeConfig = Field(
+        default_factory=LikelihoodProbeConfig, exclude_if=_probe_off
+    )
 
 
 _TESSERACT_LANGUAGE = re.compile(r"^[A-Za-z0-9_]{1,40}$")

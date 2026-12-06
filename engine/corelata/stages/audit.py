@@ -10,6 +10,7 @@ from corelata.quotes import QuoteCheck, quote_problems
 from corelata.schema import AuditOutput, Finding, ReportBody, Verdict
 from corelata.stages.audit_schema import audit_output_type, to_audit_output
 from corelata.stages.context import StageContext, unit_flags
+from corelata.stages.verify import verifier_problems
 from corelata.stages.write import prior_reports_payload
 from corelata.standards.schema import Checkability, ResolvedPack, Severity
 from corelata.wording import wording_problems
@@ -79,14 +80,26 @@ BOTH_FIX = (
     "Cite a source unit for each claim and copy each quote word for word from the unit it "
     "cites, or remove the claim."
 )
+VERIFIER_FIX = (
+    "Revise each claim the verifier found not supported so it says only what its cited "
+    "passages say, cite the passages that do support it, or remove it."
+)
 
 
-def _engine_evidence(unsourced: list[str], quoted: dict[str, list[str]]) -> tuple[str, str]:
+def _engine_evidence(
+    unsourced: list[str],
+    quoted: dict[str, list[str]],
+    unsupported: dict[str, list[str]] | None = None,
+) -> tuple[str, str]:
     """A failing engine finding's evidence and recommendation. Unsourced claims alone read as
-    they did before quotes existed (R-M11-6)."""
+    they did before quotes existed (R-M11-6); the verifier's problems (CRL-145) come last."""
+    unsupported = unsupported or {}
     parts = [f"claims without evidence: {', '.join(unsourced)}"] if unsourced else []
     parts += [p for problems in quoted.values() for p in problems]
+    parts += [p for problems in unsupported.values() for p in problems]
     fix = BOTH_FIX if unsourced and quoted else QUOTE_FIX if quoted else UNSOURCED_FIX
+    if unsupported:
+        fix = f"{fix} {VERIFIER_FIX}" if unsourced or quoted else VERIFIER_FIX
     return f"{ENGINE_CHECK}{'; '.join(parts)}", fix
 
 
@@ -95,24 +108,27 @@ def apply_engine_checks(
     findings: list[Finding],
     pack: ResolvedPack,
     quotes: QuoteCheck | None = None,
+    unsupported: dict[str, list[str]] | None = None,
 ) -> list[Finding]:
     """Engine-owned checks that a lenient model cannot waive (spec §8.4 invariant 1): any
     unsourced claim fails icd203.tc.8, and one cited by a key judgment fails icd206.src.2. With
     `quotes` (CRL-93, `pipeline.evidence_quotes` not `off`) a quote missing from the unit it
     cites, or with `required` a cited unit the claim does not quote, fails them the same way.
     With the lexicon's wording lists (CRL-136, `corelata.wording`) a key judgment or judgment
-    claim whose uncertainty wording breaks ICD 203 D.6.e(2) fails icd203.tc.2. A rule the
-    auditor already failed keeps the auditor's finding, with any quote or wording problems
-    added to its evidence."""
+    claim whose uncertainty wording breaks ICD 203 D.6.e(2) fails icd203.tc.2. With
+    `unsupported` (CRL-145, `stages.verify.verifier_problems`) each claim the verifier found
+    `not_supported` fails icd203.tc.8 the same way. A rule the auditor already failed keeps the
+    auditor's finding, with any quote, verifier or wording problems added to its evidence."""
     unsourced = [c.id for c in draft.unsourced_claims()]
     quoted = quote_problems(draft, quotes) if quotes is not None else {}
     in_judgments = {cid for kj in draft.key_judgments for cid in kj.claim_ids}
     order = [c.id for c in draft.claims]
     overrides = {
-        "icd203.tc.8": (unsourced, quoted),
+        "icd203.tc.8": (unsourced, quoted, unsupported or {}),
         "icd206.src.2": (
             [cid for cid in unsourced if cid in in_judgments],
             {cid: p for cid, p in quoted.items() if cid in in_judgments},
+            {},
         ),
     }
     known = set(pack.rule_ids())
@@ -122,10 +138,11 @@ def apply_engine_checks(
         if f.rule_id == WORDING_RULE and wording.problems:
             out.append(_wording_finding(f, wording.problems, wording.claim_ids, order))
             continue
-        bad_unsourced, bad_quotes = overrides.get(f.rule_id, ([], {}))
-        if (bad_unsourced or bad_quotes) and f.rule_id in known and f.verdict is not Verdict.FAIL:
-            evidence, fix = _engine_evidence(bad_unsourced, bad_quotes)
-            ids = set(bad_unsourced) | set(bad_quotes)
+        bad_unsourced, bad_quotes, bad_support = overrides.get(f.rule_id, ([], {}, {}))
+        failing = bad_unsourced or bad_quotes or bad_support
+        if failing and f.rule_id in known and f.verdict is not Verdict.FAIL:
+            evidence, fix = _engine_evidence(bad_unsourced, bad_quotes, bad_support)
+            ids = set(bad_unsourced) | set(bad_quotes) | set(bad_support)
             f = f.model_copy(
                 update={
                     "verdict": Verdict.FAIL,
@@ -134,11 +151,13 @@ def apply_engine_checks(
                     "recommendation": fix,
                 }
             )
-        elif bad_quotes and f.rule_id in known:
-            # The auditor failed the rule too: its finding stands, and the engine's quote
-            # problems are added to it so a misquote is never hidden behind the auditor's text.
-            ids = set(f.claim_ids) | set(bad_quotes)
-            problems = "; ".join(p for found in bad_quotes.values() for p in found)
+        elif (bad_quotes or bad_support) and f.rule_id in known:
+            # The auditor failed the rule too: its finding stands, and the engine's quote and
+            # verifier problems are added to it so a misquote or an unsupported claim is never
+            # hidden behind the auditor's text.
+            ids = set(f.claim_ids) | set(bad_quotes) | set(bad_support)
+            added = [*bad_quotes.values(), *bad_support.values()]
+            problems = "; ".join(p for found in added for p in found)
             f = f.model_copy(
                 update={
                     "evidence": f"{f.evidence}; {ENGINE_CHECK}{problems}"
@@ -172,11 +191,16 @@ def _wording_finding(f: Finding, problems: list[str], ids: list[str], order: lis
 
 
 def engine_only_findings(
-    draft: ReportBody, pack: ResolvedPack, iteration: int, quotes: QuoteCheck | None = None
+    draft: ReportBody,
+    pack: ResolvedPack,
+    iteration: int,
+    quotes: QuoteCheck | None = None,
+    unsupported: dict[str, list[str]] | None = None,
 ) -> list[Finding]:
     """Spec §8.4 invariant 1 without an auditor (R-M11-6): the engine fails icd203.tc.8 on every
     unsourced or misquoted claim and icd206.src.2 on one a key judgment cites, and (CRL-136)
-    icd203.tc.2 on a judgment's uncertainty wording; it asserts nothing else."""
+    icd203.tc.2 on a judgment's uncertainty wording, and (CRL-145) icd203.tc.8 on a claim the
+    verifier found not supported; it asserts nothing else."""
     rules = {r.id: r for r in pack.rules}
     seeds = [
         Finding(
@@ -190,7 +214,8 @@ def engine_only_findings(
         for rid in ("icd203.tc.8", "icd206.src.2", WORDING_RULE)
         if rid in rules
     ]
-    return [f for f in apply_engine_checks(draft, seeds, pack, quotes) if f.verdict is Verdict.FAIL]
+    checked = apply_engine_checks(draft, seeds, pack, quotes, unsupported)
+    return [f for f in checked if f.verdict is Verdict.FAIL]
 
 
 def merge_engine_findings(previous: list[Finding], engine: list[Finding]) -> list[Finding]:
@@ -334,8 +359,9 @@ async def run_auditor(
         for r in ctx.pack.rules
     ]
     findings = apply_initial_coverage(findings, ctx.initial_coverage)
+    unsupported = verifier_problems(ctx.verifications)
     return AuditOutcome(
-        apply_engine_checks(draft, findings, ctx.pack, ctx.quote_check()), out.summary
+        apply_engine_checks(draft, findings, ctx.pack, ctx.quote_check(), unsupported), out.summary
     )
 
 

@@ -7,7 +7,15 @@ import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
 import { NOTE_MAX_LENGTH } from "../../lib/limits";
 import { quoteSpans } from "../../lib/quotes";
-import { CLAIM_KIND, CLAIM_MARK, citedByText, plural, SENTENCE_ORIGIN } from "../../lib/words";
+import {
+  CLAIM_KIND,
+  CLAIM_MARK,
+  SUPPORT,
+  citedByText,
+  plural,
+  SENTENCE_ORIGIN,
+} from "../../lib/words";
+import { doubtful, SupportFilter, SupportNote, verdictsByClaim } from "./ClaimSupport";
 
 /** A unit's text with the words the claim quotes from it marked (CRL-93). A quote the browser
  * cannot find marks nothing; with none found the whole unit reads as before quotes existed. */
@@ -113,6 +121,11 @@ export function ProvenanceTab({
     const sentence = report.data?.metadata.edits?.sentences.find((s) => s.claim_id === claimId);
     return sentence ? SENTENCE_ORIGIN[sentence.origin] : null;
   };
+  // CRL-145: the verifier's verdicts, and the filter to the claims it doubts
+  const verdicts = verdictsByClaim(report.data);
+  const [onlyDoubtful, setOnlyDoubtful] = useState(false);
+  const doubted = (report.data?.claims ?? []).filter((c) => doubtful(verdicts.get(c.id)));
+  const shown = onlyDoubtful ? doubted : (report.data?.claims ?? []);
   // the section takes its name from its heading and the list its own, so a screen reader does
   // not announce "Evidence for claim X" three times (CRL-161)
   const evidenceHeadingId = useId();
@@ -120,9 +133,15 @@ export function ProvenanceTab({
     <div className="provenance">
       {report.isPending ? <Loading what="Loading claims" /> : null}
       {report.error ? <ErrorMessage error={report.error} /> : null}
+      {verdicts.size > 0 ? (
+        <SupportFilter on={onlyDoubtful} count={doubted.length} onChange={setOnlyDoubtful} />
+      ) : null}
+      {report.data && onlyDoubtful && doubted.length === 0 ? (
+        <p className="muted">The verifier found no claim partly or not supported.</p>
+      ) : null}
       {report.data ? (
         <ul aria-label="Claims" className="claims">
-          {report.data.claims.map((c) => (
+          {shown.map((c) => (
             <li key={c.id}>
               <button
                 type="button"
@@ -138,6 +157,7 @@ export function ProvenanceTab({
                     c.likelihood_term,
                     plural((c.evidence ?? []).length, "passage"),
                     originOf(c.id),
+                    verdicts.has(c.id) ? SUPPORT[verdicts.get(c.id)!.verdict] : null,
                     markOf(c.id) ? CLAIM_MARK[markOf(c.id)!.mark] : null,
                   ]
                     .filter(Boolean)
@@ -156,6 +176,7 @@ export function ProvenanceTab({
       {claim.data ? (
         <section aria-labelledby={evidenceHeadingId} className="evidence">
           <h3 id={evidenceHeadingId}>Evidence for claim {selectedClaim}</h3>
+          <SupportNote verification={verdicts.get(claim.data.claim.id)} />
           <ul aria-label="Passages">
             {claim.data.evidence.map((u) => (
               <li key={u.ref}>

@@ -45,6 +45,7 @@ def test_shipped_scenarios_load_and_are_the_known_set():
         "thin-material",
         "unsourced-fixed-one-loop",
         "unsourced-unfixable",
+        "unsupported-claim-fixed-one-loop",
     ]
     assert all(p.suffix == ".yaml" for p in SCENARIOS_DIR.iterdir() if p.is_file())
 
