@@ -75,15 +75,21 @@ from corelata.schema import (
 )
 from corelata.schema.report import Paragraph
 from corelata.stages.structure import norm, split_sentences
-from corelata.standards.schema import ResolvedPack
+from corelata.standards.schema import ASSUMPTIONS, INDICATORS, ResolvedPack
 
 # How alike (difflib's ratio, case set aside) a new sentence and a delivered sentence that is
 # gone must be for the new one to count as the analyst's rewrite of it.
 SIMILAR = 0.6
 # The sections every render adds after the report's own: never the analyst's text to check.
 GENERATED = frozenset({QUOTES_TITLE, DEGRADATION_TITLE, APPENDIX_TITLE, PRODUCTION_TITLE})
-# The template's own sections; the analysis is read from every other heading.
-TEMPLATE_HEADINGS = frozenset(SECTION_TITLES.values())
+# The template's own sections in every pack; the analysis is read from every other heading.
+# CRL-147: the optional `assumptions` and `indicators` sections are the template's only in a pack
+# that lists them (`template_headings`), so a writer's own analysis section headed "Indicators"
+# or "Key assumptions" in any other pack is analysis.
+OPTIONAL_SECTIONS = (ASSUMPTIONS, INDICATORS)
+TEMPLATE_HEADINGS = frozenset(
+    title for section, title in SECTION_TITLES.items() if section not in OPTIONAL_SECTIONS
+)
 _NUMBERED = re.compile(r"^\d+\.\s+")
 # A sentence ending in its paragraph's source reference numbers, as a DOCX re-read joins them
 # (`_sentences` says when they are set aside).
@@ -147,6 +153,13 @@ def _variants(
     return {norm(h + b + t) for h in heads for b in bodies for t in tails}
 
 
+def template_headings(pack: ResolvedPack) -> frozenset[str]:
+    """The headings of the template's own sections in the delivered report rendered with `pack`
+    (the delivered run's pack as snapshotted, not a check's `for_check` copy)."""
+    order = pack.template.section_order
+    return TEMPLATE_HEADINGS | {SECTION_TITLES[s] for s in OPTIONAL_SECTIONS if s in order}
+
+
 def _html_footer(report: Report) -> str:
     """The line the HTML render ends with (`render/templates/report.html.j2`), outside the
     outline: Corelata's text, never the analyst's."""
@@ -159,7 +172,9 @@ def _html_footer(report: Report) -> str:
     )
 
 
-def _delivered(report: Report, pack: ResolvedPack, sources: list[Source]) -> _Delivered:
+def _delivered(
+    report: Report, pack: ResolvedPack, sources: list[Source], headings: frozenset[str]
+) -> _Delivered:
     out = _Delivered()
     footer = _html_footer(report)
     out.lines[footer] = footer
@@ -170,7 +185,7 @@ def _delivered(report: Report, pack: ResolvedPack, sources: list[Source]) -> _De
     for block in build_outline(report, pack, sources):
         if isinstance(block, Heading):
             generated = block.text in GENERATED
-            template = block.text in TEMPLATE_HEADINGS
+            template = block.text in headings
             continue
         if isinstance(block, Marking | Title) or generated:
             continue
@@ -257,7 +272,7 @@ def _similarity(a: str, b: str) -> float:
 
 
 def _place(
-    blocks: list[_Block], sentences: list[_Sentence]
+    blocks: list[_Block], sentences: list[_Sentence], headings: frozenset[str]
 ) -> tuple[dict[int, int], list[tuple[str, _Block]]]:
     """Which delivered block each sentence of the edited report stands in (a position -> the
     block's index), and the delivered sentences that are gone, each with its block. Counted and
@@ -273,7 +288,7 @@ def _place(
       paragraphs last: a sentence the analyst deleted from a paragraph is missed there even when
       the same words stand elsewhere."""
     keys = [s.text for s in sentences]
-    template = [s.heading in TEMPLATE_HEADINGS for s in sentences]
+    template = [s.heading in headings for s in sentences]
     units: dict[int, list[int]] = {}
     for i, s in enumerate(sentences):
         units.setdefault(s.unit, []).append(i)
@@ -317,6 +332,7 @@ class Alignment:
 
     report: Source  # the edited report's visible units
     sentences: list[_Sentence]
+    template_headings: frozenset[str]  # the delivered pack's (`template_headings`)
     delivered: DeliveredRun
     claim_at: list[str | None]  # the carried delivered claim each sentence is, if any
     new: list[int]  # the positions of the analyst's sentences, in order
@@ -356,14 +372,15 @@ def align(
     """Align the edited `report` with the delivered report, rendered with `pack` and the run's
     `sources` as the analyst received it. Pure: no model is called."""
     [report] = model_view([report])
-    shown = _delivered(delivered.report, pack, sources)
+    headings = template_headings(pack)
+    shown = _delivered(delivered.report, pack, sources, headings)
     sentences = _read(report, pack.lexicon.handling_markings, shown)
     keys = [s.text for s in sentences]
     pool = {s for b in shown.blocks for s in b.sentences} | shown.other
     claims = delivered.report.claims
     paragraphs = [b for b in shown.blocks if b.role == "para"]
     listing = {c.id: [b for b in paragraphs if c.id in b.claim_ids] for c in claims}
-    block_of, missing = _place(shown.blocks, sentences)
+    block_of, missing = _place(shown.blocks, sentences, headings)
     broken = {b for _, b in missing}
     # Where a delivered claim stands. One whose text the analysis has word for word is its
     # sentences there (`in_analysis`); a copy of them under one of the template's headings (a key
@@ -383,7 +400,7 @@ def align(
         elif parts and not listing[c.id] and all(p in pool for p in parts):
             verbatim[c.id] = parts
             anywhere.add(c.id)
-    template = [s.heading in TEMPLATE_HEADINGS for s in sentences]
+    template = [s.heading in headings for s in sentences]
 
     claim_at: list[str | None] = [None] * len(keys)
     for c in claims:  # a claim written word for word: its sentences, consecutive
@@ -509,6 +526,7 @@ def align(
     return Alignment(
         report=report,
         sentences=sentences,
+        template_headings=headings,
         delivered=delivered,
         claim_at=claim_at,
         new=new,
@@ -571,7 +589,7 @@ def _analysis(a: Alignment, new_id: dict[int, str], only_new: bool = False) -> l
     sections: list[Section] = []
     for unit, positions in units.items():
         heading = a.sentences[positions[0]].heading
-        if heading in TEMPLATE_HEADINGS:
+        if heading in a.template_headings:
             continue
         ids = [a.claim_at[i] or new_id.get(i) for i in positions]
         ids += [] if only_new else a.paragraph_claims.get(unit, [])

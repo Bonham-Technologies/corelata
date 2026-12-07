@@ -27,7 +27,11 @@ for later. The owner chose option A: new optional template sections, off in ever
   (`ResolvedPack.for_check`), the engine does not fail `icd203.tc.3` or `tc.4` for missing
   entries, and the auditor still judges both rules from the report's prose. A check of a report
   an analyst edited (CRL-168) keeps the delivered indicators and the key assumptions of the claims
-  it carries over; an entry whose claim the analyst deleted goes with it.
+  it carries over; an entry whose claim the analyst deleted goes with it. The check's stages
+  read the pack without the sections also after an oversize retry re-reads it (spec §7.5). The
+  edited-report alignment reads "Key assumptions" and "Indicators" as the template's own headings
+  only when the delivered run's snapshotted pack lists the sections; in any other pack a writer's
+  analysis section of either name is analysis, as before CRL-147.
 - **R-CRL147-4 (numbers, not ids).** Key judgments and alternatives have no ids, so entries name
   them by number from 1, as the reader counts them; adding ids would change the schema of packs
   without the sections. Because the numbers name positions, the conveyor may not reorder, add or
@@ -53,6 +57,10 @@ for later. The owner chose option A: new optional template sections, off in ever
 - The key judgments are not numbered in the renders, so "Key judgment 2." asks the reader to
   count them; numbering the key judgments when the report has indicators would change those
   renders' list and the edited-report alignment (CRL-168) that reads them back.
+- With the sections on, an analyst's edit to an `if_wrong` or indicator text in a delivered
+  report is checked as a new claim, but the derived report keeps the delivered entry's text, as
+  an edit to the gaps is handled; carrying the edited wording into the entry would need the
+  alignment to read the entries back.
 - A profile switch (`template: {assumptions: false}` or `true`) for a team that wants the sections
   on or off without editing the pack's template.
 - The claim provenance (`cited_by`) and the review screen's Claims tab do not yet list a claim's

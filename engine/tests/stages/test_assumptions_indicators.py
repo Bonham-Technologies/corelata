@@ -24,6 +24,7 @@ from corelata.assumptions import (
 from corelata.ingest.units import source_from_paragraphs
 from corelata.llm.agent import CallLog
 from corelata.llm.schema import strict_json_schema
+from corelata.llm.types import ContextOverflowError
 from corelata.pipeline import RunOptions, run_check
 from corelata.prompts.library import PromptLibrary
 from corelata.render.docx import render_docx
@@ -481,6 +482,38 @@ async def test_a_check_is_not_held_to_the_sections(house, fake_backend):
         if f.rule_id in ("icd203.tc.3", "icd203.tc.4") and f.evidence.startswith(ENGINE_CHECK)
     ]
     assert rec.pack_snapshot["template"]["section_order"].count("assumptions") == 1
+
+
+async def test_a_check_is_not_held_to_the_sections_after_an_overflow_retry(house, fake_backend):
+    """R-CRL147-3 through the spec §7.5 retry: the halved retry re-reads the pack the stages
+    use, and a check's pack still has neither section."""
+    fake_backend.script("structurer", ContextOverflowError("too big"))
+    report = source_from_paragraphs(
+        REPORT_ID,
+        [
+            "Varna port capacity expansion is likely to matter to shippers.",
+            "The port of Varna expanded its container capacity in 2025.",
+        ],
+        name="report.txt",
+    )
+    rec = await run_check(
+        house,
+        [text_source("src1", *PORT)],
+        report,
+        RunOptions(value_statement="Varna port capacity expansion matters to shippers"),
+        backends={"fake": fake_backend},
+        prompts=PromptLibrary(),
+        log=CallLog(),
+    )
+    assert rec.state is RunState.COMPLETED
+    structurers = [r for r in fake_backend.requests if "structur" in r.messages[0].content]
+    assert len(structurers) == 2
+    assert "assumptions" not in structurers[-1].json_schema["properties"]
+    assert not [
+        f
+        for f in rec.findings
+        if f.rule_id in ("icd203.tc.3", "icd203.tc.4") and f.evidence.startswith(ENGINE_CHECK)
+    ]
 
 
 async def test_an_edited_report_keeps_the_assumption_of_a_carried_claim(house, fake_backend):
