@@ -523,7 +523,10 @@ export interface components {
             date_of_information?: string | null;
             /** Descriptor */
             descriptor?: string | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Handling Marking */
             handling_marking?: string | null;
