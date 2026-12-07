@@ -376,6 +376,25 @@ config/packs/icd203-base/
   pack's lists come from the ICD 203 table; edit them in `lexicon.yaml`. A profile that mixes rows
   on purpose (ICD 203 then asks for a disclaimer) relaxes the check by disabling `icd203.tc.2` or
   overriding its severity to `minor`. The model is not sent these lists.
+- **Key assumptions and indicators (ICD 203).** A template whose `section_order` lists
+  `assumptions` has the writer state each claim of kind `assumption` once more under "Key
+  assumptions", with what changes if it proves wrong (`if_wrong`) and the key judgments that rest
+  on it; one that lists `indicators` has it tie each indicator to the key judgment or alternative
+  it would move, under "Indicators". Put them where the reader should meet them, for example
+  before `gaps_and_indicators`:
+
+  ```yaml
+  section_order: [title, handling_marking, key_judgments, scope_note, sources, source_summary,
+                  analysis, alternatives, assumptions, indicators, gaps_and_indicators]
+  ```
+
+  The engine then fails `icd203.tc.3` for an assumption claim with no entry or an empty
+  `if_wrong`, and `icd203.tc.4` for a key judgment below high confidence that no indicator would
+  move, as engine findings the writer revises (`engine check: key judgment 1 (moderate
+  confidence) has no indicator that would move it`). The base pack does not list them, and a
+  pack without them runs, prompts and renders exactly as before; installed packs are never
+  overwritten on upgrade, so add them to your own `template.yaml`. A check run (`corelata
+  check`) is not held to them: a report someone else wrote has no such entries to map.
 - `draft: true` marks a profile that is still under review. A run cannot use a draft profile;
   remove the flag when the team has approved it.
 - `standards.default_pack` (default `icd203-base`) and `standards.default_profile` choose what a

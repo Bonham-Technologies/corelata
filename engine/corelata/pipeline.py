@@ -164,6 +164,7 @@ class _Run:
         )
         self.pack = pack
         self.found = options.prior_reports
+        self.checked = options.checked_report
         given = self._read_prior_reports()
         self.ctx.reviewer_findings = list(options.reviewer_findings)
         if options.reviewer_findings:
@@ -175,7 +176,6 @@ class _Run:
             if options.max_iterations is None
             else options.max_iterations
         )
-        self.checked = options.checked_report
         self.derived_from = options.derived_from
         self.record = RunRecord(
             corelata_version=__version__,
@@ -209,7 +209,8 @@ class _Run:
     def _read_prior_reports(self) -> list[PriorReport] | None:
         """The earlier accepted reports this run is given (CRL-97), newest first, each marked
         `cut` or not by `pipeline.prior_judgments`; None without project memory. The kept ones
-        go on the context, and the pack the stages read follows them."""
+        go on the context, and the pack the stages read follows them; a check's is never held to
+        the writer's sections (CRL-147), also when an oversize retry reads them again."""
         limits = self.ctx.cfg.pipeline.prior_judgments
         if self.found is None or limits.max_reports == 0:
             given = None
@@ -221,7 +222,8 @@ class _Run:
                 bytes_per_token=self.ctx.bytes_per_token("writer"),
             )
         self.ctx.prior_reports = [r for r in given or [] if not r.cut]
-        self.ctx.pack = self.pack.for_run(prior_reports=bool(self.ctx.prior_reports))
+        pack = self.pack.for_run(prior_reports=bool(self.ctx.prior_reports))
+        self.ctx.pack = pack if self.checked is None else pack.for_check()
         return given
 
     def _reads_prior_reports(self) -> bool:
