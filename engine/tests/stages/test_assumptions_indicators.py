@@ -176,16 +176,25 @@ async def test_a_base_pack_run_asks_for_neither_and_fails_neither(run, fake_back
 # --- the sections on: schema, prompt, validator, shaping --------------------------------------
 
 
+def _ref_siblings(node: object) -> list[dict]:
+    """Every `$ref` in a schema that has another keyword beside it."""
+    if isinstance(node, list):
+        return [found for item in node for found in _ref_siblings(item)]
+    if not isinstance(node, dict):
+        return []
+    here = [node] if "$ref" in node and len(node) > 1 else []
+    return here + [found for value in node.values() for found in _ref_siblings(value)]
+
+
 def test_the_sections_add_their_fields_inside_the_strict_subset():
     model = report_output_type(REFS, SOURCE_IDS, assumptions=True, indicators=True)
     schema = model.model_json_schema()
     assert list(schema["properties"])[-2:] == ["assumptions", "indicators"]
     assert schema["properties"]["assumptions"]["items"] == {"$ref": "#/$defs/KeyAssumption"}
-    assert schema["$defs"]["Indicator"]["properties"]["moves"] == {
-        "$ref": "#/$defs/IndicatorMoves",
-        "description": "What it would move: a key judgment or an alternative hypothesis",
-    }
+    # OpenAI's strict subset refuses keywords next to a `$ref`
+    assert schema["$defs"]["Indicator"]["properties"]["moves"] == {"$ref": "#/$defs/IndicatorMoves"}
     strict = strict_json_schema(schema)
+    assert not _ref_siblings(strict)
     assert strict["required"][-2:] == ["assumptions", "indicators"]
     for name in ("KeyAssumption", "Indicator"):
         item = strict["$defs"][name]

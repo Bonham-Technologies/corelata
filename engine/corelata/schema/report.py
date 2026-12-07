@@ -262,11 +262,12 @@ class Indicator(BaseModel):
     D.6.e(4)): asked for when the template has an `indicators` section."""
 
     text: str = Field(description="An observable development to watch for")
-    moves: IndicatorMoves = Field(
-        description="What it would move: a key judgment or an alternative hypothesis"
-    )
+    # no description: OpenAI's strict subset refuses keywords next to a `$ref`
+    moves: IndicatorMoves
     ref: int = Field(
-        description="Which one, by number: 1 for the first in key_judgments or in alternatives"
+        description='What it would move, by number: with moves "judgment" a key judgment (1 for '
+        'the first in key_judgments), with moves "alternative" an alternative hypothesis (1 for '
+        "the first in alternatives)"
     )
 
 

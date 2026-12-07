@@ -387,11 +387,10 @@
       "description": "A development to watch for, tied to the judgment it would move (CRL-147, ICD 203\nD.6.e(4)): asked for when the template has an `indicators` section.",
       "properties": {
         "moves": {
-          "$ref": "#/$defs/IndicatorMoves",
-          "description": "What it would move: a key judgment or an alternative hypothesis"
+          "$ref": "#/$defs/IndicatorMoves"
         },
         "ref": {
-          "description": "Which one, by number: 1 for the first in key_judgments or in alternatives",
+          "description": "What it would move, by number: with moves \"judgment\" a key judgment (1 for the first in key_judgments), with moves \"alternative\" an alternative hypothesis (1 for the first in alternatives)",
           "title": "Ref",
           "type": "integer"
         },
