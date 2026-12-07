@@ -70,6 +70,7 @@ async def test_the_next_run_reads_the_accepted_report_and_its_trace_keeps_it(
     [given] = record.prior_reports
     first_report = (await service.get_run_record(services.db, first)).report
     assert given.run_id == str(first) and given.title == first_report.title and not given.cut
+    assert given.handling_marking == first_report.handling_marking  # CRL-169
     assert [j.text for j in given.key_judgments] == [k.text for k in first_report.key_judgments]
     [writer] = _writer_payloads(fake_backend)
     assert [p["run_id"] for p in writer["prior_reports"]] == [str(first)]

@@ -15,6 +15,7 @@ export const STATED_FIELDS: { field: Field; label: string; long?: boolean }[] = 
   { field: "date_of_information", label: "Date of information" },
   { field: "origin", label: "Origin" },
   { field: "access", label: "Access" },
+  { field: "handling_marking", label: "Handling marking" },
 ];
 
 function filled(stated: SourceStatement | undefined): Required<SourceStatement> {
@@ -24,6 +25,7 @@ function filled(stated: SourceStatement | undefined): Required<SourceStatement> 
     date_of_information: stated?.date_of_information ?? "",
     origin: stated?.origin ?? "",
     access: stated?.access ?? "",
+    handling_marking: stated?.handling_marking ?? "",
   };
 }
 
@@ -47,6 +49,7 @@ export function SourceDetails({ projectId, source }: { projectId: string; source
   const suggestions: Partial<Record<Field, string[]>> = {
     descriptor: lexicon?.source_descriptors,
     access: lexicon?.source_access,
+    handling_marking: lexicon?.handling_markings,
   };
 
   function close() {

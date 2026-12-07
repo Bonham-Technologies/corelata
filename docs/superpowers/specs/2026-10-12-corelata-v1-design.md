@@ -52,7 +52,7 @@ standing for a claim that is gone, to the structurer and the auditor. `report.me
 one. The review model (accept or return once) is unchanged and there is no in-app editing.
 Rulings R-CRL168-1 to R-CRL168-8 in `docs/crl-94-followups.md`.
 
-**Out of scope for v1** (see §15): PDF rendering, user management and billing, live web collection, multiple report products in the base pack, classification-guide enforcement beyond a handling marking string, bundled models.
+**Out of scope for v1** (see §15): PDF rendering, user management and billing, live web collection, multiple report products in the base pack, classification-guide enforcement beyond ordering handling markings (CRL-169), bundled models.
 
 ## §2 Context and decisions
 
@@ -217,7 +217,7 @@ Ordered sections for the v1 product: `title`, `handling_marking`, `key_judgments
 
 ### §6.4 Lexicon
 
-ICD 203 likelihood terms with bands: almost no chance 1–5%, very unlikely 5–20%, unlikely 20–45%, roughly even chance 45–55%, likely 55–80%, very likely 80–95%, almost certain 95–99%. Confidence levels high, moderate, low with the ICD 203 definitions. ICD 206 source descriptor phrases. Handling markings as an allowed list (default `UNCLASSIFIED`, with the customer adding theirs). The auditor fails `icd203.tc.2` when a judgment uses a likelihood term not in the lexicon.
+ICD 203 likelihood terms with bands: almost no chance 1–5%, very unlikely 5–20%, unlikely 20–45%, roughly even chance 45–55%, likely 55–80%, very likely 80–95%, almost certain 95–99%. Confidence levels high, moderate, low with the ICD 203 definitions. ICD 206 source descriptor phrases. Handling markings as an allowed list (default `UNCLASSIFIED`, with the customer adding theirs), which a lexicon may declare ordered so the engine sets the report's marking from its sources' (CRL-169 amendment, end of §6.5). The auditor fails `icd203.tc.2` when a judgment uses a likelihood term not in the lexicon.
 
 ### §6.5 Profile
 
@@ -256,6 +256,26 @@ paraphrased) and its evidence is the source summary section, or the scope note o
 of a report without one. The base pack is version 1.1.0; `corelata pack diff` between 1.0.0 and
 1.1.0 lists that rule's `text`, `source` and `evidence_required`, `section_order added:
 ['source_summary']` and `source_access`.
+
+CRL-169 amendment (marking from the sources, phase 1): the lexicon may declare
+`handling_markings_order: least_to_most_restrictive`, which makes `handling_markings` an ordered
+list (least restrictive first, each marking once). The analyst states each source's
+`handling_marking` from that list (with the other source details of CRL-138); the engine, not the
+model, sets the report's marking to the most restrictive marking among all the run's sources, cited
+or not (each has its entry in the report's sources section and the writer reads its units), and the
+earlier accepted reports the writer reads (§7.4; `changes_from_previous` may quote them) and, on a
+return's rerun, the returned report (its writer reads the disputed claims verbatim, §10.1), and
+records the rule and the deciding source, earlier report or returned report (§8.1). The ticket named the cited
+sources; that would under-mark a report naming an uncited source, so every source counts
+(R-CRL169-2). Every source of a run must state a marking under an ordered list, and under an
+unordered one as soon as any source of the run states one: otherwise the run is refused when queued,
+and stops at `ingesting` before any model call, naming each source without one; under an ordered
+list so does a run given an earlier report whose marking is not on it, and a return's rerun whose
+returned report's marking is not on it or no longer recorded (R-CRL169-10). A profile may not add
+markings to an ordered list (load error). An absent order, as in the base pack, is left out of the
+dump, so such a pack behaves and hashes as before. Corelata orders markings; it does not interpret a
+classification guide, reason about derivative classification or combine dissemination controls, and
+portion marks are phase 2 (§15).
 
 ### §6.6 Snapshot
 
@@ -432,6 +452,21 @@ renders place it right after the key judgments (or before the appendices when a 
 no key judgments).
 
 Validation at the schema level: every `claim_id` referenced exists in `claims`; every `evidence` unit id exists among the run's units; every `likelihood_term`, if present, is in the lexicon; `handling_marking` is in the allowed list.
+
+CRL-169 amendment: when the lexicon orders its handling markings (§6.4), the writer's and conveyor's
+per-call schema leaves out `handling_marking`, the reply is parsed without it, and the engine sets
+it after every reply to the most restrictive of the markings the analyst stated for all the run's
+sources, those of the earlier reports the writer read (`PriorReport.handling_marking`, read from
+the accepted report; one off the list fails the stage) and, on a return's rerun, that of the
+returned report (read from the parent run's report; one off the list or unrecorded fails the
+stage); the allowed-list check above applies only when the model chooses the marking. The stage
+output and `ReportMetadata.marking` record how (`MarkingBasis{marking, source_id, rule, sources,
+prior_reports, prior_report_id, returned_report_id, returned_report_marking}`, the deciding source
+being the first in run order with the marking, or, when no source has it, `source_id` null and the
+first earlier report with it, or, when neither has it, the returned report); `ReportMetadata.marking`
+is left out when the model chose it. The banner never falls below any run source's, earlier
+report's or returned report's marking (property test). A check
+run keeps the marking of the report it checks.
 
 M12 amendment (CRL-29): the writer and the conveyor send a per-call variant of `ReportBody`
 (`stages/report_schema.py`) whose `Claim.evidence` items are an enum of the run's unit ids (every
@@ -994,7 +1029,10 @@ M6 may slip past the first customer deployment.
   reports in the same project (§7.4). Memory across projects or of reports written outside
   Corelata stays out of scope.
 - Visual information generation (`icd203.tc.9`).
-- Classification guide enforcement beyond the handling marking allowed list.
+- Classification guide enforcement beyond the handling marking allowed list and, since CRL-169,
+  ordering it: the engine sets the banner to the most restrictive marking of the run's sources,
+  the earlier reports the writer reads and, on a return's rerun, the returned report (§6.4). Still out of scope: portion marks (CRL-169
+  phase 2), derivative-classification reasoning, and combining dissemination controls.
 - User management, billing, cost estimation.
 - Live collection or search.
 - Bundled models.

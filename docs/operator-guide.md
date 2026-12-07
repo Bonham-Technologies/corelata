@@ -1104,6 +1104,63 @@ review screen's Sources tab marks each value "stated by analyst" or "inferred by
 keeps the values it was queued with: an edit changes reports started after it, and a return. A
 check (`kind: check`) does not apply them: it audits the report as its author wrote it.
 
+### The report's handling marking
+
+By default the writer picks the report's handling marking (the banner) from the pack's
+`handling_markings`. A pack can instead have Corelata set it from the sources (CRL-169): list the
+markings in the lexicon from least to most restrictive and declare the order.
+
+```yaml
+# lexicon.yaml
+handling_markings: [UNCLASSIFIED, CUI, CONFIDENTIAL, SECRET]
+handling_markings_order: least_to_most_restrictive
+```
+
+Then state each source's marking, from that list, as you state its other details: **Details** on
+the new report page, the `handling_marking` form field of an upload or `PATCH
+/api/projects/{id}/sources/{sid}`, or `corelata source set <source-id> --project "Black Sea"
+--handling-marking SECRET` (also `corelata ingest --handling-marking`). The writer is no longer
+asked for the marking: after every draft and every revision Corelata sets it to the most
+restrictive marking among all the run's sources, the earlier accepted reports of the project
+that the writer reads and, when the run is the revision of a report returned with disputed
+claims, that returned report. The review screen's Sources tab shows each source's stated marking,
+which source (or earlier report, or returned report) set the banner and by what rule, and a
+revision's returned report's marking; the trace records the same (`docs/trace-format.md`).
+
+Every source of the run counts, cited or not: each one has its entry in the report's sources
+section, with the descriptor and origin you stated, and the writer reads all of them. Earlier
+accepted reports count too when project memory is on (`pipeline.prior_judgments`), because the
+report may quote their key judgments: a report that reads a SECRET earlier report is SECRET. So a
+source more restrictive than the report should be must be left out of the run, not just left
+uncited; and where earlier reports of the project carry a more restrictive marking than the new
+report should, run without them (`pipeline.prior_judgments.max_reports: 0`).
+
+A return with disputed claims hands the revision's writer the text of each disputed claim, so the
+revision is never marked below the report you returned, even when it no longer reads what raised
+that report (say you set `max_reports: 0` before returning it). To get a less restrictive report,
+start a new run rather than returning the old one. A return with a note and no disputed claim hands
+the writer only your note, so it does not count the returned report's marking: keep classified
+text out of review notes, as out of any writer guidance.
+
+Corelata refuses to guess. A run whose sources do not all have a stated marking is refused when it
+is queued, naming each source without one, and stops before any model is called if one slips
+through; so is a run in which some sources state a marking and others do not, even under a pack
+without an order. Under an ordered pack a run that would read an earlier report whose marking is not
+on the list (accepted under another list, say) stops at its start too: add the marking to the list
+in its place, or run without project memory. So does the revision of a returned report whose
+marking is not on the list or can no longer be read (its run deleted): start a new run instead. A team profile cannot add markings to an ordered list
+(where would they rank?): add them to the pack's lexicon in their place. A pack without
+`handling_markings_order` behaves and hashes exactly as before. A check (`kind: check`) keeps the
+marking of the report it checks.
+
+Corelata orders markings; it does not interpret a classification guide. It does no derivative
+classification reasoning, does not mark portions or paragraphs, and does not combine dissemination
+controls or caveats (`NOFORN`, `REL TO`, `ORCON` and the like): each entry of the list is one opaque
+marking, and the banner is the latest one in the list that a source of the run, an earlier report
+it reads or the report it revises carries. If your markings need controls combined, list each combination you use as its own
+entry in its place in the order, or keep a person responsible for the banner. Checking the banner
+against your classification guide remains the reviewer's job.
+
 ### Removing a source or a project
 
 A file uploaded by mistake, or a whole project that should not exist, is removed from the command

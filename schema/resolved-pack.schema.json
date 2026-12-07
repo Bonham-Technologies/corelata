@@ -66,6 +66,19 @@
           "title": "Handling Markings",
           "type": "array"
         },
+        "handling_markings_order": {
+          "anyOf": [
+            {
+              "const": "least_to_most_restrictive",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Handling Markings Order"
+        },
         "likelihood": {
           "items": {
             "$ref": "#/$defs/LikelihoodTerm"

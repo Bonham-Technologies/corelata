@@ -68,7 +68,7 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
 - Delivered: `report` — the final conveyed draft (the writer's when the conveyance was skipped)
   plus `metadata` (`run_id`, `pack_name`, `pack_hash`, `profile`, `iteration`, `status`,
   `open_findings` ids, `degradations`: the stages it was delivered without, M11; absent in older
-  traces, read as empty; `prior_reports`, CRL-97, below; `edits`, CRL-168, below).
+  traces, read as empty; `prior_reports`, CRL-97, below; `marking`, CRL-169, below; `edits`, CRL-168, below).
 - Edits (CRL-168): on a check of an edited report, `report.metadata.edits` says who wrote each
   sentence. `sentences[]` lists the edited report's sentences in order, each with `text`,
   `origin` (`model`: as delivered; `analyst_edited`: the analyst rewrote a delivered sentence;
@@ -181,6 +181,35 @@ field, model_value, stated_value}` per value the engine wrote over; a drafting o
 output without it changed nothing. A check run states nothing over the report it checks, so its
 sources have no `stated`. Sources with nothing stated, and every older trace, have neither key.
 
+CRL-169: `stated` may also carry `handling_marking`, the source's handling marking from the pack's
+`handling_markings`. When the run's pack declares its markings ordered
+(`lexicon.handling_markings_order: least_to_most_restrictive` in `pack_snapshot`), the writer and
+the conveyor are not asked for the report's `handling_marking`: after every writer and conveyor
+reply the engine sets it, and that stage's `output` has `marking`: `{marking, source_id, rule,
+sources, prior_reports, prior_report_id, returned_report_id, returned_report_marking}`. `marking`
+is the most restrictive marking (latest in the list) among every source of the run, cited or not,
+every earlier accepted report the writer read (below) and, on a rerun made by a return with
+disputed claims (`reviewer_findings`, above), the returned report, whose disputed claims the
+rerun's writer reads verbatim; `sources` holds each source's stated marking and `prior_reports`
+each such report's marking by run id (absent when the run read none); `returned_report_id` (the
+parent run, `parent_run_id`) and `returned_report_marking` (its report's banner, read from the
+parent run when the rerun starts) are present only on such a rerun. `source_id` is the first
+source in run order with the marking (the deciding source); when no source has it, `source_id` is
+null and `prior_report_id` names the first earlier report, newest first, that has it (absent
+otherwise); when neither a source nor an earlier report has it, both are absent or null and the
+returned report decided it. `rule` is the rule applied: `most restrictive stated marking among
+all the run's sources`, `... among all the run's sources and the earlier reports the writer
+read` when it read some, `... among all the run's sources and the returned report this run
+revises` on such a rerun, and `... among all the run's sources, the earlier reports the writer
+read and the returned report this run revises` when both apply. The delivered report's
+`metadata.marking` holds the same object for the delivered draft. A run whose sources do not all
+state a marking, under an ordered pack or when another of its sources states one, fails at
+`ingesting` before any model call, its error naming each such source; so does a run under an
+ordered pack given an earlier report whose marking is not on the list, and a return's rerun
+whose returned report's marking is not on the list or no longer recorded (its error starts
+`returned report <run id>`, or `returned report (deleted)` when the parent run is gone). Runs under a pack
+without an order, and every older trace, have no `marking` key and the model chose the marking.
+
 `report.source_summary` (CRL-96) is present when the pack's template listed `source_summary`:
 `{strengths_and_weaknesses, key_sources, corroboration, conflicting_sources}`, the two lists
 being source ids. It is absent otherwise, and in every older trace.
@@ -192,9 +221,10 @@ each paragraph or item whose claims cite their units.
 
 A queued run reads the key judgments of its project's most recently accepted reports
 (`pipeline.prior_judgments`, CRL-97). `prior_reports` lists what it was given, newest accept
-first: each `{run_id, title, accepted_at, key_judgments: [{text, confidence}], cut}`, where
-`cut: true` marks a report `budget_tokens` left out (the oldest go first); the writer and the
-auditor read only the others. The key is absent when the run was given none: `max_reports: 0`
+first: each `{run_id, title, accepted_at, key_judgments: [{text, confidence}], cut,
+handling_marking}`, where `cut: true` marks a report `budget_tokens` left out (the oldest go
+first); the writer and the auditor read only the others. `handling_marking` (CRL-169) is the
+earlier report's banner, absent in older traces. The key is absent when the run was given none: `max_reports: 0`
 (the default), a project with no accepted report, a run outside a project (`corelata run`
 without `--project`, the bench), and every older trace. Read a missing key as empty.
 

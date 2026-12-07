@@ -189,6 +189,15 @@ def test_ingest_and_source_set_state_a_source(setup, capsys):
         capsys, "source", "set", sid, "--project", "p", "--descriptor", "gossip", *args
     )
     assert code == 2 and "descriptor 'gossip' is not in the lexicon" in err
+    # CRL-169: a handling marking, from the pack's list
+    code, out, _ = _cli(
+        capsys, "source", "set", sid, "--project", "p", "--handling-marking", "UNCLASSIFIED", *args
+    )
+    assert code == 0 and out.endswith("  handling_marking: UNCLASSIFIED\n")
+    code, _, err = _cli(
+        capsys, "source", "set", sid, "--project", "p", "--handling-marking", "SECRET", *args
+    )
+    assert code == 2 and "handling marking 'SECRET' is not in the lexicon" in err
     code, _, err = _cli(capsys, "source", "set", sid, "--project", "p", *args)
     assert code == 2 and "give at least one of --descriptor" in err
     code, out, _ = _cli(
@@ -201,6 +210,8 @@ def test_ingest_and_source_set_state_a_source(setup, capsys):
         "--origin",
         "",
         "--access",
+        "",
+        "--handling-marking",
         "",
         *args,
     )

@@ -72,6 +72,7 @@ class ScenarioPriorReport(_Strict):
     title: str
     accepted_at: datetime
     key_judgments: list[PriorJudgment] = Field(min_length=1)
+    handling_marking: str | None = None  # CRL-169: needed under a pack that orders its markings
 
     def prior_report(self) -> PriorReport:
         return PriorReport.model_validate(self.model_dump())
