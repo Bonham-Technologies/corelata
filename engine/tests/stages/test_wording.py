@@ -134,6 +134,24 @@ def test_an_abbreviation_before_a_lowercase_word_does_not_end_the_sentence(text)
 @pytest.mark.parametrize(
     "text",
     [
+        "We assess with high confidence that U.S. Navy vessels will likely leave port by June.",
+        "We assess with high confidence that U.K. Ministry officials will likely agree.",
+        "We assess with high confidence that D.P.R.K. Strategic Force units will likely deploy.",
+        "We assess with high confidence that St. Petersburg will likely host the talks.",
+        "We assess with high confidence that Mt. Elbrus will likely stay closed.",
+        "We assess with high confidence that Acme Inc. Holdings will likely merge.",
+    ],
+)
+def test_an_initialism_before_a_proper_noun_stays_in_its_sentence(text):
+    """CRL-180: "U.S. Navy" is one sentence; only a sentence opener after the period splits."""
+    assert [p.split(" (")[0] for p in CHECK.problems(text, "likely")] == [
+        "puts a confidence level and a likelihood in one sentence"
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         "We have high confidence in the U.S. It will likely withdraw.",
         "We have high confidence in Gen. Smith. It is likely to hold.",
         "We have high confidence in Plan B. It will likely hold.",

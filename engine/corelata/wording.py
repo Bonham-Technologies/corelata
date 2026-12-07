@@ -12,9 +12,10 @@ wins, so "very likely" is one term, not "likely", and "almost certainly" is the 
 "almost certain" rather than the unlisted "certainly". A likelihood term or alternate also
 matches its adverb ("almost certain" -> "almost certainly", "probable" -> "probably"), the
 "(ly)" forms of the ICD 203 table. A sentence ends at ".", "!" or "?" followed by whitespace,
-except a period after an abbreviation followed by a lowercase word (CRL-159): single letters
-("U.S.", "e.g.") or a short known one ("No.", "approx.", also before a number), so "high
-confidence that U.S. forces will likely withdraw" is one sentence; a title ("Gen. Smith") ends one
+except a period after an abbreviation followed by a lowercase word (CRL-159) or a capitalised one
+that does not start sentences (CRL-180): single letters ("U.S.", "e.g.") or a short known one
+("No.", "approx.", "St.", also before a number), so "high confidence that U.S. forces will likely
+withdraw" and "... that U.S. Navy vessels ..." are one sentence; a title ("Gen. Smith") ends one
 only before a word such as "It" or "We" that starts sentences. A claim's text is checked as
 stored, one sentence or several."""
 
@@ -50,11 +51,13 @@ def _continues(head: str, rest: str) -> bool:
     words = head[:-1].rsplit(None, 1)
     word = words[-1].lstrip("([{\"'\u201c\u2018").casefold() if words else ""
     following = rest[:1]
+    # A lowercase word, or a capitalised one that does not start sentences ("U.S. Navy"):
+    carries_on = following.islower() or (following.isupper() and _first_word(rest) not in _OPENERS)
     if word in _TITLES:  # unless a word that starts sentences follows ("Airport Dr. We ...")
         return not rest.strip() or _first_word(rest) not in _OPENERS
     if word in _ABBREVIATIONS:
-        return following.islower() or following.isdigit()  # "No. 5", "approx. 10"
-    return following.islower() and bool(_INITIALISM.fullmatch(word))
+        return carries_on or following.isdigit()  # "No. 5", "approx. 10", "St. Petersburg"
+    return carries_on and bool(_INITIALISM.fullmatch(word))
 
 
 def _first_word(text: str) -> str:
