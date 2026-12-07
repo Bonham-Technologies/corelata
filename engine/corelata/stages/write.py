@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import Any
 
+from corelata.assumptions import reply_errors
 from corelata.config import EvidenceQuotes
 from corelata.schema import (
     Finding,
@@ -23,7 +24,8 @@ def report_schema(ctx: StageContext) -> dict[str, Any]:
     """The writer's and conveyor's per-call schema (R-M12-1), with `Claim.quotes` unless
     `pipeline.evidence_quotes` is `off` (CRL-93), the source details and source summary the pack
     asks for (CRL-96), and `changes_from_previous` when the run read earlier accepted reports
-    (CRL-97), and the handling marking unless the lexicon orders its markings (CRL-169)."""
+    (CRL-97), the handling marking unless the lexicon orders its markings (CRL-169), and the key
+    assumptions and indicators the template asks for (CRL-147)."""
     return report_output_type(
         ctx.index.refs(),
         [s.id for s in ctx.sources],
@@ -32,6 +34,8 @@ def report_schema(ctx: StageContext) -> dict[str, Any]:
         summary=ctx.pack.source_summary,
         prior_run_ids=[r.run_id for r in ctx.prior_reports],
         marking=not ctx.pack.lexicon.orders_markings,
+        assumptions=ctx.pack.assumptions,
+        indicators=ctx.pack.indicators,
     ).model_json_schema()
 
 
@@ -71,8 +75,9 @@ def shape_reply(ctx: StageContext, body: ReportBody) -> ReportBody:
     """A parsed writer or conveyor reply as the run keeps it. A reply's stray elements the run did
     not ask for are dropped, as the parser ignored the unknown keys before they existed: quotes
     with `evidence_quotes: off` (CRL-93), `changes_from_previous` when the run read no earlier
-    report (CRL-97), and the source details or summary the pack does not ask for (CRL-96); source
-    entries are completed (`filled_entry`). Otherwise `body` unchanged."""
+    report (CRL-97), the source details or summary the pack does not ask for (CRL-96), and key
+    assumptions or indicators the template has no section for (CRL-147); source entries are
+    completed (`filled_entry`). Otherwise `body` unchanged."""
     changes: dict[str, Any] = {}
     if ctx.evidence_quotes is EvidenceQuotes.OFF and any(c.quotes for c in body.claims):
         changes["claims"] = [c.model_copy(update={"quotes": []}) for c in body.claims]
@@ -80,6 +85,10 @@ def shape_reply(ctx: StageContext, body: ReportBody) -> ReportBody:
         changes["changes_from_previous"] = []
     if body.source_summary is not None and not ctx.pack.source_summary:
         changes["source_summary"] = None
+    if body.assumptions and not ctx.pack.assumptions:
+        changes["assumptions"] = []
+    if body.indicators and not ctx.pack.indicators:
+        changes["indicators"] = []
     sources = [filled_entry(ctx, e) for e in body.sources]
     if any(a is not b for a, b in zip(sources, body.sources, strict=True)):
         changes["sources"] = sources
@@ -153,6 +162,7 @@ def report_validator(ctx: StageContext) -> Callable[[ReportBody], list[str]]:
         if not limits.min <= n <= limits.max:
             errors.append(f"key judgments: {n} (allowed {limits.min}-{limits.max})")
         errors += source_reference_errors(ctx, body)
+        errors += reply_errors(ctx.pack, body)  # CRL-147
         return errors
 
     return validate
@@ -238,6 +248,8 @@ async def run_writer(
             "evidence_quotes": ctx.evidence_quotes.value,
             "source_details": ctx.pack.source_details,
             "source_summary": ctx.pack.source_summary,
+            "assumptions": ctx.pack.assumptions,
+            "indicators": ctx.pack.indicators,
             "prior_reports": bool(ctx.prior_reports),
             "reviewer_findings": reviewer,
         },

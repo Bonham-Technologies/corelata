@@ -12,6 +12,11 @@ from corelata.schema.report import Confidence
 RoleName = Literal["gate", "writer", "conveyor", "auditor"]
 RULE_ID = r"^[a-z0-9]+(\.[a-z0-9]+)+$"
 SOURCE_SUMMARY = "source_summary"  # the template section (CRL-96)
+# CRL-147: the template sections that ask for key assumptions with what changes if they are
+# wrong, and indicators tied to the judgment they would move. A template without them (every
+# template before CRL-147) asks for neither.
+ASSUMPTIONS = "assumptions"
+INDICATORS = "indicators"
 
 
 class _Strict(BaseModel):
@@ -290,6 +295,29 @@ class ResolvedPack(BaseModel):
     def source_summary(self) -> bool:
         """The report has a source summary statement (CRL-96)."""
         return SOURCE_SUMMARY in self.template.section_order
+
+    @property
+    def assumptions(self) -> bool:
+        """The report states its key assumptions with what changes if they are wrong
+        (CRL-147)."""
+        return ASSUMPTIONS in self.template.section_order
+
+    @property
+    def indicators(self) -> bool:
+        """The report ties indicators to the judgments they would move (CRL-147)."""
+        return INDICATORS in self.template.section_order
+
+    def for_check(self) -> "ResolvedPack":
+        """The pack as a check run's stages read it (CRL-147, R-CRL147-3): without the
+        `assumptions` and `indicators` sections, which only a writer fills in. A check maps a
+        report someone else wrote and never asks for them (R-CRL94-4), so the engine does not
+        hold it to them; the auditor still judges icd203.tc.3 and tc.4 from its prose. A pack
+        without them is returned as it is."""
+        if not (self.assumptions or self.indicators):
+            return self
+        order = [s for s in self.template.section_order if s not in (ASSUMPTIONS, INDICATORS)]
+        template = self.template.model_copy(update={"section_order": order})
+        return self.model_copy(update={"template": template})
 
     def prior_report_rules(self) -> list[str]:
         """The ids of the rules with `with_prior_reports` (CRL-97)."""

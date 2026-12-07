@@ -33,8 +33,9 @@ sentence stood for cannot be told, and it has no parent. A delivered claim that 
 parent is removed; one a key judgment rested on is flagged.
 
 The derived report keeps the delivered report's title, marking, key judgments, scope note,
-sources, alternatives and gaps (their claim ids follow the claims), and reads its analysis from
-the edited report: every paragraph, under its heading. The sections the
+sources, alternatives and gaps (their claim ids follow the claims), its indicators, and the key
+assumptions of the claims it carries over (CRL-147), and reads its analysis from the edited
+report: every paragraph, under its heading. The sections the
 renders add (cited passages, incomplete stages, open findings, how the report was produced) are
 Corelata's own text, written as lists, and their list items are not read; any other paragraph
 under their headings is the analyst's."""
@@ -645,6 +646,10 @@ def derive(a: Alignment, structured: ReportBody | None) -> Derived:
                 for ch in delivered.changes_from_previous
             ],
             "analysis": [s.model_dump() for s in _analysis(a, new_id)],
+            # CRL-147: an assumption's entry goes with its claim
+            "assumptions": [
+                entry.model_dump() for entry in delivered.assumptions if entry.claim_id in a.carried
+            ],
         }
     )
     fresh = set(ids)
@@ -667,6 +672,9 @@ def derive(a: Alignment, structured: ReportBody | None) -> Derived:
                 for ch in body.changes_from_previous
                 if _only(ch.claim_ids, fresh)
             ],
+            # CRL-147: no new claim has an entry, and the numbers name the whole report's items
+            "assumptions": [],
+            "indicators": [],
         }
     )
     # The delivered text the delta keeps for context (title, key judgments, scope note, sources,

@@ -383,6 +383,40 @@
       "title": "GateVerdict",
       "type": "object"
     },
+    "Indicator": {
+      "description": "A development to watch for, tied to the judgment it would move (CRL-147, ICD 203\nD.6.e(4)): asked for when the template has an `indicators` section.",
+      "properties": {
+        "moves": {
+          "$ref": "#/$defs/IndicatorMoves",
+          "description": "What it would move: a key judgment or an alternative hypothesis"
+        },
+        "ref": {
+          "description": "Which one, by number: 1 for the first in key_judgments or in alternatives",
+          "title": "Ref",
+          "type": "integer"
+        },
+        "text": {
+          "description": "An observable development to watch for",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "moves",
+        "ref"
+      ],
+      "title": "Indicator",
+      "type": "object"
+    },
+    "IndicatorMoves": {
+      "enum": [
+        "judgment",
+        "alternative"
+      ],
+      "title": "IndicatorMoves",
+      "type": "string"
+    },
     "JudgmentChange": {
       "description": "How the report stands against one key judgment of an earlier accepted report of its\nproject (CRL-97, ICD 203 D.6.e(7)).",
       "properties": {
@@ -419,6 +453,35 @@
         "explanation"
       ],
       "title": "JudgmentChange",
+      "type": "object"
+    },
+    "KeyAssumption": {
+      "description": "A key assumption stated with what changes if it is wrong (CRL-147, ICD 203 D.6.e(3)):\nasked for when the template has an `assumptions` section.",
+      "properties": {
+        "affects_key_judgments": {
+          "description": "The key judgments that rest on the assumption, by number: 1 for the first in key_judgments",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Affects Key Judgments",
+          "type": "array"
+        },
+        "claim_id": {
+          "description": "The id of the claim of kind \"assumption\" this entry states",
+          "title": "Claim Id",
+          "type": "string"
+        },
+        "if_wrong": {
+          "description": "What changes in the analysis, and in which judgments, if the assumption proves wrong",
+          "title": "If Wrong",
+          "type": "string"
+        }
+      },
+      "required": [
+        "claim_id",
+        "if_wrong"
+      ],
+      "title": "KeyAssumption",
       "type": "object"
     },
     "KeyJudgment": {
@@ -836,6 +899,14 @@
           "title": "Analysis",
           "type": "array"
         },
+        "assumptions": {
+          "description": "One entry for each claim of kind \"assumption\": what changes if it is wrong",
+          "items": {
+            "$ref": "#/$defs/KeyAssumption"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        },
         "changes_from_previous": {
           "description": "How the key judgments stand against those of the project's earlier reports",
           "items": {
@@ -861,6 +932,14 @@
         "handling_marking": {
           "title": "Handling Marking",
           "type": "string"
+        },
+        "indicators": {
+          "description": "Developments that would move a key judgment or an alternative; at least one for each key judgment below high confidence",
+          "items": {
+            "$ref": "#/$defs/Indicator"
+          },
+          "title": "Indicators",
+          "type": "array"
         },
         "key_judgments": {
           "items": {
@@ -931,6 +1010,14 @@
           "title": "Analysis",
           "type": "array"
         },
+        "assumptions": {
+          "description": "One entry for each claim of kind \"assumption\": what changes if it is wrong",
+          "items": {
+            "$ref": "#/$defs/KeyAssumption"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        },
         "changes_from_previous": {
           "description": "How the key judgments stand against those of the project's earlier reports",
           "items": {
@@ -956,6 +1043,14 @@
         "handling_marking": {
           "title": "Handling Marking",
           "type": "string"
+        },
+        "indicators": {
+          "description": "Developments that would move a key judgment or an alternative; at least one for each key judgment below high confidence",
+          "items": {
+            "$ref": "#/$defs/Indicator"
+          },
+          "title": "Indicators",
+          "type": "array"
         },
         "key_judgments": {
           "items": {

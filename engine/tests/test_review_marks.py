@@ -281,7 +281,7 @@ async def test_a_reruns_first_writer_call_reads_the_disputed_claims(run, fake_ba
     assert payload(first)["findings"][0]["recommendation"] == "Too sure"
     assert "the reviewer's findings on the previous version" in first.messages[0].content
     assert rec.reviewer_findings == findings
-    assert rec.prompt_versions["writer"] == 7
+    assert rec.prompt_versions["writer"] == 8  # CRL-147
     dumped = json.loads(dump_json(rec.model_dump(mode="json")))
     assert dumped["reviewer_findings"][0]["claim_ids"] == ["c2"]
 

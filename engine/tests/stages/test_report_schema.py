@@ -34,7 +34,15 @@ ACCESS = ["direct", "indirect", "unknown"]
 
 
 def test_the_schema_is_report_body_with_one_enum_each_for_unit_refs_and_source_ids():
-    model = report_output_type(REFS, SOURCES, quotes=True, access_terms=ACCESS, summary=True)
+    model = report_output_type(
+        REFS,
+        SOURCES,
+        quotes=True,
+        access_terms=ACCESS,
+        summary=True,
+        assumptions=True,
+        indicators=True,
+    )
     assert model.__name__ == "ReportBody"  # the schema name the server sees
     want = ReportBody.model_json_schema()
     del want["properties"]["changes_from_previous"]  # no earlier reports
@@ -249,7 +257,8 @@ def test_with_earlier_reports_and_a_source_summary_the_schema_has_both():
     got = report_output_type(
         REFS, SOURCES, prior_run_ids=PRIOR, access_terms=["unknown"], summary=True
     ).model_json_schema()
-    assert list(got["properties"]) == list(ReportBody.model_fields)
+    # every field but CRL-147's key assumptions and indicators, which this template does not have
+    assert list(got["properties"]) == list(ReportBody.model_fields)[:-2]
     assert got["properties"]["source_summary"] == {"$ref": "#/$defs/SourceSummaryStatement"}
     assert "PriorRunId" in got["$defs"] and "SourceAccess" in got["$defs"]
     strict_json_schema(got)

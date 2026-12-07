@@ -257,6 +257,12 @@ of a report without one. The base pack is version 1.1.0; `corelata pack diff` be
 1.1.0 lists that rule's `text`, `source` and `evidence_required`, `section_order added:
 ['source_summary']` and `source_access`.
 
+CRL-147 amendment (key assumptions and indicators, ICD 203 D.6.e(3) and (4)): the template's
+`section_order` may list `assumptions` and `indicators`, each asking for the report element of
+that name (§8.1). A pack without them (the base pack included: the owner chose them off in
+existing packs) asks for neither, and its per-call schema, prompts and renders are byte for byte
+those of the release before; only the trace's writer and conveyor prompt versions differ.
+
 CRL-169 amendment (marking from the sources, phase 1): the lexicon may declare
 `handling_markings_order: least_to_most_restrictive`, which makes `handling_markings` an ordered
 list (least restrictive first, each marking once). The analyst states each source's
@@ -437,6 +443,8 @@ Report
   gaps_and_indicators: list[str]
   claims: list[Claim]                        # Claim{id, text, kind: fact|judgment|assumption, evidence: list[unit_id], likelihood_term?: str, quotes?: list[Quote{ref, text}]}
   source_summary?: SourceSummaryStatement    # CRL-96: {strengths_and_weaknesses, key_sources, corroboration, conflicting_sources}
+  assumptions?: list[KeyAssumption]          # CRL-147: {claim_id, if_wrong, affects_key_judgments: list[int]}
+  indicators?: list[Indicator]               # CRL-147: {text, moves: judgment|alternative, ref: int}
   metadata: ReportMetadata                   # {run_id, pack_name, pack_hash, profile, iteration, status, open_findings: list[finding_id]}
 ```
 
@@ -495,6 +503,22 @@ render, with `off`, exactly as the previous versions did, so only the trace's `p
 tells such a run from one made before. The OCR wording (CRL-95) followed as `writer/v4` and
 `auditor/v5`: the text of `writer/v3` and `auditor/v4` (quotes and project memory) plus what a
 unit's `ocr` flag means.
+
+CRL-147 amendment: `ReportBody` gains `assumptions: list[KeyAssumption{claim_id, if_wrong,
+affects_key_judgments: list[int]}]` and `indicators: list[Indicator{text, moves: judgment |
+alternative, ref: int}]`, key judgments and alternatives numbered from 1; an empty list is left
+out of every dump. The per-call schema adds each, after every other field, only when the template
+lists its section. The writer's validator repairs an entry that names nothing (an assumption
+entry for a claim that is not of kind `assumption`, a second entry for one claim, a number that
+names no key judgment or alternative); the engine fails `icd203.tc.3` for an assumption claim
+without an entry or with an empty `if_wrong`, and `icd203.tc.4` for a key judgment below high
+confidence that no indicator moves (`engine check: assumption c3 has no entry in assumptions`),
+whatever the auditor said, on a degraded audit too (R-M11-6). The conveyor may reword `if_wrong`
+and an indicator's `text`, not change what an entry names, nor reorder the key judgments and
+alternatives the entries number. A check run is not held to them: the structurer is not asked
+for them and the engine does not check them (R-CRL147-3, `docs/crl-147-followups.md`). The
+prompts are `writer/v8` and `conveyor/v4`, which render `writer/v7` and `conveyor/v3` byte for
+byte without the sections.
 
 CRL-96 amendment (source reference citations): `SourceEntry` gains `date_of_information`, `origin`
 and `access` (strings, default empty, a blank value left out of every dump), and `ReportBody` gains
@@ -668,6 +692,13 @@ the numbers of those units' sources as a superscript (HTML `<sup class="source-r
 reference list wherever the template puts `sources`; a pack that wants true endnotes lists
 `sources` last. A report with a `source_summary` renders it under "Source summary", naming and
 citing its key and conflicting sources.
+
+CRL-147 amendment: a report whose template lists `assumptions` or `indicators` renders, where
+the template puts them and only when it has entries, "Key assumptions" (each assumption claim's
+text in bold, "If wrong: ..." and the key judgments that rest on it, linked to the claim) and
+"Indicators" ("Key judgment 2." or "Alternative: <hypothesis>" in bold, then the indicator,
+linked to the claims of the judgment or alternative it would move), with source citations and,
+on request, claim ids like any other item.
 
 CRL-97 amendment: a report with `changes_from_previous` has a "Changes from previous analysis"
 section after the key judgments in all three renders, one item per entry: "Consistent with

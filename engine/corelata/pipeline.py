@@ -176,6 +176,8 @@ class _Run:
             else options.max_iterations
         )
         self.checked = options.checked_report
+        if self.checked is not None:  # CRL-147: a check is not held to the writer's sections
+            self.ctx.pack = self.ctx.pack.for_check()
         self.derived_from = options.derived_from
         self.record = RunRecord(
             corelata_version=__version__,
