@@ -45,6 +45,7 @@ def conveyor_validator(ctx: StageContext, draft: ReportBody) -> Callable[[Report
                 "prior_judgment or change"
             )
         errors += _source_changes(ctx, draft, body)
+        errors += _numbered_changes(ctx, draft, body)
         return errors
 
     return validate
@@ -70,6 +71,47 @@ def _source_changes(ctx: StageContext, draft: ReportBody, body: ReportBody) -> l
     return errors
 
 
+def _numbered_changes(ctx: StageContext, draft: ReportBody, body: ReportBody) -> list[str]:
+    """CRL-147: the reviewer may reword an assumption's `if_wrong` and an indicator's text, not
+    change what they name; and since they name key judgments and alternatives by number, it may
+    not add, remove or reorder those (each is known by its confidence and claim ids)."""
+    errors: list[str] = []
+    if ctx.pack.assumptions and _assumption_keys(body) != _assumption_keys(draft):
+        errors.append(
+            "assumptions changed: the reviewer may reword an entry's if_wrong, not add, remove "
+            "or reorder entries or change their claim_id or affects_key_judgments"
+        )
+    if ctx.pack.indicators and _indicator_keys(body) != _indicator_keys(draft):
+        errors.append(
+            "indicators changed: the reviewer may reword an indicator's text, not add, remove or "
+            "reorder indicators or change their moves or ref"
+        )
+    numbered = (ctx.pack.assumptions and draft.assumptions) or (
+        ctx.pack.indicators and draft.indicators
+    )
+    if numbered and _numbered_keys(body) != _numbered_keys(draft):
+        errors.append(
+            "key judgments or alternatives changed order: keep them in their order, with their "
+            "confidence and claim ids, since assumptions and indicators refer to them by number"
+        )
+    return errors
+
+
+def _assumption_keys(body: ReportBody) -> list[tuple[str, list[int]]]:
+    return [(a.claim_id, a.affects_key_judgments) for a in body.assumptions]
+
+
+def _indicator_keys(body: ReportBody) -> list[tuple[str, int]]:
+    return [(i.moves.value, i.ref) for i in body.indicators]
+
+
+def _numbered_keys(body: ReportBody) -> tuple[list[tuple[str, list[str]]], list[list[str]]]:
+    return (
+        [(kj.confidence.value, kj.claim_ids) for kj in body.key_judgments],
+        [alt.claim_ids for alt in body.alternatives],
+    )
+
+
 def _change_keys(body: ReportBody) -> list[tuple[str, str, str]]:
     """What the conveyor may not change in `changes_from_previous` (CRL-97)."""
     return [
@@ -92,6 +134,8 @@ async def run_conveyor(
             "evidence_quotes": ctx.evidence_quotes.value,
             "source_details": ctx.pack.source_details,
             "source_summary": ctx.pack.source_summary,
+            "assumptions": ctx.pack.assumptions,
+            "indicators": ctx.pack.indicators,
         },
         payload={
             "task": "conveyor",

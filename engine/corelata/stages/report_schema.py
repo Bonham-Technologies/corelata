@@ -18,7 +18,9 @@ from pydantic.json_schema import SkipJsonSchema
 from corelata.schema.report import (
     Claim,
     ClaimCore,
+    Indicator,
     JudgmentChange,
+    KeyAssumption,
     Quote,
     ReportBody,
     ReportBodyCore,
@@ -70,6 +72,8 @@ def report_output_type(
     prior_run_ids: Sequence[str] = (),
     claim_texts: Sequence[str] = (),
     marking: bool = True,
+    assumptions: bool = False,
+    indicators: bool = False,
 ) -> type[ReportBodyCore]:
     """`unit_refs` are the refs `StageContext.check_refs` accepts: `ctx.index.refs()`, every
     unit of every source, digested or not. `source_ids` are the ids `report_validator` accepts:
@@ -86,7 +90,9 @@ def report_output_type(
     `claim_texts` (the structurer of a check run, CRL-94: the sentences of the report it checks)
     makes `Claim.text` one of them (`ReportSentence`; a plain string above ENUM_LIMIT).
     `marking=False` (the lexicon orders its handling markings, CRL-169) leaves `handling_marking`
-    out of the schema: the engine sets it from the sources' stated markings."""
+    out of the schema: the engine sets it from the sources' stated markings. `assumptions` and
+    `indicators` (the template has those sections, CRL-147) add `assumptions` and `indicators`,
+    each after everything else; without them the schema is the one sent before they existed."""
     evidence = enum_list(
         "UnitRef", unit_refs, description=Claim.model_fields["evidence"].description
     )
@@ -133,12 +139,22 @@ def report_output_type(
         fields["changes_from_previous"] = _changes_field(prior_run_ids)
     if summary:
         fields["source_summary"] = (_summary_model(source_id), ...)
+    if assumptions:
+        fields["assumptions"] = _list_field("assumptions", KeyAssumption)
+    if indicators:
+        fields["indicators"] = _list_field("indicators", Indicator)
     return create_model(
         "ReportBody",
         __base__=ReportBodyWithChanges if prior_run_ids else ReportBodyCore,
         __doc__=ReportBody.__doc__,
         **fields,
     )
+
+
+def _list_field(name: str, item: type) -> tuple[Any, Any]:
+    """`ReportBody`'s list field `name` as the per-call schema asks for it (CRL-147)."""
+    description = ReportBody.model_fields[name].description
+    return (list[item], Field(default_factory=list, description=description))
 
 
 def _summary_model(source_id: Any) -> type[SourceSummaryStatement]:

@@ -12,6 +12,11 @@ Markers in source text steer it so tests and demos have something to find:
 - BADRULE: the profiler proposes disabling a rule id no pack has (exercises the repair turn).
 - CONFLICT: with a source_summary section in the template (CRL-96), the writer lists every
   source whose text says CONFLICT as conflicting.
+- With an `assumptions` section in the template (CRL-147) the writer adds an assumption claim
+  (ASSUMPTION_CLAIM, citing its first unit) and its entry, whose `if_wrong` is empty while a
+  source says NOIFWRONG and findings are not routed back; with an `indicators` section it gives
+  its key judgment an indicator, unless a source says NOINDICATOR and findings are not routed
+  back.
 With `evidence_quotes` in the writer's input (CRL-93) every claim with evidence quotes the first
 words of its unit, except that a quotation in double quotes in the value statement becomes c0's
 quote, words no unit contains, until findings are routed back. With `source_access` in the lexicon
@@ -47,6 +52,8 @@ BLUF, CHART, NOALT, BADRULE = "BLUF", "CHART", "NOALT", "BADRULE"
 CONFLICT = "CONFLICT"
 MIXEDWORDING, OFFLEXICON = "MIXEDWORDING", "OFFLEXICON"
 NOCHANGES = "NOCHANGES"
+NOIFWRONG, NOINDICATOR = "NOIFWRONG", "NOINDICATOR"
+ASSUMPTION_CLAIM = "Synthetic assumption: the sources' reporting is current."
 OVERREACH = "OVERREACH"
 OVERREACH_CLAIM = "Synthetic overreach: an assertion its cited passage does not make."
 _MARKING = re.compile(r"^[A-Z]+(//[A-Z][A-Z /,-]*)+$")
@@ -162,6 +169,17 @@ def _writer(p: Payload) -> Payload:
                 "likelihood_term": None,
             }
         )
+    sections = p.get("template", {}).get("section_order", [])
+    if "assumptions" in sections and cited:
+        claims.append(
+            {
+                "id": "c97",
+                "text": ASSUMPTION_CLAIM,
+                "kind": "assumption",
+                "evidence": [cited[0]["ref"]],
+                "likelihood_term": None,
+            }
+        )
     if p.get("evidence_quotes"):
         _quote(claims, {u["ref"]: u["text"] for u in units}, statement, fixing)
     if UNSOURCED in texts and (not fixing or UNFIXABLE in texts):
@@ -205,7 +223,21 @@ def _writer(p: Payload) -> Payload:
         "claims": claims,
         **({"changes_from_previous": changes} if changes else {}),
     }
-    if "source_summary" in p.get("template", {}).get("section_order", []):
+    if "assumptions" in sections and cited:
+        blank = NOIFWRONG in texts and not fixing
+        body["assumptions"] = [
+            {
+                "claim_id": "c97",
+                "if_wrong": "" if blank else "Synthetic: the judgment would rest on stale data.",
+                "affects_key_judgments": [1],
+            }
+        ]
+    if "indicators" in sections and (fixing or NOINDICATOR not in texts):
+        body["indicators"] = [
+            {"text": "Synthetic: monthly throughput figures.", "moves": "judgment", "ref": 1},
+            {"text": "Synthetic: a halt in construction.", "moves": "alternative", "ref": 1},
+        ]
+    if "source_summary" in sections:
         conflicting = {r.split("/")[0] for r, text in _unit_texts(p) if CONFLICT in text}
         body["source_summary"] = {
             "strengths_and_weaknesses": "Synthetic: the sources are current and complete.",
