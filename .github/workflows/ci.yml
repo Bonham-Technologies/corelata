@@ -201,7 +201,7 @@ jobs:
       # fastapi 0.165.0 imports, which -W error fails on; CRL-197).
       - run: >-
           CORELATA_FORBID_SKIP=1 uv run --with pyyaml==6.0.4 --with fastapi==0.165.0 --with httpx
-          --with opentelemetry-api==1.45.2
+          --with opentelemetry-api==1.45.3
           python -m pytest ../deploy/hosted/modal ../deploy/hosted/test_smoke.py
           -q -p no:cacheprovider --no-cov --rootdir ../deploy/hosted/modal
           -W error
