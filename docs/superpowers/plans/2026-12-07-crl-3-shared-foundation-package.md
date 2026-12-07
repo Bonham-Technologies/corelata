@@ -32,11 +32,14 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
 - **R-CRL3-1 (§15's out-of-scope line).** Spec §15 lists this extraction as out of scope for v1,
   "after both products are deployed". The owner approved doing it on 2026-10-28 and answered the
   two open choices on 2026-12-05 (new repository; wheel inside the offline bundle). That approval
-  replaces the §15 line. §4.3's copy rule stays in force for every module that has not moved yet.
+  replaces the §15 line and the "only after both products are deployed" clause of the 2026-10-12
+  row in §2.2. §4.3's copy rule stays in force for every module that has not moved yet. The §2.2
+  row "Coglossa hook: … no shared code dependency at runtime" is untouched: it keeps Corelata from
+  importing Coglossa, and the foundation package is neither product's code.
 - **R-CRL3-2 (spec edits come with the code).** The first Corelata adoption pull request (C1)
-  strikes the §15 line, adds to §4.3 "modules listed in `docs/crl-3-followups.md` come from the
-  shared package", and adds the package to §4.1 and §12. Rulings made during execution and
-  anything deferred go into `docs/crl-3-followups.md`.
+  strikes the §15 line, adds a dated row to §2.2, adds to §4.3 "modules listed in
+  `docs/crl-3-followups.md` come from the shared package", and adds the package to §4.1 and
+  §12. Rulings made during execution and anything deferred go into `docs/crl-3-followups.md`.
 - **R-CRL3-3 (repository).** `Bonham-Technologies/foundation`, **public**, Apache-2.0 with the
   DCO sign-off check, as both products are. Public because a public product cannot build, and an
   outside contributor's pull request cannot run CI, against a private dependency, and because the
@@ -47,8 +50,15 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
   python-multipart), `s3` (boto3), `testing` (pytest plugin). The core needs only pydantic,
   httpx, PyYAML and Jinja2. Dependency ranges are the ones both products already declare; they
   are identical today (pydantic `>=2.12,<3`, httpx `>=0.27,<1`, SQLAlchemy `>=2.0.36,<3`, Alembic
-  `>=1.14,<2`, psycopg `>=3.2,<4`, procrastinate `>=3.12,<3.13`, FastAPI `>=0.115,<1`), and both
-  locks resolve pydantic 2.14.4.
+  `>=1.14,<2`, psycopg `>=3.2,<4`, procrastinate `>=3.12,<3.13`, FastAPI `>=0.115,<1`); both
+  engine locks resolve pydantic 2.14.4 and both API locks 2.14.1.
+  `testing.fake_openai`, `testing.fake_backend` and `testing.pdf` also run inside the app image
+  (the demo's `fake-openai` service; `check-app-image.sh` reads a scanned page made with
+  `testing.pdf`), so they need nothing beyond the core: the `testing` extra is only for the
+  pytest plugin, which each product still loads through `pytest_plugins` in its `conftest.py`,
+  never through a `pytest11` entry point that every pytest run would pick up. Corelata's scanned
+  page (`Scan`, pypdfium2) and Coglossa's pictures (`testing/pictures.py`, Pillow) stay in the
+  products and are passed in.
 - **R-CRL3-5 (versions).** Semantic versioning, tags `v<version>` on the default branch. `0.x`
   while slices are still moving: a minor version may break, a patch version may not. `1.0.0` once
   both products have shipped a release built on it. A release is never deleted or re-tagged; a
@@ -65,20 +75,27 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
 
   `uv.lock` records the wheel's SHA-256, so `uv sync --frozen` refuses a changed file. The API
   adds the `api` extra the same way. Nothing is published to a package index (open question 1).
-  **Air gap:** the wheel is fetched exactly once, when the image is built on a connected machine,
-  in the same `uv sync --frozen` step that already fetches every other dependency
-  (`deploy/docker/app.Dockerfile`). The bundle carries it twice: installed in `images/app.tar`,
-  and as the file itself under `wheels/` with a line in `SHA256SUMS` and a `foundation` entry
-  (version, file, sha256) in `manifest.json`. `install.sh` and the sealed half of
-  `make airgap-test` touch no network, as today. `check-bundle.sh` fails when the wheel's hash
-  differs from `uv.lock`; `check-app-image.sh` fails when the installed version differs from the
-  pin. Considered and not chosen: committing the wheel into each product's repository (no new
-  download host, but an unreviewable binary in git for every version).
+  **Air gap:** the wheel is downloaded only on the connected machine that builds the bundle
+  (`make bundle` on a developer machine, or the `airgap` and `release` jobs, which build before
+  they seal), never at install. It is downloaded there twice, and both copies are checked against
+  the one SHA-256 in `api/uv.lock`, the lock the image is built from: by the image build's
+  existing `uv sync --frozen` step (`deploy/docker/app.Dockerfile`), which installs it into
+  `images/app.tar`; and by `bundle.sh`, which reads the URL and hash from `api/uv.lock`, refuses a
+  mismatch, and writes the file under `wheels/` with a line in `SHA256SUMS` and a `foundation`
+  entry (version, file, sha256) in `manifest.json`. The image build keeps no copy of the wheel
+  file, which is why `bundle.sh` fetches its own. `install.sh` does not install from `wheels/`
+  (the image already holds the package); the file is there so the site can verify and inventory
+  exactly what was installed. `install.sh` and the sealed half of `make airgap-test` touch no
+  network, as today. `check-bundle.sh` fails when the wheel's hash differs from `api/uv.lock` or
+  when `engine/uv.lock` records a different one; `check-app-image.sh` fails when the installed
+  version differs from the pin. Considered and not chosen: committing the wheel into each
+  product's repository (no new download host, but an unreviewable binary in git for every
+  version).
 - **R-CRL3-7 (web stays copied).** No npm package now. Measured: 38 files share a path between
-  the two `web/src` trees (90 and 93 non-test files); 2 are identical after renaming and 1,509 of
-  Corelata's 3,570 lines in those files are common. The primitives have drifted in both
-  directions (M4b, M18), and a second package manager's offline path would double the bundle
-  work. Revisit after phase 5 (open question 3).
+  the two `web/src` trees (90 and 93 non-test files, the generated `api/schema.d.ts` left
+  out); 2 are identical after renaming and 1,509 of Corelata's 3,570 lines in those files are
+  common. The primitives have drifted in both directions (M4b, M18), and a second package
+  manager's offline path would double the bundle work. Revisit after phase 5 (open question 3).
 - **R-CRL3-8 (`deploy/` stays copied).** Spec §4.3 copied "all of `deploy/`", but shell scripts
   and Compose files are not a Python package. Measured: 17 files share a path outside
   `deploy/hosted/`; none is identical and 729 of Corelata's 1,563 lines are common (Coglossa
@@ -132,8 +149,9 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
   bundle work the owner's second answer asks for. The Coglossa pull requests are listed for
   order only; they follow that repository's own plan and review.
 - **R-CRL3-16 (no changelog fragment here).** `changelog.d/` holds fragments for changes an
-  operator or analyst can see; a plan changes nothing they can see. Each adoption pull request adds `changelog.d/CRL-3.md` lines only
-  when an operator can see a difference (the bundle's `wheels/` directory in C1).
+  operator or analyst can see; a plan changes nothing they can see. Each adoption pull request
+  adds `changelog.d/CRL-3.md` lines only when an operator can see a difference (the bundle's
+  `wheels/` directory in C1).
 
 ## What was measured
 
@@ -148,10 +166,11 @@ against Corelata's. "Common" is the number of Coglossa's lines that survive in C
 The log column names the "Divergences from Coglossa" section that explains the difference
 (`docs/m<N>-followups.md`). "Drift" means Coglossa changed after the copy, which no Corelata log
 records: the spec's log only sees one direction. That is the main finding. At M1 the log says
-"`llm/`: copied unchanged"; today 3 of the 54 same-path Python files compared are identical
-(`llm/retry.py`, `ingest/txt.py`, `store/migrations/env.py`). Corelata's own changes made by
-tickets after M19 are not in a "Divergences from Coglossa" section either; the table names the
-ticket where the history shows it and says "not logged" otherwise.
+"`llm/`: copied unchanged"; today 3 of the 60 same-path Python modules (47 in the engine, 13 in
+the API, not counting `__init__.py`) are identical (`llm/retry.py`, `ingest/txt.py`,
+`store/migrations/env.py`). Corelata's own changes made by tickets after M19 are not in a
+"Divergences from Coglossa" section either; the table names the ticket where the history shows it
+and says "not logged" otherwise.
 
 ### Engine (`engine/corelata/` against `engine/coglossa/`)
 
@@ -214,7 +233,7 @@ ticket where the history shows it and says "not logged" otherwise.
 
 | Area | Same-path files | Identical | Common lines | Ruling |
 | --- | ---: | ---: | --- | --- |
-| `web/src` (non-test) | 38 | 2 | 1,509 of 3,570 | stays copied (R-CRL3-7) |
+| `web/src` (non-test, without the generated `api/schema.d.ts`) | 38 | 2 | 1,509 of 3,570 | stays copied (R-CRL3-7) |
 | `deploy/` without `hosted/` | 17 | 0 | 729 of 1,563 | stays copied (R-CRL3-8) |
 | `deploy/hosted/` | 25 | 6 | 1,512 of 2,144 | stays copied (R-CRL3-8) |
 
@@ -233,23 +252,26 @@ one before it has merged.
 - **F0: bootstrap, release `v0.0.1`.** `pyproject.toml` (hatchling, extras of R-CRL3-4), CI of
   R-CRL3-14, DCO check, `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `SECURITY.md`, Dependabot, a
   release workflow that on a `v*` tag builds the wheel and sdist, writes `SHA256SUMS`, attests
-  build provenance and attaches all of it to the GitHub release. Content: `Product`
-  (R-CRL3-12), `logs`, `text.clean_text`, `records` (`LLMCallRecord`, `Usage`, the doctor
-  records).
+  build provenance and attaches all of it to the GitHub release. The workflow token stays
+  read-only by default; the release job alone declares `contents: write`, `id-token: write` and
+  `attestations: write` in its own YAML, so no repository setting is needed for it.
+  Content: `Product` (R-CRL3-12), `logs`, `text.clean_text`, `records` (`LLMCallRecord`,
+  `Usage`, the doctor records).
   Accept: the wheel installs into an empty Python 3.12 and 3.13 environment with only the core
   dependencies; `python -c "import bonham_foundation"` imports no SQLAlchemy, FastAPI or boto3.
   Verify: `make lint && make test && make build`.
   Rollback: none needed; nothing depends on it yet.
 - **C1: Corelata pins `0.0.1` and ships it in the bundle.** The pin and source of R-CRL3-6 in
-  `engine/` and `api/`; `logs.py`, `text.clean_text` and `schema/common.py` become re-exports
-  (R-CRL3-13); `bundle.sh` writes `wheels/` and the manifest entry; `check-bundle.sh`,
-  `check-app-image.sh` and `test-install.sh` check them; the operator guide's bundle listing
-  gains the directory; the spec edits of R-CRL3-2; `docs/crl-3-followups.md` starts.
+  `engine/` and `api/`; `logs.py`, `text.clean_text`, `schema/common.py` and `schema/doctor.py`
+  become re-exports (R-CRL3-13); `bundle.sh` writes `wheels/` and the manifest entry;
+  `check-bundle.sh`, `check-app-image.sh` and `test-install.sh` check them; the operator
+  guide's bundle listing gains the directory; the spec edits of R-CRL3-2; `docs/crl-3-followups.md` starts.
   Accept: `make schema` leaves `schema/` and `web/src/api/schema.d.ts` unchanged; the engine and
   API coverage gates hold, with the before and after percentages in the pull request; the
   `airgap` job passes; the bundle grows by less than 1 MB.
   Verify: `make lint && make -o db-up test && make deploy-check && make airgap-test`.
-  Rollback: revert the pull request (one squash commit restores the three files and the pin).
+  Rollback: revert the pull request (one squash commit restores the four files, the pin and
+  the bundle scripts).
 - **G1: Coglossa pins `0.0.1`** the same way, including its own bundle.
   Verify: Coglossa's verify command and its air-gap test. Rollback: revert.
 
@@ -329,10 +351,13 @@ the largest for risk. No pull request moves more than about 1,200 lines of non-t
   schema` unchanged" is an acceptance line of every Corelata phase.
 - **Migrations.** Sharing a revision would give a deployed database a second history. R-CRL3-11
   keeps revisions out of the package, and C4 tests the upgrade from every released revision.
+  Procrastinate's schema is a product migration too, so the `worker` extra keeps the products'
+  range (`>=3.12,<3.13`); widening it is a minor release that each product adopts only together
+  with its own procrastinate schema revision.
 - **Air-gap bundle and offline build.** A pure-Python wheel adds well under 1 MB. The image
-  build gains one download host (the release asset) on the connected machine; a missing or
-  changed asset fails the build at the lock's hash, never at the customer's site. Mirroring the
-  asset is open question 1's alternative.
+  build and `bundle.sh` gain one download host (the release asset) on the connected machine; a
+  missing or changed asset fails the build at the lock's hash, never at the customer's site.
+  Mirroring the asset is open question 1's alternative.
 - **Python versions.** CI and the image run 3.12; local development often runs 3.13. The
   foundation tests both and declares `>=3.12`. Corelata already uses 3.12-only syntax
   (`def capped[T]`), so nothing below 3.12 is in reach.
@@ -356,12 +381,10 @@ the largest for risk. No pull request moves more than about 1,200 lines of non-t
 2. Add a ruleset on `main`: pull request required, the status check `ci-status` required and
    strict (branch up to date), no force pushes, no deletions.
 3. Install the DCO app on the repository, as on the two products.
-4. Allow GitHub Actions to create releases and attestations (workflow permissions
-   `contents: write`, `id-token: write`, `attestations: write` for the release workflow only).
-5. Enable Dependabot alerts and security updates, private vulnerability reporting, and secret
+4. Enable Dependabot alerts and security updates, private vulnerability reporting, and secret
    scanning with push protection.
-6. Answer the open questions below.
-7. Merge each pull request of the plan in order; before merging C3, read the real-model numbers
+5. Answer open questions 1 and 2 before F0 opens; 3 and 4 can wait for their phases.
+6. Merge each pull request of the plan in order; before merging C3, read the real-model numbers
    on the ticket.
 
 ## Open questions
