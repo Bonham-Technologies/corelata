@@ -3,15 +3,20 @@
 is, hidden text marked (CRL-137), when it is the only body or an alternative of the plain-text one,
 else the plain-text body. Mail clients show the HTML alternative, so a plain-text alternative's
 paragraphs that the HTML does not carry are kept as hidden units (`plain:N`, CRL-178): the trace
-keeps them and no model reads them. Attachments are named in one unit (`attachments`) and never
-read. `Date` and `From` become the source's date
-and origin hints (CRL-96). An encrypted message (S/MIME, PGP) is refused."""
+keeps them and no model reads them. A message in parts is read part by part as a client shows
+it (CRL-179): every inline text part in order, its paragraphs numbered through the body, and an
+inline forwarded message with its own subject, sender and date, located under `forwarded:N/`.
+Attachments, pictures and other parts with nothing to read are named in one unit (`attachments`)
+and never read. `Date` and `From` become the source's date and origin hints (CRL-96). An
+encrypted message (S/MIME, PGP) is refused."""
 
 import email
 import email.policy
 import email.utils
 import hashlib
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
@@ -113,18 +118,17 @@ def _plain_items(text: str) -> list[tuple[BlockKind, str]]:
     ]
 
 
-def _unshown(plain: list[tuple[BlockKind, str]], shown: list[str]) -> list[Item]:
-    """The plain-text paragraphs whose text the HTML body does not carry, whitespace aside, each
-    located by its place in the plain text: a paragraph is carried when it is one of the HTML's
-    blocks or a run of text within them."""
+def _unshown(plain: list[Item], shown: list[str]) -> list[Item]:
+    """The plain-text paragraphs whose text the HTML body does not carry, whitespace aside: a
+    paragraph is carried when it is one of the HTML's blocks or a run of text within them."""
     blocks = {_flat(t) for t in shown}
     whole = " ".join(_flat(t) for t in shown)
     budget = PLAIN_MATCH_BUDGET_CHARS
     out = []
-    for number, (kind, text) in enumerate(plain, start=1):
+    for kind, text, locator in plain:
         flat = _flat(text)
         if not flat:  # nothing but addresses and markers: nothing the HTML can be said to carry
-            out.append((kind, text, f"plain:{number}"))
+            out.append((kind, text, locator))
             continue
         if flat in blocks:
             continue
@@ -132,7 +136,7 @@ def _unshown(plain: list[tuple[BlockKind, str]], shown: list[str]) -> list[Item]
             budget -= len(whole)
             if flat in whole:
                 continue
-        out.append((kind, text, f"plain:{number}"))
+        out.append((kind, text, locator))
     return out
 
 
@@ -148,36 +152,174 @@ def _shown_html(part: EmailMessage) -> EmailMessage | None:
     return part.get_body(preferencelist=("html",))
 
 
-def _html_alternative(msg: EmailMessage, plain: EmailMessage) -> EmailMessage | None:
-    """The HTML a mail client shows in place of the plain-text body: what it shows for the
-    outermost multipart/alternative that holds the plain part, if that is HTML."""
-    for part in msg.walk():
-        if part.get_content_type() == "multipart/alternative" and any(
-            p is plain for p in part.walk()
-        ):
-            return _shown_html(part)
-    return None
+def _root(part: EmailMessage) -> list[EmailMessage]:
+    """What a client shows of a multipart/related (or multipart/signed): the part its `start`
+    parameter names, else its first part; the rest are the root's pictures, or a signature."""
+    parts = list(part.iter_parts())
+    start = part.get_param("start")
+    named = [sub for sub in parts if start and header(sub, "Content-ID") == start]
+    return (named or parts)[:1]
 
 
-def _body(msg: EmailMessage, path: Path) -> tuple[list[Item], set[int]]:
-    plain = msg.get_body(preferencelist=("plain",))
-    if plain is None:
-        html = msg.get_body(preferencelist=("html",))
-    else:
-        html = _html_alternative(msg, plain)
-    if html is None:
-        if plain is None:
-            return [], set()
-        found = _plain_items(_part_text(plain, path))
-        return [(kind, text, f"para:{i}") for i, (kind, text) in enumerate(found, start=1)], set()
-    doc = html_document(_part_text(html, path).encode("utf-8"), str(path), "")
-    items: list[Item] = [(b.kind, b.text, f"para:{i}") for i, b in enumerate(doc.blocks, start=1)]
-    hidden = {i for i, b in enumerate(doc.blocks) if b.provenance.hidden}
-    if plain is not None:
-        extra = _unshown(_plain_items(_part_text(plain, path)), [b.text for b in doc.blocks])
-        hidden |= set(range(len(items), len(items) + len(extra)))
-        items += extra
-    return items, hidden
+# The deepest a forwarded message is read (CRL-179): a message forwarded in the body is depth 1,
+# one forwarded inside it depth 2. One deeper is named in the attachments unit and not read, so a
+# hostile chain of forwards costs a name, not a locator per level.
+MAX_FORWARDED_DEPTH = 3
+
+_TEXT_TYPES = frozenset({"text/plain", "text/html"})
+_FORWARDED_TYPES = frozenset({"message/rfc822", "message/global"})
+# A message part may not be encoded (RFC 2046 5.2.1); the parser reads one that is as a message
+# of the encoded text, which is named and not read rather than read as a jumble of base64.
+_PLAIN_ENCODINGS = frozenset({"7bit", "8bit", "binary"})
+
+
+@dataclass
+class _Scope:
+    """One message being read, the file's own or a forwarded one: its locators' prefix (`""`, or
+    `forwarded:2/`), how deep it is forwarded, and how many paragraphs, plain-text alternatives'
+    paragraphs and forwarded messages it has given so far."""
+
+    prefix: str
+    depth: int
+    paras: int = 0
+    plains: int = 0
+    forwards: int = 0
+
+
+class _Reader:
+    """Reads a message as a mail client shows it, part by part in order (CRL-179): every inline
+    text part, each alternative as the version a client shows (the plain-text one's paragraphs
+    the shown one leaves out kept hidden, CRL-178), a multipart/related as its root, an inline
+    forwarded message with its own subject, sender and date, and every other part (a picture, an
+    attachment, a part with nothing to read) named in the attachments unit."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.items: list[Item] = []
+        self.hidden: set[int] = set()
+        self.names: list[str] = []
+        self._named: set[int] = set()
+        self._bodies: set[int] = set()
+
+    def message(self, msg: EmailMessage, scope: _Scope) -> None:
+        # A text part with a file name is an attached file, unless it is the message's body as
+        # the email package finds it: that one was read before CRL-179 and still is.
+        for kind in ("plain", "html"):
+            body = msg.get_body(preferencelist=(kind,))
+            if body is not None:
+                self._bodies.add(id(body))
+        self.show(msg, scope)
+
+    def name(self, part: EmailMessage, name: str | None = None) -> None:
+        self._named.add(id(part))
+        self.names.append(name or part.get_filename() or "(unnamed)")
+
+    def unnamed_attachments(self, msg: EmailMessage) -> None:
+        """Name the attachments no part shown holds: in an alternative a client does not show,
+        beside a multipart/related's root, in a forwarded message too deep to read."""
+        for part in msg.walk():
+            if part.is_attachment() and id(part) not in self._named:
+                self.name(part)
+
+    def _readable(self, part: EmailMessage) -> bool:
+        return part.get_content_type() in _TEXT_TYPES and (
+            part.get_filename() is None or id(part) in self._bodies
+        )
+
+    def show(self, part: EmailMessage, scope: _Scope) -> None:
+        ctype = part.get_content_type()
+        if part.is_attachment() or ctype in _ENCRYPTED_TYPES:
+            self.name(part)
+        elif ctype in _FORWARDED_TYPES:
+            self._forwarded(part, scope)
+        elif part.get_content_maintype() == "multipart" and part.is_multipart():
+            if ctype == "multipart/alternative":
+                self._alternative(part, scope)
+            elif ctype in ("multipart/related", "multipart/signed"):
+                for root in _root(part):
+                    self.show(root, scope)
+            else:  # mixed, and any other: a client shows each part in turn
+                for sub in part.iter_parts():
+                    self.show(sub, scope)
+        elif self._readable(part):
+            self._text(part, scope)
+        else:
+            self.name(part)
+
+    def _add(self, scope: _Scope, kind: BlockKind, text: str, hidden: bool = False) -> None:
+        scope.paras += 1
+        if hidden:
+            self.hidden.add(len(self.items))
+        self.items.append((kind, text, f"{scope.prefix}para:{scope.paras}"))
+
+    def _text(self, part: EmailMessage, scope: _Scope) -> None:
+        text = _part_text(part, self.path)
+        if part.get_content_type() == "text/html":
+            doc = html_document(text.encode("utf-8"), str(self.path), "")
+            for b in doc.blocks:
+                self._add(scope, b.kind, b.text, b.provenance.hidden)
+        else:
+            for kind, para in _plain_items(text):
+                self._add(scope, kind, para)
+
+    def _plain_parts(self, part: EmailMessage) -> Iterator[EmailMessage]:
+        """The plain-text parts of an alternative a client does not show, in order."""
+        if part.is_attachment():
+            return
+        if part.get_content_maintype() == "multipart" and part.is_multipart():
+            for sub in part.iter_parts():
+                yield from self._plain_parts(sub)
+        elif part.get_content_type() == "text/plain" and self._readable(part):
+            yield part
+
+    def _alternative(self, part: EmailMessage, scope: _Scope) -> None:
+        """The version a client shows: the last that has HTML to show, else the one holding the
+        plain-text body. The other versions' plain-text paragraphs the shown one does not carry
+        are kept hidden (`plain:N`, numbered through the message's plain-text versions)."""
+        branches = list(part.iter_parts())
+        shown = next((b for b in reversed(branches) if _shown_html(b) is not None), None)
+        if shown is None:
+            plain = part.get_body(preferencelist=("plain",))
+            shown = next((b for b in branches if any(p is plain for p in b.walk())), None)
+        if shown is None:  # no version a client can show
+            self.name(part)
+            return
+        start = len(self.items)
+        self.show(shown, scope)
+        texts = [text for _, text, _ in self.items[start:]]
+        plain: list[Item] = []
+        for branch in branches:
+            if branch is shown:
+                continue
+            for p in self._plain_parts(branch):
+                for kind, text in _plain_items(_part_text(p, self.path)):
+                    scope.plains += 1
+                    plain.append((kind, text, f"{scope.prefix}plain:{scope.plains}"))
+        extra = _unshown(plain, texts)
+        self.hidden |= set(range(len(self.items), len(self.items) + len(extra)))
+        self.items += extra
+
+    def _forwarded(self, part: EmailMessage, scope: _Scope) -> None:
+        """An inline forwarded message: its subject, sender and date, then its body, located
+        under `forwarded:N/`; one forwarded deeper than `MAX_FORWARDED_DEPTH` is only named."""
+        msg = part.get_payload(0)
+        scope.forwards += 1
+        subject = (header(msg, "Subject") or "").strip()
+        encoding = (header(part, "Content-Transfer-Encoding") or "7bit").strip().lower()
+        if scope.depth >= MAX_FORWARDED_DEPTH or encoding not in _PLAIN_ENCODINGS:
+            label = f'forwarded message "{subject}"' if subject else "forwarded message"
+            self.name(part, part.get_filename() or label)
+            return
+        inner = _Scope(f"{scope.prefix}forwarded:{scope.forwards}/", scope.depth + 1)
+        if subject:
+            self.items.append((BlockKind.HEADING, subject, f"{inner.prefix}subject"))
+        for name in ("From", "Date"):
+            value = (header(msg, name) or "").strip()
+            if value:
+                self.items.append(
+                    (BlockKind.PARAGRAPH, f"{name}: {value}", f"{inner.prefix}{name.lower()}")
+                )
+        self.message(msg, inner)
 
 
 class EmlIngestor:
@@ -190,18 +332,15 @@ class EmlIngestor:
             msg = email.message_from_bytes(data, policy=_POLICY)
             if msg.get_content_type() in _ENCRYPTED_TYPES:
                 raise IngestError(f"{path.name} is encrypted; decrypt it and retry")
-            body, body_hidden = _body(msg, path)
-            attachments = [
-                part.get_filename() or "(unnamed)" for part in msg.walk() if part.is_attachment()
-            ]
+            reader = _Reader(path)
+            subject = (header(msg, "Subject") or "").strip()
+            if subject:
+                reader.items.append((BlockKind.HEADING, subject, "subject"))
+            reader.message(msg, _Scope("", 0))
+            reader.unnamed_attachments(msg)
         except RecursionError as e:
             raise IngestError(f"{path.name} is nested too deeply to read") from e
-        items: list[Item] = []
-        subject = (header(msg, "Subject") or "").strip()
-        if subject:
-            items.append((BlockKind.HEADING, subject, "subject"))
-        hidden = {len(items) + i for i in body_hidden}
-        items += body
+        items, attachments = reader.items, reader.names
         if not items:  # names of files it does not read are no source's text
             raise IngestError(f"{path.name} contains no usable text")
         if attachments:
@@ -215,6 +354,6 @@ class EmlIngestor:
             source_path=str(path),
             format=self.format,
             sha256=hashlib.sha256(data).hexdigest(),
-            blocks=make_blocks(str(path), items, hidden),
+            blocks=make_blocks(str(path), items, reader.hidden),
             meta=source_meta(_date(header(msg, "Date")), header(msg, "From")),
         )
