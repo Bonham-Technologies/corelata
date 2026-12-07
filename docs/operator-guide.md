@@ -614,7 +614,7 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 | `.csv` | row, each value named by its header | `row 42` |
 | `.xlsx` | row of each worksheet, each value named by the sheet's first row | `sheet:Arrivals/row:42` |
 | `.pptx` | text frame or table cell of each slide; the slide's speaker notes | `slide:3`, `slide:3/notes` |
-| `.eml` | the subject; the body's paragraphs; a plain-text alternative's paragraphs the HTML body leaves out, hidden; one listing the attachments' names | `subject`, `para:2`, `plain:3`, `attachments` |
+| `.eml` | the subject; the body's paragraphs; a plain-text alternative's paragraphs the HTML body leaves out, hidden; an inline forwarded message's subject, sender, date and paragraphs; one listing the attachments' names | `subject`, `para:2`, `plain:3`, `forwarded:1/para:2`, `attachments` |
 
 - **XLSX**: a formula is read as the value the file last saved for it and never computed (a
   formula the file saved no value for is left out), links to other workbooks are dropped, and the
@@ -630,8 +630,18 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   version of the plain-text body, since that is what mail clients show; otherwise the plain-text
   body. When the two are versions of one body (`multipart/alternative`), the plain-text paragraphs the HTML does not carry (leaving aside
   whitespace, links' addresses, quote markers and bullets) are kept in the trace, hidden, so no model
-  reads text the reader never saw (section 5, "Instructions in sources"). Attachments are named,
-  never read: upload one as a source of its own to use it.
+  reads text the reader never saw (section 5, "Instructions in sources"). A message in several
+  parts is read part by part in the order a mail client shows them, so the text after an inline
+  picture is read too, and its paragraphs are numbered through the whole body. A forwarded message
+  inside it (`message/rfc822`, not attached as a file) is read the same way, its subject, `From`
+  and `Date` first, located under `forwarded:N/` (`forwarded:1/subject`, `forwarded:1/para:3`,
+  `forwarded:1/forwarded:1/para:1`); one forwarded more than three levels deep is named, not
+  read. Attachments, pictures (inline ones, and those an HTML body shows from inside the email)
+  and other parts with no text to read, an encrypted part (named "encrypted part" when it has no
+  file name), a text part with a file name of its own (unless it is the body) and a forwarded
+  message attached as a file are named, never read: upload one as a source of its own to use it.
+  A PGP message in any text the email reads, a forwarded message's or a second text part's as
+  much as the body's, refuses the whole email, as an encrypted one is.
   The `Date` and `From` headers become the source's date and origin hints, as a DOCX file's
   properties do. Outlook `.msg` files are not read: save the message as `.eml` first.
 - A password-protected or encrypted file (an Office file with a password, an S/MIME or PGP
