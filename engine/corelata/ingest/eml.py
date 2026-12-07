@@ -86,8 +86,9 @@ def _text(part: EmailMessage) -> str:
         return payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else ""
 
 
-# How many characters the plain-text alternative's paragraphs may scan of the HTML body's text in
-# all, looking for the paragraphs the HTML does not repeat block for block. A paragraph left
+# How many characters the plain-text alternatives' paragraphs may scan of the HTML bodies' text in
+# all, through the whole message and every alternative in it (CRL-179), looking for the paragraphs
+# the HTML does not repeat block for block. A paragraph left
 # unchecked once it is spent is kept as hidden, which costs nothing but a trace unit.
 PLAIN_MATCH_BUDGET_CHARS = 20_000_000
 
@@ -118,12 +119,12 @@ def _plain_items(text: str) -> list[tuple[BlockKind, str]]:
     ]
 
 
-def _unshown(plain: list[Item], shown: list[str]) -> list[Item]:
+def _unshown(plain: list[Item], shown: list[str], budget: int) -> tuple[list[Item], int]:
     """The plain-text paragraphs whose text the HTML body does not carry, whitespace aside: a
-    paragraph is carried when it is one of the HTML's blocks or a run of text within them."""
+    paragraph is carried when it is one of the HTML's blocks or a run of text within them. Gives
+    them and what is left of `budget`, the characters the search may still scan."""
     blocks = {_flat(t) for t in shown}
     whole = " ".join(_flat(t) for t in shown)
-    budget = PLAIN_MATCH_BUDGET_CHARS
     out = []
     for kind, text, locator in plain:
         flat = _flat(text)
@@ -137,7 +138,7 @@ def _unshown(plain: list[Item], shown: list[str]) -> list[Item]:
             if flat in whole:
                 continue
         out.append((kind, text, locator))
-    return out
+    return out, budget
 
 
 def _shown_html(part: EmailMessage) -> EmailMessage | None:
@@ -200,6 +201,9 @@ class _Reader:
         self.names: list[str] = []
         self._named: set[int] = set()
         self._bodies: set[int] = set()
+        # One budget for the message's every alternative, so many small alternatives cannot
+        # each spend `PLAIN_MATCH_BUDGET_CHARS` of search.
+        self._budget = PLAIN_MATCH_BUDGET_CHARS
 
     def message(self, msg: EmailMessage, scope: _Scope) -> None:
         # A text part with a file name is an attached file, unless it is the message's body as
@@ -295,7 +299,7 @@ class _Reader:
                 for kind, text in _plain_items(_part_text(p, self.path)):
                     scope.plains += 1
                     plain.append((kind, text, f"{scope.prefix}plain:{scope.plains}"))
-        extra = _unshown(plain, texts)
+        extra, self._budget = _unshown(plain, texts, self._budget)
         self.hidden |= set(range(len(self.items), len(self.items) + len(extra)))
         self.items += extra
 

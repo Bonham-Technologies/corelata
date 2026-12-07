@@ -710,3 +710,23 @@ def test_an_attachment_in_a_version_not_shown_is_still_named(tmp_path):
         ("PLAIN ONLY.", "plain:1", True),
         ("Attachments (not read): a.pdf", "attachments", False),
     ]
+
+
+def test_the_match_budget_is_shared_by_every_alternative_in_the_message(tmp_path, monkeypatch):
+    # One budget for the whole message: the first alternative's search spends it, so the second
+    # one's paragraph is left unchecked and hidden, and many alternatives cost no more search
+    # than one.
+    monkeypatch.setattr(eml, "PLAIN_MATCH_BUDGET_CHARS", len("Three tankers arrived."))
+    msg = _message()
+    msg.make_mixed()
+    for _ in range(2):
+        alt = EmailMessage()
+        alt.set_content("Three tankers\n")
+        alt.add_alternative("<p>Three tankers arrived.</p>", subtype="html")
+        msg.attach(alt)
+    assert [(t, loc, h) for _, t, loc, h in _units(_write(tmp_path, msg))] == [
+        ("Varna arrivals", "subject", False),
+        ("Three tankers arrived.", "para:1", False),
+        ("Three tankers arrived.", "para:2", False),
+        ("Three tankers", "plain:2", True),
+    ]
