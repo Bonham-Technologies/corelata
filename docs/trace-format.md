@@ -214,6 +214,14 @@ without an order, and every older trace, have no `marking` key and the model cho
 `{strengths_and_weaknesses, key_sources, corroboration, conflicting_sources}`, the two lists
 being source ids. It is absent otherwise, and in every older trace.
 
+`report.assumptions` and `report.indicators` (CRL-147) are present when the pack's template
+listed `assumptions` or `indicators` and the writer gave entries: each assumption
+`{claim_id, if_wrong, affects_key_judgments}` and each indicator `{text, moves, ref}`, where
+`moves` is `judgment` or `alternative` and `affects_key_judgments` and `ref` number the key
+judgments or alternatives from 1. They are absent otherwise, and in every older trace. Every
+run from this release records `writer` version 8 and `conveyor` version 4 in `prompt_versions`,
+with the sections or without them.
+
 Renders number the sources in `sources[]` order and cite them by that number in superscript after
 each paragraph or item whose claims cite their units.
 
