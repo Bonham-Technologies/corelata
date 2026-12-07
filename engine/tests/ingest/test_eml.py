@@ -236,6 +236,8 @@ def test_a_pgp_message_in_the_html_alternative_is_refused(tmp_path):
 
 
 def test_plain_paragraphs_left_unchecked_past_the_match_budget_are_hidden(tmp_path, monkeypatch):
+    # Flattening the HTML's text for the comparison is charged to the budget too (CRL-179): with
+    # none left, no paragraph is checked, so even one the HTML carries block for block is hidden.
     monkeypatch.setattr(eml, "PLAIN_MATCH_BUDGET_CHARS", 0)
     msg = _message()
     msg.set_content("Three tankers arrived.\n\nThree tankers\n")
@@ -244,7 +246,19 @@ def test_plain_paragraphs_left_unchecked_past_the_match_budget_are_hidden(tmp_pa
     assert [(u.text, u.locator, u.meta.get("hidden", False)) for u in source.units] == [
         ("Varna arrivals", "subject", False),
         ("Three tankers arrived.", "para:1", False),
+        ("Three tankers arrived.", "plain:1", True),
         ("Three tankers", "plain:2", True),
+    ]
+    # Enough to flatten the HTML and search it once: the first paragraph is searched and found,
+    # the second left unchecked.
+    monkeypatch.setattr(eml, "PLAIN_MATCH_BUDGET_CHARS", 2 * len("Three tankers arrived."))
+    msg = _message()
+    msg.set_content("Three tankers\n\ntankers arrived.\n")
+    msg.add_alternative("<p>Three tankers arrived.</p>", subtype="html")
+    assert [(t, loc, h) for _, t, loc, h in _units(_write(tmp_path, msg))] == [
+        ("Varna arrivals", "subject", False),
+        ("Three tankers arrived.", "para:1", False),
+        ("tankers arrived.", "plain:2", True),
     ]
 
 
@@ -293,6 +307,7 @@ def test_an_html_alternative_with_inline_images_is_the_body(tmp_path):
         ("Varna arrivals", "subject", False),
         ("The convoy left on 9 May.", "para:1", False),
         ("PLAIN ONLY: the convoy left on 3 May.", "plain:1", True),
+        ("Attachments (not read): (unnamed)", "attachments", False),
     ]
 
 
@@ -653,6 +668,7 @@ def test_a_signed_message_shows_its_body_and_a_related_one_its_start_part(tmp_pa
     assert [(t, loc) for _, t, loc, _ in _units(path)] == [
         ("s", "subject"),
         ("Signed body.", "para:1"),
+        ("Attachments (not read): (unnamed)", "attachments"),
     ]
 
 
@@ -672,7 +688,7 @@ def test_an_encrypted_part_of_a_message_is_named_not_read(tmp_path):
     msg.add_attachment(b"MIAG", maintype="application", subtype="pkcs7-mime")
     del msg.get_payload()[1]["Content-Disposition"]
     assert [t for _, t, _, _ in _units(_write(tmp_path, msg))][-1] == (
-        "Attachments (not read): (unnamed)"
+        "Attachments (not read): encrypted part"
     )
 
 
@@ -713,10 +729,10 @@ def test_an_attachment_in_a_version_not_shown_is_still_named(tmp_path):
 
 
 def test_the_match_budget_is_shared_by_every_alternative_in_the_message(tmp_path, monkeypatch):
-    # One budget for the whole message: the first alternative's search spends it, so the second
-    # one's paragraph is left unchecked and hidden, and many alternatives cost no more search
-    # than one.
-    monkeypatch.setattr(eml, "PLAIN_MATCH_BUDGET_CHARS", len("Three tankers arrived."))
+    # One budget for the whole message: the first alternative's flattening and search spend it,
+    # so the second one's paragraph is left unchecked and hidden, and many alternatives cost no
+    # more search than one.
+    monkeypatch.setattr(eml, "PLAIN_MATCH_BUDGET_CHARS", 2 * len("Three tankers arrived."))
     msg = _message()
     msg.make_mixed()
     for _ in range(2):
@@ -729,4 +745,129 @@ def test_the_match_budget_is_shared_by_every_alternative_in_the_message(tmp_path
         ("Three tankers arrived.", "para:1", False),
         ("Three tankers arrived.", "para:2", False),
         ("Three tankers", "plain:2", True),
+    ]
+
+
+def _nested_alternatives(tmp_path, depth, inner, plain=None):
+    """A message of `depth` multipart/alternatives, each inside the last, around `inner` (a part,
+    headers and all); with `plain`, each also has a plain-text version before the inner one."""
+    part = inner
+    for i in range(depth):
+        versions = ([f"Content-Type: text/plain\r\n\r\n{plain}\r\n"] if plain else []) + [part]
+        part = (
+            f"Content-Type: multipart/alternative; boundary=b{i}\r\n\r\n"
+            + "".join(f"--b{i}\r\n{v}\r\n" for v in versions)
+            + f"--b{i}--\r\n"
+        )
+    path = tmp_path / "nested.eml"
+    path.write_bytes(f"Subject: s\r\nMIME-Version: 1.0\r\n{part}".encode())
+    return path
+
+
+@pytest.mark.parametrize(
+    "inner",
+    ["Content-Type: text/html\r\n\r\n<p>Deep.</p>", "Content-Type: text/plain\r\n\r\nDeep."],
+)
+def test_nested_alternatives_are_read_in_linear_time(tmp_path, monkeypatch, inner):
+    # QC (CRL-179): finding the version a client shows walked every alternative's whole chain
+    # again at each level, so 300 nested alternatives took a minute. Counting the parts' content
+    # types read keeps the test free of timing: twice the nesting, about twice the work.
+    calls = 0
+    content_type = EmailMessage.get_content_type
+
+    def counted(self):
+        nonlocal calls
+        calls += 1
+        return content_type(self)
+
+    monkeypatch.setattr(EmailMessage, "get_content_type", counted)
+    work = []
+    for depth in (100, 200):
+        calls = 0
+        assert [t for _, t, _, _ in _units(_nested_alternatives(tmp_path, depth, inner))] == [
+            "s",
+            "Deep.",
+        ]
+        work.append(calls)
+    assert work[1] < 2.5 * work[0]
+
+
+def test_deeply_nested_alternatives_are_read_not_refused(tmp_path):
+    # The reader descends nested alternatives without a call per level, so it reads as deep a
+    # nesting as the email package parses (QC, CRL-179: 600 levels were refused after 8 s).
+    path = _nested_alternatives(tmp_path, 600, "Content-Type: text/html\r\n\r\n<p>Deep.</p>")
+    assert [t for _, t, _, _ in _units(path)] == ["s", "Deep."]
+
+
+def test_flattening_the_html_is_charged_to_the_match_budget(tmp_path, monkeypatch):
+    # QC (CRL-179): the shown version's text was flattened for every alternative, outside the
+    # budget, so 300 nested alternatives flattened 2 MB of HTML 300 times.
+    flattened = 0
+    flat = eml._flat
+
+    def counted(text):
+        nonlocal flattened
+        flattened += 1
+        return flat(text)
+
+    monkeypatch.setattr(eml, "_flat", counted)
+    # No plain-text version: nothing to compare, nothing flattened.
+    path = _nested_alternatives(tmp_path, 50, "Content-Type: text/html\r\n\r\n<p>Deep.</p>")
+    assert [t for _, t, _, _ in _units(path)] == ["s", "Deep."]
+    assert flattened == 0
+    # A budget that pays for two levels' flattening (each the length of the HTML's text): the
+    # third level's plain text is left unchecked, so hidden, though the HTML carries it.
+    monkeypatch.setattr(eml, "PLAIN_MATCH_BUDGET_CHARS", 2 * len("Deep."))
+    path = _nested_alternatives(
+        tmp_path, 3, "Content-Type: text/html\r\n\r\n<p>Deep.</p>", plain="Deep."
+    )
+    assert [(t, loc, h) for _, t, loc, h in _units(path)] == [
+        ("s", "subject", False),
+        ("Deep.", "para:1", False),
+        ("Deep.", "plain:3", True),
+    ]
+    # Less than the HTML's text: nothing is flattened and every plain paragraph is kept hidden.
+    monkeypatch.setattr(eml, "PLAIN_MATCH_BUDGET_CHARS", len("Deep.") - 1)
+    flattened = 0
+    path = _nested_alternatives(
+        tmp_path, 1, "Content-Type: text/html\r\n\r\n<p>Deep.</p>", plain="Deep."
+    )
+    assert [(t, loc, h) for _, t, loc, h in _units(path)] == [
+        ("s", "subject", False),
+        ("Deep.", "para:1", False),
+        ("Deep.", "plain:1", True),
+    ]
+    assert flattened == 0
+
+
+def test_the_pictures_beside_a_related_html_body_are_named(tmp_path):
+    # related[alternative[plain, html], image, image]: the HTML's pictures are named with the
+    # attachments, as criterion 3 of CRL-179 asks.
+    alt = EmailMessage()
+    alt.set_content("The convoy left on 9 May.\n")
+    alt.add_alternative('<p>The convoy left on 9 May.</p><img src="cid:map">', subtype="html")
+    msg = _message()
+    msg.make_related()
+    msg.attach(alt)
+    msg.add_related(b"\x89PNG", maintype="image", subtype="png", cid="<map>", filename="map.png")
+    msg.add_related(b"\x89PNG", maintype="image", subtype="png", cid="<logo>")
+    assert [(t, loc, h) for _, t, loc, h in _units(_write(tmp_path, msg))] == [
+        ("Varna arrivals", "subject", False),
+        ("The convoy left on 9 May.", "para:1", False),
+        ("Attachments (not read): map.png; (unnamed)", "attachments", False),
+    ]
+
+
+def test_an_html_version_attached_as_a_file_is_not_the_one_shown(tmp_path):
+    # alternative[text/plain, text/html attachment]: a client shows the plain text and offers
+    # the HTML file as an attachment.
+    msg = _message()
+    msg.set_content("Body.\n")
+    msg.add_alternative(
+        "<p>Other.</p>", subtype="html", disposition="attachment", filename="x.html"
+    )
+    assert [(t, loc, h) for _, t, loc, h in _units(_write(tmp_path, msg))] == [
+        ("Varna arrivals", "subject", False),
+        ("Body.", "para:1", False),
+        ("Attachments (not read): x.html", "attachments", False),
     ]

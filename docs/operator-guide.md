@@ -617,9 +617,12 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   inside it (`message/rfc822`, not attached as a file) is read the same way, its subject, `From`
   and `Date` first, located under `forwarded:N/` (`forwarded:1/subject`, `forwarded:1/para:3`,
   `forwarded:1/forwarded:1/para:1`); one forwarded more than three levels deep is named, not
-  read. Attachments, pictures and other parts with no text to read, a text part with a file name
-  of its own (unless it is the body) and a forwarded message attached as a file are named, never
-  read: upload one as a source of its own to use it.
+  read. Attachments, pictures (inline ones, and those an HTML body shows from inside the email)
+  and other parts with no text to read, an encrypted part (named "encrypted part" when it has no
+  file name), a text part with a file name of its own (unless it is the body) and a forwarded
+  message attached as a file are named, never read: upload one as a source of its own to use it.
+  A PGP message in any text the email reads, a forwarded message's or a second text part's as
+  much as the body's, refuses the whole email, as an encrypted one is.
   The `Date` and `From` headers become the source's date and origin hints, as a DOCX file's
   properties do. Outlook `.msg` files are not read: save the message as `.eml` first.
 - A password-protected or encrypted file (an Office file with a password, an S/MIME or PGP

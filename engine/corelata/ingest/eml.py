@@ -6,9 +6,10 @@ paragraphs that the HTML does not carry are kept as hidden units (`plain:N`, CRL
 keeps them and no model reads them. A message in parts is read part by part as a client shows
 it (CRL-179): every inline text part in order, its paragraphs numbered through the body, and an
 inline forwarded message with its own subject, sender and date, located under `forwarded:N/`.
-Attachments, pictures and other parts with nothing to read are named in one unit (`attachments`)
-and never read. `Date` and `From` become the source's date and origin hints (CRL-96). An
-encrypted message (S/MIME, PGP) is refused."""
+Attachments, pictures (inline ones, and those beside a multipart/related's root) and other parts
+with nothing to read are named in one unit (`attachments`) and never read. `Date` and `From`
+become the source's date and origin hints (CRL-96). An encrypted message (S/MIME, PGP) is
+refused."""
 
 import email
 import email.policy
@@ -87,9 +88,10 @@ def _text(part: EmailMessage) -> str:
 
 
 # How many characters the plain-text alternatives' paragraphs may scan of the HTML bodies' text in
-# all, through the whole message and every alternative in it (CRL-179), looking for the paragraphs
-# the HTML does not repeat block for block. A paragraph left
-# unchecked once it is spent is kept as hidden, which costs nothing but a trace unit.
+# all, through the whole message and every alternative in it (CRL-179): flattening the shown
+# version's text for the comparison, and each search through it for a paragraph the HTML does not
+# repeat block for block. A paragraph left unchecked once it is spent is kept as hidden, which
+# costs nothing but a trace unit.
 PLAIN_MATCH_BUDGET_CHARS = 20_000_000
 
 
@@ -122,7 +124,13 @@ def _plain_items(text: str) -> list[tuple[BlockKind, str]]:
 def _unshown(plain: list[Item], shown: list[str], budget: int) -> tuple[list[Item], int]:
     """The plain-text paragraphs whose text the HTML body does not carry, whitespace aside: a
     paragraph is carried when it is one of the HTML's blocks or a run of text within them. Gives
-    them and what is left of `budget`, the characters the search may still scan."""
+    them and what is left of `budget`, the characters the search may still scan. Flattening the
+    HTML's text costs its length; a budget that cannot pay for it is spent, and every paragraph is
+    left unchecked."""
+    cost = sum(len(t) for t in shown)
+    if budget < cost:
+        return plain, 0
+    budget -= cost
     blocks = {_flat(t) for t in shown}
     whole = " ".join(_flat(t) for t in shown)
     out = []
@@ -139,18 +147,6 @@ def _unshown(plain: list[Item], shown: list[str], budget: int) -> tuple[list[Ite
                 continue
         out.append((kind, text, locator))
     return out, budget
-
-
-def _shown_html(part: EmailMessage) -> EmailMessage | None:
-    """The HTML part a mail client shows for `part`, if it shows one: in a multipart/alternative
-    the last branch that has HTML to show, as clients prefer the last version they can display."""
-    if part.get_content_type() == "multipart/alternative":
-        for branch in reversed(list(part.iter_parts())):
-            html = _shown_html(branch)
-            if html is not None:
-                return html
-        return None
-    return part.get_body(preferencelist=("html",))
 
 
 def _root(part: EmailMessage) -> list[EmailMessage]:
@@ -190,9 +186,10 @@ class _Scope:
 class _Reader:
     """Reads a message as a mail client shows it, part by part in order (CRL-179): every inline
     text part, each alternative as the version a client shows (the plain-text one's paragraphs
-    the shown one leaves out kept hidden, CRL-178), a multipart/related as its root, an inline
-    forwarded message with its own subject, sender and date, and every other part (a picture, an
-    attachment, a part with nothing to read) named in the attachments unit."""
+    the shown one leaves out kept hidden, CRL-178), a multipart/related as its root with the
+    root's pictures named, an inline forwarded message with its own subject, sender and date, and
+    every other part (a picture, an attachment, a part with nothing to read) named in the
+    attachments unit."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -201,6 +198,9 @@ class _Reader:
         self.names: list[str] = []
         self._named: set[int] = set()
         self._bodies: set[int] = set()
+        # Whether a part has a body of a kind, by the part's id: each part is asked about once,
+        # so nested alternatives cost a walk of the message, not one per level.
+        self._has: dict[tuple[int, str], bool] = {}
         # One budget for the message's every alternative, so many small alternatives cannot
         # each spend `PLAIN_MATCH_BUDGET_CHARS` of search.
         self._budget = PLAIN_MATCH_BUDGET_CHARS
@@ -219,8 +219,8 @@ class _Reader:
         self.names.append(name or part.get_filename() or "(unnamed)")
 
     def unnamed_attachments(self, msg: EmailMessage) -> None:
-        """Name the attachments no part shown holds: in an alternative a client does not show,
-        beside a multipart/related's root, in a forwarded message too deep to read."""
+        """Name the attachments not named as the message was read: in an alternative a client
+        does not show, or in a forwarded message too deep to read."""
         for part in msg.walk():
             if part.is_attachment() and id(part) not in self._named:
                 self.name(part)
@@ -232,7 +232,9 @@ class _Reader:
 
     def show(self, part: EmailMessage, scope: _Scope) -> None:
         ctype = part.get_content_type()
-        if part.is_attachment() or ctype in _ENCRYPTED_TYPES:
+        if ctype in _ENCRYPTED_TYPES:
+            self.name(part, part.get_filename() or "encrypted part")
+        elif part.is_attachment():
             self.name(part)
         elif ctype in _FORWARDED_TYPES:
             self._forwarded(part, scope)
@@ -240,8 +242,13 @@ class _Reader:
             if ctype == "multipart/alternative":
                 self._alternative(part, scope)
             elif ctype in ("multipart/related", "multipart/signed"):
-                for root in _root(part):
+                roots = _root(part)
+                for root in roots:
                     self.show(root, scope)
+                if ctype == "multipart/related":  # the root's pictures; a signature is not named
+                    for sub in part.iter_parts():
+                        if not any(sub is root for root in roots):
+                            self.name(sub)
             else:  # mixed, and any other: a client shows each part in turn
                 for sub in part.iter_parts():
                     self.show(sub, scope)
@@ -276,32 +283,72 @@ class _Reader:
         elif part.get_content_type() == "text/plain" and self._readable(part):
             yield part
 
+    def _has_body(self, part: EmailMessage, subtype: str) -> bool:
+        """Whether `part` holds a `text/<subtype>` body as the email package finds one: not in an
+        attachment, and in a multipart/related only in its root."""
+        key = (id(part), subtype)
+        found = self._has.get(key)
+        if found is None:
+            found = False
+            if part.is_attachment():
+                pass
+            elif part.get_content_maintype() == "text":
+                found = part.get_content_subtype() == subtype
+            elif part.get_content_maintype() == "multipart" and part.is_multipart():
+                subs = _root(part) if part.get_content_type() == "multipart/related" else None
+                for sub in part.iter_parts() if subs is None else subs:
+                    if self._has_body(sub, subtype):  # a loop, not any(): one frame per level
+                        found = True
+                        break
+            self._has[key] = found
+        return found
+
+    def _shown_version(self, branches: list[EmailMessage]) -> EmailMessage | None:
+        """The version of an alternative a client shows: the last that has HTML to show, as
+        clients prefer the last version they can display, else the one holding the plain-text
+        body; None when there is neither."""
+        for branch in reversed(branches):
+            if self._has_body(branch, "html"):
+                return branch
+        return next((b for b in branches if self._has_body(b, "plain")), None)
+
     def _alternative(self, part: EmailMessage, scope: _Scope) -> None:
-        """The version a client shows: the last that has HTML to show, else the one holding the
-        plain-text body. The other versions' plain-text paragraphs the shown one does not carry
-        are kept hidden (`plain:N`, numbered through the message's plain-text versions)."""
-        branches = list(part.iter_parts())
-        shown = next((b for b in reversed(branches) if _shown_html(b) is not None), None)
-        if shown is None:
-            plain = part.get_body(preferencelist=("plain",))
-            shown = next((b for b in branches if any(p is plain for p in b.walk())), None)
-        if shown is None:  # no version a client can show
-            self.name(part)
-            return
+        """The version a client shows, and the other versions' plain-text paragraphs the shown
+        one does not carry, kept hidden (`plain:N`, numbered through the message's plain-text
+        versions). An alternative whose shown version is itself an alternative is descended in
+        a loop, so a deep nesting costs no call per level, and each level's hidden paragraphs
+        follow its inner levels', as they would if each level read the next."""
+        levels: list[tuple[list[EmailMessage], EmailMessage]] = []
+        while True:
+            branches = list(part.iter_parts())
+            shown = self._shown_version(branches)
+            if shown is None:  # no version a client can show
+                self.name(part)
+                break
+            levels.append((branches, shown))
+            if shown.get_content_type() != "multipart/alternative":
+                break
+            part = shown
         start = len(self.items)
-        self.show(shown, scope)
-        texts = [text for _, text, _ in self.items[start:]]
-        plain: list[Item] = []
-        for branch in branches:
-            if branch is shown:
+        if shown is not None:
+            self.show(shown, scope)
+        for branches, shown in reversed(levels):
+            plain: list[Item] = []
+            for branch in branches:
+                if branch is shown:
+                    continue
+                for p in self._plain_parts(branch):
+                    for kind, text in _plain_items(_part_text(p, self.path)):
+                        scope.plains += 1
+                        plain.append((kind, text, f"{scope.prefix}plain:{scope.plains}"))
+            if not plain:  # nothing to compare: the shown text is not flattened
                 continue
-            for p in self._plain_parts(branch):
-                for kind, text in _plain_items(_part_text(p, self.path)):
-                    scope.plains += 1
-                    plain.append((kind, text, f"{scope.prefix}plain:{scope.plains}"))
-        extra, self._budget = _unshown(plain, texts, self._budget)
-        self.hidden |= set(range(len(self.items), len(self.items) + len(extra)))
-        self.items += extra
+            extra = plain  # once the budget is spent, every paragraph is left unchecked
+            if self._budget:
+                texts = [text for _, text, _ in self.items[start:]]
+                extra, self._budget = _unshown(plain, texts, self._budget)
+            self.hidden |= set(range(len(self.items), len(self.items) + len(extra)))
+            self.items += extra
 
     def _forwarded(self, part: EmailMessage, scope: _Scope) -> None:
         """An inline forwarded message: its subject, sender and date, then its body, located
