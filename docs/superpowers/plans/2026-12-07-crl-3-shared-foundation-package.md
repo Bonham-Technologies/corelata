@@ -62,19 +62,33 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
 - **R-CRL3-5 (versions).** Semantic versioning, tags `v<version>` on the default branch. `0.x`
   while slices are still moving: a minor version may break, a patch version may not. `1.0.0` once
   both products have shipped a release built on it. A release is never deleted or re-tagged; a
-  bad one is replaced by the next patch.
-- **R-CRL3-6 (how a product pins it).** An exact pin and a URL source to the release's wheel, in
-  `engine/pyproject.toml`:
+  bad one is replaced by the next patch. A tag ruleset enforces it (owner step 2). The owner
+  pushes each tag after merging the F pull request it releases (release publishing is
+  owner-merge); the release workflow does the rest.
+- **R-CRL3-6 (how a product pins it).** A PEP 508 direct reference to the release's wheel, in
+  `engine/pyproject.toml`; both `engine/` and `api/` build with hatchling, which refuses a direct
+  reference unless the project allows it:
 
   ```toml
-  dependencies = ["bonham-foundation[store,worker]==0.1.0", ...]
+  dependencies = [
+    "bonham-foundation[store,worker] @ https://github.com/Bonham-Technologies/foundation/releases/download/v0.1.0/bonham_foundation-0.1.0-py3-none-any.whl",
+    ...
+  ]
 
-  [tool.uv.sources]
-  bonham-foundation = { url = "https://github.com/Bonham-Technologies/foundation/releases/download/v0.1.0/bonham_foundation-0.1.0-py3-none-any.whl" }
+  [tool.hatch.metadata]
+  allow-direct-references = true
   ```
 
-  `uv.lock` records the wheel's SHA-256, so `uv sync --frozen` refuses a changed file. The API
-  adds the `api` extra the same way. Nothing is published to a package index (open question 1).
+  The URL is in the package's own metadata, not in `[tool.uv.sources]`, so every installer (uv,
+  `uv --no-sources`, plain pip, a plugin author's environment) fetches the same file and none
+  looks the name up on an index: a bare `bonham-foundation==0.1.0` with the URL only in
+  `[tool.uv.sources]` would resolve from PyPI wherever that table is ignored, and anyone could
+  register the name there. The version is the one in the URL ("the pin" below). `uv.lock`
+  records the wheel's SHA-256, so `uv sync --frozen` refuses a changed file; an install that
+  bypasses the lock gets the right URL but no hash check, which is why C1 hashes the hosted
+  image's install too. The API adds the `api` extra the same way. Nothing is published to a
+  package index; the owner reserves the PyPI name all the same (owner step 4, open question 1).
+  Neither product is published to an index either, which would refuse a direct reference.
   **Air gap:** the wheel is downloaded only on the connected machine that builds the bundle
   (`make bundle` on a developer machine, or the `airgap` and `release` jobs, which build before
   they seal), never at install. It is downloaded there twice, and both copies are checked against
@@ -83,14 +97,14 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
   `images/app.tar`; and by `bundle.sh`, which reads the URL and hash from `api/uv.lock`, refuses a
   mismatch, and writes the file under `wheels/` with a line in `SHA256SUMS` and a `foundation`
   entry (version, file, sha256) in `manifest.json`. The image build keeps no copy of the wheel
-  file, which is why `bundle.sh` fetches its own. `install.sh` does not install from `wheels/`
-  (the image already holds the package); the file is there so the site can verify and inventory
-  exactly what was installed. `install.sh` and the sealed half of `make airgap-test` touch no
-  network, as today. `check-bundle.sh` fails when the wheel's hash differs from `api/uv.lock` or
-  when `engine/uv.lock` records a different one; `check-app-image.sh` fails when the installed
-  version differs from the pin. Considered and not chosen: committing the wheel into each
-  product's repository (no new download host, but an unreviewable binary in git for every
-  version).
+  file, which is why `bundle.sh` fetches its own. `install.sh` never installs from `wheels/`:
+  the package reaches the site inside `images/app.tar`, and `wheels/` is inventory, so the site
+  can verify exactly what was installed. `install.sh` and the sealed half of `make airgap-test`
+  touch no network, as today. `check-bundle.sh` fails when the wheel's hash differs from
+  `api/uv.lock` or when `engine/uv.lock` records a different one; `check-app-image.sh` fails
+  when the installed version differs from the pin. Considered and not chosen: committing the
+  wheel into each product's repository (no new download host, but an unreviewable binary in git
+  for every version).
 - **R-CRL3-7 (web stays copied).** No npm package now. Measured: 38 files share a path between
   the two `web/src` trees (90 and 93 non-test files, the generated `api/schema.d.ts` left
   out); 2 are identical after renaming and 1,509 of Corelata's 3,570 lines in those files are
@@ -143,11 +157,13 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
   100), pytest with `filterwarnings = ["error"]` and a 95% branch-coverage gate, on Python 3.12
   and 3.13, once against the lowest declared dependency versions and once against the newest. An
   aggregate `ci-status` job is the one required check.
-- **R-CRL3-15 (order inside a slice).** Foundation release, then Coglossa adopts it (its own
-  code coming back, so close to a no-op), then Corelata adopts it (which is where Coglossa's
-  later changes arrive). Slice 0 is the exception: Corelata goes first, because it carries the
-  bundle work the owner's second answer asks for. The Coglossa pull requests are listed for
-  order only; they follow that repository's own plan and review.
+- **R-CRL3-15 (order inside a slice).** Foundation release, then Coglossa adopts it (mostly its
+  own code coming back, but the shared modules also carry Corelata's backports, such as the
+  reasoning fields of `LLMCallRecord` and `ChatResponse` and the storage methods of R-CRL3-10,
+  so Coglossa's generated schemas may change from G1 on), then Corelata adopts it (which is
+  where Coglossa's later changes arrive). Slice 0 is the exception: Corelata goes first,
+  because it carries the bundle work the owner's second answer asks for. The Coglossa pull
+  requests are listed for order only; they follow that repository's own plan and review.
 - **R-CRL3-16 (no changelog fragment here).** `changelog.d/` holds fragments for changes an
   operator or analyst can see; a plan changes nothing they can see. Each adoption pull request
   adds `changelog.d/CRL-3.md` lines only when an operator can see a difference (the bundle's
@@ -245,7 +261,8 @@ Reproduce: clone Coglossa read-only, then for a pair of files
 Every pull request below is owner-merge. "Verify" is the command whose success is the
 acceptance test, beside the listed criteria. F is the new repository, C is Corelata, G is
 Coglossa. A slice's three pull requests are opened in the order of R-CRL3-15, each only after the
-one before it has merged.
+one before it has merged; after an F pull request, that also means the owner has pushed its tag
+and the release carries its assets (R-CRL3-5).
 
 **Phase 0: prove the delivery path with the smallest code.**
 
@@ -260,18 +277,33 @@ one before it has merged.
   Accept: the wheel installs into an empty Python 3.12 and 3.13 environment with only the core
   dependencies; `python -c "import bonham_foundation"` imports no SQLAlchemy, FastAPI or boto3.
   Verify: `make lint && make test && make build`.
+  After merge, the owner pushes `v0.0.1` (R-CRL3-5). C1 opens only once the `v0.0.1` release
+  carries its wheel, `SHA256SUMS` and attestation.
   Rollback: none needed; nothing depends on it yet.
-- **C1: Corelata pins `0.0.1` and ships it in the bundle.** The pin and source of R-CRL3-6 in
-  `engine/` and `api/`; `logs.py`, `text.clean_text`, `schema/common.py` and `schema/doctor.py`
-  become re-exports (R-CRL3-13); `bundle.sh` writes `wheels/` and the manifest entry;
-  `check-bundle.sh`, `check-app-image.sh` and `test-install.sh` check them; the operator
-  guide's bundle listing gains the directory; the spec edits of R-CRL3-2; `docs/crl-3-followups.md` starts.
+- **C1: Corelata pins `0.0.1` and ships it in the bundle.** The direct reference and hatchling
+  setting of R-CRL3-6 in `engine/` and `api/`; `logs.py`, `text.clean_text`, `schema/common.py`
+  and `schema/doctor.py` become re-exports (R-CRL3-13); `bundle.sh` writes `wheels/` and the
+  manifest entry; `check-bundle.sh`, `check-app-image.sh` and `test-install.sh` check them; the
+  operator guide's bundle listing gains the directory and says that `install.sh` never installs
+  from it; the spec edits of R-CRL3-2; `docs/crl-3-followups.md` starts. The hosted demo's
+  image (`deploy/hosted/modal/app.py`) is a third install path: today it runs
+  `uv export --frozen … --no-hashes` and `uv pip install --system -r /tmp/req.txt /src/engine
+  /src/api`, which checks no hash and re-reads the engine's `pyproject.toml` outside the lock.
+  C1 keeps the hashes in the export, installs it with `--require-hashes`, then installs the two
+  local projects with `--no-deps`, and adds a last build step that fails unless the installed
+  `bonham-foundation` version equals the pin. `.github/workflows/hosted.yml` deploys that image
+  after CI passes on `main`.
   Accept: `make schema` leaves `schema/` and `web/src/api/schema.d.ts` unchanged; the engine and
   API coverage gates hold, with the before and after percentages in the pull request; the
-  `airgap` job passes; the bundle grows by less than 1 MB.
-  Verify: `make lint && make -o db-up test && make deploy-check && make airgap-test`.
-  Rollback: revert the pull request (one squash commit restores the four files, the pin and
-  the bundle scripts).
+  `airgap` job passes; the bundle grows by less than 1 MB; `uv export --frozen --no-dev --extra
+  s3 --no-emit-project` in `api/` lists the release URL with the lock's SHA-256; the
+  `hosted-modal` job passes; after merge, the `hosted` workflow builds the Modal image with the
+  pin, its version step passes, and its smoke test (`deploy/hosted/smoke.py`) passes. The image
+  is built only by that deploy, so a failure there reverts C1.
+  Verify: `make lint && make -o db-up test && make deploy-check && make airgap-test`, and the
+  `hosted-modal` check of `deploy/hosted/README.md`.
+  Rollback: revert the pull request (one squash commit restores the four files, the pin, the
+  bundle scripts and the hosted image's install).
 - **G1: Coglossa pins `0.0.1`** the same way, including its own bundle.
   Verify: Coglossa's verify command and its air-gap test. Rollback: revert.
 
@@ -322,20 +354,23 @@ one before it has merged.
 - **G5, then C5: adopt `0.4.0`.**
   Accept (C5): `schema/openapi.json` unchanged; the route list test
   (`test_every_screen_has_its_routes`) unchanged; the security headers and CSP tests unchanged;
-  the hosted demo's smoke test passes after a deploy.
+  the `api.proxy` fail-closed tests unchanged; the hosted demo's smoke test passes after a
+  deploy.
   Verify (C5): `make lint && make -o db-up test && make e2e && make deploy-check`.
   Rollback: revert.
 
-**Phase 5: `1.0.0`.** After each product has shipped one release built on `0.4.x`, tag `1.0.0`
-with no code change and write the compatibility promise into the foundation's README. Each
-product then closes the "Divergences from Coglossa" bullets for moved modules in its follow-up
-files.
+**Phase 5: `1.0.0`.** After each product has shipped one release built on `0.4.x`, an F pull
+request writes the compatibility promise into the foundation's README, and the owner tags
+`v1.0.0` on it with no code change. Each product then closes the "Divergences from Coglossa"
+bullets for moved modules in its follow-up files.
 
 **Phase 6 (go/no-go): ingestors.** A short design for a shared document model, with the measured
 cost of moving both products' ingestors onto it. Built only if the owner approves that design.
 
 Sizes: F0 and C1 are the largest for process (new repository, bundle plumbing); F2 and C3 are
-the largest for risk. No pull request moves more than about 1,200 lines of non-test code.
+the largest for risk. F2 is also the largest move: Coglossa's six files come to about 1,310
+non-test lines before Corelata's backports. `llm.openai_compat` imports `llm.loops`, so those two
+cannot be split; if review asks, the three `testing` fakes move to a separate F2b.
 
 ## Risks
 
@@ -357,7 +392,12 @@ the largest for risk. No pull request moves more than about 1,200 lines of non-t
 - **Air-gap bundle and offline build.** A pure-Python wheel adds well under 1 MB. The image
   build and `bundle.sh` gain one download host (the release asset) on the connected machine; a
   missing or changed asset fails the build at the lock's hash, never at the customer's site.
+  The hosted demo's image is the one install outside `uv sync`; C1 gives it the same hash check.
   Mirroring the asset is open question 1's alternative.
+- **No automatic bumps or advisories.** Dependabot proposes no bump for a URL-sourced
+  dependency, and advisory databases match by name and index version, so neither will flag a
+  foundation release. Foundation bumps are manual, through the G and C pull requests; the
+  foundation's own Dependabot and security sweep watch its dependencies.
 - **Python versions.** CI and the image run 3.12; local development often runs 3.13. The
   foundation tests both and declares `>=3.12`. Corelata already uses 3.12-only syntax
   (`def capped[T]`), so nothing below 3.12 is in reach.
@@ -377,23 +417,35 @@ the largest for risk. No pull request moves more than about 1,200 lines of non-t
 ## Owner steps
 
 1. Create the repository `Bonham-Technologies/foundation`: public, Apache-2.0, default branch
-   `main`, squash merges only, delete head branches on merge.
+   `main`, squash merges only, delete head branches on merge. Grant the Claude GitHub App access
+   to it and add it to the fleet registry, so autopilot sessions can open its pull requests.
 2. Add a ruleset on `main`: pull request required, the status check `ci-status` required and
-   strict (branch up to date), no force pushes, no deletions.
+   strict (branch up to date), no force pushes, no deletions. Add a tag ruleset on `v*` that
+   blocks deletion and update (or turn on immutable releases), so a release is never deleted or
+   re-tagged (R-CRL3-5).
 3. Install the DCO app on the repository, as on the two products.
-4. Enable Dependabot alerts and security updates, private vulnerability reporting, and secret
+4. Reserve the PyPI name `bonham-foundation` before F0 opens: an empty placeholder release
+   (`0.0.0`, a README pointing to the repository, no code).
+5. Enable Dependabot alerts and security updates, private vulnerability reporting, and secret
    scanning with push protection.
-5. Answer open questions 1 and 2 before F0 opens; 3 and 4 can wait for their phases.
-6. Merge each pull request of the plan in order; before merging C3, read the real-model numbers
-   on the ticket.
+6. Answer open questions 1 and 2 before F0 opens; 3 and 4 can wait for their phases.
+7. Merge each pull request of the plan in order. After merging each F pull request, push its tag
+   (`v0.0.1`, `v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.4.0`, then `v1.0.0`) on the merge commit; the
+   adoption pull requests open only once that release's assets exist. Before merging C3, read the
+   real-model numbers on the ticket. After C1 merges, check that the hosted deploy and its smoke
+   test passed.
 
 ## Open questions
 
-1. **Publish to a package index as well?** (a) GitHub releases only, as planned: nothing to
-   register, one download host at build time. (b) Also publish to PyPI: the standard source,
-   Dependabot can propose the bump, but it is a public name and a public promise before `1.0`.
-   (c) Releases plus the wheel committed in each product: no download at build time, a binary in
-   git. **Recommendation: (a) now, (b) at `1.0.0`.**
+1. **Publish to a package index as well?** (a) GitHub releases only, as planned: one download
+   host at build time, and the direct reference of R-CRL3-6 means no installer asks an index for
+   the name. Without the reservation of owner step 4, (a) still leaves the name open on PyPI for
+   anyone to register, and anything that looks it up by name (a typed `pip install`, a scanner)
+   would find theirs. (b) Also publish real releases to PyPI: the standard source, Dependabot
+   can propose the bump, but it is a public promise before `1.0`, and the products would switch
+   from the direct reference to a name pin with hashes. (c) Releases plus the wheel committed in
+   each product: no download at build time, a binary in git. **Recommendation: (a) with the
+   name reserved now, (b) at `1.0.0`.**
 2. **The names.** `Bonham-Technologies/foundation` and `bonham-foundation` / `bonham_foundation`
    are descriptive, not a brand. A product-style name is possible but would need the same checks
    as a product name. **Recommendation: keep the descriptive names.**
