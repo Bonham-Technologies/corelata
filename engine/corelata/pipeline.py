@@ -45,11 +45,12 @@ from corelata.stages.audit import (
     open_findings,
     run_auditor,
 )
-from corelata.stages.context import StageContext, StageError
+from corelata.stages.context import ReturnedReport, StageContext, StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.digest import run_digests, writer_overflow
 from corelata.stages.edits import DeliveredRun, Derived, align, derive, merge_findings
 from corelata.stages.gate import run_discovery, run_gate
+from corelata.stages.marking import apply_marking, run_marking_errors
 from corelata.stages.prior import select_prior_reports
 from corelata.stages.probe import run_likelihood_probe
 from corelata.stages.structure import REPORT_ID, run_structurer, suspect_claims
@@ -88,6 +89,10 @@ class RunOptions:
     checked_report: Source | None = None
     # CRL-139: a return's disputed claims, one writer finding each, for the rerun's first draft
     reviewer_findings: list[Finding] = field(default_factory=list)
+    # CRL-169: the handling marking of the parent run's report, which a return's rerun (one with
+    # `reviewer_findings`) counts toward its banner; None when unrecorded (the parent run, or its
+    # report, is gone). Ignored for every other run.
+    parent_marking: str | None = None
     # CRL-168: with a check, the run whose delivered report `checked_report` is, as the analyst
     # edited it; only the analyst's sentences are mapped and audited.
     derived_from: DeliveredRun | None = None
@@ -161,6 +166,8 @@ class _Run:
         self.found = options.prior_reports
         given = self._read_prior_reports()
         self.ctx.reviewer_findings = list(options.reviewer_findings)
+        if options.reviewer_findings:
+            self.ctx.returned = ReturnedReport(options.parent_run_id, options.parent_marking)
         if given == []:  # project memory, and the project has no accepted report
             self.ctx.initial_coverage = pack.prior_report_rules()
         self.max_iterations = (
@@ -314,9 +321,14 @@ class _Run:
 
     def _overrides(self) -> dict[str, Any]:
         """The stage output's `stated_overrides` (CRL-138): the source entry values the engine
-        wrote over with the analyst's; absent when there were none, so the output is unchanged."""
+        wrote over with the analyst's; absent when there were none, so the output is unchanged.
+        And its `marking` (CRL-169): how the engine set the handling marking, absent when the
+        model chose it."""
         found = self.ctx.stated_overrides
-        return {"stated_overrides": list(found)} if found else {}
+        out: dict[str, Any] = {"stated_overrides": list(found)} if found else {}
+        if self.ctx.marking is not None:
+            out["marking"] = self.ctx.marking.model_dump()
+        return out
 
     def _degradation(self, what: str, state: RunState, iteration: int, error: Exception) -> str:
         """R-M11-2: the line the report carries for a stage it was delivered without, counting
@@ -479,6 +491,16 @@ class _Run:
     ) -> None:
         """`rendering`: the delivered report with the engine's metadata, then `completed`."""
         rec = self.record
+        marking = None
+        if self.checked is None:
+            # CRL-169: derived again from the delivered draft, whichever stage wrote it last
+            draft, marking = apply_marking(
+                self.ctx.sources,
+                self.ctx.pack.lexicon,
+                draft,
+                self.ctx.prior_reports,
+                self.ctx.returned,
+            )
         still_open = open_findings(findings)
         degraded = still_open or degradations
         status = ReportStatus.FINDINGS_OPEN if degraded else ReportStatus.CLEAN
@@ -500,6 +522,7 @@ class _Run:
                     PriorReportRef(run_id=r.run_id, title=r.title, accepted_at=r.accepted_at)
                     for r in self.ctx.prior_reports
                 ],
+                marking=marking,
                 edits=edits,
                 verifications=list(self.ctx.verifications),
             ),
@@ -689,7 +712,23 @@ class _Run:
         self.ctx.digests = await run_digests(self.ctx, force=forced)
         self.record.digests = list(self.ctx.digests.values())
 
+    def _check_markings(self) -> None:
+        """CRL-169: a report run whose sources do not all state a handling marking, when the pack
+        orders its markings or another source states one, stops here, naming each source, before
+        any model is called; so does a stated marking the run's lexicon does not list, and, under
+        an ordered list, an earlier report the writer would read whose marking is off it, and a
+        return's rerun whose returned report's marking is off it or unrecorded. A check run states
+        nothing over the report it checks."""
+        if self.checked is not None:
+            return
+        ctx = self.ctx
+        if errors := run_marking_errors(
+            ctx.sources, ctx.pack.lexicon, ctx.prior_reports, ctx.returned
+        ):
+            raise StageError("ingesting", "; ".join(errors))
+
     async def _ingest(self) -> dict[str, Any]:
+        self._check_markings()
         self._check_budgets()
         await self._digest()
         return self.ctx.digests

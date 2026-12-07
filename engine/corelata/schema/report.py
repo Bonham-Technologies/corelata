@@ -3,7 +3,7 @@
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, create_model, model_validator
 
 from corelata.schema.verify import ClaimVerification
 
@@ -162,8 +162,12 @@ class JudgmentChange(BaseModel):
     claim_ids: list[str] = Field(default_factory=list)
 
 
-def _empty(items: list) -> bool:
+def _empty(items: list | dict) -> bool:
     return not items
+
+
+def _none(value: object) -> bool:
+    return value is None
 
 
 class ReportBodyCore(BaseModel):
@@ -240,6 +244,38 @@ class ReportBody(ReportBodyWithChanges):
     source_summary: SourceSummaryStatement | None = Field(None, exclude_if=_no_summary)
 
 
+# CRL-169: a writer or conveyor reply when the pack orders its handling markings. The per-call
+# schema does not ask for the marking, so the reply is parsed without it (a stray one the model
+# sends is ignored) and the engine sets it (`stages.marking`). Named like `ReportBody`, as the
+# request names its schema after the type it parses.
+UnmarkedReportBody = create_model(
+    "ReportBody",
+    __base__=ReportBody,
+    __doc__=ReportBody.__doc__,
+    handling_marking=(str, ""),
+)
+
+
+class MarkingBasis(BaseModel):
+    """How the engine set the report's handling marking (CRL-169): the marking, the rule, the
+    source whose stated marking decided it (the first in run order with that marking), the
+    stated marking of every source of the run and the marking of every earlier report the writer
+    read. When no source carries the marking an earlier report decided it: `source_id` is None
+    and `prior_report_id` names that report (the first, newest first, with the marking). On a
+    return's rerun, whose writer reads the disputed claims' text, the returned report's run id and
+    marking are counted too; when neither a source nor an earlier report carries the marking, the
+    returned report decided it (`source_id` and `prior_report_id` both None)."""
+
+    marking: str
+    source_id: str | None
+    rule: str
+    sources: dict[str, str]
+    prior_reports: dict[str, str] = Field(default_factory=dict, exclude_if=_empty)
+    prior_report_id: str | None = Field(None, exclude_if=_none)
+    returned_report_id: str | None = Field(None, exclude_if=_none)
+    returned_report_marking: str | None = Field(None, exclude_if=_none)
+
+
 class ReportStatus(StrEnum):
     CLEAN = "clean"
     FINDINGS_OPEN = "findings_open"
@@ -265,6 +301,9 @@ class PriorReport(PriorReportRef):
 
     key_judgments: list[PriorJudgment]
     cut: bool = False
+    # CRL-169: the earlier report's handling marking, which raises the new report's when the pack
+    # orders its markings; left out when unknown (every record before it).
+    handling_marking: str | None = Field(None, exclude_if=_none)
 
 
 class SentenceOrigin(StrEnum):
@@ -340,6 +379,9 @@ class ReportMetadata(BaseModel):
     # CRL-97: the earlier accepted reports the writer read, so `changes_from_previous` can name
     # them in the renders; left out when there are none.
     prior_reports: list[PriorReportRef] = Field(default_factory=list, exclude_if=_empty)
+    # CRL-169: how the engine set the handling marking, when the pack orders its markings; left
+    # out when the model chose it, so such a report serialises as before.
+    marking: MarkingBasis | None = Field(None, exclude_if=_none)
     # CRL-168: a check of a report the analyst edited after delivery; left out otherwise.
     edits: ReportEdits | None = Field(None, exclude_if=_no_edits)
     # CRL-145: the verifier's verdicts on the delivered draft's claims, one per claim that cites a

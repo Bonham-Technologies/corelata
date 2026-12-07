@@ -148,6 +148,9 @@ class SourceEdit(BaseModel):
     access: str | None = _stated(
         "access", "The source's access to what it reports, a term from the lexicon's source_access"
     )
+    handling_marking: str | None = _stated(
+        "handling_marking", "The source's handling marking, one of the pack's handling_markings"
+    )
 
     def changes(self) -> dict[str, str]:
         return self.model_dump(exclude_none=True)
@@ -157,9 +160,9 @@ class SourceEdit(BaseModel):
 async def edit_source(
     project_id: uuid.UUID, source_id: uuid.UUID, body: SourceEdit, ctx: Ctx
 ) -> SourceView:
-    """Set what the analyst states about a source (CRL-138): its descriptor and access are
-    checked against the default pack's lexicon, and a run checks them again against its own. A
-    run already queued keeps the values it was queued with."""
+    """Set what the analyst states about a source (CRL-138): its descriptor, access and handling
+    marking (CRL-169) are checked against the default pack's lexicon, and a run checks them again
+    against its own. A run already queued keeps the values it was queued with."""
     return SourceView.of(
         await service.edit_source(ctx.db, ctx.cfg, project_id, source_id, body.changes())
     )
@@ -180,20 +183,23 @@ async def upload_source(
     date_of_information: Annotated[str | None, _form("date_of_information")] = None,
     origin: Annotated[str | None, _form("origin")] = None,
     access: Annotated[str | None, _form("access")] = None,
+    handling_marking: Annotated[str | None, _form("handling_marking")] = None,
 ) -> list[SourceView]:
     """Store and parse one upload (spec §5): one source, or two for a Coglossa export that
     carries a translation guide. Nothing is kept when the file cannot be parsed. With
     `ingest.ocr: auto` a PDF's scanned pages are read by OCR before the answer (CRL-95). A file
     the project has already (same sha256 and kind) is not added again: 200 with that source
-    (CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`
-    and `access` are what the analyst states about the source, as `PATCH` sets them (CRL-138);
-    for a file the project has already they are set on that source."""
+    (CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`,
+    `access` and `handling_marking` (CRL-169) are what the analyst states about the source, as
+    `PATCH` sets them (CRL-138); for a file the project has already they are set on that
+    source."""
     given = {
         "descriptor": descriptor,
         "reliability_note": reliability_note,
         "date_of_information": date_of_information,
         "origin": origin,
         "access": access,
+        "handling_marking": handling_marking,
     }
     stated = {k: v for k, v in given.items() if v is not None}
     await service.get_project(ctx.db, project_id)  # 404 before reading the body

@@ -1,5 +1,11 @@
 import { useReportJson, useTrace } from "../../api/reports";
-import type { ReportSourceEntry, SourceStatement, SourceSummary } from "../../api/types";
+import type {
+  MarkingBasis,
+  PriorReport,
+  ReportSourceEntry,
+  SourceStatement,
+  SourceSummary,
+} from "../../api/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
 import { plural } from "../../lib/words";
@@ -53,6 +59,41 @@ export function referenceLines(
   });
 }
 
+/** Which source, earlier report or returned report set the report's handling marking, and by
+ * what rule (CRL-169): shown when the engine set it from the sources' stated markings. On a
+ * return's rerun it also names the returned report's marking, which the banner counts. */
+function MarkingNote({
+  basis,
+  sources,
+  earlier,
+}: {
+  basis: MarkingBasis;
+  sources: SourceSummary[];
+  earlier: PriorReport[];
+}) {
+  const id = basis.source_id ?? basis.prior_report_id ?? basis.returned_report_id ?? "";
+  const name =
+    basis.source_id !== null
+      ? (sources.find((s) => s.id === id)?.name ?? id)
+      : basis.prior_report_id
+        ? `the earlier report ${earlier.find((r) => r.run_id === id)?.title ?? id}`
+        : "the returned report";
+  return (
+    <p className="marking-basis">
+      Handling marking <strong dir="auto">{basis.marking}</strong>, set by{" "}
+      <span dir="auto">{name}</span> <span className="muted">({id})</span>: the {basis.rule}.
+      {basis.returned_report_marking ? (
+        <>
+          {" "}
+          The returned report <span className="muted">({basis.returned_report_id})</span>, whose
+          disputed claims the writer read, is marked{" "}
+          <strong dir="auto">{basis.returned_report_marking}</strong>.
+        </>
+      ) : null}
+    </p>
+  );
+}
+
 export function SourcesTab({ runId }: { runId: string }) {
   const trace = useTrace(runId);
   const completed = trace.data?.summary.state === "completed";
@@ -61,12 +102,20 @@ export function SourcesTab({ runId }: { runId: string }) {
   if (trace.error) return <ErrorMessage error={trace.error} />;
   const summary = trace.data!.summary;
   const entries = new Map((report.data?.sources ?? []).map((e) => [e.source_id, e]));
+  const basis = report.data?.metadata.marking;
   return (
     <div className="sources-tab">
       <p className="muted">
         Standards pack {summary.pack_name} ({summary.pack_hash.slice(0, 12)})
         {summary.profile ? `, team profile ${summary.profile}` : ""}
       </p>
+      {basis ? (
+        <MarkingNote
+          basis={basis}
+          sources={summary.sources}
+          earlier={summary.prior_reports ?? []}
+        />
+      ) : null}
       <table aria-label="Sources">
         <thead>
           <tr>
@@ -113,6 +162,26 @@ export function SourcesTab({ runId }: { runId: string }) {
                     </span>
                   </div>
                 ))}
+                {s.stated?.handling_marking ? (
+                  <div className="reference-line">
+                    <span className="muted">Handling marking:</span>{" "}
+                    <span dir="auto">{s.stated.handling_marking}</span>{" "}
+                    <span className="badge stated">stated by analyst</span>
+                    {basis?.source_id === s.id ? (
+                      <>
+                        {" "}
+                        <span className="badge">sets the report&apos;s marking</span>
+                      </>
+                    ) : null}
+                    {report.data && !basis ? (
+                      <>
+                        {" "}
+                        {/* the model chose the marking: the pack does not order its markings */}
+                        <span className="muted">not used for the report&apos;s marking</span>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
               </td>
             </tr>
           ))}

@@ -163,9 +163,10 @@ export interface paths {
          *     carries a translation guide. Nothing is kept when the file cannot be parsed. With
          *     `ingest.ocr: auto` a PDF's scanned pages are read by OCR before the answer (CRL-95). A file
          *     the project has already (same sha256 and kind) is not added again: 200 with that source
-         *     (CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`
-         *     and `access` are what the analyst states about the source, as `PATCH` sets them (CRL-138);
-         *     for a file the project has already they are set on that source.
+         *     (CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`,
+         *     `access` and `handling_marking` (CRL-169) are what the analyst states about the source, as
+         *     `PATCH` sets them (CRL-138); for a file the project has already they are set on that
+         *     source.
          */
         post: operations["upload_source_api_projects__project_id__sources_post"];
         delete?: never;
@@ -211,9 +212,9 @@ export interface paths {
         head?: never;
         /**
          * Edit Source
-         * @description Set what the analyst states about a source (CRL-138): its descriptor and access are
-         *     checked against the default pack's lexicon, and a run checks them again against its own. A
-         *     run already queued keeps the values it was queued with.
+         * @description Set what the analyst states about a source (CRL-138): its descriptor, access and handling
+         *     marking (CRL-169) are checked against the default pack's lexicon, and a run checks them again
+         *     against its own. A run already queued keeps the values it was queued with.
          */
         patch: operations["edit_source_api_projects__project_id__sources__source_id__patch"];
         trace?: never;
@@ -524,6 +525,8 @@ export interface components {
             descriptor?: string | null;
             /** File */
             file: string;
+            /** Handling Marking */
+            handling_marking?: string | null;
             /** @default file */
             kind: components["schemas"]["SourceKind"];
             /** Origin */
@@ -942,6 +945,8 @@ export interface components {
             confidence_phrases?: string[];
             /** Handling Markings */
             handling_markings: string[];
+            /** Handling Markings Order */
+            handling_markings_order?: "least_to_most_restrictive" | null;
             /** Likelihood */
             likelihood: components["schemas"]["LikelihoodTerm"][];
             /** Likelihood Alternates */
@@ -1042,6 +1047,8 @@ export interface components {
              * @default false
              */
             cut: boolean;
+            /** Handling Marking */
+            handling_marking?: string | null;
             /** Key Judgments */
             key_judgments: components["schemas"]["PriorJudgment"][];
             /** Run Id */
@@ -1511,6 +1518,11 @@ export interface components {
              */
             descriptor?: string | null;
             /**
+             * Handling Marking
+             * @description The source's handling marking, one of the pack's handling_markings
+             */
+            handling_marking?: string | null;
+            /**
              * Origin
              * @description Who originated, authored or published the information
              */
@@ -1551,6 +1563,12 @@ export interface components {
              * @default
              */
             descriptor: string;
+            /**
+             * Handling Marking
+             * @description The source's handling marking, one of the pack's handling_markings
+             * @default
+             */
+            handling_marking: string;
             /**
              * Origin
              * @description Who originated, authored or published the information

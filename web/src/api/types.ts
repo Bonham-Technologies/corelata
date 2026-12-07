@@ -77,6 +77,23 @@ export type ReportSourceEntry = {
  * stated, which the generated type, read from the model's defaults, does not say. */
 export type SourceStatement = Partial<S["SourceStatement"]>;
 
+/** How the engine set a report's handling marking from its sources' (CRL-169, the engine's
+ * `MarkingBasis`): the marking, the source whose stated marking decided it, the rule, the stated
+ * marking of each source of the run and the marking of each earlier report the writer read. When
+ * no source carries the marking, `source_id` is null and `prior_report_id` names the earlier
+ * report that decided it. On a return's rerun the returned report's id and marking are counted
+ * too; when neither a source nor an earlier report carries the marking, that report decided it. */
+export type MarkingBasis = {
+  marking: string;
+  source_id: string | null;
+  rule: string;
+  sources: Record<string, string>;
+  prior_reports?: Record<string, string>;
+  prior_report_id?: string;
+  returned_report_id?: string;
+  returned_report_marking?: string;
+};
+
 /** Who wrote a sentence of a report the analyst edited after delivery (CRL-168; the engine's
  * `SentenceOrigin`, in `schema/report.schema.json`). */
 export type SentenceOrigin = "model" | "analyst_edited" | "analyst_added";
@@ -114,6 +131,8 @@ export type ReportJson = {
     open_findings: string[];
     /** Stages the report was delivered without (R-M11-2); absent before M11. */
     degradations?: string[];
+    /** How the engine set the handling marking (CRL-169); absent when the model chose it. */
+    marking?: MarkingBasis;
     /** A check of a report the analyst edited after delivery (CRL-168); absent otherwise. */
     edits?: ReportEdits;
     /** The verifier's verdicts on the delivered claims (CRL-145); absent without a verifier. */

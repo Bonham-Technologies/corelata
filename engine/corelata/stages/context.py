@@ -14,6 +14,7 @@ from corelata.schema import (
     ClaimVerification,
     Digest,
     Finding,
+    MarkingBasis,
     PriorReport,
     Source,
     SourceUnit,
@@ -26,6 +27,16 @@ class StageError(Exception):
     def __init__(self, stage: str, message: str) -> None:
         super().__init__(f"{stage}: {message}")
         self.stage = stage
+
+
+@dataclass(frozen=True)
+class ReturnedReport:
+    """The report a return's rerun revises (CRL-169): its run id and handling marking, each None
+    when no longer recorded (the run, or its report, is gone). The rerun's writer reads each
+    disputed claim's text from it verbatim (CRL-139), so its marking counts toward the banner."""
+
+    run_id: str | None
+    handling_marking: str | None
 
 
 def ocr_flag(unit: SourceUnit) -> dict[str, Any]:
@@ -72,9 +83,15 @@ class StageContext:
     # CRL-138: the source entry values the engine wrote over in the last writer or conveyor
     # reply because the analyst stated them (`stages.stated.apply_stated`); empty when none.
     stated_overrides: list[dict[str, Any]] = field(default_factory=list)
+    # CRL-169: how the engine set the last writer or conveyor reply's handling marking from the
+    # sources' stated markings (`stages.marking`); None when the model chooses it.
+    marking: MarkingBasis | None = None
     # CRL-139: the claims of the returned report the reviewer disputed, one finding each; the
     # writer reads them with its first draft. Empty for every run that is not such a rerun.
     reviewer_findings: list[Finding] = field(default_factory=list)
+    # CRL-169: on such a rerun, the report it revises, whose marking the banner counts; None for
+    # every other run.
+    returned: ReturnedReport | None = None
     # CRL-145: the verifier's verdicts on the draft about to be audited (`stages.verify`); empty
     # without `roles.verifier`, and when the verifier did not complete for this draft.
     verifications: list[ClaimVerification] = field(default_factory=list)

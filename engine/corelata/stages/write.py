@@ -4,8 +4,16 @@ from collections.abc import Callable
 from typing import Any
 
 from corelata.config import EvidenceQuotes
-from corelata.schema import Finding, ReportBody, Source, SourceEntry, reliability_tier
+from corelata.schema import (
+    Finding,
+    ReportBody,
+    Source,
+    SourceEntry,
+    UnmarkedReportBody,
+    reliability_tier,
+)
 from corelata.stages.context import StageContext, estimate_tokens
+from corelata.stages.marking import apply_marking
 from corelata.stages.prior import prior_report_entry
 from corelata.stages.report_schema import report_output_type
 from corelata.stages.stated import apply_stated
@@ -15,7 +23,7 @@ def report_schema(ctx: StageContext) -> dict[str, Any]:
     """The writer's and conveyor's per-call schema (R-M12-1), with `Claim.quotes` unless
     `pipeline.evidence_quotes` is `off` (CRL-93), the source details and source summary the pack
     asks for (CRL-96), and `changes_from_previous` when the run read earlier accepted reports
-    (CRL-97)."""
+    (CRL-97), and the handling marking unless the lexicon orders its markings (CRL-169)."""
     return report_output_type(
         ctx.index.refs(),
         [s.id for s in ctx.sources],
@@ -23,7 +31,14 @@ def report_schema(ctx: StageContext) -> dict[str, Any]:
         access_terms=ctx.pack.lexicon.source_access,
         summary=ctx.pack.source_summary,
         prior_run_ids=[r.run_id for r in ctx.prior_reports],
+        marking=not ctx.pack.lexicon.orders_markings,
     ).model_json_schema()
+
+
+def reply_type(ctx: StageContext) -> type[ReportBody]:
+    """The type a writer or conveyor reply is parsed as: `ReportBody`, or without its handling
+    marking when the engine sets it (CRL-169)."""
+    return UnmarkedReportBody if ctx.pack.lexicon.orders_markings else ReportBody
 
 
 def tier_note(source: Source, note: str) -> str:
@@ -102,6 +117,7 @@ def quote_errors(ctx: StageContext, body: ReportBody) -> list[str]:
 
 def report_validator(ctx: StageContext) -> Callable[[ReportBody], list[str]]:
     allowed_markings = set(ctx.pack.lexicon.handling_markings)
+    model_marks = not ctx.pack.lexicon.orders_markings  # else the engine sets it (CRL-169)
     limits = ctx.pack.template.key_judgments
     source_ids = [s.id for s in ctx.sources]
     known_sources = set(source_ids)
@@ -111,7 +127,7 @@ def report_validator(ctx: StageContext) -> Callable[[ReportBody], list[str]]:
         errors = ctx.check_refs([r for c in body.claims for r in c.evidence])
         errors += quote_errors(ctx, body)
         errors += change_errors(ctx, body)
-        if body.handling_marking not in allowed_markings:
+        if model_marks and body.handling_marking not in allowed_markings:
             errors.append(
                 f"handling marking '{body.handling_marking}' is not allowed "
                 f"(allowed: {', '.join(sorted(allowed_markings))})"
@@ -242,7 +258,7 @@ async def run_writer(
             "iteration": iteration,
             **quotes_mode(ctx),
         },
-        output_type=ReportBody,
+        output_type=reply_type(ctx),
         schema=report_schema(ctx),
         validate=check,
     )
@@ -250,9 +266,16 @@ async def run_writer(
 
 
 def keep_stated(ctx: StageContext, body: ReportBody) -> ReportBody:
-    """`body` with the analyst's stated source values written over the model's (CRL-138); what
-    was overwritten is left on `ctx.stated_overrides` for the stage's trace output."""
+    """`body` with the analyst's stated source values written over the model's (CRL-138), and
+    with the handling marking the engine derives from the sources' stated markings and those of
+    the earlier reports the writer read (and, on a return's rerun, of the returned report), when
+    the lexicon orders them (CRL-169); what was
+    overwritten is left on `ctx.stated_overrides`, and how the marking was set on `ctx.marking`,
+    for the stage's trace output."""
     body, ctx.stated_overrides = apply_stated(ctx.sources, ctx.pack, body)
+    body, ctx.marking = apply_marking(
+        ctx.sources, ctx.pack.lexicon, body, ctx.prior_reports, ctx.returned
+    )
     return body
 
 
