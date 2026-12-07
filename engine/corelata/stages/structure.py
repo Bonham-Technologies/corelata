@@ -31,7 +31,8 @@ REPORT_ID = "report"
 # opening quote, bracket, capital or digit. "U.S. Navy" splits after "U.S."; R-CRL94-3.
 _END = re.compile(r"[.!?][\"'”’)\]]*(?=\s+[\"'“‘(\[]?[A-Z0-9])")
 # Sections of the pack's template the structurer is never asked for (R-CRL94-4).
-_NOT_ASKED = ("source_summary", "changes_from_previous")
+# CRL-147: nor key assumptions or indicators, which only a writer fills in (R-CRL147-3).
+_NOT_ASKED = ("source_summary", "changes_from_previous", "assumptions", "indicators")
 # How much of a text a repair message quotes.
 _SHOWN = 80
 
@@ -239,9 +240,15 @@ async def run_structurer(ctx: StageContext, report: Source) -> ReportBody:
         validate=structure_validator(ctx, report, sentences),
     )
     # R-CRL94-4: a summary or a comparison the report lacks is never the structurer's to write;
-    # whatever a server without a schema sent for them is dropped
+    # whatever a server without a schema sent for them is dropped, as are key assumptions and
+    # indicators (R-CRL147-3)
     shaped = shape_reply(ctx, parsed).model_copy(
-        update={"source_summary": None, "changes_from_previous": []}
+        update={
+            "source_summary": None,
+            "changes_from_previous": [],
+            "assumptions": [],
+            "indicators": [],
+        }
     )
     return canonical(shaped, sentences)
 

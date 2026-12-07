@@ -49,7 +49,6 @@ from corelata.schema import (
 )
 from corelata.stages.edits import (
     CARRIED_ONLY_REMOVED,
-    TEMPLATE_HEADINGS,
     DeliveredRun,
     align,
     derive,
@@ -60,6 +59,7 @@ from corelata.stages.structure import REPORT_ID
 from corelata.standards.schema import ResolvedPack
 from corelata.testing.sources import text_source
 from tests.stages.conftest import PORT
+from tests.stages.test_assumptions_indicators import house_pack
 from tests.test_check import config_path, fake_server  # noqa: F401 - fixtures
 
 STATEMENT = "Varna port capacity expansion matters to shippers"
@@ -329,6 +329,66 @@ async def test_a_claim_lost_in_one_paragraph_is_checked_again_where_it_was_left_
         (rewrite, ["e2"]),
         (C3, ["c3"]),
     ]
+
+
+def _last_under(heading: str):
+    """The analysis's last paragraph (C3's) moved under its own `heading`."""
+
+    def reshape(report: Report) -> Report:
+        [section] = report.analysis
+        *first, last = section.paragraphs
+        return report.model_copy(
+            update={
+                "analysis": [
+                    section.model_copy(update={"paragraphs": first}),
+                    Section(heading=heading, paragraphs=[last]),
+                ]
+            }
+        )
+
+    return reshape
+
+
+@pytest.mark.parametrize("heading", ["Outlook", "Indicators", "Key assumptions"])
+async def test_a_base_pack_analysis_section_named_like_an_optional_template_section_is_kept(
+    edited_check, heading
+):
+    """CRL-147 QC: a pack without the `assumptions` and `indicators` sections has no template
+    section of those names, so the writer's own analysis section headed "Indicators" or "Key
+    assumptions" is analysis, kept in the derived report like any other."""
+    delivered, rec = await edited_check(
+        edit("financed by a state bank.", "financed by a state bank in 2024."),
+        reshape=_last_under(heading),
+    )
+    assert rec.state is RunState.COMPLETED and rec.report is not None
+    assert [(s.heading, len(s.paragraphs)) for s in delivered.report.analysis] == [
+        ("Analysis", 3),
+        (heading, 1),
+    ]
+    assert [(s.heading, [p.claim_ids for p in s.paragraphs]) for s in rec.report.analysis] == [
+        ("Analysis", [["c0"], ["c1"], ["e1"]]),
+        (heading, [["c3"]]),
+    ]
+    assert rec.report.analysis[-1].paragraphs[0].text == C3
+
+
+@pytest.mark.parametrize("heading", ["Indicators", "Key assumptions"])
+async def test_with_the_sections_on_their_headings_stay_the_templates(
+    edited_check, make_config, tmp_path, heading
+):
+    """CRL-147: with a pack whose template lists `assumptions` and `indicators`, a paragraph
+    under either heading is the template's own section, not analysis, as before."""
+    packs = house_pack(tmp_path / "packs")
+    cfg = make_config(standards={"packs_dir": str(packs), "default_pack": "house"})
+    delivered, rec = await edited_check(
+        edit("financed by a state bank.", "financed by a state bank in 2024."),
+        cfg=cfg,
+        reshape=_last_under(heading),
+    )
+    assert rec.state is RunState.COMPLETED and rec.report is not None
+    assert [s.heading for s in delivered.report.analysis] == ["Analysis", heading]
+    assert [s.heading for s in rec.report.analysis] == ["Analysis"]
+    assert rec.report.indicators == delivered.report.indicators
 
 
 async def test_edited_and_added_sentences_are_labelled_and_audited(edited_check):
@@ -665,7 +725,7 @@ def _kept(a, derived) -> None:
     derived report's analysis."""
     units: dict[int, list[str]] = {}
     for s in a.sentences:
-        if s.heading not in TEMPLATE_HEADINGS:
+        if s.heading not in a.template_headings:
             units.setdefault(s.unit, []).append(s.text)
     assert [p.text for s in derived.body.analysis for p in s.paragraphs] == [
         " ".join(t) for t in units.values()

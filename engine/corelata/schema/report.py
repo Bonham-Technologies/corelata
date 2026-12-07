@@ -236,12 +236,61 @@ def _no_summary(summary: SourceSummaryStatement | None) -> bool:
     return summary is None
 
 
+class KeyAssumption(BaseModel):
+    """A key assumption stated with what changes if it is wrong (CRL-147, ICD 203 D.6.e(3)):
+    asked for when the template has an `assumptions` section."""
+
+    claim_id: str = Field(description='The id of the claim of kind "assumption" this entry states')
+    if_wrong: str = Field(
+        description="What changes in the analysis, and in which judgments, if the assumption "
+        "proves wrong"
+    )
+    affects_key_judgments: list[int] = Field(
+        default_factory=list,
+        description="The key judgments that rest on the assumption, by number: 1 for the first "
+        "in key_judgments",
+    )
+
+
+class IndicatorMoves(StrEnum):
+    JUDGMENT = "judgment"
+    ALTERNATIVE = "alternative"
+
+
+class Indicator(BaseModel):
+    """A development to watch for, tied to the judgment it would move (CRL-147, ICD 203
+    D.6.e(4)): asked for when the template has an `indicators` section."""
+
+    text: str = Field(description="An observable development to watch for")
+    # no description: OpenAI's strict subset refuses keywords next to a `$ref`
+    moves: IndicatorMoves
+    ref: int = Field(
+        description='What it would move, by number: with moves "judgment" a key judgment (1 for '
+        'the first in key_judgments), with moves "alternative" an alternative hypothesis (1 for '
+        "the first in alternatives)"
+    )
+
+
 class ReportBody(ReportBodyWithChanges):
     """What the writer and conveyor produce. `Report` adds engine-owned metadata."""
 
     # CRL-96: present when the template has a `source_summary` section; None is left out of every
     # dump, so a report without one serialises exactly as it did before the section existed.
     source_summary: SourceSummaryStatement | None = Field(None, exclude_if=_no_summary)
+    # CRL-147: asked for when the template has an `assumptions` or an `indicators` section; an
+    # empty list is left out of every dump, so a report without them serialises exactly as it
+    # did before the sections existed.
+    assumptions: list[KeyAssumption] = Field(
+        default_factory=list,
+        description='One entry for each claim of kind "assumption": what changes if it is wrong',
+        exclude_if=_empty,
+    )
+    indicators: list[Indicator] = Field(
+        default_factory=list,
+        description="Developments that would move a key judgment or an alternative; at least "
+        "one for each key judgment below high confidence",
+        exclude_if=_empty,
+    )
 
 
 # CRL-169: a writer or conveyor reply when the pack orders its handling markings. The per-call

@@ -14,7 +14,10 @@ from corelata.ingest.units import ocr_note, ocr_page_count
 from corelata.schema import (
     ChangeKind,
     Finding,
+    Indicator,
+    IndicatorMoves,
     JudgmentChange,
+    KeyAssumption,
     PriorReportRef,
     Report,
     Source,
@@ -32,6 +35,9 @@ SECTION_TITLES = {
     "source_summary": "Source summary",
     "alternatives": "Alternatives considered",
     "gaps_and_indicators": "Gaps and indicators",
+    # CRL-147: the template's optional `assumptions` and `indicators` sections
+    "assumptions": "Key assumptions",
+    "indicators": "Indicators",
     # CRL-97: how the key judgments stand against the project's earlier accepted reports
     "changes_from_previous": "Changes from previous analysis",
 }
@@ -89,8 +95,8 @@ class Item:
 class Bullets:
     kind: ClassVar[str] = "bullets"
     items: tuple[Item, ...]
-    # key_judgments | changes | sources | alternatives | gaps | quotes | degradations | findings
-    # | production
+    # key_judgments | changes | sources | alternatives | assumptions | indicators | gaps | quotes
+    # | degradations | findings | production
     role: str = "list"
     numbered: bool = False  # items are numbered from 1: the sources section (CRL-96)
 
@@ -197,6 +203,43 @@ def change_item(
     return Item(text, CHANGE_LEADS[change.change], tuple(change.claim_ids), refs)
 
 
+def _numbers(numbers: list[int]) -> str:
+    shown = [str(n) for n in numbers]
+    return shown[0] if len(shown) == 1 else f"{', '.join(shown[:-1])} and {shown[-1]}"
+
+
+def assumption_item(entry: KeyAssumption, report: Report, cites: "SourceRefs") -> Item:
+    """One key assumption (CRL-147): the assumption claim's text as the lead, then what changes
+    if it is wrong and the key judgments that rest on it, linked to the claim."""
+    claim = next((c for c in report.claims if c.id == entry.claim_id), None)
+    lead = claim.text if claim is not None else ""
+    text = f"If wrong: {entry.if_wrong}" if entry.if_wrong else "If wrong: not stated."
+    affected = sorted(set(entry.affects_key_judgments))
+    if affected:
+        plural = "s" if len(affected) > 1 else ""
+        text += f" Key judgment{plural} {_numbers(affected)} rest{'' if plural else 's'} on it."
+    ids = (entry.claim_id,)
+    return Item(text, lead, ids, cites.of_claims([entry.claim_id]))
+
+
+def indicator_item(indicator: Indicator, report: Report, cites: "SourceRefs") -> Item:
+    """One indicator (CRL-147): what it would move as the lead (a key judgment by its number, an
+    alternative by its hypothesis), linked to the claims that judgment or alternative rests on."""
+    n = indicator.ref
+    if indicator.moves is IndicatorMoves.JUDGMENT:
+        judgments = report.key_judgments
+        lead = f"Key judgment {n}."
+        ids = judgments[n - 1].claim_ids if 1 <= n <= len(judgments) else []
+    else:
+        alternatives = report.alternatives
+        if 1 <= n <= len(alternatives):
+            lead = f"Alternative: {alternatives[n - 1].hypothesis}"
+            ids = alternatives[n - 1].claim_ids
+        else:
+            lead, ids = f"Alternative {n}.", []
+    return Item(indicator.text, lead, tuple(ids), cites.of_claims(ids))
+
+
 def finding_line(f: Finding) -> str:
     rec = f" — {f.recommendation}" if f.recommendation else ""
     return f"{f.rule_id} ({f.severity}): {f.evidence}{rec}"
@@ -275,6 +318,14 @@ def build_outline(
                 for a in report.alternatives
             )
             out.append(Bullets(items, "alternatives"))
+        elif section == "assumptions" and report.assumptions:
+            out.append(heading(SECTION_TITLES[section]))
+            items = tuple(assumption_item(a, report, cites) for a in report.assumptions)
+            out.append(Bullets(items, "assumptions"))
+        elif section == "indicators" and report.indicators:
+            out.append(heading(SECTION_TITLES[section]))
+            items = tuple(indicator_item(i, report, cites) for i in report.indicators)
+            out.append(Bullets(items, "indicators"))
         elif section == "gaps_and_indicators":
             out.append(heading(SECTION_TITLES[section]))
             out.append(Bullets(tuple(Item(g) for g in report.gaps_and_indicators), "gaps"))

@@ -5,6 +5,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from corelata.assumptions import (
+    ASSUMPTIONS_FIX,
+    ASSUMPTIONS_RULE,
+    INDICATORS_FIX,
+    INDICATORS_RULE,
+    Problems,
+    assumption_problems,
+    indicator_problems,
+)
 from corelata.config import EvidenceQuotes
 from corelata.quotes import QuoteCheck, quote_problems
 from corelata.schema import AuditOutput, Finding, ReportBody, Verdict
@@ -117,8 +126,12 @@ def apply_engine_checks(
     With the lexicon's wording lists (CRL-136, `corelata.wording`) a key judgment or judgment
     claim whose uncertainty wording breaks ICD 203 D.6.e(2) fails icd203.tc.2. With
     `unsupported` (CRL-145, `stages.verify.verifier_problems`) each claim the verifier found
-    `not_supported` fails icd203.tc.8 the same way. A rule the auditor already failed keeps the
-    auditor's finding, with any quote, verifier or wording problems added to its evidence."""
+    `not_supported` fails icd203.tc.8 the same way. With the template's `assumptions` section
+    (CRL-147, `corelata.assumptions`) an assumption claim without an entry saying what changes
+    if it is wrong fails icd203.tc.3, and with its `indicators` section a key judgment below high
+    confidence without an indicator fails icd203.tc.4. A rule the auditor already failed keeps
+    the auditor's finding, with any quote, verifier, wording, assumption or indicator problems
+    added to its evidence."""
     unsourced = [c.id for c in draft.unsourced_claims()]
     quoted = quote_problems(draft, quotes) if quotes is not None else {}
     in_judgments = {cid for kj in draft.key_judgments for cid in kj.claim_ids}
@@ -133,10 +146,16 @@ def apply_engine_checks(
     }
     known = set(pack.rule_ids())
     wording = wording_problems(draft, pack.lexicon)
+    own = {
+        WORDING_RULE: (Problems(wording.problems, wording.claim_ids), WORDING_FIX),
+        ASSUMPTIONS_RULE: (assumption_problems(pack, draft), ASSUMPTIONS_FIX),
+        INDICATORS_RULE: (indicator_problems(pack, draft), INDICATORS_FIX),
+    }
     out: list[Finding] = []
     for f in findings:
-        if f.rule_id == WORDING_RULE and wording.problems:
-            out.append(_wording_finding(f, wording.problems, wording.claim_ids, order))
+        mine, own_fix = own.get(f.rule_id, (Problems(), ""))
+        if mine.problems:
+            out.append(_own_finding(f, mine, order, own_fix))
             continue
         bad_unsourced, bad_quotes, bad_support = overrides.get(f.rule_id, ([], {}, {}))
         failing = bad_unsourced or bad_quotes or bad_support
@@ -170,21 +189,23 @@ def apply_engine_checks(
     return out
 
 
-def _wording_finding(f: Finding, problems: list[str], ids: list[str], order: list[str]) -> Finding:
-    """icd203.tc.2 with the engine's wording problems (CRL-136): failed with them as its
-    evidence, or, when the auditor already failed it, its finding with them appended."""
-    found = "; ".join(problems)
+def _own_finding(f: Finding, found: Problems, order: list[str], fix: str) -> Finding:
+    """A rule with the engine's own problems: icd203.tc.2 with its wording problems (CRL-136),
+    icd203.tc.3 and tc.4 with its assumption and indicator problems (CRL-147). Failed with them
+    as its evidence, or, when the auditor already failed it, its finding with them appended."""
+    problems, ids = found.problems, found.claim_ids
+    text = "; ".join(problems)
     if f.verdict is not Verdict.FAIL:
         return f.model_copy(
             update={
                 "verdict": Verdict.FAIL,
-                "evidence": f"{ENGINE_CHECK}{found}",
+                "evidence": f"{ENGINE_CHECK}{text}",
                 "claim_ids": [cid for cid in order if cid in ids],
-                "recommendation": WORDING_FIX,
+                "recommendation": fix,
             }
         )
     named = set(f.claim_ids) | set(ids)
-    evidence = f"{f.evidence}; {ENGINE_CHECK}{found}" if f.evidence else f"{ENGINE_CHECK}{found}"
+    evidence = f"{f.evidence}; {ENGINE_CHECK}{text}" if f.evidence else f"{ENGINE_CHECK}{text}"
     return f.model_copy(
         update={"evidence": evidence, "claim_ids": [cid for cid in order if cid in named]}
     )
@@ -199,8 +220,9 @@ def engine_only_findings(
 ) -> list[Finding]:
     """Spec §8.4 invariant 1 without an auditor (R-M11-6): the engine fails icd203.tc.8 on every
     unsourced or misquoted claim and icd206.src.2 on one a key judgment cites, and (CRL-136)
-    icd203.tc.2 on a judgment's uncertainty wording, and (CRL-145) icd203.tc.8 on a claim the
-    verifier found not supported; it asserts nothing else."""
+    icd203.tc.2 on a judgment's uncertainty wording, (CRL-145) icd203.tc.8 on a claim the
+    verifier found not supported, and (CRL-147) icd203.tc.3 and tc.4 on missing assumption
+    entries and indicators; it asserts nothing else."""
     rules = {r.id: r for r in pack.rules}
     seeds = [
         Finding(
@@ -211,7 +233,7 @@ def engine_only_findings(
             route_to=rules[rid].route_to.value,
             iteration=iteration,
         )
-        for rid in ("icd203.tc.8", "icd206.src.2", WORDING_RULE)
+        for rid in ("icd203.tc.8", "icd206.src.2", WORDING_RULE, ASSUMPTIONS_RULE, INDICATORS_RULE)
         if rid in rules
     ]
     checked = apply_engine_checks(draft, seeds, pack, quotes, unsupported)
