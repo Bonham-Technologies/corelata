@@ -125,6 +125,12 @@ class RunCancelled(Exception):
     """The observer asked for a cancel; caught in execute(), never leaves run_report."""
 
 
+# CRL-148: how often a run with a streamed backend asks its observer, while a stage runs,
+# whether it was cancelled
+CANCEL_POLL_S = 0.5
+CANCELLED_IN_STAGE = "cancelled while it ran"
+
+
 def load_run_pack(cfg: CorelataConfig, profile: str | None) -> ResolvedPack:
     return load_pack(
         cfg.standards.default_pack,
@@ -205,6 +211,9 @@ class _Run:
             reviewer_findings=list(options.reviewer_findings),
         )
         self.halved = False
+        # CRL-148: with a streamed backend, a cancel cuts the stage it lands in and closes the
+        # connections of its model calls; without one it waits for the stage's end, as before
+        self.cuts_on_cancel = any(b.stream for b in cfg.backends.values())
 
     def _read_prior_reports(self) -> list[PriorReport] | None:
         """The earlier accepted reports this run is given (CRL-97), newest first, each marked
@@ -239,7 +248,8 @@ class _Run:
         output: Callable[[T], dict[str, Any] | None] = lambda r: None,
     ) -> T:
         """Run one stage with the spec §7.5 retry ladder; record every attempt. A cancel the
-        observer reports is honoured here, between stages, never inside a model call."""
+        observer reports is honoured here, between stages, and with a streamed backend also
+        while the stage runs (`_watched`, CRL-148): the stage is recorded as cancelled."""
         if await self.observer.cancel_requested():
             raise RunCancelled
         self.record.state = state
@@ -249,7 +259,10 @@ class _Run:
             started = self.now()
             attempts += 1
             try:
-                result = await fn()
+                result = await self._watched(fn)
+            except RunCancelled:
+                await self._record_stage(state, iteration, started, error=CANCELLED_IN_STAGE)
+                raise
             except OVERSIZE_ERRORS as e:
                 await self._record_stage(state, iteration, started, error=str(e))
                 if self.halved:
@@ -299,6 +312,27 @@ class _Run:
                 continue
             await self._record_stage(state, iteration, started, output=output(result))
             return result
+
+    async def _watched[T](self, fn: Callable[[], Awaitable[T]]) -> T:
+        """`fn()`, asking the observer every `CANCEL_POLL_S` whether the run was cancelled when
+        the run has a streamed backend (CRL-148). A cancel cancels the stage's task, which
+        closes the connection of the model call in flight, and raises `RunCancelled`."""
+        if not self.cuts_on_cancel:
+            return await fn()
+        task = asyncio.ensure_future(fn())
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=CANCEL_POLL_S)
+                if done:
+                    return task.result()
+                if await self.observer.cancel_requested():
+                    task.cancel()
+                    await asyncio.wait({task})
+                    if not task.cancelled():  # it ended meanwhile: its outcome is dropped
+                        task.exception()
+                    raise RunCancelled
+        finally:
+            task.cancel()  # a no-op once it is done; else this run itself is being cancelled
 
     async def _record_stage(
         self,

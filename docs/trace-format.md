@@ -47,7 +47,9 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   with its reviewer and time. Every other trace has no `derived_from_run_id`.
 - Outcome: `state` (spec §7.2 state machine; terminal states `completed`, `gate_rejected`,
   `failed`, `cancelled` — a `cancelled` run keeps the stages and model calls made before the
-  analyst's cancel took effect and has no `report`), `status` (`clean` | `findings_open`, completed runs only), `error`.
+  analyst's cancel took effect and has no `report`; with a streamed backend (CRL-148) the cancel
+  can cut a stage, whose last `stages[]` entry then has `ok: false` and the error
+  `cancelled while it ran`, and the model call it cut is not in `llm_calls`), `status` (`clean` | `findings_open`, completed runs only), `error`.
 - Inputs: `value_statement`, `sources[]` (each with its ordered `units[]`: `id`, `text`,
   `locator`, `kind`, `meta`), `digests[]` for sources over the digest threshold,
   `prior_reports[]` (CRL-97, below). A unit OCR read from a scanned PDF page has `meta`

@@ -19,6 +19,8 @@ def _openai_compat(name: str, cfg: BackendConfig) -> Backend:
         api_key=api_key,
         max_concurrency=cfg.max_concurrency,
         timeout_s=cfg.timeout_s,
+        stream=cfg.stream,
+        total_timeout_s=cfg.total_timeout_s,
     )
 
 

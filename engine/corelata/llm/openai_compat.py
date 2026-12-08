@@ -1,6 +1,7 @@
 """Adapter for any OpenAI-compatible server: vLLM, Ollama, TGI, llama.cpp, LM Studio."""
 
 import asyncio
+import json
 import time
 from typing import Any
 
@@ -37,8 +38,15 @@ class OpenAICompatBackend:
         max_concurrency: int = 4,
         timeout_s: float = 120.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        stream: bool = False,
+        total_timeout_s: float | None = None,
     ) -> None:
         self.name = name
+        # CRL-148: a streamed backend reads the reply chunk by chunk; httpx's read timeout
+        # (`timeout_s`) is then the longest wait between chunks, `total_timeout_s` the whole's
+        self.stream = stream
+        self.timeout_s = timeout_s
+        self.total_timeout_s = total_timeout_s
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._client = httpx.AsyncClient(
             base_url=base_url.rstrip("/") + "/",
@@ -49,11 +57,55 @@ class OpenAICompatBackend:
         self._sem = asyncio.Semaphore(max_concurrency)
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
+        if self.stream:
+            return await self._chat_streamed(request)
         async with self._sem:
             started = time.monotonic()
             resp = await self._send("POST", "chat/completions", json=_payload(request))
             latency_ms = int((time.monotonic() - started) * 1000)
         return _parse_chat(self.name, resp, latency_ms)
+
+    async def _chat_streamed(self, request: ChatRequest) -> ChatResponse:
+        """The reply as server-sent events, assembled into the response a whole reply would
+        have carried (CRL-148). A cancel of the awaiting task leaves the `stream` block, which
+        closes the connection, so the server can stop generating."""
+        payload = _payload(request, stream=True)
+        reply = _Assembled()
+        async with self._sem:
+            started = time.monotonic()
+            try:
+                async with asyncio.timeout(self.total_timeout_s):
+                    await self._read_stream(payload, reply)
+            except TimeoutError as e:
+                raise TransientBackendError(
+                    f"{self.name}: the streamed reply took longer than total_timeout_s "
+                    f"({self.total_timeout_s:g} s)"
+                ) from e
+            latency_ms = int((time.monotonic() - started) * 1000)
+        return reply.response(self.name, latency_ms)
+
+    async def _read_stream(self, payload: dict[str, Any], reply: "_Assembled") -> None:
+        path = "chat/completions"
+        try:
+            async with self._client.stream("POST", path, json=payload) as resp:
+                if resp.status_code >= 400:
+                    await resp.aread()
+                    _raise_for_status(self.name, resp)
+                async for line in resp.aiter_lines():
+                    if reply.read_line(self.name, line):
+                        return
+        except httpx.TimeoutException as e:
+            raise TransientBackendError(
+                f"{self.name}: no data for {self.timeout_s:g} s while streaming {path} "
+                "(timeout_s is the longest wait between chunks)"
+            ) from e
+        except httpx.ConnectError as e:
+            raise TransientBackendError(
+                f"{self.name}: model server unreachable ({_shown(self._client.base_url)}): "
+                f"{type(e).__name__}: {e}"
+            ) from e
+        except httpx.TransportError as e:
+            raise TransientBackendError(f"{self.name}: {type(e).__name__}: {e}") from e
 
     async def list_models(self) -> list[str]:
         resp = await self._send("GET", "models")
@@ -88,7 +140,7 @@ def _shown(url: httpx.URL) -> str:
     return str(bare).rstrip("/")
 
 
-def _payload(request: ChatRequest) -> dict[str, Any]:
+def _payload(request: ChatRequest, *, stream: bool = False) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "model": request.model,
         "messages": [m.model_dump() for m in request.messages],
@@ -107,6 +159,9 @@ def _payload(request: ChatRequest) -> dict[str, Any]:
         }
     elif request.structured_output is StructuredOutput.JSON_OBJECT:
         payload["response_format"] = {"type": "json_object"}
+    if stream:  # CRL-148: usage comes in a last chunk, on servers that send it
+        payload["stream"] = True
+        payload["stream_options"] = {"include_usage": True}
     # CRL-140: the model's request_extra, after Corelata's own keys, which it cannot name
     payload.update(request.extra)
     return payload
@@ -122,6 +177,78 @@ def _raise_for_status(name: str, resp: httpx.Response) -> None:
     if any(marker in body.lower() for marker in _OVERFLOW_MARKERS):
         raise ContextOverflowError(message)
     raise PermanentBackendError(message)
+
+
+class _Assembled:
+    """A streamed reply as its chunks arrive (CRL-148): the first choice's content and reasoning
+    deltas joined, its finish reason and the usage of the last chunk that carries them."""
+
+    def __init__(self) -> None:
+        self.content: list[str] = []
+        self.reasoning: dict[str, list[str]] = {field: [] for field in _REASONING_FIELDS}
+        self.choice_seen = False
+        self.finish_reason: str | None = None
+        self.usage: dict[str, Any] = {}
+        self.done = False
+
+    def read_line(self, name: str, line: str) -> bool:
+        """Take one line of the event stream; True once the server said `[DONE]`."""
+        if not line.startswith("data:"):
+            return False  # blank separators, comments (`: ...`), `event:` and `id:` lines
+        data = line[len("data:") :].strip()
+        if data == "[DONE]":
+            self.done = True
+            return True
+        try:
+            chunk = json.loads(data)
+            if not isinstance(chunk, dict):
+                raise TypeError("not an object")
+            if isinstance(chunk.get("error"), dict):
+                _raise_stream_error(name, chunk["error"])
+            if isinstance(chunk.get("usage"), dict):
+                self.usage = chunk["usage"]
+            choices = chunk.get("choices") or []
+            choice = next(c for c in choices if c.get("index", 0) == 0) if choices else None
+        except (ValueError, TypeError, AttributeError, StopIteration) as e:
+            raise PermanentBackendError(f"{name}: malformed stream chunk: {data[:200]}") from e
+        if choice is None:
+            return False
+        self.choice_seen = True
+        delta = choice.get("delta")
+        if isinstance(delta, dict):
+            if isinstance(delta.get("content"), str):
+                self.content.append(delta["content"])
+            for field in _REASONING_FIELDS:
+                if isinstance(delta.get(field), str):
+                    self.reasoning[field].append(delta[field])
+        if choice.get("finish_reason") is not None:
+            self.finish_reason = choice["finish_reason"]
+        return False
+
+    def response(self, name: str, latency_ms: int) -> ChatResponse:
+        """What `_parse_chat` makes of a whole reply, from the chunks."""
+        if not self.choice_seen:
+            raise PermanentBackendError(f"{name}: chat completion has no text content")
+        if self.finish_reason == "length":
+            raise OutputTruncatedError(f"{name}: output truncated (finish_reason=length)")
+        if not self.done and self.finish_reason is None:
+            raise TransientBackendError(f"{name}: the streamed reply ended before it finished")
+        return ChatResponse(
+            content="".join(self.content),
+            tokens_in=_count(self.usage.get("prompt_tokens")),
+            tokens_out=_count(self.usage.get("completion_tokens")),
+            latency_ms=latency_ms,
+            reasoning=_reasoning({f: "".join(parts) for f, parts in self.reasoning.items()}),
+        )
+
+
+def _raise_stream_error(name: str, error: dict[str, Any]) -> None:
+    """An error a server sends inside the stream (vLLM does once it has answered 200): an
+    overflow as for a whole reply, anything else a server-side failure worth retrying."""
+    message = f"{name}: error in the streamed reply: {str(error.get('message'))[:500]}"
+    if any(marker in message.lower() for marker in _OVERFLOW_MARKERS):
+        raise ContextOverflowError(message)
+    raise TransientBackendError(message)
 
 
 def _parse_chat(name: str, resp: httpx.Response, latency_ms: int) -> ChatResponse:

@@ -7,7 +7,10 @@ backends:
     base_url: http://host.docker.internal:8000/v1   # a server on this host; or http://<server>:8000/v1
     # api_key_env: CORELATA_LOCAL_KEY    # name of a variable in .env, if the server needs a key
     max_concurrency: 4
-    timeout_s: 120
+    timeout_s: 120                 # one request; with stream: true, the longest gap between chunks
+    # stream: false                  # true: read replies as they are written (CRL-148); a cancel
+    #                                # then closes the connection mid-stage
+    # total_timeout_s: 1800          # with stream: true, the longest a whole reply may take (unset: none)
 
 models:
   strong:                          # the key is how roles refer to the model

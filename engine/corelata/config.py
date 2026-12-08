@@ -20,6 +20,7 @@ from pydantic import (
     ValidationError,
     ValidationInfo,
     field_validator,
+    model_validator,
 )
 
 from corelata.ingest.base import MAX_UNITS
@@ -91,6 +92,20 @@ class BackendConfig(_Strict):
     api_key_env: str | None = None
     max_concurrency: int = Field(4, ge=1)
     timeout_s: float = Field(120.0, gt=0)
+    # CRL-148: read replies as server-sent events, chunk by chunk. `timeout_s` is then the
+    # longest wait between chunks and `total_timeout_s` (unset: no limit) bounds the whole reply.
+    # Neither shapes output: config_hash leaves them out, and they leave the dump when unset.
+    stream: bool = Field(False, exclude_if=lambda v: v is False)
+    total_timeout_s: float | None = Field(None, gt=0, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def _total_timeout_streams(self) -> "BackendConfig":
+        if self.total_timeout_s is not None and not self.stream:
+            raise ValueError(
+                "total_timeout_s applies only to a streamed backend: set stream: true, or leave "
+                "total_timeout_s out (timeout_s bounds a whole reply)"
+            )
+        return self
 
     @field_validator("base_url")
     @classmethod
@@ -113,16 +128,18 @@ class BackendConfig(_Strict):
 
 # CRL-140: the request body keys Corelata sets itself, which `request_extra` may not replace, and
 # what to set instead. Replacing one would bypass the config (temperature, max_tokens) or break
-# the call (model, messages, response_format, stream). The keys after them Corelata does not
-# send, but the client reads the text of the first choice only: more choices would be paid for
-# and dropped, and a tool call has no text to read.
+# the call (model, messages, response_format, and stream and stream_options, which a streamed
+# backend sends, CRL-148). The keys after them Corelata does not send, but the client reads the
+# text of the first choice only: more choices would be paid for and dropped, and a tool call has
+# no text to read.
 RESERVED_REQUEST_KEYS: dict[str, str] = {
     "model": "Corelata sets it; set models.<key>.name",
     "messages": "Corelata sets it; the prompt is Corelata's",
     "response_format": "Corelata sets it; set models.<key>.structured_output",
     "temperature": "Corelata sets it; set models.<key>.temperature",
     "max_tokens": "Corelata sets it; set models.<key>.max_output_tokens",
-    "stream": "Corelata sets it; Corelata reads one whole reply",
+    "stream": "Corelata sets it; set backends.<name>.stream",
+    "stream_options": "Corelata sets it; set backends.<name>.stream",
     "n": "Corelata reads one choice",
     "tools": "Corelata reads the reply's text, not tool calls",
     "tool_choice": "Corelata reads the reply's text, not tool calls",
@@ -642,9 +659,11 @@ def load_config(path: Path) -> tuple[CorelataConfig, list[ConfigIssue]]:
 # Operational sections: tuning the deployment never reads as a config change.
 # `ingest` shapes sources, not runs: what OCR read is recorded on each source (CRL-95).
 _OPERATIONAL_SECTIONS = {"database", "storage", "worker", "api", "auth", "integrations", "ingest"}
-# What is kept of a model's reasoning is no output setting either (CRL-140).
+# What is kept of a model's reasoning is no output setting either (CRL-140), nor is whether a
+# reply arrives streamed (CRL-148).
 _HASH_EXCLUDE: dict[str, Any] = {section: True for section in _OPERATIONAL_SECTIONS} | {
-    "models": {"__all__": {"store_reasoning", "reasoning_max_chars"}}
+    "models": {"__all__": {"store_reasoning", "reasoning_max_chars"}},
+    "backends": {"__all__": {"stream", "total_timeout_s"}},
 }
 
 

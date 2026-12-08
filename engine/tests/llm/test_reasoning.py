@@ -86,6 +86,7 @@ def test_the_reserved_keys_are_every_key_the_client_sets():
         "temperature",
         "max_tokens",
         "stream",
+        "stream_options",  # sent by a streamed backend (CRL-148)
         # not sent by Corelata, but the client reads only the first choice's text
         "n",
         "tools",
