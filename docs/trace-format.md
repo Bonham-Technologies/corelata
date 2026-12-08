@@ -108,6 +108,8 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   `reasoning_content` field, else a leading `<think>` block of `response`): `reasoning` is the
   model's thinking cut to the model's `reasoning_max_chars`, `reasoning_chars` its whole length
   (larger than `reasoning`'s when cut). Every other call, and every older trace, has neither key.
+  The digest calls are listed in document order (source, then chunk, each chunk's attempts in
+  order), although a run requests the chunks concurrently (CRL-170).
   The trace view (`GET /api/runs/{id}/trace`) shows neither; `response` keeps the reply as the
   model sent it, `<think>` block included.
   Both cover the run's last attempt only. A run whose worker was taken for dead is started over
