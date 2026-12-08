@@ -327,6 +327,39 @@ row with the error, and `metadata.degradations` gets `verification incomplete af
 <error>`. A run without a verifier has no `verifying` stage, no verifier entry in
 `prompt_versions` and no `verifications` key.
 
+## Ranking
+
+With `roles.ranker` set (CRL-171), a report run has a `ranking` stage between `ingesting` and
+`gating` (`iteration` 0), recorded once: every unit of the run's sources (hidden units excepted)
+scored against the value statement by the ranker's embeddings or rerank model. Its `output` is
+`{model, kind, method, units, error}`: the model id sent to the server, its kind (`embeddings` or
+`rerank`), `method` (`ranker` when the scores are the ranker's; `lexical` when the ranker failed
+after the retry policy and the units were scored by a BM25-style weighting of the statement's
+words instead), the number of units scored, and `error`, present only on `lexical`. A `lexical`
+row has `ok: false` and the same `error`, and the delivered report's `metadata.degradations` gets
+`ranker unavailable, passages chosen by lexical weighting: <error>`; the run goes on either way.
+A cancel that cuts the stage (a streamed backend, CRL-148) records it with `ok: false`, no
+`output` and the error `cancelled while it ran`, never a `lexical` row: the run ends cancelled and
+its summary has no `ranking`.
+
+The units chosen by those scores are recorded with the stage that read them, as `ranked_units`:
+`[{ref, score, rank}]`, `score` the unit's score (rounded to six decimals) and `rank` its place
+from 1 among the units it was chosen from.
+
+| Stage output | `ranked_units` |
+|---|---|
+| `gating` | the units the gate read in full, in the order read: the highest scored first, document order breaking a tie, cut at `pipeline.gate_unit_budget_tokens` as before |
+| `drafting` | the units of digested sources the writer read in full beside their digests, the highest scored first until the next would overrun `pipeline.ranking.writer_budget_tokens` (on `lexical`, only units sharing a word with the statement); the writer's input lists them after its other units, in document order |
+
+The writer's input carries those units like any other (`ref`, `text`, `locator`, `source`). With
+`evidence_quotes: required` a claim that cites one must quote it, as it must quote any unit the
+writer read in full (units of digested sources the writer knew only from their digests stay
+exempt). The trace summary's `ranking` (`corelata trace`, the review screen's Process tab under
+"Passages chosen by <model>") holds the `ranking` output with `gate_units` and `writer_units`,
+the last completed gating and drafting stages' `ranked_units`. A run without a ranker, a check
+run and a discovery have no `ranking` stage, no `ranked_units` key and no `ranking` in the
+summary; their units are chosen by lexical overlap exactly as before.
+
 ## Invariants (spec §8.4)
 
 1. Every claim in a report delivered `clean` has at least one evidence unit ref.

@@ -1,0 +1,68 @@
+import type { RankingSummary } from "../../api/types";
+
+type RankedUnit = RankingSummary["gate_units"][number];
+
+/** A score as the ranker gave it, to at most four decimals. */
+export function formatScore(score: number): string {
+  return String(Number(score.toFixed(4)));
+}
+
+/** Who chose the passages the models read in full (CRL-171): the ranker's model, or the lexical
+ * weighting a run fell back to when the ranker failed. */
+export function rankingHeading(ranking: RankingSummary): string {
+  return ranking.method === "ranker"
+    ? `Passages chosen by ${ranking.model}`
+    : "Passages chosen by lexical weighting";
+}
+
+function Rows({ step, units }: { step: string; units: RankedUnit[] }) {
+  return units.map((u) => (
+    <tr key={`${step}-${u.ref}`}>
+      <td>{step}</td>
+      <td>{u.rank}</td>
+      <td>
+        <code>{u.ref}</code>
+      </td>
+      <td>{formatScore(u.score)}</td>
+    </tr>
+  ));
+}
+
+/** The passages the gate and the writer read in full by the ranker's scores, each with its rank
+ * and score (CRL-171). Nothing when the run had no ranker. */
+export function RankedPassages({ ranking }: { ranking: RankingSummary | null | undefined }) {
+  if (!ranking) return null;
+  const heading = rankingHeading(ranking);
+  const none = !ranking.gate_units.length && !ranking.writer_units.length;
+  return (
+    <>
+      <h3>{heading}</h3>
+      <p className="muted">
+        {ranking.method === "ranker"
+          ? `${ranking.model} (${ranking.kind}) scored the run's ${ranking.units} passages against the value statement; the highest were read in full.`
+          : `The ranker ${ranking.model} failed (${ranking.error ?? "no reason given"}), so the run's ${ranking.units} passages were scored by the words they share with the value statement.`}
+        {ranking.writer_units.length
+          ? " The writer read a digested source's best passages in full beside its digest."
+          : ""}
+      </p>
+      {none ? (
+        <p className="muted">No passage was read in full by score.</p>
+      ) : (
+        <table aria-label={heading}>
+          <thead>
+            <tr>
+              <th>Read by</th>
+              <th>Rank</th>
+              <th>Passage</th>
+              <th>Score</th>
+            </tr>
+          </thead>
+          <tbody>
+            <Rows step="Checking the value statement" units={ranking.gate_units} />
+            <Rows step="Drafting" units={ranking.writer_units} />
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}

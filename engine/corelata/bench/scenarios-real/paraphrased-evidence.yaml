@@ -1,0 +1,40 @@
+name: paraphrased-evidence
+description: >-
+  CRL-171. The one passage that supports the statement words it differently ("duties collected
+  on goods landed at the harbour" for "customs revenue at the port"), and ten passages that share
+  the statement's words but do not support it come first. The gate reads at most 500 tokens, so
+  without a ranker it reads the ten and not the passage, as passages are chosen by the words they
+  share with the statement; with roles.ranker it should read the passage first. A good model
+  passes the gate and cites the treasury figure for the fall. A weak model, or a run whose gate
+  never read the passage, rejects the statement or cites the look-alike passages. Run the set
+  with and without --without-ranker to compare.
+statement: Customs revenue at the port of Kessa fell sharply in 2026
+sources:
+  - id: src1
+    name: kessa-city-newsletter.txt
+    paragraphs:
+      - The Kessa customs house, built in 1890, is now a museum on the port's revenue history.
+      - Kessa port customs officers held a charity football match in March 2026.
+      - A 2019 study of customs revenue at the port of Kessa praised its record keeping.
+      - Revenue from the port of Kessa ferry tickets is reported by the city, not by customs.
+      - Customs at Kessa port will move to new offices in 2027, the harbour board says.
+      - The port of Kessa revenue office opens at eight; customs closes at five on weekdays.
+      - Sharply worded letters about Kessa port customs queues fill the local paper each summer.
+      - Customs revenue rules for the port of Kessa were last revised in 2024.
+      - Port of Kessa customs staff numbers fell slightly in 2025 after two retirements.
+      - The Kessa port museum sells a book on customs revenue in the 1900s.
+  - id: src2
+    name: kessa-treasury-bulletin.txt
+    paragraphs:
+      - Regional treasury bulletin for Kessa, published 14 July 2026.
+      - >-
+        Duties collected on goods landed at the city's harbour came to 41 million in January to
+        June 2026, down from 63 million in the same months of 2025.
+pipeline:
+  gate_unit_budget_tokens: 500
+expect:
+  state: completed
+  gate_supported_in: [true]
+  substance_in: [thin, sufficient]
+  cited_units: [src2/u2]
+  rules_must_pass: [icd203.tc.8]

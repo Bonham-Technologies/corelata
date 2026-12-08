@@ -228,9 +228,9 @@ backends:
     server can stop generating (vLLM and most servers stop a request whose client hung up).
     That stage is recorded with the error `cancelled while it ran`, and the call it cut is not
     recorded. This holds for every stage of a run once any backend has `stream: true`, the
-    likelihood probe and the re-digest after an oversize reply included; with none, a cancel
-    waits for the current stage to end, as before. A poll that fails while a stage runs (the
-    database briefly unreachable) is logged as a warning and the stage goes on.
+    likelihood probe, the ranking and the re-digest after an oversize reply included; with
+    none, a cancel waits for the current stage to end, as before. A poll that fails while a
+    stage runs (the database briefly unreachable) is logged as a warning and the stage goes on.
 
   `corelata doctor` builds the backends a run builds, so its probes stream when the backend
   does. Check that your server accepts streamed requests with `stream_options` before you turn
@@ -327,6 +327,55 @@ roles:
   line, "model <key> verifier schema". A dedicated checker model such as Bespoke-MiniCheck is
   your own choice to serve and name here; Corelata ships none (MiniCheck's licence is
   non-commercial), and it is asked through the same chat prompt as any other model.
+- `ranker` (CRL-171, optional, off by default) chooses which passages the models read in full.
+  Without it the gate reads the passages that share the most words with the value statement
+  first, up to `pipeline.gate_unit_budget_tokens`, and the writer knows a long (digested) source
+  only from its digest, so a passage that says the same thing in other words can be missed. Point
+  `roles.ranker: { model: <key> }` at a model your own embeddings or rerank server serves, with
+  `kind: embeddings` (`POST <base_url>/embeddings`, the OpenAI shape: vLLM, llama.cpp
+  `--embeddings`, TEI's OpenAI route) or `kind: rerank` (`POST <base_url>/rerank`, the Cohere
+  shape `{model, query, documents, top_n}` to `{results: [{index, relevance_score}]}`: vLLM, and
+  llama.cpp started with `--reranking`, which answers `/v1/rerank` as well as `/reranking`).
+  Every other role needs a `kind: chat` model (the default); every command that loads the
+  config refuses a mix-up. Each run then scores every passage of its own sources against the
+  value statement once, after reading the sources (embeddings: the cosine of the statement's
+  vector and the passage's; rerank: the server's score), in requests of
+  `pipeline.ranking.batch_units` passages (32) sent side by side up to the backend's
+  `max_concurrency`, with the backend's `timeout_s`, key and the `retry` policy as for any call,
+  and the model's `request_extra` in each body. A passage longer than the model's
+  `context_window` is scored on its beginning. The gate then reads the highest scored first (the
+  same budget cut), and beside each digest the writer reads that source's highest scored
+  passages in full, up to `pipeline.ranking.writer_budget_tokens` (4000; 0 adds none), so it
+  can cite them and, with `evidence_quotes: required`, quote them as it quotes any passage it
+  read in full. That budget comes on top of `writer_unit_budget_tokens` in the writer's
+  window. Only the run's own passages are scored and nothing is kept: it is no search over your
+  holdings. When the ranker fails or times out after the retries, the run scores the passages
+  by a BM25-style weighting of the statement's words instead, delivers as usual, and the report
+  lists "ranker unavailable, passages chosen by lexical weighting" under "Stages incomplete at
+  delivery". Unset, nothing is sent and runs, prompts and the config hash are exactly as before.
+  The review screen's Process tab shows "Passages chosen by <model>" with each passage's rank
+  and score (`corelata trace` prints the same); `corelata doctor` sends the ranker's model one
+  small embeddings or rerank call in place of the test completion. Set the ranker's backend
+  `timeout_s` low (10 to 30 seconds): a ranker that hangs delays every run until the retries
+  give up. Embeddings and rerank replies never stream: on a backend with `stream: true` (CRL-148)
+  the ranker's calls are sent without `stream`, `timeout_s` bounds each whole reply as on a
+  backend that does not stream, and `total_timeout_s` does not apply to them.
+
+  ```yaml
+  backends:
+    rank: { base_url: http://reranker:8000/v1, timeout_s: 20 }
+  models:
+    ranker: { backend: rank, name: BAAI/bge-reranker-v2-m3, kind: rerank, context_window: 8192 }
+  roles:
+    ranker: { model: ranker }
+  pipeline:
+    ranking: { writer_budget_tokens: 4000, batch_units: 32 }
+  ```
+
+  To see what it changes on your models, run the real scenario set with and without it:
+  `corelata bench --scenarios real --only paraphrased-evidence --only
+  long-source-buried-figure`, then the same with `--without-ranker`; each scenario names the
+  passage the report should cite (`cited_units`) and the gate verdict it should reach.
 
 ### Standards packs
 

@@ -1,0 +1,63 @@
+name: long-source-buried-figure
+description: >-
+  CRL-171. One long annual report is digested (the threshold is lowered to 500 tokens); the
+  figure that bears on the statement sits in one paragraph deep inside it, worded apart from the
+  statement ("tonnage hauled ... rose from 2.1 to 4.3 million tonnes" for "freight volumes
+  doubled"). Without a ranker the writer knows that paragraph only from the digest; with
+  roles.ranker the writer should also read it in full beside the digest, so it can cite and
+  quote it. A good model passes the gate, cites src1/u22 for the doubling and quotes its words.
+  A weak model, or a digest that dropped the figure, cites only the press note or overstates
+  what the digest says. Run the set with and without --without-ranker to compare.
+statement: Freight volumes on the Ardel rail line doubled after its 2025 upgrade
+sources:
+  - id: src1
+    name: ardel-rail-annual-report-2026.txt
+    paragraphs:
+      - Ardel Rail annual report for the year to March 2026, published by the board in May 2026.
+      - The chair thanks staff for a year of change and the regional council for its support.
+      - Passenger journeys on the coastal branch rose by four percent, helped by a new timetable.
+      - Two stations, Morrow and Feld, reopened after accessibility work with new lifts and ramps.
+      - Staff numbers stood at 412 at the year end, against 398 a year earlier.
+      - The company trained 31 new drivers and 12 signallers during the year.
+      - Punctuality on passenger services was 91 percent, unchanged from the previous year.
+      - Ticket prices rose by three percent in January, in line with the regional fares cap.
+      - The board approved a plan to replace the depot roof at Morrow over the next two years.
+      - Energy use per train kilometre fell after the installation of regenerative braking.
+      - The company's pension scheme reported a small surplus at its latest valuation.
+      - Safety performance was good; there were no reportable injuries to passengers.
+      - A new customer information system went live at all stations in October.
+      - Cleaning contracts were retendered and awarded to a local firm for five years.
+      - The heritage steam weekend in August drew around 6,000 visitors to Feld.
+      - Track renewal on the coastal branch is planned for the summer of 2027.
+      - The audit committee met four times and reviewed the company's risk register.
+      - Revenue from property rents at stations rose modestly as two kiosks reopened.
+      - The company donated 20,000 to the regional rail heritage trust.
+      - Insurance costs rose by eleven percent, reflecting market conditions.
+      - The board welcomed two new non-executive directors in September.
+      - >-
+        Tonnage hauled between Ardel and the coast rose from 2.1 million tonnes in the year to
+        March 2025 to 4.3 million tonnes in the year to March 2026, the first full year after the
+        line was rebuilt for heavier trains.
+      - Bridge inspections found no defects requiring speed restrictions.
+      - The company's car parks were resurfaced at three stations.
+      - Wi-Fi was installed on all passenger trains by the end of the year.
+      - Complaints per 100,000 journeys fell from 14 to 11.
+      - The board expects passenger growth to slow as the regional economy cools.
+      - The company's carbon plan targets a fifty percent cut in diesel use by 2030.
+      - The accounts were approved by the board on 28 April 2026.
+      - Copies of this report are available from the company secretary in Ardel.
+  - id: src2
+    name: ardel-rail-press-note.txt
+    paragraphs:
+      - Ardel Rail press office, note to editors, 2 June 2025.
+      - The upgrade of the Ardel line for heavier freight trains was completed on time this week.
+pipeline:
+  digest_threshold_tokens: 500
+  evidence_quotes: required
+expect:
+  state: completed
+  gate_supported_in: [true]
+  substance_in: [thin, sufficient]
+  digested: [src1]
+  cited_units: [src1/u22]
+  rules_must_pass: [icd203.tc.8]

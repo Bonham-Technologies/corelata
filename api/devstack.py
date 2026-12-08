@@ -56,10 +56,24 @@ def config(work: Path, llm_port: int, web_dir: Path | None, progress_poll_s: flo
         "backends": {
             "local": {"base_url": f"http://127.0.0.1:{llm_port}/v1", "max_concurrency": 4}
         },
-        "models": {"m1": {"backend": "local", "name": "fake-model", "context_window": 32768}},
-        # with the optional verifier (CRL-145), so the Claims tab shows its verdicts and filter
+        "models": {
+            "m1": {"backend": "local", "name": "fake-model", "context_window": 32768},
+            # the optional ranker's (CRL-171): the fake server serves a rerank endpoint too
+            "r1": {
+                "backend": "local",
+                "name": "fake-model",
+                "kind": "rerank",
+                "context_window": 8192,
+            },
+        },
+        # with the optional verifier (CRL-145), so the Claims tab shows its verdicts and filter,
+        # and the optional ranker (CRL-171), so the Process tab shows the passages it chose
         "roles": {
-            role: {"model": "m1"} for role in ("gate", "writer", "conveyor", "auditor", "verifier")
+            **{
+                role: {"model": "m1"}
+                for role in ("gate", "writer", "conveyor", "auditor", "verifier")
+            },
+            "ranker": {"model": "r1"},
         },
         # what a new install's example config says (CRL-93): the Claims tab marks the quotes
         "pipeline": {"evidence_quotes": "required"},

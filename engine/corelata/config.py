@@ -149,9 +149,24 @@ RESERVED_REQUEST_KEYS: dict[str, str] = {
 REASONING_MAX_CHARS = 20000
 
 
+class ModelKind(StrEnum):
+    """What a model serves (CRL-171): `chat` completions for every writing role, or the scores the
+    optional ranker role asks for, from an embeddings endpoint (`embeddings`, cosine similarity
+    with the value statement) or a Cohere-style rerank endpoint (`rerank`)."""
+
+    CHAT = "chat"
+    EMBEDDINGS = "embeddings"
+    RERANK = "rerank"
+
+
+RANKER_KINDS = (ModelKind.EMBEDDINGS, ModelKind.RERANK)
+
+
 class ModelConfig(_Strict):
     backend: str
     name: str | None = None  # model id sent to the server; defaults to the config key
+    # CRL-171: left out of the dump while `chat`, so an existing config's hash is unchanged
+    kind: ModelKind = Field(ModelKind.CHAT, exclude_if=lambda v: v is ModelKind.CHAT)
     context_window: int = Field(ge=2048)
     structured_output: StructuredOutput = StructuredOutput.JSON_SCHEMA
     bytes_per_token: float = Field(2.5, gt=0)  # conservative UTF-8 bytes per token estimate
@@ -208,6 +223,12 @@ class RolesConfig(_Strict):
     # claim. Unset (the default), no verifier runs: left out of the dump, so `config_hash`, the
     # prompts and every request are unchanged.
     verifier: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
+    # CRL-171: orders the run's own units by relevance to the value statement on an embeddings or
+    # rerank model (`kind`), for the gate's selection and the passages of digested sources the
+    # writer reads in full. Unset (the default), units are ordered by lexical overlap as before:
+    # left out of the dump, so `config_hash` and every request are unchanged. Not a chat role, so
+    # not in `all_roles`.
+    ranker: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
 
     def all_roles(self) -> list[tuple[str, str]]:
         roles = [
@@ -227,6 +248,8 @@ class RolesConfig(_Strict):
     def model_for(self, role: str) -> str:
         if role == "structurer" and self.structurer is None:
             return self.writer.model
+        if role == "ranker" and self.ranker is not None:
+            return self.ranker.model
         return dict(self.all_roles())[role]
 
 
@@ -281,6 +304,20 @@ def _probe_off(probe: LikelihoodProbeConfig) -> bool:
     return probe.samples == 0
 
 
+class RankingConfig(_Strict):
+    """CRL-171: what the optional `roles.ranker` adds. `writer_budget_tokens`: the units of
+    digested sources the ranker scores highest are given to the writer in full, beside their
+    digests, up to this many tokens (0: none); `batch_units`: units per embeddings or rerank
+    request. Read only when `roles.ranker` is set."""
+
+    writer_budget_tokens: int = Field(4000, ge=0)
+    batch_units: int = Field(32, ge=1, le=1000)
+
+
+def _ranking_default(ranking: RankingConfig) -> bool:
+    return ranking == RankingConfig()
+
+
 class PipelineConfig(_Strict):
     """Spec §7.2 and §7.4."""
 
@@ -300,6 +337,9 @@ class PipelineConfig(_Strict):
     likelihood_probe: LikelihoodProbeConfig = Field(
         default_factory=LikelihoodProbeConfig, exclude_if=_probe_off
     )
+    # CRL-171: left out of the dump while it has its defaults, so an existing config's hash is
+    # unchanged.
+    ranking: RankingConfig = Field(default_factory=RankingConfig, exclude_if=_ranking_default)
 
 
 _TESSERACT_LANGUAGE = re.compile(r"^[A-Za-z0-9_]{1,40}$")
@@ -582,6 +622,21 @@ def validate_config(cfg: CorelataConfig) -> list[ConfigIssue]:
     for label, model_key in cfg.roles.all_roles():
         if model_key not in cfg.models:
             add("error", f"role '{label}' references unknown model '{model_key}'")
+        elif (kind := cfg.models[model_key].kind) is not ModelKind.CHAT:
+            add(
+                "error",
+                f"role '{label}' references model '{model_key}' of kind {kind}: it needs a chat "
+                "model (kind: chat, the default)",
+            )
+    ranker = cfg.roles.ranker
+    if ranker is not None and ranker.model not in cfg.models:
+        add("error", f"role 'ranker' references unknown model '{ranker.model}'")
+    elif ranker is not None and cfg.models[ranker.model].kind not in RANKER_KINDS:
+        add(
+            "error",
+            f"role 'ranker' references model '{ranker.model}' of kind "
+            f"{cfg.models[ranker.model].kind}: it needs kind: embeddings or kind: rerank",
+        )
     for name, backend in cfg.backends.items():
         if backend.api_key_env and os.environ.get(backend.api_key_env) is None:
             add("error", f"backend '{name}': environment variable {backend.api_key_env} is not set")

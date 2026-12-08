@@ -2,7 +2,7 @@
 
 import math
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from corelata.config import CorelataConfig, EvidenceQuotes
 from corelata.ingest.base import HINT_KEYS
@@ -20,7 +20,11 @@ from corelata.schema import (
     SourceUnit,
     reliability_tier,
 )
+from corelata.schema.ranking import RankedUnit
 from corelata.standards.schema import ResolvedPack
+
+if TYPE_CHECKING:  # stages.rank needs this module's estimate_tokens
+    from corelata.stages.rank import Ranking
 
 
 class StageError(Exception):
@@ -95,6 +99,13 @@ class StageContext:
     # CRL-145: the verifier's verdicts on the draft about to be audited (`stages.verify`); empty
     # without `roles.verifier`, and when the verifier did not complete for this draft.
     verifications: list[ClaimVerification] = field(default_factory=list)
+    # CRL-171: every unit's score from `roles.ranker` (or the lexical weighting it fell back to);
+    # None without a ranker, and the gate orders units by lexical overlap as before.
+    ranking: "Ranking | None" = None
+    # CRL-171: with a ranking, the units the gate's last request read in full, and those of
+    # digested sources the writer's last request read in full beside their digests.
+    gate_ranked: list[RankedUnit] = field(default_factory=list)
+    writer_ranked: list[RankedUnit] = field(default_factory=list)
 
     def source(self, source_id: str) -> Source:
         return next(s for s in self.sources if s.id == source_id)
@@ -143,13 +154,16 @@ class StageContext:
         """The engine's quote check for this run (CRL-93); None with `evidence_quotes: off`."""
         if self.evidence_quotes is EvidenceQuotes.OFF:
             return None
+        ranked = {u.ref for u in self.writer_ranked}
         return QuoteCheck(
             required=self.evidence_quotes is EvidenceQuotes.REQUIRED,
             threshold=self.cfg.pipeline.quote_match_threshold,
             unit_text=lambda ref: self.index.text(ref) if self.index.has(ref) else None,
-            # the writer sees a digested source's summary, never its units' words
+            # the writer sees a digested source's summary, never its units' words, except the
+            # units the ranker gave it in full (CRL-171)
             needs_quote=lambda ref: (
-                self.index.has(ref) and self.index.get(ref)[0].id not in self.digests
+                self.index.has(ref)
+                and (self.index.get(ref)[0].id not in self.digests or ref in ranked)
             ),
         )
 

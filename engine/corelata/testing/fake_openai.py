@@ -9,7 +9,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Literal
 
 from corelata.llm.payload import parse_input
-from corelata.testing.synthetic import chat_completion, synthetic_response
+from corelata.testing.synthetic import (
+    chat_completion,
+    synthetic_embeddings,
+    synthetic_rerank,
+    synthetic_response,
+)
+
+# CRL-171: the ranker's endpoints, as vLLM (`/v1/embeddings`, `/rerank`, `/v1/rerank`,
+# `/v2/rerank`) and llama.cpp (`/reranking`) serve them
+_EMBEDDINGS = ("/embeddings",)
+_RERANK = ("/rerank", "/reranking")
 
 # CRL-140: how a reasoning model's server returns its reasoning. `reasoning` (vLLM now) and
 # `reasoning_content` (vLLM before, DeepSeek's API) are fields beside the content; `think` is a
@@ -53,10 +63,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": {"message": f"no route {self.path}"}})
 
     def do_POST(self) -> None:
-        if not self.path.rstrip("/").endswith("/chat/completions"):
+        path = self.path.rstrip("/")
+        if not path.endswith(("/chat/completions", *_EMBEDDINGS, *_RERANK)):
             self._send(404, {"error": {"message": f"no route {self.path}"}})
             return
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        if not path.endswith("/chat/completions"):
+            with self.server.lock:
+                if self.server.keep_requests:
+                    self.server.requests.append(body)
+            self._score(path, body)
+            return
         with self.server.lock:
             if self.server.keep_requests:
                 self.server.requests.append(body)
@@ -142,6 +159,29 @@ class _Handler(BaseHTTPRequestHandler):
             with self.server.lock:
                 self.server.disconnects += 1
             self.close_connection = True
+
+    def _score(self, path: str, body: dict[str, Any]) -> None:
+        """CRL-171: OpenAI's embeddings shape, or the Cohere rerank shape vLLM and llama.cpp
+        share, from the synthetic ranker."""
+        try:
+            if path.endswith(_EMBEDDINGS):
+                inputs = body["input"]
+                texts = [inputs] if isinstance(inputs, str) else list(inputs)
+                data = [
+                    {"object": "embedding", "index": i, "embedding": v}
+                    for i, v in enumerate(synthetic_embeddings(texts))
+                ]
+                reply: dict[str, Any] = {"object": "list", "data": data}
+            else:
+                scores = synthetic_rerank(body["query"], list(body["documents"]))
+                top = body.get("top_n") or len(scores)
+                order = sorted(range(len(scores)), key=lambda i: -scores[i])[:top]
+                reply = {"results": [{"index": i, "relevance_score": scores[i]} for i in order]}
+        except (ValueError, KeyError, TypeError) as e:
+            self._send(400, {"error": {"message": str(e)}})
+            return
+        reply["usage"] = {"prompt_tokens": 10, "total_tokens": 10}
+        self._send(200, reply)
 
     def _send(self, status: int, obj: dict[str, Any]) -> None:
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")

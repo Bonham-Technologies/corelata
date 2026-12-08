@@ -5,6 +5,7 @@ import { Loading } from "../../components/Loading";
 import { formatDateTime, formatDuration, formatInt } from "../../lib/format";
 import { STEP_LABEL } from "../../lib/words";
 import { LikelihoodProbeTable } from "./LikelihoodProbe";
+import { RankedPassages } from "./RankedPassages";
 
 export function describeChanges(changes: DraftChanges | null): string {
   if (changes === null) return "first draft";
@@ -81,6 +82,7 @@ export function ProcessTab({ runId }: { runId: string }) {
         </tbody>
       </table>
       <PriorReports reports={summary.prior_reports} />
+      <RankedPassages ranking={summary.ranking} />
       <LikelihoodProbeTable probe={summary.likelihood_probe} />
       <h3>Drafts</h3>
       <ol aria-label="Drafts">
