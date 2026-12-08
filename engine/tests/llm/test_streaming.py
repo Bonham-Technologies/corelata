@@ -482,9 +482,10 @@ async def test_with_a_streamed_backend_a_cancel_cuts_the_stage_it_lands_in(
 
 
 def _hangs_on(fake_backend, observer, task: str, *, after: int = 0):
-    """Each call of `task` past the first `after` sets the cancel flag and hangs until cut."""
+    """Each call of `task` past the first `after` sets the cancel flag and hangs until cut;
+    `cut` counts the hung calls that were cancelled."""
     real = fake_backend.chat
-    seen = {"calls": 0, "cancelled": False}
+    seen = {"calls": 0, "cancelled": False, "cut": 0}
 
     async def chat(request):
         if parse_input([m.model_dump() for m in request.messages])["task"] == task:
@@ -495,6 +496,7 @@ def _hangs_on(fake_backend, observer, task: str, *, after: int = 0):
                     await asyncio.sleep(3600)
                 except asyncio.CancelledError:
                     seen["cancelled"] = True
+                    seen["cut"] += 1
                     raise
         return await real(request)
 
@@ -548,8 +550,10 @@ async def test_with_a_streamed_backend_a_cancel_cuts_the_oversize_redigest(
     started = time.monotonic()
     rec = await asyncio.wait_for(run(big, cfg=cfg, observer=observer), 5)
     assert time.monotonic() - started < 2
-    # The re-digest requests its chunks concurrently (CRL-170), so more than one may hang.
-    assert rec.state is RunState.CANCELLED and seen["cancelled"] and seen["calls"] >= 3
+    # The re-digest requests its chunks concurrently (CRL-170), so more than one hangs: every
+    # one of them was cancelled before the run ended, and no digest request was left running
+    hung = seen["calls"] - 2
+    assert rec.state is RunState.CANCELLED and hung > 1 and seen["cut"] == hung
     assert [(s.stage, s.error) for s in rec.stages[-2:]] == [
         ("gating", "too long"),
         ("gating", pipeline.CANCELLED_IN_STAGE),
