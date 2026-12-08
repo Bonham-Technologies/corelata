@@ -83,6 +83,9 @@ def format_bench(report: BenchReport) -> str:
         f"runs {s.runs}, errors {s.errors}, tokens in {s.tokens_in}, out {s.tokens_out}, "
         f"{s.duration_s:.1f}s",
     ]
+    if s.stage_s:  # CRL-170
+        times = ", ".join(f"{name} {seconds:.1f}s" for name, seconds in s.stage_s.items())
+        lines.append(f"stage time: {times}")
     noisy = {rid: t for rid, t in report.rules.items() if t.missed or t.unexpected}
     if noisy:
         lines += ["", "rules with misses or unexpected failures"]

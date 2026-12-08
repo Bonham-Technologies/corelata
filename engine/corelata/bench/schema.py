@@ -52,6 +52,9 @@ class RunResult(BaseModel):
     iterations: int | None = None
     gate: GateResult | None = None  # None: the run errored, or ended before the gate answered
     duration_s: float = 0.0
+    # CRL-170: wall seconds per stage (`ingesting`, `gating`, ...), summed over its iterations
+    # and attempts, in the order the run first entered each; empty for an errored run
+    stage_s: dict[str, float] = Field(default_factory=dict)
     calls: int = 0
     tokens_in: int = 0
     tokens_out: int = 0
@@ -82,6 +85,8 @@ class BenchSummary(BaseModel):
     tokens_in: int
     tokens_out: int
     duration_s: float
+    # CRL-170: each stage's wall seconds over every run, in the order the runs entered them
+    stage_s: dict[str, float] = Field(default_factory=dict)
 
 
 class BenchReport(BaseModel):

@@ -4,9 +4,11 @@ concatenated in document order and traced like any stage output. A source is dig
 exceeds pipeline.digest_threshold_tokens, or when the writer could not otherwise see every
 non-digested source in full (writer_overflow, spec §7.4)."""
 
+import asyncio
 from collections.abc import Callable, Collection
 
 from corelata.ingest.injection import suspect_flag
+from corelata.llm.agent import AgentRunner, CallLog
 from corelata.schema import Digest, DigestOutput, DigestSection, Source
 from corelata.stages.context import StageContext, StageError, estimate_tokens
 
@@ -103,38 +105,76 @@ def _validator(source: Source, expected: list[str]) -> Callable[[DigestOutput], 
     return validate
 
 
-async def digest_source(ctx: StageContext, source: Source) -> Digest:
-    """One source's digest: a writer request per chunk, sections kept in document order."""
-    per_token = ctx.bytes_per_token("writer")
+async def _digest_chunk(
+    ctx: StageContext, runner: AgentRunner, source: Source, chunk: list[int], n: int, of: int
+) -> list[DigestSection]:
+    """One writer request: part `n` of `of` of a source's digest."""
     refs = source.refs()
-    sections: list[DigestSection] = []
-    chunks = chunk_units(source, ctx.cfg.pipeline.digest_chunk_tokens, per_token)
-    for n, chunk in enumerate(chunks, start=1):
-        expected = [refs[i] for i in chunk]
-        out = await ctx.runner.run(
-            role="writer",
-            model_key=ctx.model_key("writer"),
-            prompt_id="digest",
-            prompt_vars={},
-            payload={
-                "task": "digest",
-                "source": {"id": source.id, "name": source.name},
-                "part": {"index": n, "of": len(chunks)},
-                "units": [
-                    {"ref": refs[i], "text": source.units[i].text}
-                    | suspect_flag(source.units[i].meta)
-                    for i in chunk
-                ],
-            },
-            output_type=DigestOutput,
-            validate=_validator(source, expected),
-        )
-        sections.extend(out.sections)
-    return Digest(source_id=source.id, sections=sections)
+    out = await runner.run(
+        role="writer",
+        model_key=ctx.model_key("writer"),
+        prompt_id="digest",
+        prompt_vars={},
+        payload={
+            "task": "digest",
+            "source": {"id": source.id, "name": source.name},
+            "part": {"index": n, "of": of},
+            "units": [
+                {"ref": refs[i], "text": source.units[i].text} | suspect_flag(source.units[i].meta)
+                for i in chunk
+            ],
+        },
+        output_type=DigestOutput,
+        validate=_validator(source, [refs[i] for i in chunk]),
+    )
+    return out.sections
 
 
 async def run_digests(ctx: StageContext, *, force: Collection[str] = ()) -> dict[str, Digest]:
     """Digest every source over the threshold and every source named in `force`, in document
-    order."""
+    order. CRL-170: the chunks of every such source are independent, so they are requested
+    together, at most the writer backend's `max_concurrency` at a time (each holds its slot
+    through its retries and its repair turn). Each records its calls into its own log; those
+    records join the run's log in document order, so the digests, the trace and the usage are
+    those of one request at a time whatever order the replies arrive in. A chunk that fails
+    cancels the others and fails the stage with its error (the first in document order when
+    several failed); cancelling the stage cancels every outstanding request."""
     check_unit_sizes(ctx, force)
-    return {s.id: await digest_source(ctx, s) for s in _to_digest(ctx, force)}
+    per_token = ctx.bytes_per_token("writer")
+    budget = ctx.cfg.pipeline.digest_chunk_tokens
+    targets = _to_digest(ctx, force)
+    plan = [
+        (source, chunk, n, len(chunks))
+        for source in targets
+        for chunks in [chunk_units(source, budget, per_token)]
+        for n, chunk in enumerate(chunks, start=1)
+    ]
+    model = ctx.cfg.models[ctx.model_key("writer")]
+    slots = asyncio.Semaphore(ctx.cfg.backends[model.backend].max_concurrency)
+    logs = [CallLog(store_io=ctx.runner.log.store_io) for _ in plan]
+
+    async def request(i: int) -> list[DigestSection]:
+        async with slots:
+            return await _digest_chunk(ctx, ctx.runner.with_log(logs[i]), *plan[i])
+
+    tasks: list[asyncio.Task[list[DigestSection]]] = []
+    try:
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(request(i)) for i in range(len(plan))]
+    except BaseExceptionGroup:
+        raise _first_failure(tasks) from None
+    finally:
+        for log in logs:
+            for record in log.records:
+                ctx.runner.log.add(record)
+    sections: dict[str, list[DigestSection]] = {s.id: [] for s in targets}
+    for (source, *_), task in zip(plan, tasks, strict=True):
+        sections[source.id].extend(task.result())
+    return {sid: Digest(source_id=sid, sections=found) for sid, found in sections.items()}
+
+
+def _first_failure(tasks: list[asyncio.Task[list[DigestSection]]]) -> BaseException:
+    """The error of the first chunk in document order that failed; the group has ended, so
+    every task is done, and those it cancelled have none."""
+    errors = [t.exception() for t in tasks if not t.cancelled()]
+    return next(e for e in errors if e is not None)

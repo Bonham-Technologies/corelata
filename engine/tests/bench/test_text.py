@@ -194,3 +194,12 @@ def test_a_multi_line_error_is_printed_on_one_line_in_the_errors_section():
     text = format_bench(report)
     assert text.endswith("\nerrors\n  broken run 1: ValueError: bad at line 3 detail\n")
     assert report.scenarios[2].runs[0].error.count("\n") == 2  # bench.json keeps it as it was
+
+
+def test_format_bench_reports_wall_time_per_stage():
+    """CRL-170: one line of stage times over every run, in the order the runs entered them."""
+    report = _report()
+    assert "stage time" not in format_bench(report)  # no run reached a stage
+    report.summary.stage_s = {"ingesting": 12.25, "gating": 3.0, "drafting": 40.04}
+    lines = format_bench(report).splitlines()
+    assert "stage time: ingesting 12.2s, gating 3.0s, drafting 40.0s" in lines
