@@ -200,6 +200,14 @@ backends:
   error. Leave it out for a server that needs no key.
 - `max_concurrency` (default 4) caps simultaneous requests to that server; `timeout_s` (default
   120) is the time allowed for one request. Raise `timeout_s` for a slow server or a long report.
+  A run uses the cap: the digests of long sources are requested up to `max_concurrency` at a time
+  (CRL-170). Set it to the number of requests the server really processes at once, so that
+  waiting requests do not spend their `timeout_s` in the server's queue. Set it to 1 for a server
+  with one slot, such as a llama.cpp server started with `--parallel 1` or Ollama serving one
+  request at a time (`OLLAMA_NUM_PARALLEL=1`, common on a CPU-only machine); for a llama.cpp
+  server with more slots, use its `--parallel` value. A vLLM server or a hosted API takes the
+  default or more. Lower it, too, when requests that used to finish now time out, or when the
+  server answers 429 or 503.
 - `stream: true` (CRL-148; default off) reads each reply as the server writes it, as server-sent
   events, instead of waiting for the whole of it. Turn it on for a server whose replies take long
   in total, such as a reasoning model's. The stored reply and the trace are the ones a whole
@@ -490,7 +498,8 @@ pipeline:
   findings that remain open are marked as such. Revision rounds, under More options on the
   project page, starts at this value, and the analyst can change it for one run.
 - Sources longer than `digest_threshold_tokens` are condensed into digests of at most
-  `digest_chunk_tokens` per request before the writer sees them; `writer_unit_budget_tokens` and
+  `digest_chunk_tokens` per request before the writer sees them (the requests go to the writer's
+  server up to its `max_concurrency` at a time); `writer_unit_budget_tokens` and
   `gate_unit_budget_tokens` limit how much full text the writer and the gate are given.
 - Raise the budgets when your models have a large context window and reports lose detail; lower
   them for a small window or a slow server. Keep them well inside `context_window`.
@@ -1094,7 +1103,10 @@ docker compose exec api corelata bench --concurrency 4 --store-io --out /data/fi
 ```
 
 The table's `gate` column shows the gate's verdict (`supported · thin`, `rejected ·
-insufficient`) and, when it disagrees with the scenario, the gate's first reason. An interrupted
+insufficient`) and, when it disagrees with the scenario, the gate's first reason. The `stage
+time` line under the totals gives each stage's wall time summed over every run (CRL-170), and
+`bench.json` keeps each run's under `stage_s`; compare it between two benches to see where a
+model, a server or a `max_concurrency` change gained or lost time. An interrupted
 bench leaves a `bench.json` with the runs that finished. A run whose last audit degraded
 leaves the rule sets unscored and counts as a disagreement. A run that could not execute shows
 `err` and the start of its error in the table, and the whole error under `errors` at the end.

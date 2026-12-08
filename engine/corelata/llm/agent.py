@@ -5,6 +5,7 @@ validate (schema + optional semantic validator) -> on failure, one repair turn -
 StructuredOutputError. Every backend attempt is recorded in the CallLog."""
 
 import asyncio
+import copy
 import itertools
 import json
 import random
@@ -179,6 +180,14 @@ class AgentRunner:
         self._policy = RetryPolicy.from_config(cfg.retry)
         self._sleep = sleep
         self._rng = rng or random.Random()
+
+    def with_log(self, log: CallLog) -> "AgentRunner":
+        """This runner recording into `log`: the same config, backends, prompts, retry policy,
+        sleep and rng. Concurrent calls each record into their own log, so the caller can add
+        the records to its log in a fixed order whatever order the replies arrive in (CRL-170)."""
+        forked = copy.copy(self)
+        forked.log = log
+        return forked
 
     async def run[M: BaseModel](
         self,
