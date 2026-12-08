@@ -1,6 +1,8 @@
+import asyncio
 import io
 import logging
 import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -12,6 +14,7 @@ from sqlalchemy.exc import OperationalError
 from corelata import __version__, service
 from corelata.config import config_hash
 from corelata.exports import render_outputs
+from corelata.llm.openai_compat import OpenAICompatBackend
 from corelata.llm.payload import parse_input
 from corelata.llm.types import PermanentBackendError
 from corelata.prompts.check import run_prompt_ids
@@ -20,6 +23,7 @@ from corelata.standards.schema import ResolvedPack
 from corelata.store import records, runs
 from corelata.store.models import DraftRow, LLMCall, StageResultRow
 from corelata.testing.fake_backend import FakeBackend
+from corelata.testing.fake_openai import FakeOpenAIServer
 from corelata.worker import execute
 from corelata.worker.execute import run_job
 from tests.conftest import db_now, on_db_clock, skew_clock
@@ -115,6 +119,37 @@ async def test_cancel_during_drafting_stops_before_the_conveyor(db, tmp_path):
     assert record.report is None and [d.role for d in record.drafts] == ["writer"]
     assert len(record.llm_calls) == 2
     assert set(await _exports(svc, run_id)) == {"trace.json", "gate.json"}
+
+
+async def test_a_cancel_mid_stage_ends_a_streamed_run_and_closes_its_connection(db, tmp_path):
+    """CRL-148 acceptance 3: with a streamed backend, a cancel that lands while the gate's
+    reply is still streaming ends the run within 2 s, and the server sees the client hang up."""
+    with FakeOpenAIServer(chunk_delay_s=0.2, chunk_chars=1) as server:
+        backend = OpenAICompatBackend("fake", server.base_url, stream=True)
+        streamed = {"fake": {"base_url": server.base_url, "stream": True}}
+        svc = make_services(db, backend, tmp_path, backends=streamed)
+        run_id = await submit(svc)
+        job = svc.queue.pop()
+        assert job is not None
+        worker = asyncio.create_task(run_job(svc, job.task, job.kwargs))
+        while not server.requests:  # the gate's call is on the wire
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.5)  # and its reply part way through
+        assert await state(db, run_id) is RunState.GATING
+        cancelled = time.monotonic()
+        await service.cancel_run(db, run_id)
+        await asyncio.wait_for(worker, 5)
+        assert time.monotonic() - cancelled < 2
+        deadline = time.monotonic() + 2
+        while not server.disconnects and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        await backend.aclose()
+    assert server.disconnects == 1 and len(server.requests) == 1
+    progress = await service.run_progress(db, run_id)
+    assert progress.state is RunState.CANCELLED and progress.finished_at is not None
+    assert [(s.stage, s.ok) for s in progress.stages] == [("ingesting", True), ("gating", False)]
+    record = await service.get_run_record(db, run_id)
+    assert record.llm_calls == [] and record.report is None
 
 
 async def test_cancel_before_the_worker_starts_leaves_the_job_a_no_op(services, fake_backend):

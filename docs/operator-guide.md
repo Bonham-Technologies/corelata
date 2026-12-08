@@ -208,6 +208,33 @@ backends:
   server with more slots, use its `--parallel` value. A vLLM server or a hosted API takes the
   default or more. Lower it, too, when requests that used to finish now time out, or when the
   server answers 429 or 503.
+- `stream: true` (CRL-148; default off) reads each reply as the server writes it, as server-sent
+  events, instead of waiting for the whole of it. Turn it on for a server whose replies take long
+  in total, such as a reasoning model's. The stored reply and the trace are the ones a whole
+  reply gives; whether replies stream is not part of the config hash. While a backend streams:
+  - `timeout_s` is the longest wait for the next piece of the reply, not for the whole of it:
+    a reply that takes ten minutes succeeds as long as the server never goes quiet for longer
+    than `timeout_s`. The first piece counts too, so on a server that holds back the reply
+    until the prompt is read, leave room for that.
+  - `total_timeout_s` bounds the whole reply (unset by default: no limit beyond
+    `max_output_tokens` and `timeout_s`). Set it to stop a model that keeps generating; a call
+    that hits it is retried like a timeout. It is a configuration error without `stream: true`.
+  - Each request carries `stream: true` and `stream_options: {include_usage: true}`, so the
+    server sends the token usage in its last piece; a server that sends none leaves the call's
+    token counts empty, as for a whole reply without usage. A reply cut at
+    `max_output_tokens` (`finish_reason: length`) is read from the last piece as before.
+  - A cancel ends the run within about a second, also in the middle of a stage: the run asks
+    every half second, the model call in flight is dropped and its connection closed, so the
+    server can stop generating (vLLM and most servers stop a request whose client hung up).
+    That stage is recorded with the error `cancelled while it ran`, and the call it cut is not
+    recorded. This holds for every stage of a run once any backend has `stream: true`, the
+    likelihood probe and the re-digest after an oversize reply included; with none, a cancel
+    waits for the current stage to end, as before. A poll that fails while a stage runs (the
+    database briefly unreachable) is logged as a warning and the stage goes on.
+
+  `corelata doctor` builds the backends a run builds, so its probes stream when the backend
+  does. Check that your server accepts streamed requests with `stream_options` before you turn
+  it on (`corelata doctor` reports a refused request).
 
 ### Models and roles
 
@@ -255,9 +282,9 @@ roles:
   (`reasoning_effort: low` for gpt-oss and OpenAI-family servers). The keys Corelata sets itself
   are refused when the config loads, each with the setting to use instead: `model` (`name`),
   `messages`, `response_format` (`structured_output`), `temperature`, `max_tokens`
-  (`max_output_tokens`) and `stream` (Corelata reads one whole reply), and with them `n`,
-  `tools`, `tool_choice`, `functions` and `function_call`, since Corelata reads the text of one
-  choice only. Values must be plain JSON (strings, numbers, booleans, lists and mappings; quote
+  (`max_output_tokens`) and `stream` and `stream_options` (`backends.<name>.stream`), and with
+  them `n`, `tools`, `tool_choice`, `functions` and `function_call`, since Corelata reads the
+  text of one choice only. Values must be plain JSON (strings, numbers, booleans, lists and mappings; quote
   a date). `corelata doctor` sends them too. They shape the output, so they are part of the
   config hash; never put a key or other secret here (use `api_key_env`), since the config is
   stored with every run.
@@ -958,7 +985,7 @@ The command line is inside the containers. These work against the running stack:
 
 ```sh
 docker compose exec api corelata status <run-id>        # state, stages, usage; add --json
-docker compose exec api corelata cancel <run-id>        # a running run stops after its stage
+docker compose exec api corelata cancel <run-id>        # stops after its stage (mid-stage when streaming)
 docker compose exec api corelata review <run-id> --accept
 docker compose exec api corelata review <run-id> --return --note "Say more about the tariffs"
 docker compose exec api corelata export <run-id> --out /data/files/export-<run-id>
@@ -1003,7 +1030,8 @@ stopped responding; it starts over when a worker is running again, or cancel it 
 message lasting longer means no worker is running: check `docker compose ps worker`.
 
 **Cancelling a run whose worker died.** A cancel (`corelata cancel <run-id>`, or **Stop writing…**)
-stops a running run at its next stage. If the worker running it was killed or its host went
+stops a running run at its next stage (within about a second, mid-stage, when a backend streams:
+section "Model servers"). If the worker running it was killed or its host went
 down, the run's job is still marked as taken by that worker: the first cancel only records the
 request. The command prints `run <id>: cancel requested; it stops after the current stage`, and
 on the screen the **Stop writing…** button is replaced by the text "Stopping after the current
