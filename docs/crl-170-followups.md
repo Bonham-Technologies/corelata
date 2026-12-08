@@ -23,9 +23,12 @@ and 5). This file records how the open choices of the first were settled and wha
   finished, including those of chunks after the failed one, which a one-at-a-time run would not
   have made.
 - **R-CRL170-4 (a cancel).** Cancelling the run's task cancels every outstanding digest request;
-  none is left running. The analyst's Cancel is still honoured between stages (the worker reads
-  the cancel flag there), so it takes effect when the digest stage ends; with the requests
-  concurrent, that is sooner than before.
+  none is left running, and a cancel that comes while a failed chunk's siblings are being
+  stopped is still a cancel, not the chunk's error. The stage waits on the chunks itself rather
+  than in a `TaskGroup`, whose Python 3.12 version leaves the run's task marked as cancelling
+  after a child fails and drops such a cancel. The analyst's Cancel is still honoured between
+  stages (the worker reads the cancel flag there), so it takes effect when the digest stage
+  ends; with the requests concurrent, that is sooner than before.
 
 ## Later
 

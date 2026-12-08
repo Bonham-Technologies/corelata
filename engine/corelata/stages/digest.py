@@ -157,24 +157,44 @@ async def run_digests(ctx: StageContext, *, force: Collection[str] = ()) -> dict
         async with slots:
             return await _digest_chunk(ctx, ctx.runner.with_log(logs[i]), *plan[i])
 
-    tasks: list[asyncio.Task[list[DigestSection]]] = []
+    # Not a TaskGroup: on Python 3.12 a group whose child fails leaves this task's cancel count
+    # raised, and a cancel of this task that comes while the group ends is lost to the child's
+    # error, which the stage would then retry
+    tasks = [asyncio.create_task(request(i)) for i in range(len(plan))]
     try:
-        async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(request(i)) for i in range(len(plan))]
-    except BaseExceptionGroup:
-        raise _first_failure(tasks) from None
+        if tasks:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
     finally:
+        await _settle(tasks)
         for log in logs:
             for record in log.records:
                 ctx.runner.log.add(record)
+    failure = _first_failure(tasks)
+    if failure is not None:
+        raise failure
     sections: dict[str, list[DigestSection]] = {s.id: [] for s in targets}
     for (source, *_), task in zip(plan, tasks, strict=True):
         sections[source.id].extend(task.result())
     return {sid: Digest(source_id=sid, sections=found) for sid, found in sections.items()}
 
 
-def _first_failure(tasks: list[asyncio.Task[list[DigestSection]]]) -> BaseException:
-    """The error of the first chunk in document order that failed; the group has ended, so
-    every task is done, and those it cancelled have none."""
+async def _settle(tasks: list[asyncio.Task[list[DigestSection]]]) -> None:
+    """Cancel the chunks still running and wait until every one has ended, through a cancel of
+    the stage too, so no request outlives it; such a cancel is raised once they have ended."""
+    for task in tasks:
+        task.cancel()
+    cancelled: asyncio.CancelledError | None = None
+    while not all(task.done() for task in tasks):
+        try:
+            await asyncio.wait(tasks)
+        except asyncio.CancelledError as e:
+            cancelled = e
+    if cancelled is not None:
+        raise cancelled
+
+
+def _first_failure(tasks: list[asyncio.Task[list[DigestSection]]]) -> BaseException | None:
+    """The error of the first chunk in document order that failed, if one did; every task has
+    ended, and those cancelled have none. Every error is read, so none is reported unretrieved."""
     errors = [t.exception() for t in tasks if not t.cancelled()]
-    return next(e for e in errors if e is not None)
+    return next((e for e in errors if e is not None), None)

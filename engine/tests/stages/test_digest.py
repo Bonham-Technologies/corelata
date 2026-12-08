@@ -143,11 +143,13 @@ def test_writer_overflow_skips_undigestible_sources(make_ctx, make_config):
 class _Timed(FakeBackend):
     """A backend that answers each digest request after a delay set by its part, and counts the
     requests it holds at once. `bad` names the (source, part) chunks whose first reply never
-    parses; `hang` the parts that never answer; `cancelled` counts requests cancelled mid-call."""
+    parses; `hang` the parts that never answer; `cancelled` counts requests cancelled mid-call,
+    each of which takes `cleanup_s` to wind down."""
 
-    def __init__(self, delay=lambda part: 0.0, bad=(), always_bad=(), hang=()):
+    def __init__(self, delay=lambda part: 0.0, bad=(), always_bad=(), hang=(), cleanup_s=0.0):
         super().__init__(name="fake")
         self.delay, self.bad, self.always_bad, self.hang = delay, set(bad), set(always_bad), hang
+        self.cleanup_s = cleanup_s
         self.in_flight = self.peak = self.cancelled = 0
 
     async def chat(self, request):
@@ -168,6 +170,8 @@ class _Timed(FakeBackend):
             return await super().chat(request)
         except asyncio.CancelledError:
             self.cancelled += 1
+            if self.cleanup_s:
+                await asyncio.sleep(self.cleanup_s)
             raise
         finally:
             self.in_flight -= 1
@@ -253,6 +257,7 @@ async def test_a_failed_chunk_fails_the_stage_and_cancels_the_others(make_config
         await run_digests(_concurrent_ctx(make_config, sequential, max_concurrency=1))
     assert str(e.value) == str(s.value)  # the same validator errors
     assert backend.cancelled >= 1 and backend.in_flight == 0  # nothing left running
+    assert asyncio.current_task().cancelling() == 0  # the failure leaves no cancel behind
     failed = [r for r in ctx.runner.log.records if not r.ok]
     assert len(failed) == 2  # the chunk's first reply and its repair are in the trace
 
@@ -272,3 +277,20 @@ async def test_a_cancelled_run_cancels_its_outstanding_digest_calls(make_config)
     assert backend.cancelled == 3 and backend.in_flight == 0
     await asyncio.sleep(0.01)
     assert backend.peak == 3 and backend.in_flight == 0  # no request was started after
+
+
+async def test_a_cancel_while_a_failed_chunk_ends_the_stage_stays_a_cancel(make_config):
+    """A cancel that arrives while the stage is cancelling the siblings of a failed chunk still
+    cancels the run: it is not turned into the chunk's error, which the stage would retry."""
+    backend = _Timed(always_bad={("src1", 1)}, hang={2, 3, 4, 5}, cleanup_s=0.05)
+    ctx = _concurrent_ctx(make_config, backend, max_concurrency=4)
+    task = asyncio.create_task(run_digests(ctx))
+    for _ in range(1000):
+        if backend.cancelled or task.done():
+            break
+        await asyncio.sleep(0.001)
+    assert backend.cancelled and not task.done()  # the siblings are winding down
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert backend.in_flight == 0
