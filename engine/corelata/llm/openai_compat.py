@@ -77,6 +77,8 @@ class OpenAICompatBackend:
                 async with asyncio.timeout(self.total_timeout_s):
                     await self._read_stream(payload, reply)
             except TimeoutError as e:
+                if self.total_timeout_s is None:
+                    raise
                 raise TransientBackendError(
                     f"{self.name}: the streamed reply took longer than total_timeout_s "
                     f"({self.total_timeout_s:g} s)"
@@ -91,6 +93,11 @@ class OpenAICompatBackend:
                 if resp.status_code >= 400:
                     await resp.aread()
                     _raise_for_status(self.name, resp)
+                if resp.headers.get("content-type", "").startswith("application/json"):
+                    raise PermanentBackendError(
+                        f"{self.name}: the server answered a streamed request with one JSON "
+                        "body, not server-sent events: it does not stream; set stream: false"
+                    )
                 async for line in resp.aiter_lines():
                     if reply.read_line(self.name, line):
                         return

@@ -332,7 +332,11 @@ class _Run:
                         task.exception()
                     raise RunCancelled
         finally:
-            task.cancel()  # a no-op once it is done; else this run itself is being cancelled
+            if not task.done():  # this run itself is being cancelled (a worker stopping): the
+                task.cancel()  # stage's calls close their connections before the run unwinds
+                await asyncio.wait({task})
+                if not task.cancelled():
+                    task.exception()
 
     async def _record_stage(
         self,

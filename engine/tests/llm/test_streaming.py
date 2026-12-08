@@ -220,6 +220,23 @@ async def test_a_chunk_without_a_delta_adds_nothing():
     assert resp.content == "{}"
 
 
+async def test_a_server_that_answers_a_streamed_request_whole_is_named_in_the_error():
+    """A server that ignores `stream: true` and answers with one JSON body: say so, rather than
+    that the reply had no text."""
+    whole = {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}
+    backend = _streamed(lambda r: httpx.Response(200, json=whole))
+    with pytest.raises(PermanentBackendError, match="answered a streamed request with one JSON"):
+        await backend.chat(_req())
+
+
+async def test_a_timeout_error_that_is_not_the_total_timeout_is_not_renamed():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise TimeoutError("from somewhere else")
+
+    with pytest.raises(TimeoutError, match="from somewhere else"):
+        await _streamed(handler).chat(_req())
+
+
 async def test_an_unreachable_streamed_server_is_named_in_the_error():
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused")
@@ -484,6 +501,41 @@ async def test_a_stage_that_ends_while_it_is_cut_is_still_cancelled(run, fake_ba
     seen = _writer_cancels(fake_backend, observer, hang=True, swallow=True)
     rec = await run(cfg=_streaming_cfg(), observer=observer)
     assert seen["cancelled"] and rec.state is RunState.CANCELLED and rec.error is None
+
+
+@pytest.mark.parametrize("swallow", [False, True])
+async def test_a_run_cancelled_from_outside_waits_for_its_cut_stage_to_unwind(
+    run, fake_backend, monkeypatch, swallow
+):
+    """When the run's own task is cancelled (a worker stopping), the stage's task is cancelled
+    and awaited, so its model call has closed its connection before the run's task ends.
+    `swallow`: the call turns its cancellation into a backend error; the run is still cancelled."""
+    from corelata import pipeline
+
+    monkeypatch.setattr(pipeline, "CANCEL_POLL_S", 0.01)
+    real = fake_backend.chat
+    seen = {"in_flight": asyncio.Event(), "unwound": False}
+
+    async def chat(request):
+        if parse_input([m.model_dump() for m in request.messages])["task"] == "writer":
+            seen["in_flight"].set()
+            try:
+                await asyncio.sleep(3600)
+            except asyncio.CancelledError:
+                await asyncio.sleep(0.05)  # closing a connection takes awaits
+                seen["unwound"] = True
+                if swallow:
+                    raise PermanentBackendError("gave up") from None
+                raise
+        return await real(request)
+
+    fake_backend.chat = chat
+    task = asyncio.create_task(run(cfg=_streaming_cfg(), observer=_Observer()))
+    await asyncio.wait_for(seen["in_flight"].wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert seen["unwound"]
 
 
 async def test_doctor_sends_what_a_run_sends_streamed_or_not(tmp_path, monkeypatch):
