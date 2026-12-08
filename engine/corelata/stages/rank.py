@@ -164,11 +164,13 @@ async def rank_units(
                 sleep=sleep,
             )
 
-        results = await asyncio.gather(*(one(b) for b in batches), return_exceptions=True)
-        for result in results:
-            if isinstance(result, BaseException):
-                raise result
+        # The first batch that fails decides the fallback, so the task group cancels the rest
+        # at once instead of letting each spend the retry policy on a dead server.
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(one(b)) for b in batches]
     except Exception as e:  # noqa: BLE001 - whatever the ranker did, the run goes on (CRL-171)
+        if isinstance(e, ExceptionGroup):
+            e = e.exceptions[0]
         return Ranking(
             model=model_id,
             kind=kind,
@@ -177,7 +179,6 @@ async def rank_units(
             error=str(e) or type(e).__name__,
         )
     scores: dict[str, float] = {}
-    for batch, found in zip(batches, results, strict=True):
-        assert not isinstance(found, BaseException)
-        scores.update(zip(batch, found, strict=True))
+    for batch, task in zip(batches, tasks, strict=True):
+        scores.update(zip(batch, task.result(), strict=True))
     return Ranking(model=model_id, kind=kind, method="ranker", scores=scores)

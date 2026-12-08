@@ -1,6 +1,7 @@
 """CRL-171: the optional ranker role orders the run's own units by the customer's embeddings or
 rerank server; unset, every request and the trace are those of the release before."""
 
+import asyncio
 import hashlib
 import json
 import math
@@ -291,6 +292,32 @@ async def test_a_transient_ranker_error_is_retried():
     record, _ = await _run(ranked_config(), backend=backend)
     assert record.stages[1].ok and record.stages[1].output["method"] == "ranker"
     assert len(backend.score_requests) == 3  # 2 batches, one of them sent again
+
+
+async def test_a_failed_batch_stops_the_others_at_once():
+    """Any failed batch decides the fallback, so the batches still waiting on a slow or dead
+    server are cancelled rather than each spending the retry policy's timeouts first."""
+    started: list[int] = []
+    cancelled: list[int] = []
+
+    class Stuck(FakeBackend):
+        async def rerank(self, request):
+            started.append(len(started))
+            if len(started) == 1:
+                raise PermanentBackendError("fake: HTTP 500")
+            try:
+                await asyncio.Event().wait()  # a server that never answers
+            except asyncio.CancelledError:
+                cancelled.append(len(started))
+                raise
+            return []  # pragma: no cover - never reached
+
+    record, _ = await asyncio.wait_for(
+        _run(ranked_config(ranking={"batch_units": 10}), backend=Stuck()), 10
+    )
+    assert record.stages[1].error == "fake: HTTP 500"
+    assert record.state is RunState.COMPLETED
+    assert len(started) == 5 and len(cancelled) == 4
 
 
 async def test_a_long_degradation_line_is_cut():

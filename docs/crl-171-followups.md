@@ -35,7 +35,8 @@ Corelata is not a search engine over the customer's holdings).
   own, on top of `writer_unit_budget_tokens` in the window check, and halved with the others on
   an oversize retry.
 - **R-CRL171-6 (failure).** Any error from any batch, after the retry policy, leaves the whole
-  run on the lexical weighting (no mix of the two). The `ranking` row records `ok: false` with the
+  run on the lexical weighting (no mix of the two); the batches still in flight are
+  cancelled at once, so a dead server costs one batch's retries, not every batch's. The `ranking` row records `ok: false` with the
   error, the report a degradation line, so its status is `findings_open` like any degraded run.
   On the fallback a digested source's unit that shares no statement word is never added for the
   writer; the gate's order is the weighting's, then document order.
