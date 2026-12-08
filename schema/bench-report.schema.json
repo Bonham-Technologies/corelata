@@ -27,6 +27,13 @@
           "title": "Scenarios",
           "type": "integer"
         },
+        "stage_s": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Stage S",
+          "type": "object"
+        },
         "state_agreement": {
           "$ref": "#/$defs/Rate"
         },
@@ -231,6 +238,13 @@
           ],
           "default": null,
           "title": "Rules Agree"
+        },
+        "stage_s": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Stage S",
+          "type": "object"
         },
         "state": {
           "anyOf": [
