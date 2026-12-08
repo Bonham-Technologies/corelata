@@ -140,6 +140,9 @@ def test_an_abbreviation_before_a_lowercase_word_does_not_end_the_sentence(text)
         "We assess with high confidence that St. Petersburg will likely host the talks.",
         "We assess with high confidence that Mt. Elbrus will likely stay closed.",
         "We assess with high confidence that Acme Inc. Holdings will likely merge.",
+        "We assess with high confidence that U.S. Under Secretary visits will likely resume.",
+        "We assess with high confidence that U.S. First Army units will likely deploy.",
+        "We assess with high confidence that Dr. Will Smith will likely attend.",
     ],
 )
 def test_an_initialism_before_a_proper_noun_stays_in_its_sentence(text):
@@ -164,6 +167,12 @@ def test_an_initialism_before_a_proper_noun_stays_in_its_sentence(text):
         "With high confidence the depot is on Airport Dr. We think it is likely staffed.",
         "With high confidence he was promoted to Gen. It is likely he stays.",
         "With high confidence, the plan is No. 5. Likely it holds.",
+        # CRL-180 option b: common sentence starters after an initialism still split.
+        "We have high confidence in the U.S. However, it will likely withdraw.",
+        "We have high confidence in the U.N. Likely it holds.",
+        "We have high confidence in Plan B. Most analysts think it likely holds.",
+        "We have high confidence in the U.K. But a deal is likely.",
+        "We have high confidence in the E.U. Some members will likely object.",
     ],
 )
 def test_genuinely_separate_sentences_still_split(text):

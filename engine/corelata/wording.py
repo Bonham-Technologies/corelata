@@ -37,8 +37,21 @@ _TITLES = frozenset(
     "adm brig capt cdr col cpl dr gen gov lt maj mr mrs ms pres pvt rep rev sen sgt".split()  # noqa: SIM905
 )
 # Words that start a sentence rather than follow a title: "promoted to Gen. It is likely ..."
+# Words that start sentences and are rarely part of a name. A capitalised word after a period
+# that is on this list starts a new sentence ("the U.S. However, ..."); one that is not carries the
+# sentence on ("the U.S. Navy"). Text alone can't tell "U.S. Moscow" from "U.S. Navy", so a proper
+# noun after a sentence-ending initialism still joins the two sentences (CRL-180). Given names
+# ("Will", "May") and words that begin names after an initialism ("Under Secretary", "First
+# Army", "One") stay off the list.
 _OPENERS = frozenset(
-    "a an he i in it its our she that the their there these they this those we".split()  # noqa: SIM905
+    "a an he i in it its our she that the their there these they this those we"  # noqa: SIM905
+    " additionally after again almost also although and another any as at because before both"
+    " but by can consequently despite during each either even every few for from furthermore"
+    " hence highly his how however if indeed instead is likely many meanwhile moreover most much"
+    " neither nevertheless no none nonetheless nor not of on or otherwise overall perhaps"
+    " possibly probably several should similarly since so some still such then therefore though"
+    " thus unless unlikely until very was were what when whereas whether which while why with"
+    " within without yet you".split()
 )
 _ABBREVIATIONS = _TITLES | frozenset(
     "approx cf dept est etc fig inc jr ltd mt no nos sr st vol vs"  # noqa: SIM905
