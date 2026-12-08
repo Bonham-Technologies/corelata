@@ -523,7 +523,10 @@ export interface components {
             date_of_information?: string | null;
             /** Descriptor */
             descriptor?: string | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
             /** Handling Marking */
             handling_marking?: string | null;
@@ -1156,6 +1159,67 @@ export interface components {
              */
             text: string;
         };
+        /** RankedUnit */
+        RankedUnit: {
+            /**
+             * Rank
+             * @description Its place among the units it was chosen from, from 1
+             */
+            rank: number;
+            /**
+             * Ref
+             * @description The unit chosen, `<source_id>/<unit_id>`
+             */
+            ref: string;
+            /**
+             * Score
+             * @description Its score: the ranker's, or the lexical weighting's
+             */
+            score: number;
+        };
+        /**
+         * RankingSummary
+         * @description What the trace summary and the Process tab show of a run's ranking.
+         */
+        RankingSummary: {
+            /**
+             * Error
+             * @description Why the ranker failed; absent when it did not
+             */
+            error?: string | null;
+            /**
+             * Gate Units
+             * @description The units the gate read in full, in the order chosen (its last call)
+             */
+            gate_units: components["schemas"]["RankedUnit"][];
+            /**
+             * Kind
+             * @description The ranker model's kind
+             * @enum {string}
+             */
+            kind: "embeddings" | "rerank";
+            /**
+             * Method
+             * @description `ranker`: the scores are the ranker's; `lexical`: the ranker failed and the units were scored by a BM25-style lexical weighting instead
+             * @enum {string}
+             */
+            method: "ranker" | "lexical";
+            /**
+             * Model
+             * @description The ranker's model id, as sent to the server
+             */
+            model: string;
+            /**
+             * Units
+             * @description The units scored
+             */
+            units: number;
+            /**
+             * Writer Units
+             * @description The units of digested sources the writer read in full beside their digests (its last call)
+             */
+            writer_units: components["schemas"]["RankedUnit"][];
+        };
         /**
          * ReportStatus
          * @enum {string}
@@ -1751,6 +1815,7 @@ export interface components {
             prompt_versions: {
                 [key: string]: number;
             };
+            ranking?: components["schemas"]["RankingSummary"] | null;
             /** Run Id */
             run_id: string;
             /** Sources */

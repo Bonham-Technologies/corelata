@@ -263,6 +263,12 @@ that name (§8.1). A pack without them (the base pack included: the owner chose 
 existing packs) asks for neither, and its per-call schema, prompts and renders are byte for byte
 those of the release before; only the trace's writer and conveyor prompt versions differ.
 
+CRL-149 amendment (the hypotheses-by-evidence matrix, ICD 203 D.6.e(4)): the template's
+`section_order` may list `hypotheses_matrix`, which asks the writer to weigh the main judgment
+and each alternative against the claims (§8.1). No render shows it (the owner's option A: the
+review screen only); a pack without it, the base pack included, asks for nothing new, and its
+per-call schema, prompts and renders are byte for byte those of the release before.
+
 CRL-169 amendment (marking from the sources, phase 1): the lexicon may declare
 `handling_markings_order: least_to_most_restrictive`, which makes `handling_markings` an ordered
 list (least restrictive first, each marking once). The analyst states each source's
@@ -375,6 +381,16 @@ render as `writer/v2` and `auditor/v3`, and the OCR versions after them likewise
 `corelata run` without a project has no project memory; a bench scenario has it when it lists
 `prior_reports` (CRL-121, §13).
 
+CRL-171 amendment (ranking): `roles.ranker` (optional, unset by default) names an embeddings or
+rerank model (`models.<key>.kind`) on the customer's own server. A report run then scores every
+unit of its own sources against the statement once, after ingest (stage `ranking`); the gate's
+units are prioritised by that score instead of lexical overlap (document order breaking a tie,
+the same budget cut), and the writer receives, beside each digest, the digested sources' highest
+scored units in full up to `pipeline.ranking.writer_budget_tokens`, after its other units in
+document order. A ranker that fails falls back to a BM25-style lexical weighting and degrades the
+run (R-M11-2). Only the run's own sources are scored and nothing is kept between runs (§2.3).
+Unset, every payload and the trace are those sent before. Rulings: `docs/crl-171-followups.md`.
+
 ### §7.5 Error handling
 
 - Structured-output failure: one repair turn (copied `AgentRunner`), then one stage retry, then `failed` with the `StructuredOutputError` recorded.
@@ -439,12 +455,13 @@ Report
   scope_note: str
   sources: list[SourceEntry]                 # SourceEntry{source_id, descriptor, reliability_note, date_of_information?, origin?, access?}
   analysis: list[Section]                    # Section{heading, paragraphs: list[Paragraph{text, claim_ids}]}
-  alternatives: list[Alternative]            # Alternative{hypothesis, assessment, claim_ids}
+  alternatives: list[Alternative]            # Alternative{hypothesis, assessment, claim_ids, consistent?, inconsistent?, no_discriminating_evidence?}  (CRL-149)
   gaps_and_indicators: list[str]
   claims: list[Claim]                        # Claim{id, text, kind: fact|judgment|assumption, evidence: list[unit_id], likelihood_term?: str, quotes?: list[Quote{ref, text}]}
   source_summary?: SourceSummaryStatement    # CRL-96: {strengths_and_weaknesses, key_sources, corroboration, conflicting_sources}
   assumptions?: list[KeyAssumption]          # CRL-147: {claim_id, if_wrong, affects_key_judgments: list[int]}
   indicators?: list[Indicator]               # CRL-147: {text, moves: judgment|alternative, ref: int}
+  main_judgment_evidence?: HypothesisEvidence # CRL-149: {consistent: list[claim_id], inconsistent: list[claim_id]}
   metadata: ReportMetadata                   # {run_id, pack_name, pack_hash, profile, iteration, status, open_findings: list[finding_id]}
 ```
 
@@ -519,6 +536,20 @@ alternatives the entries number. A check run is not held to them: the structurer
 for them and the engine does not check them (R-CRL147-3, `docs/crl-147-followups.md`). The
 prompts are `writer/v8` and `conveyor/v4`, which render `writer/v7` and `conveyor/v3` byte for
 byte without the sections.
+
+CRL-149 amendment: `Alternative` gains `consistent` and `inconsistent` (claim ids) and
+`no_discriminating_evidence` (bool), and `ReportBody` gains `main_judgment_evidence:
+HypothesisEvidence{consistent, inconsistent} | null`, the main judgment being the first key
+judgment; empty lists, an unset flag and null are left out of every dump. The per-call schema adds
+them only when the template lists `hypotheses_matrix` (`main_judgment_evidence` after every other
+field); the conveyor's draws every id from the draft's claims (`ClaimId`). The writer's validator
+repairs an id that names no claim, a claim in both lists of one hypothesis, the flag beside
+inconsistent claims and a missing main judgment column; the engine fails `icd203.tc.4` for an
+alternative with no inconsistent claim and no flag, whatever the auditor said. The conveyor may
+reword a hypothesis and its assessment, not the matrix. A check run is not held to it
+(R-CRL149-6, `docs/crl-149-followups.md`). The prompts are `writer/v9` and `conveyor/v5`, which
+render `writer/v8` and `conveyor/v4` byte for byte without the section. The review screen shows
+the matrix in a Hypotheses tab; the renders do not.
 
 CRL-96 amendment (source reference citations): `SourceEntry` gains `date_of_information`, `origin`
 and `access` (strings, default empty, a blank value left out of every dump), and `ReportBody` gains

@@ -95,6 +95,7 @@ test("a new project, upload, suggest value, write, review, return and the revise
   await expect(page.getByRole("tabpanel").locator(".rule").first()).toBeVisible();
   await page.getByRole("tab", { name: "Process" }).click();
   await expect(page.getByRole("table", { name: "Stage timeline" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Passages chosen by fake-model" })).toBeVisible();
   await page.getByRole("tab", { name: "Sources" }).click();
   await expect(page.getByRole("table", { name: "Sources" })).toContainText("port.txt");
 

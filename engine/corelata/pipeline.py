@@ -3,6 +3,7 @@ failure ends the run in `failed` with the error recorded; a conveyor or auditor 
 recorded as a degradation and the report is still delivered (R-M11-2). Nothing raises."""
 
 import asyncio
+import logging
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -36,6 +37,7 @@ from corelata.schema import (
     Substance,
 )
 from corelata.schema.probe import PROBE_STAGE
+from corelata.schema.ranking import RANKING_STAGE, RankedUnit, ranked_output
 from corelata.stages.audit import (
     AuditOutcome,
     apply_engine_checks,
@@ -53,6 +55,7 @@ from corelata.stages.gate import run_discovery, run_gate
 from corelata.stages.marking import apply_marking, run_marking_errors
 from corelata.stages.prior import select_prior_reports
 from corelata.stages.probe import run_likelihood_probe
+from corelata.stages.rank import rank_units
 from corelata.stages.structure import REPORT_ID, run_structurer, suspect_claims
 from corelata.stages.verify import run_verifier, verifier_problems
 from corelata.stages.write import run_writer
@@ -65,6 +68,8 @@ DEGRADATION_CHARS = 200
 AUDIT_INCOMPLETE = "audit incomplete"
 # The degradation line for a verification the run went on without (CRL-145).
 VERIFICATION_INCOMPLETE = "verification incomplete"
+# The degradation line for a ranker the run went on without (CRL-171).
+RANKER_FALLBACK = "ranker unavailable, passages chosen by lexical weighting"
 
 
 def utcnow() -> datetime:
@@ -125,6 +130,14 @@ class RunCancelled(Exception):
     """The observer asked for a cancel; caught in execute(), never leaves run_report."""
 
 
+log = logging.getLogger("corelata.pipeline")
+
+# CRL-148: how often a run with a streamed backend asks its observer, while a stage runs,
+# whether it was cancelled
+CANCEL_POLL_S = 0.5
+CANCELLED_IN_STAGE = "cancelled while it ran"
+
+
 def load_run_pack(cfg: CorelataConfig, profile: str | None) -> ResolvedPack:
     return load_pack(
         cfg.standards.default_pack,
@@ -152,6 +165,9 @@ class _Run:
         self.now = now
         self.observer = observer
         self.log = log
+        self.backends = backends
+        # CRL-171: the line the report carries when the ranker failed and the run fell back
+        self.ranker_degradation: str | None = None
         visible = model_view(sources)  # CRL-137: hidden text stays in the record only
         self.ctx = StageContext(
             cfg=cfg,
@@ -205,6 +221,9 @@ class _Run:
             reviewer_findings=list(options.reviewer_findings),
         )
         self.halved = False
+        # CRL-148: with a streamed backend, a cancel cuts the stage it lands in and closes the
+        # connections of its model calls; without one it waits for the stage's end, as before
+        self.cuts_on_cancel = any(b.stream for b in cfg.backends.values())
 
     def _read_prior_reports(self) -> list[PriorReport] | None:
         """The earlier accepted reports this run is given (CRL-97), newest first, each marked
@@ -239,7 +258,8 @@ class _Run:
         output: Callable[[T], dict[str, Any] | None] = lambda r: None,
     ) -> T:
         """Run one stage with the spec §7.5 retry ladder; record every attempt. A cancel the
-        observer reports is honoured here, between stages, never inside a model call."""
+        observer reports is honoured here, between stages, and with a streamed backend also
+        while the stage runs (`_watched`, CRL-148): the stage is recorded as cancelled."""
         if await self.observer.cancel_requested():
             raise RunCancelled
         self.record.state = state
@@ -249,7 +269,10 @@ class _Run:
             started = self.now()
             attempts += 1
             try:
-                result = await fn()
+                result = await self._watched(fn)
+            except RunCancelled:
+                await self._record_stage(state, iteration, started, error=CANCELLED_IN_STAGE)
+                raise
             except OVERSIZE_ERRORS as e:
                 await self._record_stage(state, iteration, started, error=str(e))
                 if self.halved:
@@ -273,6 +296,14 @@ class _Run:
                                 "writer_unit_budget_tokens": max(
                                     500, self.ctx.cfg.pipeline.writer_unit_budget_tokens // 2
                                 ),
+                                # CRL-171: the ranked units are writer input too
+                                "ranking": self.ctx.cfg.pipeline.ranking.model_copy(
+                                    update={
+                                        "writer_budget_tokens": (
+                                            self.ctx.cfg.pipeline.ranking.writer_budget_tokens // 2
+                                        )
+                                    }
+                                ),
                             }
                         )
                     }
@@ -284,7 +315,10 @@ class _Run:
                     # `changes_from_previous` names only reports the run read
                     self.record.prior_reports = self._read_prior_reports() or []
                 try:
-                    await self._digest()
+                    await self._watched(self._digest)
+                except RunCancelled:
+                    await self._record_stage(state, iteration, self.now(), error=CANCELLED_IN_STAGE)
+                    raise
                 except StageError as redigest:
                     await self._record_stage(state, iteration, self.now(), error=str(redigest))
                     raise
@@ -299,6 +333,46 @@ class _Run:
                 continue
             await self._record_stage(state, iteration, started, output=output(result))
             return result
+
+    async def _watched[T](self, fn: Callable[[], Awaitable[T]]) -> T:
+        """`fn()`, asking the observer every `CANCEL_POLL_S` whether the run was cancelled when
+        the run has a streamed backend (CRL-148). A cancel cancels the stage's task, which
+        closes the connection of the model call in flight, and raises `RunCancelled`."""
+        if not self.cuts_on_cancel:
+            return await fn()
+        task = asyncio.ensure_future(fn())
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=CANCEL_POLL_S)
+                if done:
+                    return task.result()
+                if await self._polled_cancel():
+                    task.cancel()
+                    await asyncio.wait({task})
+                    if not task.cancelled():  # it ended meanwhile: its outcome is dropped
+                        task.exception()
+                    raise RunCancelled
+        finally:
+            if not task.done():  # this run itself is being cancelled (a worker stopping): the
+                task.cancel()  # stage's calls close their connections before the run unwinds
+                await asyncio.wait({task})
+                if not task.cancelled():
+                    task.exception()
+
+    async def _polled_cancel(self) -> bool:
+        """The observer's answer to a poll while a stage runs; a poll that fails (the database
+        briefly unreachable) reads as not cancelled, so it never cuts a stage. The check before
+        each stage and the recording of its result still surface a lasting outage."""
+        try:
+            return await self.observer.cancel_requested()
+        except Exception as e:
+            log.warning(
+                "run %s: the cancel poll failed, the stage goes on: %s",
+                self.record.run_id,
+                e,
+                extra={"run_id": self.record.run_id},
+            )
+            return False
 
     async def _record_stage(
         self,
@@ -354,8 +428,12 @@ class _Run:
         rec = self.record
         try:
             await self.stage(RunState.INGESTING, 0, self._ingest, lambda d: {"digested": sorted(d)})
+            await self._rank()
             verdict = await self.stage(
-                RunState.GATING, 0, lambda: run_gate(self.ctx), lambda v: v.model_dump()
+                RunState.GATING,
+                0,
+                lambda: run_gate(self.ctx),
+                lambda v: v.model_dump() | self._ranked(self.ctx.gate_ranked),
             )
             rec.gate = verdict
             if not verdict.supported or verdict.substance is Substance.INSUFFICIENT:
@@ -372,7 +450,7 @@ class _Run:
             draft: ReportBody | None = None
             next_stage = "drafting"
             findings: list[Finding] = []
-            degradations: list[str] = []
+            degradations: list[str] = [self.ranker_degradation] if self.ranker_degradation else []
             while True:
                 routed = [f for f in open_findings(findings)]
                 if next_stage == "drafting":
@@ -390,6 +468,7 @@ class _Run:
                             "claims": len(b.claims),
                             "withheld_units": len(self.ctx.withheld_refs),
                             **self._overrides(),
+                            **self._ranked(self.ctx.writer_ranked),
                         },
                     )
                     rec.drafts.append(DraftRecord(role="writer", iteration=iteration, report=draft))
@@ -460,6 +539,58 @@ class _Run:
             rec.state = RunState.FAILED
             rec.error = str(e)
         return self._finish()
+
+    def _ranked(self, units: list[RankedUnit]) -> dict[str, Any]:
+        """A gating or drafting output's `ranked_units` (CRL-171): absent without a ranker, so
+        the output is unchanged."""
+        return {} if self.ctx.ranking is None else ranked_output(units)
+
+    async def _rank(self) -> None:
+        """`ranking` (CRL-171): with `roles.ranker` set, every unit of the run's sources scored
+        against the value statement once, recorded as the stage's output. A ranker that fails
+        leaves the units on the lexical weighting: the row records the error, and the report
+        names the fallback among its degradations. Unset, nothing runs and nothing is
+        recorded."""
+        if self.ctx.cfg.roles.ranker is None:
+            return
+        if await self.observer.cancel_requested():
+            raise RunCancelled
+        started = self.now()
+        try:
+            ranking = await self._watched(
+                lambda: rank_units(
+                    self.ctx.cfg, self.backends, self.ctx.value_statement, self.ctx.sources
+                )
+            )
+        except RunCancelled:  # CRL-148: cut like any other stage, never the lexical fallback
+            cut = StageResult(
+                stage=RANKING_STAGE,
+                iteration=0,
+                ok=False,
+                error=CANCELLED_IN_STAGE,
+                started_at=started,
+                finished_at=self.now(),
+            )
+            self.record.stages.append(cut)
+            await self.observer.stage_recorded(self.record, cut)
+            raise
+        self.ctx.ranking = ranking
+        if ranking.error is not None:
+            line = f"{RANKER_FALLBACK}: {' '.join(ranking.error.split())}"
+            if len(line) > DEGRADATION_CHARS:
+                line = line[: DEGRADATION_CHARS - 1] + "…"
+            self.ranker_degradation = line
+        result = StageResult(
+            stage=RANKING_STAGE,
+            iteration=0,
+            ok=ranking.error is None,
+            output=ranking.output().model_dump(mode="json"),
+            error=ranking.error,
+            started_at=started,
+            finished_at=self.now(),
+        )
+        self.record.stages.append(result)
+        await self.observer.stage_recorded(self.record, result)
 
     async def _verify(self, iteration: int, draft: ReportBody, degradations: list[str]) -> None:
         """`verifying` (CRL-145): with `roles.verifier` set, a verdict for each claim of the
@@ -544,7 +675,20 @@ class _Run:
         if await self.observer.cancel_requested():
             raise RunCancelled
         started = self.now()
-        probe = await run_likelihood_probe(self.ctx, draft)
+        try:
+            probe = await self._watched(lambda: run_likelihood_probe(self.ctx, draft))
+        except RunCancelled:  # CRL-148: cut like any other stage; `probe_of` skips the row
+            cut = StageResult(
+                stage=PROBE_STAGE,
+                iteration=iteration,
+                ok=False,
+                error=CANCELLED_IN_STAGE,
+                started_at=started,
+                finished_at=self.now(),
+            )
+            self.record.stages.append(cut)
+            await self.observer.stage_recorded(self.record, cut)
+            raise
         result = StageResult(
             stage=PROBE_STAGE,
             iteration=iteration,
@@ -696,11 +840,23 @@ class _Run:
                 f"pipeline.writer_unit_budget_tokens ({p.writer_unit_budget_tokens}) must each "
                 f"be at most {limit} for the writer model's context window ({window}); lower them",
             )
-        prior = p.prior_judgments.budget_tokens
-        if self._reads_prior_reports() and p.writer_unit_budget_tokens + prior > limit:
-            raise StageError(  # CRL-121: the earlier judgments come on top of the units
+        if self.ctx.cfg.roles.ranker is not None and (
+            p.writer_unit_budget_tokens + p.ranking.writer_budget_tokens > limit
+        ):
+            raise StageError(  # CRL-171: the ranked units come on top of the units
                 "ingesting",
                 f"pipeline.writer_unit_budget_tokens ({p.writer_unit_budget_tokens}) plus "
+                f"pipeline.ranking.writer_budget_tokens ({p.ranking.writer_budget_tokens}) must "
+                f"be at most {limit} for the writer model's context window ({window}); lower one "
+                "of them",
+            )
+        prior = p.prior_judgments.budget_tokens
+        ranked = p.ranking.writer_budget_tokens if self.ctx.cfg.roles.ranker is not None else 0
+        also = f"pipeline.ranking.writer_budget_tokens ({ranked}) plus " if ranked else ""
+        if self._reads_prior_reports() and p.writer_unit_budget_tokens + ranked + prior > limit:
+            raise StageError(  # CRL-121: the earlier judgments come on top of the units
+                "ingesting",
+                f"pipeline.writer_unit_budget_tokens ({p.writer_unit_budget_tokens}) plus {also}"
                 f"pipeline.prior_judgments.budget_tokens ({prior}) must be at most {limit} for "
                 f"the writer model's context window ({window}); lower one of them",
             )

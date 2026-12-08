@@ -15,6 +15,7 @@ from corelata.assumptions import (
     indicator_problems,
 )
 from corelata.config import EvidenceQuotes
+from corelata.hypotheses import HYPOTHESES_FIX, hypothesis_problems
 from corelata.quotes import QuoteCheck, quote_problems
 from corelata.schema import AuditOutput, Finding, ReportBody, Verdict
 from corelata.stages.audit_schema import audit_output_type, to_audit_output
@@ -129,9 +130,11 @@ def apply_engine_checks(
     `not_supported` fails icd203.tc.8 the same way. With the template's `assumptions` section
     (CRL-147, `corelata.assumptions`) an assumption claim without an entry saying what changes
     if it is wrong fails icd203.tc.3, and with its `indicators` section a key judgment below high
-    confidence without an indicator fails icd203.tc.4. A rule the auditor already failed keeps
-    the auditor's finding, with any quote, verifier, wording, assumption or indicator problems
-    added to its evidence."""
+    confidence without an indicator fails icd203.tc.4. With its `hypotheses_matrix` section
+    (CRL-149, `corelata.hypotheses`) an alternative with no inconsistent claim and no "no
+    discriminating evidence" flag fails icd203.tc.4 too, in the same finding. A rule the auditor
+    already failed keeps the auditor's finding, with any quote, verifier, wording, assumption,
+    indicator or hypotheses problems added to its evidence."""
     unsourced = [c.id for c in draft.unsourced_claims()]
     quoted = quote_problems(draft, quotes) if quotes is not None else {}
     in_judgments = {cid for kj in draft.key_judgments for cid in kj.claim_ids}
@@ -149,7 +152,7 @@ def apply_engine_checks(
     own = {
         WORDING_RULE: (Problems(wording.problems, wording.claim_ids), WORDING_FIX),
         ASSUMPTIONS_RULE: (assumption_problems(pack, draft), ASSUMPTIONS_FIX),
-        INDICATORS_RULE: (indicator_problems(pack, draft), INDICATORS_FIX),
+        INDICATORS_RULE: _tc4_problems(pack, draft),
     }
     out: list[Finding] = []
     for f in findings:
@@ -189,6 +192,22 @@ def apply_engine_checks(
     return out
 
 
+def _tc4_problems(pack: ResolvedPack, draft: ReportBody) -> tuple[Problems, str]:
+    """icd203.tc.4's engine problems: key judgments no indicator moves (CRL-147) and alternatives
+    never tested against the evidence (CRL-149), with the fix for each kind found."""
+    found = Problems()
+    fixes: list[str] = []
+    for problems, fix in (
+        (indicator_problems(pack, draft), INDICATORS_FIX),
+        (hypothesis_problems(pack, draft), HYPOTHESES_FIX),
+    ):
+        if problems.problems:
+            found.problems += problems.problems
+            found.claim_ids += [c for c in problems.claim_ids if c not in found.claim_ids]
+            fixes.append(fix)
+    return found, " ".join(fixes)
+
+
 def _own_finding(f: Finding, found: Problems, order: list[str], fix: str) -> Finding:
     """A rule with the engine's own problems: icd203.tc.2 with its wording problems (CRL-136),
     icd203.tc.3 and tc.4 with its assumption and indicator problems (CRL-147). Failed with them
@@ -221,8 +240,9 @@ def engine_only_findings(
     """Spec §8.4 invariant 1 without an auditor (R-M11-6): the engine fails icd203.tc.8 on every
     unsourced or misquoted claim and icd206.src.2 on one a key judgment cites, and (CRL-136)
     icd203.tc.2 on a judgment's uncertainty wording, (CRL-145) icd203.tc.8 on a claim the
-    verifier found not supported, and (CRL-147) icd203.tc.3 and tc.4 on missing assumption
-    entries and indicators; it asserts nothing else."""
+    verifier found not supported, (CRL-147) icd203.tc.3 and tc.4 on missing assumption
+    entries and indicators, and (CRL-149) icd203.tc.4 on an alternative never tested against the
+    evidence; it asserts nothing else."""
     rules = {r.id: r for r in pack.rules}
     seeds = [
         Finding(

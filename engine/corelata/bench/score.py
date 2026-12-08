@@ -116,6 +116,16 @@ def _state_agree(scenario: Scenario, record: RunRecord) -> bool:
     )
 
 
+def stage_seconds(record: RunRecord) -> dict[str, float]:
+    """CRL-170: each stage's wall time from the record's stage rows, summed over its iterations
+    and attempts, in the order the run first entered it."""
+    seconds: dict[str, float] = {}
+    for stage in record.stages:
+        spent = (stage.finished_at - stage.started_at).total_seconds()
+        seconds[stage.stage] = seconds.get(stage.stage, 0.0) + spent
+    return {name: round(s, 3) for name, s in seconds.items()}
+
+
 def score_run(
     scenario: Scenario,
     record: RunRecord,
@@ -139,6 +149,7 @@ def score_run(
             reasons=list(record.gate.reasons),
         ),
         duration_s=duration_s,
+        stage_s=stage_seconds(record),
         calls=record.usage.calls,
         tokens_in=record.usage.tokens_in,
         tokens_out=record.usage.tokens_out,
@@ -157,11 +168,14 @@ def error_result(*, repeat: int, error: str, duration_s: float) -> RunResult:
 def summarize(results: list[ScenarioResult], *, duration_s: float) -> BenchSummary:
     full, gate, rules, state = Rate(), Rate(), Rate(), Rate()
     runs = errors = tokens_in = tokens_out = 0
+    stage_s: dict[str, float] = {}
     for scenario in results:
         for run in scenario.runs:
             runs += 1
             tokens_in += run.tokens_in
             tokens_out += run.tokens_out
+            for name, seconds in run.stage_s.items():
+                stage_s[name] = stage_s.get(name, 0.0) + seconds
             full.add(run.agree)  # an errored run is a disagreement here, and counted below
             if not run.ok:
                 errors += 1
@@ -180,4 +194,5 @@ def summarize(results: list[ScenarioResult], *, duration_s: float) -> BenchSumma
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         duration_s=duration_s,
+        stage_s={name: round(seconds, 3) for name, seconds in stage_s.items()},
     )

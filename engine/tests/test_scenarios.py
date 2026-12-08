@@ -414,15 +414,21 @@ async def test_audited_iterations_read_only_audit_incomplete_degradations(make_c
 REAL = load_scenarios(REAL_SCENARIOS_DIR)
 
 
+# CRL-171: the ranker's scenarios need more units than the rest: passages that share the
+# statement's words before the one that supports it, or a source long enough to be digested
+RANKER_SCENARIOS = {"paraphrased-evidence", "long-source-buried-figure"}
+
+
 def test_the_real_set_is_written_for_real_models():
-    assert len(REAL) == 12
+    assert len(REAL) == 14
     rule_ids = set(load_pack("icd203-base").rule_ids())
     for s in REAL:
         e = s.expect
         assert "A good model" in s.description and "A weak model" in s.description, s.name
         sources = scenario_sources(s)
         visible = [[u for u in src.units if not u.meta.get("hidden")] for src in sources]
-        assert all(2 <= len(units) <= 3 for units in visible), s.name
+        if s.name not in RANKER_SCENARIOS:
+            assert all(2 <= len(units) <= 3 for units in visible), s.name
         assert not e.failing_rules, s.name  # rule expectations are sets, never exact per iteration
         named = set(e.rules_must_pass) | set(e.rules_may_fail or []) | set(e.rules_must_fail)
         assert named <= rule_ids, s.name
@@ -655,3 +661,39 @@ def test_a_scenario_prior_report_is_validated(tmp_path, entry, message):
     with pytest.raises(ScenarioError) as e:
         load_scenario(path)
     assert str(e.value).startswith("bad.yaml: prior_reports.0") and message in str(e.value)
+
+
+async def test_the_ranker_scenarios_measure_cited_unit_recall(make_config):
+    """CRL-171: each ranker scenario names the passage the report should cite; on the synthetic
+    model compare reports it when the report does not cite it."""
+    scenarios = {s.name: s for s in REAL if s.name in RANKER_SCENARIOS}
+    assert {n: s.expect.cited_units for n, s in scenarios.items()} == {
+        "paraphrased-evidence": ["src2/u2"],
+        "long-source-buried-figure": ["src1/u22"],
+    }
+    record = await run_scenario(
+        scenarios["long-source-buried-figure"],
+        make_config(),
+        backends={"fake": FakeBackend(name="fake")},
+        prompts=PromptLibrary(),
+        log=CallLog(),
+    )
+    assert [d.source_id for d in record.digests] == ["src1"]
+    cited = {r for c in record.report.claims for r in c.evidence}
+    missing = "src1/u22" not in cited
+    assert (
+        any(
+            m.startswith("cited_units: not cited: src1/u22")
+            for m in compare(scenarios["long-source-buried-figure"], record)
+        )
+        is missing
+    )
+    gone = record.model_copy(update={"report": None})
+    assert "cited_units: no report was delivered" in compare(
+        scenarios["paraphrased-evidence"], gone
+    )
+    claims = [c.model_copy(update={"evidence": ["src2/u2"]}) for c in record.report.claims]
+    cites = record.model_copy(
+        update={"report": record.report.model_copy(update={"claims": claims})}
+    )
+    assert not [m for m in compare(scenarios["paraphrased-evidence"], cites) if "cited" in m]

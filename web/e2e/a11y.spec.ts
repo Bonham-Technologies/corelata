@@ -112,6 +112,32 @@ async function holdWriting(page: Page, finished: Progress) {
   });
 }
 
+type Weighed = { claims: { id: string }[]; alternatives: Record<string, unknown>[] };
+
+/** CRL-149: the run's report as a pack with the `hypotheses_matrix` section delivers it. The
+ * devstack's pack has no such section, so the matrix is made here from the report's own claims:
+ * its alternatives each have an inconsistent claim, and one more alternative is flagged as having
+ * no discriminating evidence. */
+async function withHypothesesMatrix(page: Page, runId: string) {
+  await page.route(`**/api/runs/${runId}/exports/report.json`, async (route) => {
+    const report: Weighed = await (await route.fetch()).json();
+    const ids = report.claims.map((c) => c.id);
+    const json = {
+      ...report,
+      main_judgment_evidence: { consistent: ids.slice(0, 2), inconsistent: [] },
+      alternatives: [
+        ...report.alternatives.map((a) => ({ ...a, inconsistent: ids.slice(0, 1) })),
+        {
+          hypothesis: "Traffic moves to another port.",
+          assessment: "Remote.",
+          no_discriminating_evidence: true,
+        },
+      ],
+    };
+    await route.fulfill({ json });
+  });
+}
+
 for (const theme of ["light", "dark"] as const) {
   test(`every screen passes axe in the ${theme} theme`, async ({ page, request }) => {
     await chooseTheme(page, theme);
@@ -161,6 +187,7 @@ for (const theme of ["light", "dark"] as const) {
   }) => {
     await chooseTheme(page, theme);
     const { run_id: runId } = await completedRun(request, `Review dialogs ${theme}`);
+    await withHypothesesMatrix(page, runId as string);
     await page.goto(`/runs/${runId}/review`);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await expect(page.frameLocator('iframe[title="Report"]').locator("h1")).toBeVisible();
@@ -194,11 +221,20 @@ for (const theme of ["light", "dark"] as const) {
     );
     await expectAccessible(page, `the claim review with a disputed mark (${theme})`);
 
+    // CRL-149: the hypotheses matrix, one row per claim and one column per hypothesis
+    await page.getByRole("tab", { name: "Hypotheses" }).click();
+    const matrix = page.getByRole("table", { name: "Hypotheses by evidence" });
+    await expect(matrix.getByRole("cell", { name: "Inconsistent" }).first()).toBeVisible();
+    await expect(matrix).toContainText("No discriminating evidence");
+    await expectAccessible(page, `the Hypotheses tab (${theme})`);
+
     await page.getByRole("tab", { name: "Standards" }).click();
     await expect(page.getByRole("tabpanel").locator(".rule").first()).toBeVisible();
     await expectAccessible(page, `the Standards tab (${theme})`);
     await page.getByRole("tab", { name: "Process" }).click();
     await expect(page.getByRole("table", { name: "Stage timeline" })).toBeVisible();
+    // CRL-171: the passages the dev stack's ranker chose
+    await expect(page.getByRole("table", { name: "Passages chosen by fake-model" })).toBeVisible();
     await expectAccessible(page, `the Process tab (${theme})`);
     await page.getByRole("tab", { name: "Sources" }).click();
     await expect(page.getByRole("table", { name: "Sources" })).toContainText("port.txt");

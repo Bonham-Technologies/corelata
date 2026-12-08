@@ -28,6 +28,7 @@ from corelata.schema import (
     reliability_tier,
 )
 from corelata.schema.probe import LikelihoodProbe, probe_of
+from corelata.schema.ranking import RankingSummary, ranking_of
 from corelata.stages.audit import open_findings
 
 
@@ -114,6 +115,9 @@ class TraceSummary(BaseModel):
     # CRL-146: the likelihood probe's terms next to the writer's (the Process tab shows them);
     # left out when the run did not probe
     likelihood_probe: LikelihoodProbe | None = Field(None, exclude_if=lambda p: p is None)
+    # CRL-171: the ranker's model and the units the gate and the writer read in full by its
+    # scores (the Process tab shows them); left out when the run had no ranker
+    ranking: RankingSummary | None = Field(None, exclude_if=lambda r: r is None)
 
 
 class EvidenceUnit(BaseModel):
@@ -285,6 +289,7 @@ def summarize(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -
         prompt_versions=record.prompt_versions,
         prior_reports=record.prior_reports,
         likelihood_probe=probe_of(record.stages),
+        ranking=ranking_of(record.stages),
     )
 
 
@@ -378,6 +383,22 @@ def probe_lines(probe: LikelihoodProbe) -> list[str]:
     return out
 
 
+def ranking_lines(ranking: RankingSummary) -> list[str]:
+    """CRL-171: who chose the passages read in full, and each one's rank and score."""
+    if ranking.method == "ranker":
+        head = f"passages chosen by {ranking.model} ({ranking.kind}, {ranking.units} units scored):"
+    else:
+        head = (
+            f"passages chosen by lexical weighting (ranker {ranking.model} failed: "
+            f"{ranking.error}):"
+        )
+    out = [head]
+    for label, units in (("gate", ranking.gate_units), ("writer", ranking.writer_units)):
+        shown = ", ".join(f"#{u.rank} {u.ref} ({u.score:g})" for u in units)
+        out.append(f"  {label}: {shown or 'none'}")
+    return out
+
+
 def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
     """`degradations` are the delivered report's (`metadata.degradations`); the summary model
     does not carry them, so the schemas stay as they are."""
@@ -428,6 +449,8 @@ def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
                 f"  iteration {it.iteration}: failed {failed}; open {len(it.open)}; "
                 f"passed {it.passed}; attested {it.attested}; n/a {it.not_applicable}"
             )
+    if s.ranking is not None:
+        out += ranking_lines(s.ranking)
     if s.likelihood_probe is not None:
         out += probe_lines(s.likelihood_probe)
     if s.open_findings:

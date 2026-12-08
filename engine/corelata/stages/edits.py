@@ -33,12 +33,12 @@ sentence stood for cannot be told, and it has no parent. A delivered claim that 
 parent is removed; one a key judgment rested on is flagged.
 
 The derived report keeps the delivered report's title, marking, key judgments, scope note,
-sources, alternatives and gaps (their claim ids follow the claims), its indicators, and the key
-assumptions of the claims it carries over (CRL-147), and reads its analysis from the edited
-report: every paragraph, under its heading. The sections the
-renders add (cited passages, incomplete stages, open findings, how the report was produced) are
-Corelata's own text, written as lists, and their list items are not read; any other paragraph
-under their headings is the analyst's."""
+sources, alternatives and gaps (their claim ids follow the claims), its indicators, the key
+assumptions of the claims it carries over (CRL-147) and the hypotheses matrix for those claims
+(CRL-149), and reads its analysis from the edited report: every paragraph, under its heading.
+The sections the renders add (cited passages, incomplete stages, open findings, how the report
+was produced) are Corelata's own text, written as lists, and their list items are not read; any
+other paragraph under their headings is the analyst's."""
 
 import difflib
 import re
@@ -59,6 +59,7 @@ from corelata.render.outline import (
     build_outline,
 )
 from corelata.schema import (
+    Alternative,
     BlockKind,
     Claim,
     EditedSentence,
@@ -639,6 +640,7 @@ def derive(a: Alignment, structured: ReportBody | None) -> Derived:
     placed += [(n, 1, 0, c) for n, c in new_claims.items()]
     claims: list[Claim] = [p[3] for p in sorted(placed, key=lambda p: p[:3])]
     base = delivered.model_dump(exclude={"metadata"})
+    carried = set(a.carried)
     body = ReportBody.model_validate(
         base
         | {
@@ -652,11 +654,20 @@ def derive(a: Alignment, structured: ReportBody | None) -> Derived:
             "alternatives": [
                 alt.model_copy(
                     update={
-                        "claim_ids": _mapped(alt.claim_ids, a, new_id, a.to_alternative.get(k, []))
+                        "claim_ids": _mapped(alt.claim_ids, a, new_id, a.to_alternative.get(k, [])),
+                        # CRL-149: the matrix keeps the claims it carries over
+                        "consistent": _only(alt.consistent, carried),
+                        "inconsistent": _only(alt.inconsistent, carried),
                     }
                 ).model_dump()
                 for k, alt in enumerate(delivered.alternatives)
             ],
+            "main_judgment_evidence": None
+            if delivered.main_judgment_evidence is None
+            else {
+                "consistent": _only(delivered.main_judgment_evidence.consistent, carried),
+                "inconsistent": _only(delivered.main_judgment_evidence.inconsistent, carried),
+            },
             "changes_from_previous": [
                 ch.model_copy(
                     update={"claim_ids": _mapped(ch.claim_ids, a, new_id, [])}
@@ -681,7 +692,11 @@ def derive(a: Alignment, structured: ReportBody | None) -> Derived:
             ],
             "analysis": _analysis(a, new_id, only_new=True),
             "alternatives": [
-                alt.model_copy(update={"claim_ids": _only(alt.claim_ids, fresh)})
+                Alternative(
+                    hypothesis=alt.hypothesis,
+                    assessment=alt.assessment,
+                    claim_ids=_only(alt.claim_ids, fresh),
+                )
                 for alt in body.alternatives
                 if _only(alt.claim_ids, fresh)
             ],
@@ -693,6 +708,8 @@ def derive(a: Alignment, structured: ReportBody | None) -> Derived:
             # CRL-147: no new claim has an entry, and the numbers name the whole report's items
             "assumptions": [],
             "indicators": [],
+            # CRL-149: the matrix weighs the whole report's claims, as the numbers above
+            "main_judgment_evidence": None,
         }
     )
     # The delivered text the delta keeps for context (title, key judgments, scope note, sources,
