@@ -32,7 +32,14 @@ REPORT_ID = "report"
 _END = re.compile(r"[.!?][\"'”’)\]]*(?=\s+[\"'“‘(\[]?[A-Z0-9])")
 # Sections of the pack's template the structurer is never asked for (R-CRL94-4).
 # CRL-147: nor key assumptions or indicators, which only a writer fills in (R-CRL147-3).
-_NOT_ASKED = ("source_summary", "changes_from_previous", "assumptions", "indicators")
+# CRL-149: nor the hypotheses matrix.
+_NOT_ASKED = (
+    "source_summary",
+    "changes_from_previous",
+    "assumptions",
+    "indicators",
+    "hypotheses_matrix",
+)
 # How much of a text a repair message quotes.
 _SHOWN = 80
 
@@ -241,13 +248,15 @@ async def run_structurer(ctx: StageContext, report: Source) -> ReportBody:
     )
     # R-CRL94-4: a summary or a comparison the report lacks is never the structurer's to write;
     # whatever a server without a schema sent for them is dropped, as are key assumptions and
-    # indicators (R-CRL147-3)
+    # indicators (R-CRL147-3) and the hypotheses matrix (CRL-149; a check's pack has no section
+    # for it, so `shape_reply` drops the alternatives' columns too)
     shaped = shape_reply(ctx, parsed).model_copy(
         update={
             "source_summary": None,
             "changes_from_previous": [],
             "assumptions": [],
             "indicators": [],
+            "main_judgment_evidence": None,
         }
     )
     return canonical(shaped, sentences)

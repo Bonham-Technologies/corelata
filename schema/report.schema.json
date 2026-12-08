@@ -13,9 +13,31 @@
           "title": "Claim Ids",
           "type": "array"
         },
+        "consistent": {
+          "description": "Ids of the claims consistent with this hypothesis",
+          "items": {
+            "type": "string"
+          },
+          "title": "Consistent",
+          "type": "array"
+        },
         "hypothesis": {
           "title": "Hypothesis",
           "type": "string"
+        },
+        "inconsistent": {
+          "description": "Ids of the claims inconsistent with this hypothesis: the evidence that tells it apart from the main judgment",
+          "items": {
+            "type": "string"
+          },
+          "title": "Inconsistent",
+          "type": "array"
+        },
+        "no_discriminating_evidence": {
+          "default": false,
+          "description": "True only when no claim is inconsistent with this hypothesis, so nothing in the evidence tells it apart from the main judgment",
+          "title": "No Discriminating Evidence",
+          "type": "boolean"
         }
       },
       "required": [
@@ -198,6 +220,29 @@
         "origin"
       ],
       "title": "EditedSentence",
+      "type": "object"
+    },
+    "HypothesisEvidence": {
+      "description": "The main judgment's column of the hypotheses matrix (CRL-149): how the claims bear on the\nreport's main judgment, its first key judgment.",
+      "properties": {
+        "consistent": {
+          "description": "Ids of the claims consistent with this hypothesis",
+          "items": {
+            "type": "string"
+          },
+          "title": "Consistent",
+          "type": "array"
+        },
+        "inconsistent": {
+          "description": "Ids of the claims inconsistent with this hypothesis",
+          "items": {
+            "type": "string"
+          },
+          "title": "Inconsistent",
+          "type": "array"
+        }
+      },
+      "title": "HypothesisEvidence",
       "type": "object"
     },
     "Indicator": {
@@ -846,6 +891,18 @@
       },
       "title": "Key Judgments",
       "type": "array"
+    },
+    "main_judgment_evidence": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HypothesisEvidence"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "How the claims bear on the main judgment, the first key judgment"
     },
     "metadata": {
       "$ref": "#/$defs/ReportMetadata"

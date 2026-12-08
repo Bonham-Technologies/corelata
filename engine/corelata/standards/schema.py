@@ -17,6 +17,12 @@ SOURCE_SUMMARY = "source_summary"  # the template section (CRL-96)
 # template before CRL-147) asks for neither.
 ASSUMPTIONS = "assumptions"
 INDICATORS = "indicators"
+# CRL-149: the template section that asks, for the main judgment and each alternative, which
+# claims are consistent with it and which inconsistent. The review screen shows them as the
+# hypotheses-by-evidence matrix; the renders do not, so its place in the order is not used.
+HYPOTHESES_MATRIX = "hypotheses_matrix"
+# The sections only a writer fills in, which a check run's stages never ask for.
+WRITER_ONLY = (ASSUMPTIONS, INDICATORS, HYPOTHESES_MATRIX)
 
 
 class _Strict(BaseModel):
@@ -307,15 +313,21 @@ class ResolvedPack(BaseModel):
         """The report ties indicators to the judgments they would move (CRL-147)."""
         return INDICATORS in self.template.section_order
 
+    @property
+    def hypotheses_matrix(self) -> bool:
+        """The writer weighs the main judgment and each alternative against the claims
+        (CRL-149)."""
+        return HYPOTHESES_MATRIX in self.template.section_order
+
     def for_check(self) -> "ResolvedPack":
         """The pack as a check run's stages read it (CRL-147, R-CRL147-3): without the
-        `assumptions` and `indicators` sections, which only a writer fills in. A check maps a
-        report someone else wrote and never asks for them (R-CRL94-4), so the engine does not
-        hold it to them; the auditor still judges icd203.tc.3 and tc.4 from its prose. A pack
-        without them is returned as it is."""
-        if not (self.assumptions or self.indicators):
+        `assumptions`, `indicators` and `hypotheses_matrix` (CRL-149) sections, which only a
+        writer fills in. A check maps a report someone else wrote and never asks for them
+        (R-CRL94-4), so the engine does not hold it to them; the auditor still judges
+        icd203.tc.3 and tc.4 from its prose. A pack without them is returned as it is."""
+        if not (self.assumptions or self.indicators or self.hypotheses_matrix):
             return self
-        order = [s for s in self.template.section_order if s not in (ASSUMPTIONS, INDICATORS)]
+        order = [s for s in self.template.section_order if s not in WRITER_ONLY]
         template = self.template.model_copy(update={"section_order": order})
         return self.model_copy(update={"template": template})
 

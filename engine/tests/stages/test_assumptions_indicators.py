@@ -161,7 +161,7 @@ async def test_a_base_pack_run_asks_for_neither_and_fails_neither(run, fake_back
     without the sections: no schema field, no prompt line, no entries, no engine finding."""
     source = text_source("src1", *PORT, "NOIFWRONG NOINDICATOR appear in the Varna coverage.")
     rec = await run(source)
-    assert rec.state is RunState.COMPLETED and rec.prompt_versions["writer"] == 8
+    assert rec.state is RunState.COMPLETED and rec.prompt_versions["writer"] == 9
     writer = [r for r in fake_backend.requests if "You are the writer" in r.messages[0].content]
     assert writer
     for request in writer:

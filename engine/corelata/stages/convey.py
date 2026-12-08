@@ -46,6 +46,13 @@ def conveyor_validator(ctx: StageContext, draft: ReportBody) -> Callable[[Report
             )
         errors += _source_changes(ctx, draft, body)
         errors += _numbered_changes(ctx, draft, body)
+        if ctx.pack.hypotheses_matrix and _matrix_keys(body) != _matrix_keys(draft):
+            errors.append(
+                "the hypotheses matrix changed: the reviewer may reword an alternative's "
+                "hypothesis and assessment, not reorder the alternatives or change "
+                "main_judgment_evidence or an alternative's consistent, inconsistent or "
+                "no_discriminating_evidence"
+            )
         return errors
 
     return validate
@@ -112,6 +119,15 @@ def _numbered_keys(body: ReportBody) -> tuple[list[tuple[str, list[str]]], list[
     )
 
 
+def _matrix_keys(body: ReportBody) -> tuple[object, list[tuple[list[str], list[str], bool]]]:
+    """What the conveyor may not change in the hypotheses matrix (CRL-149)."""
+    main = body.main_judgment_evidence
+    return (
+        None if main is None else (main.consistent, main.inconsistent),
+        [(a.consistent, a.inconsistent, a.no_discriminating_evidence) for a in body.alternatives],
+    )
+
+
 def _change_keys(body: ReportBody) -> list[tuple[str, str, str]]:
     """What the conveyor may not change in `changes_from_previous` (CRL-97)."""
     return [
@@ -136,6 +152,7 @@ async def run_conveyor(
             "source_summary": ctx.pack.source_summary,
             "assumptions": ctx.pack.assumptions,
             "indicators": ctx.pack.indicators,
+            "hypotheses_matrix": ctx.pack.hypotheses_matrix,
         },
         payload={
             "task": "conveyor",
@@ -147,7 +164,8 @@ async def run_conveyor(
             "iteration": iteration,
         },
         output_type=reply_type(ctx),
-        schema=report_schema(ctx),
+        # CRL-149: the draft's claims exist, so the matrix's id lists are drawn from them
+        schema=report_schema(ctx, [c.id for c in draft.claims]),
         validate=check,
     )
     return keep_stated(ctx, shape_reply(ctx, parsed))
