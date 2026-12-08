@@ -16,8 +16,11 @@ from pydantic import Field, create_model
 from pydantic.json_schema import SkipJsonSchema
 
 from corelata.schema.report import (
+    Alternative,
+    AlternativeCore,
     Claim,
     ClaimCore,
+    HypothesisEvidence,
     Indicator,
     JudgmentChange,
     KeyAssumption,
@@ -74,6 +77,8 @@ def report_output_type(
     marking: bool = True,
     assumptions: bool = False,
     indicators: bool = False,
+    hypotheses: bool = False,
+    claim_ids: Sequence[str] = (),
 ) -> type[ReportBodyCore]:
     """`unit_refs` are the refs `StageContext.check_refs` accepts: `ctx.index.refs()`, every
     unit of every source, digested or not. `source_ids` are the ids `report_validator` accepts:
@@ -92,7 +97,14 @@ def report_output_type(
     `marking=False` (the lexicon orders its handling markings, CRL-169) leaves `handling_marking`
     out of the schema: the engine sets it from the sources' stated markings. `assumptions` and
     `indicators` (the template has those sections, CRL-147) add `assumptions` and `indicators`,
-    each after everything else; without them the schema is the one sent before they existed."""
+    each after everything else; without them the schema is the one sent before they existed.
+    `hypotheses` (the template has a `hypotheses_matrix` section, CRL-149) adds each
+    alternative's `consistent`, `inconsistent` and `no_discriminating_evidence` and, after
+    everything else, `main_judgment_evidence`; without it `Alternative` is built on
+    `AlternativeCore`, the schema sent before. `claim_ids` (the conveyor's: the draft's claims,
+    which exist before the call) draws every id list of the matrix from them (`ClaimId`); the
+    writer's claims have no ids until it writes them, so its lists are plain strings and the
+    validator checks them (`corelata.hypotheses.reply_errors`)."""
     evidence = enum_list(
         "UnitRef", unit_refs, description=Claim.model_fields["evidence"].description
     )
@@ -132,7 +144,13 @@ def report_output_type(
             __doc__=SourceEntry.__doc__,
             source_id=(source_id, ...),
         )
-    fields: dict[str, Any] = {"sources": (list[source], ...), "claims": (list[claim], ...)}
+    # One enum serves every id list of the matrix (CRL-149); `str` while no claim exists yet.
+    claim_id = enum_item("ClaimId", claim_ids)
+    fields: dict[str, Any] = {
+        "sources": (list[source], ...),
+        "alternatives": (list[_alternative_model(hypotheses, claim_id)], ...),
+        "claims": (list[claim], ...),
+    }
     if not marking:
         fields["handling_marking"] = (SkipJsonSchema[str], "")
     if prior_run_ids:
@@ -143,11 +161,40 @@ def report_output_type(
         fields["assumptions"] = _list_field("assumptions", KeyAssumption)
     if indicators:
         fields["indicators"] = _list_field("indicators", Indicator)
+    if hypotheses:
+        fields["main_judgment_evidence"] = (_matrix_model(HypothesisEvidence, claim_id), ...)
     return create_model(
         "ReportBody",
         __base__=ReportBodyWithChanges if prior_run_ids else ReportBodyCore,
         __doc__=ReportBody.__doc__,
         **fields,
+    )
+
+
+def _alternative_model(hypotheses: bool, claim_id: Any) -> type[AlternativeCore]:
+    """`Alternative` as the per-call schema asks for it: with the matrix's fields when the
+    template has the section (CRL-149), else `AlternativeCore` under the name it always had."""
+    if hypotheses:
+        return _matrix_model(Alternative, claim_id)
+    return create_model("Alternative", __base__=AlternativeCore, __doc__=None)
+
+
+def _matrix_model(base: type[Any], claim_id: Any) -> type[Any]:
+    """`base` (`Alternative` or `HypothesisEvidence`) with `consistent` and `inconsistent` lists
+    of `claim_id`, the `ClaimId` enum, when the claims are known; as it is otherwise (CRL-149)."""
+    if claim_id is str:
+        return base
+
+    def ids(name: str) -> tuple[Any, Any]:
+        description = base.model_fields[name].description
+        return (list[claim_id], Field(default_factory=list, description=description))
+
+    return create_model(
+        base.__name__,
+        __base__=base,
+        __doc__=base.__doc__,
+        consistent=ids("consistent"),
+        inconsistent=ids("inconsistent"),
     )
 
 

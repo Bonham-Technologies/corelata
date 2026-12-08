@@ -18,6 +18,7 @@ import { Tabs } from "../../components/Tabs";
 import { reportStatus } from "../../lib/status";
 import { AuditTab, minorIssueCount } from "./AuditTab";
 import { EditsSummary } from "./EditsSummary";
+import { hasHypothesesMatrix, HypothesesTab } from "./HypothesesTab";
 import { ProcessTab } from "./ProcessTab";
 import { ProvenanceTab } from "./ProvenanceTab";
 import { ReportFrame } from "./ReportFrame";
@@ -34,6 +35,8 @@ const TABS = [
 ];
 /** A checked report (CRL-94) was not written here, so it has no writing timeline to show. */
 const CHECK_TABS = TABS.filter((t) => t.id !== "process");
+/** CRL-149: the hypotheses-by-evidence matrix, after the claims, for a report that has one. */
+const HYPOTHESES_TAB = { id: "hypotheses", label: "Hypotheses" };
 
 /** The rerun of a return whose event stream the page follows instead of polling the run (CRL-77):
  * none while no rerun is being written or it has no id yet, without EventSource, and once its
@@ -99,7 +102,10 @@ export function ReviewPage() {
     );
   }
   const checked = run.data?.kind === "check";
-  const tabs = checked ? CHECK_TABS : TABS;
+  const shownTabs = checked ? CHECK_TABS : TABS;
+  const tabs = hasHypothesesMatrix(json.data)
+    ? [shownTabs[0]!, HYPOTHESES_TAB, ...shownTabs.slice(1)]
+    : shownTabs;
   const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab")! : "provenance";
   const open = json.data?.metadata.open_findings.length ?? 0;
   const degradations = json.data?.metadata.degradations ?? [];
@@ -185,6 +191,13 @@ export function ReviewPage() {
                   return <ProcessTab runId={runId} />;
                 case "sources":
                   return <SourcesTab runId={runId} />;
+                case "hypotheses":
+                  return (
+                    <HypothesesTab
+                      report={json.data!}
+                      onSelectClaim={(id) => update({ claim: id, tab: "provenance" })}
+                    />
+                  );
                 default:
                   return (
                     <ProvenanceTab

@@ -395,6 +395,26 @@ config/packs/icd203-base/
   pack without them runs, prompts and renders exactly as before; installed packs are never
   overwritten on upgrade, so add them to your own `template.yaml`. A check run (`corelata
   check`) is not held to them: a report someone else wrote has no such entries to map.
+- **Hypotheses matrix (ICD 203).** A template whose `section_order` lists `hypotheses_matrix`
+  has the writer weigh the main judgment (the first key judgment) and each alternative against
+  the claims: for each, the claims consistent with it and those inconsistent with it, and for an
+  alternative that no claim tells apart from the main judgment, the flag
+  `no_discriminating_evidence`. The review screen then has a Hypotheses tab: one row per claim
+  and one column per hypothesis, each cell "Consistent", "Inconsistent" or "Not assessed". The
+  Markdown, HTML and Word renders do not show the matrix, so where the section stands in the
+  order does not matter:
+
+  ```yaml
+  section_order: [title, handling_marking, key_judgments, scope_note, sources, source_summary,
+                  analysis, alternatives, hypotheses_matrix, gaps_and_indicators]
+  ```
+
+  A claim id that names no claim is sent back to the writer to repair before the draft is
+  accepted, and the engine fails `icd203.tc.4` for an alternative with no inconsistent claim and
+  no flag (`engine check: alternative 1 (...) has no inconsistent claim and is not flagged as
+  having no discriminating evidence`). The base pack does not list it, and a pack without it
+  runs, prompts and renders exactly as before; add it to your own `template.yaml`. A check run is
+  not held to it.
 - `draft: true` marks a profile that is still under review. A run cannot use a draft profile;
   remove the flag when the team has approved it.
 - `standards.default_pack` (default `icd203-base`) and `standards.default_profile` choose what a
