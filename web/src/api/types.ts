@@ -52,6 +52,7 @@ export type ClaimKind = S["ClaimKind"];
 export type GateVerdict = S["GateVerdict"];
 export type ErrorBody = S["ErrorBody"];
 export type LikelihoodProbe = S["LikelihoodProbe"]; // CRL-146
+export type RankingSummary = S["RankingSummary"]; // CRL-171
 
 export type ReportFormat = "json" | "md" | "html" | "docx";
 export type ExportName =

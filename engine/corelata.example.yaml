@@ -19,6 +19,11 @@ models:
     #   chat_template_kwargs: { enable_thinking: false }   # Qwen3 on vLLM: no thinking
     # store_reasoning: false         # true: keep the model's reasoning with each call in the trace
     # reasoning_max_chars: 20000     # at most this much of it per call
+  # ranker:                        # the optional ranker role's model (CRL-171): an embeddings or rerank server
+  #   backend: local               # vLLM serves /v1/embeddings and /v1/rerank; llama.cpp /v1/rerank (--reranking)
+  #   name: BAAI/bge-reranker-v2-m3
+  #   kind: rerank                 # rerank | embeddings (chat, the default, for every other role)
+  #   context_window: 8192         # a unit longer than this is scored on its beginning
 
 roles:                             # spec §4.4; one model per role
   gate:     { model: strong }
@@ -28,6 +33,7 @@ roles:                             # spec §4.4; one model per role
   # profiler: { model: strong }    # only for `corelata profile extract` (M6)
   # structurer: { model: strong }  # maps a finished report for `corelata check`; default: writer's model
   # verifier: { model: strong }    # checks each claim against its cited passages (CRL-145); off unless set
+  # ranker: { model: ranker }      # orders the run's own passages by relevance to the statement (CRL-171); off unless set
 
 standards:                         # spec §6
   # packs_dir: ./packs             # your packs; the built-in icd203-base is always available
@@ -47,6 +53,7 @@ pipeline:                          # spec §7
   quote_match_threshold: 1.0       # share of a quote's words that must match the unit in order; 1.0 is exact
   prior_judgments: { max_reports: 3, budget_tokens: 2000 }  # the project's newest accepted reports the writer and auditor read; max_reports: 0 reads none (unset: 0)
   # likelihood_probe: { samples: 3 }  # re-estimate each key judgment's likelihood from its evidence alone, advisory (unset: 0, off)
+  # ranking: { writer_budget_tokens: 4000, batch_units: 32 }  # with roles.ranker: a digested source's best passages the writer reads in full; units per ranker request
 
 # ingest: { ocr: auto, ocr_languages: [eng] }  # read scanned PDF pages with Tesseract (default off)
 # retry: { max_attempts: 4, base_delay_s: 2, max_delay_s: 60 }

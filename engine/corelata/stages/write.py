@@ -13,6 +13,7 @@ from corelata.schema import (
     UnmarkedReportBody,
     reliability_tier,
 )
+from corelata.schema.ranking import RankedUnit
 from corelata.stages.context import StageContext, estimate_tokens
 from corelata.stages.marking import apply_marking
 from corelata.stages.prior import prior_report_entry
@@ -228,6 +229,49 @@ def select_writer_units(ctx: StageContext) -> list[str]:
     return chosen
 
 
+def select_ranked_units(ctx: StageContext, taken: set[str]) -> list[str]:
+    """CRL-171: with a ranking, the units of digested sources the writer reads in full beside their
+    digests, so it can cite and quote the passage that matters: the highest scored first (then
+    document order), skipping those already in `taken`, until the next would overrun
+    `pipeline.ranking.writer_budget_tokens`; returned in document order. On the lexical fallback a
+    unit that shares no term with the statement is never added. Their scores and ranks are left
+    on `ctx.writer_ranked`. Without a ranking, none."""
+    ctx.writer_ranked = []
+    ranking = ctx.ranking
+    if ranking is None:
+        return []
+    candidates: list[tuple[float, int, str]] = []
+    position = 0
+    for source in ctx.sources:
+        if source.id not in ctx.digests:
+            continue
+        for ref in source.refs():
+            score = ranking.scores.get(ref, 0.0)
+            if ref not in taken and (ranking.method == "ranker" or score > 0):
+                candidates.append((-score, position, ref))
+            position += 1
+    candidates.sort()
+    bpt = ctx.bytes_per_token("writer")
+    budget = ctx.cfg.pipeline.ranking.writer_budget_tokens
+    spent = 0
+    chosen: list[tuple[int, str]] = []
+    for rank, (neg, pos, ref) in enumerate(candidates, start=1):
+        cost = estimate_tokens(ctx.index.text(ref), bpt)
+        if spent + cost > budget:
+            break
+        spent += cost
+        chosen.append((pos, ref))
+        ctx.writer_ranked.append(RankedUnit(ref=ref, score=round(-neg, 6), rank=rank))
+    return [ref for _, ref in sorted(chosen)]
+
+
+def writer_units(ctx: StageContext) -> list[str]:
+    """Every unit the writer reads in full: `select_writer_units`, then the ranked units of
+    digested sources (CRL-171; none without a ranker)."""
+    refs = select_writer_units(ctx)
+    return refs + select_ranked_units(ctx, set(refs))
+
+
 async def run_writer(
     ctx: StageContext, *, iteration: int, prior: ReportBody | None, findings: list[Finding]
 ) -> ReportBody:
@@ -260,7 +304,7 @@ async def run_writer(
             "rules": [r.model_dump() for r in ctx.pack.rules_for("writer")],
             "lexicon": ctx.pack.lexicon.model_view(),
             "digests": ctx.digest_payload(),
-            "units": ctx.unit_payload(select_writer_units(ctx)),
+            "units": ctx.unit_payload(writer_units(ctx)),
             "gate_evidence": list(ctx.gate_evidence),
             "sources": ctx.source_payload(),
             **prior_reports_payload(ctx),

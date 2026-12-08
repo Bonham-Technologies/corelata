@@ -4,8 +4,12 @@ import json
 from collections import defaultdict, deque
 
 from corelata.llm.payload import parse_input
-from corelata.llm.types import ChatRequest, ChatResponse
-from corelata.testing.synthetic import synthetic_response
+from corelata.llm.types import ChatRequest, ChatResponse, PermanentBackendError, ScoreRequest
+from corelata.testing.synthetic import (
+    synthetic_embeddings,
+    synthetic_rerank,
+    synthetic_response,
+)
 
 Scripted = str | BaseException
 
@@ -16,6 +20,7 @@ class FakeBackend:
         self._models = list(models)
         self._scripts: dict[str, deque[Scripted]] = defaultdict(deque)
         self.requests: list[ChatRequest] = []
+        self.score_requests: list[tuple[str, ScoreRequest]] = []  # CRL-171: (endpoint, request)
         self.closed = False
 
     def script(self, task: str, *items: Scripted) -> None:
@@ -33,6 +38,30 @@ class FakeBackend:
             return ChatResponse(content=item, tokens_in=1, tokens_out=1)
         content = json.dumps(synthetic_response(payload), ensure_ascii=False)
         return ChatResponse(content=content, tokens_in=10, tokens_out=10)
+
+    def _scripted(self, task: str) -> None:
+        queue = self._scripts.get(task)
+        if queue:
+            item = queue.popleft()
+            raise item if isinstance(item, BaseException) else PermanentBackendError(item)
+
+    async def embeddings(self, request: ScoreRequest) -> list[list[float]]:
+        """CRL-171: scripted faults (task `embeddings`), else the synthetic embeddings."""
+        self.score_requests.append(("embeddings", request))
+        self._scripted("embeddings")
+        try:
+            return synthetic_embeddings([request.query, *request.documents])
+        except ValueError as e:
+            raise PermanentBackendError(f"{self.name}: HTTP 400: {e}") from e
+
+    async def rerank(self, request: ScoreRequest) -> list[float]:
+        """CRL-171: scripted faults (task `rerank`), else the synthetic rerank scores."""
+        self.score_requests.append(("rerank", request))
+        self._scripted("rerank")
+        try:
+            return synthetic_rerank(request.query, request.documents)
+        except ValueError as e:
+            raise PermanentBackendError(f"{self.name}: HTTP 400: {e}") from e
 
     async def list_models(self) -> list[str]:
         return list(self._models)

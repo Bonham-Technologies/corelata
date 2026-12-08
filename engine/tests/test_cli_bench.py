@@ -258,3 +258,26 @@ def test_bench_help_names_the_sets(capsys):
         main(["bench", "--help"])
     out = capsys.readouterr().out
     assert "'synthetic'" in out and "'real'" in out
+
+
+def test_bench_with_and_without_the_ranker(tmp_path, fake_server, capsys):
+    """CRL-171: the report names the ranker's model; --without-ranker plays the set without it."""
+    data = {
+        **BASE_CONFIG,
+        "backends": {"fake": {"base_url": fake_server.base_url}},
+        "models": {
+            **BASE_CONFIG["models"],
+            "rank": {"backend": "fake", "name": "bge", "kind": "rerank", "context_window": 8192},
+        },
+        "roles": {**BASE_CONFIG["roles"], "ranker": {"model": "rank"}},
+    }
+    path = tmp_path / "corelata.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    argv = ["bench", "--config", str(path), "--only", "clean-single-source", "--json"]
+    assert main(argv) == 0
+    assert json.loads(capsys.readouterr().out)["models"]["ranker"] == "bge"
+    ranked = [r for r in fake_server.requests if "query" in r]
+    assert ranked
+    assert main([*argv, "--without-ranker"]) == 0
+    assert "ranker" not in json.loads(capsys.readouterr().out)["models"]
+    assert [r for r in fake_server.requests if "query" in r] == ranked

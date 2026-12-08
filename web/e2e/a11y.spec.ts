@@ -199,6 +199,8 @@ for (const theme of ["light", "dark"] as const) {
     await expectAccessible(page, `the Standards tab (${theme})`);
     await page.getByRole("tab", { name: "Process" }).click();
     await expect(page.getByRole("table", { name: "Stage timeline" })).toBeVisible();
+    // CRL-171: the passages the dev stack's ranker chose
+    await expect(page.getByRole("table", { name: "Passages chosen by fake-model" })).toBeVisible();
     await expectAccessible(page, `the Process tab (${theme})`);
     await page.getByRole("tab", { name: "Sources" }).click();
     await expect(page.getByRole("table", { name: "Sources" })).toContainText("port.txt");

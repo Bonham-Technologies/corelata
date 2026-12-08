@@ -37,10 +37,17 @@ The verifier (CRL-145) answers "not_supported" for a claim whose text says what 
 the writer add (OVERREACH_CLAIM, citing its first unit, until findings are routed back),
 "partly" for a judgment (it goes beyond what a passage reports) and "supported" otherwise.
 
+The ranker (CRL-171) scores a text by the words it shares with the query, each word cut to its
+first five letters, so "expanded" meets "expansion" where the lexical overlap does not: an
+embedding is a bag of those stems hashed into EMBEDDING_DIMENSIONS, a rerank score the cosine of
+two of them. A query that says RANKFAIL is refused.
+
 The likelihood probe (CRL-146) answers "likely" when the lexicon has it (the synthetic writer's
 term), else the middle term; a test scripts other answers to spread them."""
 
+import math
 import re
+import zlib
 from collections.abc import Callable
 from typing import Any
 
@@ -468,6 +475,42 @@ def synthetic_response(payload: Payload) -> Payload:
     if handler is None:
         raise ValueError(f"unknown task '{payload.get('task')}'")
     return handler(payload)
+
+
+RANKFAIL = "RANKFAIL"
+EMBEDDING_DIMENSIONS = 64
+_STEM_WORD = re.compile(r"[^\W\d_]{4,}")
+
+
+def synthetic_embedding(text: str) -> list[float]:
+    """CRL-171: a unit vector of the text's five-letter stems, hashed into the dimensions."""
+    vector = [0.0] * EMBEDDING_DIMENSIONS
+    for word in _STEM_WORD.findall(text.casefold()):
+        vector[zlib.crc32(word[:5].encode("utf-8")) % EMBEDDING_DIMENSIONS] += 1.0
+    norm = math.sqrt(sum(x * x for x in vector))
+    return [x / norm for x in vector] if norm else vector
+
+
+def _refuse(query: str) -> None:
+    if RANKFAIL in query:
+        raise ValueError("synthetic ranker refuses a query that says RANKFAIL")
+
+
+def synthetic_embeddings(texts: list[str]) -> list[list[float]]:
+    """CRL-171: one synthetic embedding per text; the first is the query's."""
+    if texts:
+        _refuse(texts[0])
+    return [synthetic_embedding(t) for t in texts]
+
+
+def synthetic_rerank(query: str, documents: list[str]) -> list[float]:
+    """CRL-171: each document's relevance to the query: the cosine of their embeddings."""
+    _refuse(query)
+    q = synthetic_embedding(query)
+    return [
+        round(sum(a * b for a, b in zip(q, synthetic_embedding(d), strict=True)), 6)
+        for d in documents
+    ]
 
 
 def chat_completion(content: str, *, finish_reason: str = "stop") -> dict[str, Any]:

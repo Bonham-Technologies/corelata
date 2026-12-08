@@ -248,6 +248,11 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument(
         "--store-io", action="store_true", help="keep model requests and responses in the traces"
     )
+    bench.add_argument(
+        "--without-ranker",
+        action="store_true",
+        help="play the set as if roles.ranker were unset, to compare with a run that has it",
+    )
     bench.add_argument("--out", type=Path, help="write bench.json and each run's trace here")
     bench.add_argument("--json", action="store_true", help="print the report as JSON")
     add_commands(sub)
@@ -842,6 +847,8 @@ def _bench(args: argparse.Namespace) -> int:
         cfg, issues = load_config(args.config)
         for issue in issues:
             print(f"{issue.level}: {issue.message}", file=sys.stderr)
+        if args.without_ranker:  # CRL-171
+            cfg = cfg.model_copy(update={"roles": cfg.roles.model_copy(update={"ranker": None})})
         prompts = PromptLibrary(cfg.prompts_dir)
         validate_prompts(cfg, prompts)
         scenarios = load_scenarios(args.scenarios)

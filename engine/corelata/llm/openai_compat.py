@@ -14,6 +14,7 @@ from corelata.llm.types import (
     ContextOverflowError,
     OutputTruncatedError,
     PermanentBackendError,
+    ScoreRequest,
     TransientBackendError,
 )
 
@@ -54,6 +55,52 @@ class OpenAICompatBackend:
             resp = await self._send("POST", "chat/completions", json=_payload(request))
             latency_ms = int((time.monotonic() - started) * 1000)
         return _parse_chat(self.name, resp, latency_ms)
+
+    async def embeddings(self, request: ScoreRequest) -> list[list[float]]:
+        """CRL-171: `POST embeddings` (OpenAI's shape, vLLM's `/v1/embeddings`) for the query and
+        every document in one request; the query's vector first."""
+        body = request.extra | {
+            "model": request.model,
+            "input": [request.query, *request.documents],
+        }
+        async with self._sem:
+            resp = await self._send("POST", "embeddings", json=body)
+        try:
+            rows = sorted(resp.json()["data"], key=lambda row: row["index"])
+            vectors = [[float(x) for x in row["embedding"]] for row in rows]
+        except (ValueError, KeyError, TypeError) as e:
+            raise PermanentBackendError(f"{self.name}: malformed embeddings response") from e
+        if len(vectors) != len(request.documents) + 1:
+            raise PermanentBackendError(
+                f"{self.name}: embeddings response has {len(vectors)} vectors for "
+                f"{len(request.documents) + 1} inputs"
+            )
+        return vectors
+
+    async def rerank(self, request: ScoreRequest) -> list[float]:
+        """CRL-171: `POST rerank` in the Cohere shape (vLLM's `/v1/rerank`, llama.cpp's `/v1/rerank`
+        alias of `/reranking`): `{model, query, documents, top_n}` to `{results: [{index,
+        relevance_score}]}`, every document scored."""
+        body = request.extra | {
+            "model": request.model,
+            "query": request.query,
+            "documents": request.documents,
+            "top_n": len(request.documents),
+        }
+        async with self._sem:
+            resp = await self._send("POST", "rerank", json=body)
+        scores: list[float | None] = [None] * len(request.documents)
+        try:
+            for row in resp.json()["results"]:
+                index = int(row["index"])
+                if index < 0:
+                    raise IndexError(index)
+                scores[index] = float(row["relevance_score"])
+        except (ValueError, KeyError, TypeError, IndexError) as e:
+            raise PermanentBackendError(f"{self.name}: malformed rerank response") from e
+        if any(s is None for s in scores):
+            raise PermanentBackendError(f"{self.name}: rerank response leaves documents unscored")
+        return [s for s in scores if s is not None]
 
     async def list_models(self) -> list[str]:
         resp = await self._send("GET", "models")

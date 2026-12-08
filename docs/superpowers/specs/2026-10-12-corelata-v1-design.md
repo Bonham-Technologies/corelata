@@ -375,6 +375,16 @@ render as `writer/v2` and `auditor/v3`, and the OCR versions after them likewise
 `corelata run` without a project has no project memory; a bench scenario has it when it lists
 `prior_reports` (CRL-121, §13).
 
+CRL-171 amendment (ranking): `roles.ranker` (optional, unset by default) names an embeddings or
+rerank model (`models.<key>.kind`) on the customer's own server. A report run then scores every
+unit of its own sources against the statement once, after ingest (stage `ranking`); the gate's
+units are prioritised by that score instead of lexical overlap (document order breaking a tie,
+the same budget cut), and the writer receives, beside each digest, the digested sources' highest
+scored units in full up to `pipeline.ranking.writer_budget_tokens`, after its other units in
+document order. A ranker that fails falls back to a BM25-style lexical weighting and degrades the
+run (R-M11-2). Only the run's own sources are scored and nothing is kept between runs (§2.3).
+Unset, every payload and the trace are those sent before. Rulings: `docs/crl-171-followups.md`.
+
 ### §7.5 Error handling
 
 - Structured-output failure: one repair turn (copied `AgentRunner`), then one stage retry, then `failed` with the `StructuredOutputError` recorded.
