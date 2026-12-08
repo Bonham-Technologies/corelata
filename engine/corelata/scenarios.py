@@ -152,6 +152,8 @@ class ScenarioExpect(_Strict):
     changes_from_previous: list[str] | None = None
     # CRL-168: a check of an edited report's counts and flagged removals
     edits: ScenarioEdits | None = None
+    # CRL-171: the delivered report's claims cite at least these unit refs (cited-unit recall)
+    cited_units: list[str] | None = Field(None, min_length=1)
 
     @model_validator(mode="after")
     def _one_form_each(self) -> "ScenarioExpect":
@@ -504,7 +506,23 @@ def compare(scenario: Scenario, record: RunRecord) -> list[str]:
         check("changes_from_previous", sorted(set(e.changes_from_previous)), actual)
     if e.edits is not None:
         out += _compare_edits(e.edits, record)
+    if e.cited_units is not None:
+        out += _compare_cited(e.cited_units, record)
     return out
+
+
+def _compare_cited(expected: list[str], record: RunRecord) -> list[str]:
+    """CRL-171: the units the delivered report should cite and does not."""
+    if record.report is None:
+        return ["cited_units: no report was delivered"]
+    cited = {r for c in record.report.claims for r in c.evidence}
+    missing = [r for r in expected if r not in cited]
+    if not missing:
+        return []
+    return [
+        f"cited_units: not cited: {', '.join(missing)} ({len(expected) - len(missing)} of "
+        f"{len(expected)} cited)"
+    ]
 
 
 def _compare_edits(expected: ScenarioEdits, record: RunRecord) -> list[str]:

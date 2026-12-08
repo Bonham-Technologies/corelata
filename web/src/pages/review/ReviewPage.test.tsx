@@ -8,6 +8,7 @@ import {
   claimProvenance,
   degradedReportJson,
   findings,
+  matrixReportJson,
   PARENT_RUN_ID,
   parentReportJson,
   project,
@@ -64,6 +65,42 @@ it("shows the title, status and tabs for a completed run, with the claim in the 
   expect(router.state.location.search).toBe("?claim=c3&tab=audit");
   expect(banner()).not.toHaveTextContent("Delivered without a full check");
 }, 15_000);
+
+it("shows the hypotheses matrix in its own tab when the report has one (CRL-149)", async () => {
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}`, () =>
+      HttpResponse.json(runProgress({ state: "completed", status: "clean" })),
+    ),
+    http.get(`*/api/runs/${RUN_ID}/report`, () => HttpResponse.text(reportHtml)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () => HttpResponse.json(matrixReportJson)),
+    ...tabHandlers,
+  );
+  const { router, user } = renderApp(`/runs/${RUN_ID}/review?tab=hypotheses`);
+  const table = await screen.findByRole("table", { name: "Hypotheses by evidence" });
+  const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
+  expect(tabs).toEqual(["Claims", "Hypotheses", "Standards", "Process", "Sources"]);
+  expect(screen.getByRole("tab", { name: "Hypotheses" })).toHaveAttribute("aria-selected", "true");
+  expect(within(table).getAllByRole("row")).toHaveLength(3);
+  // a claim's id opens it in the Claims tab
+  await user.click(within(table).getByRole("button", { name: "Claim c3: show its evidence" }));
+  expect(router.state.location.search).toBe("?tab=provenance&claim=c3");
+  expect(screen.getByRole("tab", { name: "Claims" })).toHaveAttribute("aria-selected", "true");
+}, 15_000);
+
+it("has no Hypotheses tab for a report without the matrix (CRL-149)", async () => {
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}`, () =>
+      HttpResponse.json(runProgress({ state: "completed", status: "clean" })),
+    ),
+    http.get(`*/api/runs/${RUN_ID}/report`, () => HttpResponse.text(reportHtml)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () => HttpResponse.json(reportJson)),
+    ...tabHandlers,
+  );
+  renderApp(`/runs/${RUN_ID}/review?tab=hypotheses`);
+  expect(await screen.findByRole("list", { name: "Claims" })).toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Hypotheses" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "Claims" })).toHaveAttribute("aria-selected", "true");
+});
 
 it("sends the analyst to the progress screen while the run is not complete", async () => {
   server.use(

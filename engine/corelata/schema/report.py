@@ -137,10 +137,52 @@ class Section(BaseModel):
     paragraphs: list[Paragraph]
 
 
-class Alternative(BaseModel):
+# `Alternative` without the hypotheses matrix's fields (CRL-149): the per-call schema a template
+# without the `hypotheses_matrix` section sends is built on it (`stages/report_schema.py`), so
+# that schema is the one sent before the matrix existed. No docstring: the per-call schema's
+# `Alternative` never had a description.
+class AlternativeCore(BaseModel):
     hypothesis: str
     assessment: str
     claim_ids: list[str] = Field(default_factory=list)
+
+
+def _no_ids(ids: list[str]) -> bool:
+    return not ids
+
+
+def _unset(flag: bool) -> bool:
+    return not flag
+
+
+_CONSISTENT = "Ids of the claims consistent with this hypothesis"
+_INCONSISTENT = "Ids of the claims inconsistent with this hypothesis"
+
+
+class Alternative(AlternativeCore):
+    # CRL-149: the alternative's column of the hypotheses matrix, asked for when the template
+    # has a `hypotheses_matrix` section. Empty lists and an unset flag are left out of every
+    # dump, so an alternative without them serialises exactly as it did before they existed.
+    consistent: list[str] = Field(default_factory=list, description=_CONSISTENT, exclude_if=_no_ids)
+    inconsistent: list[str] = Field(
+        default_factory=list,
+        description=f"{_INCONSISTENT}: the evidence that tells it apart from the main judgment",
+        exclude_if=_no_ids,
+    )
+    no_discriminating_evidence: bool = Field(
+        False,
+        description="True only when no claim is inconsistent with this hypothesis, so nothing "
+        "in the evidence tells it apart from the main judgment",
+        exclude_if=_unset,
+    )
+
+
+class HypothesisEvidence(BaseModel):
+    """The main judgment's column of the hypotheses matrix (CRL-149): how the claims bear on the
+    report's main judgment, its first key judgment."""
+
+    consistent: list[str] = Field(default_factory=list, description=_CONSISTENT)
+    inconsistent: list[str] = Field(default_factory=list, description=_INCONSISTENT)
 
 
 class ChangeKind(StrEnum):
@@ -290,6 +332,14 @@ class ReportBody(ReportBodyWithChanges):
         description="Developments that would move a key judgment or an alternative; at least "
         "one for each key judgment below high confidence",
         exclude_if=_empty,
+    )
+    # CRL-149: asked for when the template has a `hypotheses_matrix` section, with each
+    # alternative's `consistent`, `inconsistent` and `no_discriminating_evidence`; None is left
+    # out of every dump, so a report without it serialises exactly as it did before.
+    main_judgment_evidence: HypothesisEvidence | None = Field(
+        None,
+        description="How the claims bear on the main judgment, the first key judgment",
+        exclude_if=_none,
     )
 
 

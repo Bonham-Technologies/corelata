@@ -490,6 +490,30 @@ export const reportJson: ReportJson = {
   },
 };
 
+/** A report whose pack has the `hypotheses_matrix` section (CRL-149): the main judgment and two
+ * alternatives weighed against its claims, the second flagged as having no discriminating
+ * evidence. */
+export const matrixReportJson: ReportJson = {
+  ...reportJson,
+  key_judgments: [
+    { text: "Shippers will gain capacity.", confidence: "moderate", claim_ids: ["c3"] },
+  ],
+  alternatives: [
+    {
+      hypothesis: "Capacity stays flat.",
+      assessment: "Unlikely.",
+      claim_ids: ["c1"],
+      inconsistent: ["c1"],
+    },
+    {
+      hypothesis: "Traffic moves to Burgas.",
+      assessment: "Remote.",
+      no_discriminating_evidence: true,
+    },
+  ],
+  main_judgment_evidence: { consistent: ["c1", "c3"], inconsistent: [] },
+};
+
 /** The original's report, titled apart from the revised one's (CRL-102). */
 export const parentReportJson: ReportJson = {
   ...reportJson,

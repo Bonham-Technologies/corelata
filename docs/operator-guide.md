@@ -200,6 +200,41 @@ backends:
   error. Leave it out for a server that needs no key.
 - `max_concurrency` (default 4) caps simultaneous requests to that server; `timeout_s` (default
   120) is the time allowed for one request. Raise `timeout_s` for a slow server or a long report.
+  A run uses the cap: the digests of long sources are requested up to `max_concurrency` at a time
+  (CRL-170). Set it to the number of requests the server really processes at once, so that
+  waiting requests do not spend their `timeout_s` in the server's queue. Set it to 1 for a server
+  with one slot, such as a llama.cpp server started with `--parallel 1` or Ollama serving one
+  request at a time (`OLLAMA_NUM_PARALLEL=1`, common on a CPU-only machine); for a llama.cpp
+  server with more slots, use its `--parallel` value. A vLLM server or a hosted API takes the
+  default or more. Lower it, too, when requests that used to finish now time out, or when the
+  server answers 429 or 503.
+- `stream: true` (CRL-148; default off) reads each reply as the server writes it, as server-sent
+  events, instead of waiting for the whole of it. Turn it on for a server whose replies take long
+  in total, such as a reasoning model's. The stored reply and the trace are the ones a whole
+  reply gives; whether replies stream is not part of the config hash. While a backend streams:
+  - `timeout_s` is the longest wait for the next piece of the reply, not for the whole of it:
+    a reply that takes ten minutes succeeds as long as the server never goes quiet for longer
+    than `timeout_s`. The first piece counts too, so on a server that holds back the reply
+    until the prompt is read, leave room for that.
+  - `total_timeout_s` bounds the whole reply (unset by default: no limit beyond
+    `max_output_tokens` and `timeout_s`). Set it to stop a model that keeps generating; a call
+    that hits it is retried like a timeout. It is a configuration error without `stream: true`.
+  - Each request carries `stream: true` and `stream_options: {include_usage: true}`, so the
+    server sends the token usage in its last piece; a server that sends none leaves the call's
+    token counts empty, as for a whole reply without usage. A reply cut at
+    `max_output_tokens` (`finish_reason: length`) is read from the last piece as before.
+  - A cancel ends the run within about a second, also in the middle of a stage: the run asks
+    every half second, the model call in flight is dropped and its connection closed, so the
+    server can stop generating (vLLM and most servers stop a request whose client hung up).
+    That stage is recorded with the error `cancelled while it ran`, and the call it cut is not
+    recorded. This holds for every stage of a run once any backend has `stream: true`, the
+    likelihood probe, the ranking and the re-digest after an oversize reply included; with
+    none, a cancel waits for the current stage to end, as before. A poll that fails while a
+    stage runs (the database briefly unreachable) is logged as a warning and the stage goes on.
+
+  `corelata doctor` builds the backends a run builds, so its probes stream when the backend
+  does. Check that your server accepts streamed requests with `stream_options` before you turn
+  it on (`corelata doctor` reports a refused request).
 
 ### Models and roles
 
@@ -247,9 +282,9 @@ roles:
   (`reasoning_effort: low` for gpt-oss and OpenAI-family servers). The keys Corelata sets itself
   are refused when the config loads, each with the setting to use instead: `model` (`name`),
   `messages`, `response_format` (`structured_output`), `temperature`, `max_tokens`
-  (`max_output_tokens`) and `stream` (Corelata reads one whole reply), and with them `n`,
-  `tools`, `tool_choice`, `functions` and `function_call`, since Corelata reads the text of one
-  choice only. Values must be plain JSON (strings, numbers, booleans, lists and mappings; quote
+  (`max_output_tokens`) and `stream` and `stream_options` (`backends.<name>.stream`), and with
+  them `n`, `tools`, `tool_choice`, `functions` and `function_call`, since Corelata reads the
+  text of one choice only. Values must be plain JSON (strings, numbers, booleans, lists and mappings; quote
   a date). `corelata doctor` sends them too. They shape the output, so they are part of the
   config hash; never put a key or other secret here (use `api_key_env`), since the config is
   stored with every run.
@@ -292,6 +327,55 @@ roles:
   line, "model <key> verifier schema". A dedicated checker model such as Bespoke-MiniCheck is
   your own choice to serve and name here; Corelata ships none (MiniCheck's licence is
   non-commercial), and it is asked through the same chat prompt as any other model.
+- `ranker` (CRL-171, optional, off by default) chooses which passages the models read in full.
+  Without it the gate reads the passages that share the most words with the value statement
+  first, up to `pipeline.gate_unit_budget_tokens`, and the writer knows a long (digested) source
+  only from its digest, so a passage that says the same thing in other words can be missed. Point
+  `roles.ranker: { model: <key> }` at a model your own embeddings or rerank server serves, with
+  `kind: embeddings` (`POST <base_url>/embeddings`, the OpenAI shape: vLLM, llama.cpp
+  `--embeddings`, TEI's OpenAI route) or `kind: rerank` (`POST <base_url>/rerank`, the Cohere
+  shape `{model, query, documents, top_n}` to `{results: [{index, relevance_score}]}`: vLLM, and
+  llama.cpp started with `--reranking`, which answers `/v1/rerank` as well as `/reranking`).
+  Every other role needs a `kind: chat` model (the default); every command that loads the
+  config refuses a mix-up. Each run then scores every passage of its own sources against the
+  value statement once, after reading the sources (embeddings: the cosine of the statement's
+  vector and the passage's; rerank: the server's score), in requests of
+  `pipeline.ranking.batch_units` passages (32) sent side by side up to the backend's
+  `max_concurrency`, with the backend's `timeout_s`, key and the `retry` policy as for any call,
+  and the model's `request_extra` in each body. A passage longer than the model's
+  `context_window` is scored on its beginning. The gate then reads the highest scored first (the
+  same budget cut), and beside each digest the writer reads that source's highest scored
+  passages in full, up to `pipeline.ranking.writer_budget_tokens` (4000; 0 adds none), so it
+  can cite them and, with `evidence_quotes: required`, quote them as it quotes any passage it
+  read in full. That budget comes on top of `writer_unit_budget_tokens` in the writer's
+  window. Only the run's own passages are scored and nothing is kept: it is no search over your
+  holdings. When the ranker fails or times out after the retries, the run scores the passages
+  by a BM25-style weighting of the statement's words instead, delivers as usual, and the report
+  lists "ranker unavailable, passages chosen by lexical weighting" under "Stages incomplete at
+  delivery". Unset, nothing is sent and runs, prompts and the config hash are exactly as before.
+  The review screen's Process tab shows "Passages chosen by <model>" with each passage's rank
+  and score (`corelata trace` prints the same); `corelata doctor` sends the ranker's model one
+  small embeddings or rerank call in place of the test completion. Set the ranker's backend
+  `timeout_s` low (10 to 30 seconds): a ranker that hangs delays every run until the retries
+  give up. Embeddings and rerank replies never stream: on a backend with `stream: true` (CRL-148)
+  the ranker's calls are sent without `stream`, `timeout_s` bounds each whole reply as on a
+  backend that does not stream, and `total_timeout_s` does not apply to them.
+
+  ```yaml
+  backends:
+    rank: { base_url: http://reranker:8000/v1, timeout_s: 20 }
+  models:
+    ranker: { backend: rank, name: BAAI/bge-reranker-v2-m3, kind: rerank, context_window: 8192 }
+  roles:
+    ranker: { model: ranker }
+  pipeline:
+    ranking: { writer_budget_tokens: 4000, batch_units: 32 }
+  ```
+
+  To see what it changes on your models, run the real scenario set with and without it:
+  `corelata bench --scenarios real --only paraphrased-evidence --only
+  long-source-buried-figure`, then the same with `--without-ranker`; each scenario names the
+  passage the report should cite (`cited_units`) and the gate verdict it should reach.
 
 ### Standards packs
 
@@ -395,6 +479,26 @@ config/packs/icd203-base/
   pack without them runs, prompts and renders exactly as before; installed packs are never
   overwritten on upgrade, so add them to your own `template.yaml`. A check run (`corelata
   check`) is not held to them: a report someone else wrote has no such entries to map.
+- **Hypotheses matrix (ICD 203).** A template whose `section_order` lists `hypotheses_matrix`
+  has the writer weigh the main judgment (the first key judgment) and each alternative against
+  the claims: for each, the claims consistent with it and those inconsistent with it, and for an
+  alternative that no claim tells apart from the main judgment, the flag
+  `no_discriminating_evidence`. The review screen then has a Hypotheses tab: one row per claim
+  and one column per hypothesis, each cell "Consistent", "Inconsistent" or "Not assessed". The
+  Markdown, HTML and Word renders do not show the matrix, so where the section stands in the
+  order does not matter:
+
+  ```yaml
+  section_order: [title, handling_marking, key_judgments, scope_note, sources, source_summary,
+                  analysis, alternatives, hypotheses_matrix, gaps_and_indicators]
+  ```
+
+  A claim id that names no claim is sent back to the writer to repair before the draft is
+  accepted, and the engine fails `icd203.tc.4` for an alternative with no inconsistent claim and
+  no flag (`engine check: alternative 1 (...) has no inconsistent claim and is not flagged as
+  having no discriminating evidence`). The base pack does not list it, and a pack without it
+  runs, prompts and renders exactly as before; add it to your own `template.yaml`. A check run is
+  not held to it.
 - `draft: true` marks a profile that is still under review. A run cannot use a draft profile;
   remove the flag when the team has approved it.
 - `standards.default_pack` (default `icd203-base`) and `standards.default_profile` choose what a
@@ -463,7 +567,8 @@ pipeline:
   findings that remain open are marked as such. Revision rounds, under More options on the
   project page, starts at this value, and the analyst can change it for one run.
 - Sources longer than `digest_threshold_tokens` are condensed into digests of at most
-  `digest_chunk_tokens` per request before the writer sees them; `writer_unit_budget_tokens` and
+  `digest_chunk_tokens` per request before the writer sees them (the requests go to the writer's
+  server up to its `max_concurrency` at a time); `writer_unit_budget_tokens` and
   `gate_unit_budget_tokens` limit how much full text the writer and the gate are given.
 - Raise the budgets when your models have a large context window and reports lose detail; lower
   them for a small window or a slow server. Keep them well inside `context_window`.
@@ -929,7 +1034,7 @@ The command line is inside the containers. These work against the running stack:
 
 ```sh
 docker compose exec api corelata status <run-id>        # state, stages, usage; add --json
-docker compose exec api corelata cancel <run-id>        # a running run stops after its stage
+docker compose exec api corelata cancel <run-id>        # stops after its stage (mid-stage when streaming)
 docker compose exec api corelata review <run-id> --accept
 docker compose exec api corelata review <run-id> --return --note "Say more about the tariffs"
 docker compose exec api corelata export <run-id> --out /data/files/export-<run-id>
@@ -974,7 +1079,8 @@ stopped responding; it starts over when a worker is running again, or cancel it 
 message lasting longer means no worker is running: check `docker compose ps worker`.
 
 **Cancelling a run whose worker died.** A cancel (`corelata cancel <run-id>`, or **Stop writing…**)
-stops a running run at its next stage. If the worker running it was killed or its host went
+stops a running run at its next stage (within about a second, mid-stage, when a backend streams:
+section "Model servers"). If the worker running it was killed or its host went
 down, the run's job is still marked as taken by that worker: the first cancel only records the
 request. The command prints `run <id>: cancel requested; it stops after the current stage`, and
 on the screen the **Stop writing…** button is replaced by the text "Stopping after the current
@@ -1066,7 +1172,10 @@ docker compose exec api corelata bench --concurrency 4 --store-io --out /data/fi
 ```
 
 The table's `gate` column shows the gate's verdict (`supported · thin`, `rejected ·
-insufficient`) and, when it disagrees with the scenario, the gate's first reason. An interrupted
+insufficient`) and, when it disagrees with the scenario, the gate's first reason. The `stage
+time` line under the totals gives each stage's wall time summed over every run (CRL-170), and
+`bench.json` keeps each run's under `stage_s`; compare it between two benches to see where a
+model, a server or a `max_concurrency` change gained or lost time. An interrupted
 bench leaves a `bench.json` with the runs that finished. A run whose last audit degraded
 leaves the rule sets unscored and counts as a disagreement. A run that could not execute shows
 `err` and the start of its error in the table, and the whole error under `errors` at the end.

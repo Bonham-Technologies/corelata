@@ -1,3 +1,5 @@
+from datetime import UTC, datetime, timedelta
+
 from corelata.bench import SCENARIOS_DIR
 from corelata.bench.schema import GateResult, Rate, RuleTally, RunResult, ScenarioResult
 from corelata.bench.score import error_result, score_run, summarize
@@ -277,3 +279,26 @@ async def test_score_run_keeps_the_gate_verdict(make_config):
     no_gate = record.model_copy(update={"gate": None})
     assert score_run(scenario, no_gate, repeat=1, duration_s=0, tallies={}).gate is None
     assert RunResult.model_validate({"repeat": 1, "ok": True}).gate is None  # older bench.json
+
+
+async def test_a_run_reports_wall_time_per_stage(make_config):
+    """CRL-170: each stage's wall time, summed over its iterations and attempts, in the order the
+    run first entered it; the summary adds them up over the runs."""
+    scenario, record = await _record("unsourced-fixed-one-loop", make_config)
+    t0 = datetime(2026, 10, 14, 12, 0, tzinfo=UTC)
+    seconds = {"ingesting": 1.5, "gating": 0.25, "drafting": 2.0, "conveying": 0.5}
+    for k, stage in enumerate(record.stages):
+        stage.started_at = t0 + timedelta(seconds=10 * k)
+        stage.finished_at = stage.started_at + timedelta(seconds=seconds.get(stage.stage, 1.0))
+    run = _score(scenario, record)
+    order = list(dict.fromkeys(s.stage for s in record.stages))
+    assert list(run.stage_s) == order and order[:3] == ["ingesting", "gating", "drafting"]
+    drafts = sum(1 for s in record.stages if s.stage == "drafting")
+    assert drafts == 2 and run.stage_s["drafting"] == 4.0  # the draft and its revision
+    assert run.stage_s["ingesting"] == 1.5 and run.stage_s["gating"] == 0.25
+    err = error_result(repeat=2, error="boom", duration_s=0.1)
+    assert err.stage_s == {}
+    summary = summarize(
+        [ScenarioResult(name="a", description="", runs=[run, run, err])], duration_s=1
+    )
+    assert summary.stage_s == {name: 2 * s for name, s in run.stage_s.items()}

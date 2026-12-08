@@ -47,6 +47,20 @@ def _write_report(out_dir: Path, report: BenchReport) -> None:
     os.replace(tmp, out_dir / "bench.json")
 
 
+def bench_models(cfg: CorelataConfig) -> dict[str, str]:
+    """Role -> model id sent to the server, the ranker's too when it is set (CRL-171), so two
+    benches with and without it can be told apart."""
+    models = {
+        role: cfg.models[key].name or key
+        for role, key in cfg.roles.all_roles()
+        if role != "profiler"
+    }
+    if cfg.roles.ranker is not None:
+        key = cfg.roles.ranker.model
+        models["ranker"] = cfg.models[key].name or key
+    return models
+
+
 async def run_bench(
     cfg: CorelataConfig,
     scenarios: list[Scenario],
@@ -85,11 +99,7 @@ async def run_bench(
             started_at=started,
             finished_at=now(),
             config_hash=config_hash(cfg),
-            models={
-                role: cfg.models[key].name or key
-                for role, key in cfg.roles.all_roles()
-                if role != "profiler"
-            },
+            models=bench_models(cfg),
             scenarios_dir=str(scenarios_dir),
             repeat=repeat,
             scenarios=results,

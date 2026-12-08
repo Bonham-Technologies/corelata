@@ -9,7 +9,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Literal
 
 from corelata.llm.payload import parse_input
-from corelata.testing.synthetic import chat_completion, synthetic_response
+from corelata.testing.synthetic import (
+    chat_completion,
+    synthetic_embeddings,
+    synthetic_rerank,
+    synthetic_response,
+)
+
+# CRL-171: the ranker's endpoints, as vLLM (`/v1/embeddings`, `/rerank`, `/v1/rerank`,
+# `/v2/rerank`) and llama.cpp (`/reranking`) serve them
+_EMBEDDINGS = ("/embeddings",)
+_RERANK = ("/rerank", "/reranking")
 
 # CRL-140: how a reasoning model's server returns its reasoning. `reasoning` (vLLM now) and
 # `reasoning_content` (vLLM before, DeepSeek's API) are fields beside the content; `think` is a
@@ -18,6 +28,8 @@ ReasoningMode = Literal["reasoning", "reasoning_content", "think"]
 REASONING_MODES: tuple[ReasoningMode, ...] = ("reasoning", "reasoning_content", "think")
 # braces on purpose: a reply whose <think> block holds some must still parse at the first turn
 FAKE_REASONING = 'The units support the statement; reply as {"verdict": ...}, nothing else {}.'
+# CRL-148: a streamed reply's text arrives in pieces of this many characters
+CHUNK_CHARS = 16
 
 
 class _Server(ThreadingHTTPServer):
@@ -29,6 +41,9 @@ class _Server(ThreadingHTTPServer):
     delay_s: float
     needs_repair: bool
     reasoning: ReasoningMode | None
+    chunk_delay_s: float
+    chunk_chars: int
+    disconnects: int
     lock: threading.Lock
     in_flight: int
     max_in_flight: int
@@ -48,10 +63,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": {"message": f"no route {self.path}"}})
 
     def do_POST(self) -> None:
-        if not self.path.rstrip("/").endswith("/chat/completions"):
+        path = self.path.rstrip("/")
+        if not path.endswith(("/chat/completions", *_EMBEDDINGS, *_RERANK)):
             self._send(404, {"error": {"message": f"no route {self.path}"}})
             return
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        if not path.endswith("/chat/completions"):
+            with self.server.lock:
+                if self.server.keep_requests:
+                    self.server.requests.append(body)
+            self._score(path, body)
+            return
         with self.server.lock:
             if self.server.keep_requests:
                 self.server.requests.append(body)
@@ -95,7 +117,71 @@ class _Handler(BaseHTTPRequestHandler):
         completion = chat_completion(content, finish_reason=reason)
         if mode in ("reasoning", "reasoning_content"):
             completion["choices"][0]["message"][mode] = FAKE_REASONING
-        self._send(200, completion)
+        if body.get("stream") is True:
+            self._stream(completion, body)
+        else:
+            self._send(200, completion)
+
+    def _stream(self, completion: dict[str, Any], body: dict[str, Any]) -> None:
+        """The completion as server-sent events, as vLLM sends them (CRL-148): a role chunk,
+        the reasoning and then the content in pieces, a finish chunk, the usage when the request
+        asks `stream_options.include_usage`, and `[DONE]`. A client that hangs up mid-stream
+        is counted in `disconnects`."""
+        choice = completion["choices"][0]
+        message = choice["message"]
+        base = {"id": completion["id"], "object": "chat.completion.chunk", "model": body["model"]}
+        deltas: list[dict[str, Any]] = [{"role": "assistant", "content": ""}]
+        for field in ("reasoning", "reasoning_content", "content"):
+            text = message.get(field) or ""
+            size = self.server.chunk_chars
+            deltas += [{field: text[i : i + size]} for i in range(0, len(text), size)]
+        chunks = [
+            {**base, "choices": [{"index": 0, "delta": d, "finish_reason": None}]} for d in deltas
+        ]
+        finish = {"index": 0, "delta": {}, "finish_reason": choice["finish_reason"]}
+        chunks.append({**base, "choices": [finish]})
+        options = body.get("stream_options")
+        if isinstance(options, dict) and options.get("include_usage") is True:
+            chunks.append({**base, "choices": [], "usage": completion["usage"]})
+        events = [f"data: {json.dumps(c, ensure_ascii=False)}\n\n" for c in chunks]
+        events.append("data: [DONE]\n\n")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        try:
+            for event in events:
+                if self.server.chunk_delay_s:
+                    time.sleep(self.server.chunk_delay_s)
+                self.wfile.write(event.encode("utf-8"))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            with self.server.lock:
+                self.server.disconnects += 1
+            self.close_connection = True
+
+    def _score(self, path: str, body: dict[str, Any]) -> None:
+        """CRL-171: OpenAI's embeddings shape, or the Cohere rerank shape vLLM and llama.cpp
+        share, from the synthetic ranker."""
+        try:
+            if path.endswith(_EMBEDDINGS):
+                inputs = body["input"]
+                texts = [inputs] if isinstance(inputs, str) else list(inputs)
+                data = [
+                    {"object": "embedding", "index": i, "embedding": v}
+                    for i, v in enumerate(synthetic_embeddings(texts))
+                ]
+                reply: dict[str, Any] = {"object": "list", "data": data}
+            else:
+                scores = synthetic_rerank(body["query"], list(body["documents"]))
+                top = body.get("top_n") or len(scores)
+                order = sorted(range(len(scores)), key=lambda i: -scores[i])[:top]
+                reply = {"results": [{"index": i, "relevance_score": scores[i]} for i in order]}
+        except (ValueError, KeyError, TypeError) as e:
+            self._send(400, {"error": {"message": str(e)}})
+            return
+        reply["usage"] = {"prompt_tokens": 10, "total_tokens": 10}
+        self._send(200, reply)
 
     def _send(self, status: int, obj: dict[str, Any]) -> None:
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -117,6 +203,8 @@ class FakeOpenAIServer:
         keep_requests: bool = True,
         needs_repair: bool = False,
         reasoning: ReasoningMode | None = None,
+        chunk_delay_s: float = 0.0,
+        chunk_chars: int = CHUNK_CHARS,
     ) -> None:
         self._server = _Server((host, port), _Handler)
         self._server.models = list(models)
@@ -126,6 +214,9 @@ class FakeOpenAIServer:
         self._server.delay_s = delay_s
         self._server.needs_repair = needs_repair
         self._server.reasoning = reasoning
+        self._server.chunk_delay_s = chunk_delay_s
+        self._server.chunk_chars = chunk_chars
+        self._server.disconnects = 0
         self._server.lock = threading.Lock()
         self._server.in_flight = 0
         self._server.max_in_flight = 0
@@ -144,6 +235,20 @@ class FakeOpenAIServer:
     def max_in_flight(self) -> int:
         """The most chat requests the server has handled at the same time."""
         return self._server.max_in_flight
+
+    @property
+    def chunk_delay_s(self) -> float:
+        """The wait before each chunk of a streamed reply (CRL-148)."""
+        return self._server.chunk_delay_s
+
+    @property
+    def chunk_chars(self) -> int:
+        return self._server.chunk_chars
+
+    @property
+    def disconnects(self) -> int:
+        """How many clients hung up while their streamed reply was being sent (CRL-148)."""
+        return self._server.disconnects
 
     def start(self) -> "FakeOpenAIServer":
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)

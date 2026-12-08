@@ -47,7 +47,9 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   with its reviewer and time. Every other trace has no `derived_from_run_id`.
 - Outcome: `state` (spec §7.2 state machine; terminal states `completed`, `gate_rejected`,
   `failed`, `cancelled` — a `cancelled` run keeps the stages and model calls made before the
-  analyst's cancel took effect and has no `report`), `status` (`clean` | `findings_open`, completed runs only), `error`.
+  analyst's cancel took effect and has no `report`; with a streamed backend (CRL-148) the cancel
+  can cut a stage, whose last `stages[]` entry then has `ok: false` and the error
+  `cancelled while it ran`, and the model call it cut is not in `llm_calls`), `status` (`clean` | `findings_open`, completed runs only), `error`.
 - Inputs: `value_statement`, `sources[]` (each with its ordered `units[]`: `id`, `text`,
   `locator`, `kind`, `meta`), `digests[]` for sources over the digest threshold,
   `prior_reports[]` (CRL-97, below). A unit OCR read from a scanned PDF page has `meta`
@@ -108,6 +110,8 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   `reasoning_content` field, else a leading `<think>` block of `response`): `reasoning` is the
   model's thinking cut to the model's `reasoning_max_chars`, `reasoning_chars` its whole length
   (larger than `reasoning`'s when cut). Every other call, and every older trace, has neither key.
+  The digest calls are listed in document order (source, then chunk, each chunk's attempts in
+  order), although a run requests the chunks concurrently (CRL-170).
   The trace view (`GET /api/runs/{id}/trace`) shows neither; `response` keeps the reply as the
   model sent it, `<think>` block included.
   Both cover the run's last attempt only. A run whose worker was taken for dead is started over
@@ -222,6 +226,16 @@ judgments or alternatives from 1. They are absent otherwise, and in every older 
 run from this release records `writer` version 8 and `conveyor` version 4 in `prompt_versions`,
 with the sections or without them.
 
+`report.main_judgment_evidence` and each `report.alternatives[]`'s `consistent`, `inconsistent`
+and `no_discriminating_evidence` (CRL-149) are the hypotheses matrix, present when the pack's
+template listed `hypotheses_matrix`: `main_judgment_evidence` is `{consistent, inconsistent}`,
+two lists of claim ids weighed against the main judgment (the first key judgment), and each
+alternative's two lists are claim ids weighed against it, with `no_discriminating_evidence: true`
+when the writer found no claim inconsistent with it. An empty list, an unset flag and a missing
+`main_judgment_evidence` are left out, so they are absent otherwise, and in every older trace; a
+reader takes an absent one as empty. Every run from that release records `writer` version 9 and
+`conveyor` version 5 in `prompt_versions`, with the section or without it.
+
 Renders number the sources in `sources[]` order and cite them by that number in superscript after
 each paragraph or item whose claims cite their units.
 
@@ -265,7 +279,8 @@ the first likelihood term in the key judgment's text, else the `likelihood_term`
 or whose claims cite no unit, is not listed. Each call is an `llm_calls` entry with the role and
 prompt `likelihood_probe`, and `prompt_versions` lists that prompt. The probe is advisory: it
 adds no finding, no degradation and no revision, and a failed call leaves the run as it was.
-Without it the stage, the calls and the prompt are absent and the run is the one made before.
+A cancel that cuts the probe (a streamed backend, CRL-148) records the stage with `ok: false`,
+no `output` and the error `cancelled while it ran`, and the run has no probe result. Without it the stage, the calls and the prompt are absent and the run is the one made before.
 
 ## Derived views
 
@@ -311,6 +326,39 @@ as quote problems are. A verifying stage that still fails after its retry leaves
 row with the error, and `metadata.degradations` gets `verification incomplete after N attempts:
 <error>`. A run without a verifier has no `verifying` stage, no verifier entry in
 `prompt_versions` and no `verifications` key.
+
+## Ranking
+
+With `roles.ranker` set (CRL-171), a report run has a `ranking` stage between `ingesting` and
+`gating` (`iteration` 0), recorded once: every unit of the run's sources (hidden units excepted)
+scored against the value statement by the ranker's embeddings or rerank model. Its `output` is
+`{model, kind, method, units, error}`: the model id sent to the server, its kind (`embeddings` or
+`rerank`), `method` (`ranker` when the scores are the ranker's; `lexical` when the ranker failed
+after the retry policy and the units were scored by a BM25-style weighting of the statement's
+words instead), the number of units scored, and `error`, present only on `lexical`. A `lexical`
+row has `ok: false` and the same `error`, and the delivered report's `metadata.degradations` gets
+`ranker unavailable, passages chosen by lexical weighting: <error>`; the run goes on either way.
+A cancel that cuts the stage (a streamed backend, CRL-148) records it with `ok: false`, no
+`output` and the error `cancelled while it ran`, never a `lexical` row: the run ends cancelled and
+its summary has no `ranking`.
+
+The units chosen by those scores are recorded with the stage that read them, as `ranked_units`:
+`[{ref, score, rank}]`, `score` the unit's score (rounded to six decimals) and `rank` its place
+from 1 among the units it was chosen from.
+
+| Stage output | `ranked_units` |
+|---|---|
+| `gating` | the units the gate read in full, in the order read: the highest scored first, document order breaking a tie, cut at `pipeline.gate_unit_budget_tokens` as before |
+| `drafting` | the units of digested sources the writer read in full beside their digests, the highest scored first until the next would overrun `pipeline.ranking.writer_budget_tokens` (on `lexical`, only units sharing a word with the statement); the writer's input lists them after its other units, in document order |
+
+The writer's input carries those units like any other (`ref`, `text`, `locator`, `source`). With
+`evidence_quotes: required` a claim that cites one must quote it, as it must quote any unit the
+writer read in full (units of digested sources the writer knew only from their digests stay
+exempt). The trace summary's `ranking` (`corelata trace`, the review screen's Process tab under
+"Passages chosen by <model>") holds the `ranking` output with `gate_units` and `writer_units`,
+the last completed gating and drafting stages' `ranked_units`. A run without a ranker, a check
+run and a discovery have no `ranking` stage, no `ranked_units` key and no `ranking` in the
+summary; their units are chosen by lexical overlap exactly as before.
 
 ## Invariants (spec §8.4)
 

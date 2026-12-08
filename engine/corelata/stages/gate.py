@@ -1,24 +1,30 @@
 """The value gate (spec §7.1, §7.2): verify the analyst's statement, or propose statements."""
 
 from corelata.schema import DiscoveryResult, GateVerdict
+from corelata.schema.ranking import RankedUnit
 from corelata.stages.context import StageContext, estimate_tokens
 from corelata.text import key_terms
 
 
 def select_units(ctx: StageContext, budget_tokens: int) -> list[str]:
     """Refs of units from non-digested sources (or digested only for the writer's budget),
-    ranked by overlap with the statement's key terms (then document order), cut when the
-    budget is spent."""
-    terms = key_terms(ctx.value_statement)
-    ranked: list[tuple[int, int, str]] = []
+    ranked by overlap with the statement's key terms, or with `roles.ranker` by the run's
+    ranking (CRL-171), then document order, cut when the budget is spent. With a ranking, the
+    chosen units' scores and ranks are left on `ctx.gate_ranked`."""
+    ranking = ctx.ranking
+    terms = key_terms(ctx.value_statement) if ranking is None else []
+    ranked: list[tuple[float, int, str]] = []
     position = 0
     for source in ctx.sources:
         if source.id in ctx.digests and source.id not in ctx.forced_digests:
             continue
         for ref, unit in zip(source.refs(), source.units, strict=True):
-            folded = unit.text.casefold()
-            overlap = sum(1 for t in terms if t in folded)
-            ranked.append((-overlap, position, ref))
+            if ranking is None:
+                folded = unit.text.casefold()
+                score: float = sum(1 for t in terms if t in folded)
+            else:
+                score = ranking.scores.get(ref, 0.0)
+            ranked.append((-score, position, ref))
             position += 1
     ranked.sort()
     chosen: list[str] = []
@@ -30,6 +36,11 @@ def select_units(ctx: StageContext, budget_tokens: int) -> list[str]:
             break
         chosen.append(ref)
         spent += cost
+    if ranking is not None:
+        ctx.gate_ranked = [
+            RankedUnit(ref=ref, score=round(-neg, 6), rank=i)
+            for i, (neg, _, ref) in enumerate(ranked[: len(chosen)], start=1)
+        ]
     return chosen
 
 

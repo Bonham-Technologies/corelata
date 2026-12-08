@@ -12,6 +12,7 @@ from corelata.llm.types import (
     ContextOverflowError,
     OutputTruncatedError,
     PermanentBackendError,
+    ScoreRequest,
     TransientBackendError,
 )
 
@@ -242,3 +243,72 @@ async def test_malformed_usage_becomes_none(usage):
     body = {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}], "usage": usage}
     resp = await _backend(lambda r: httpx.Response(200, json=body)).chat(_req())
     assert resp.tokens_in is None and resp.tokens_out is None
+
+
+def _score_request(**extra) -> ScoreRequest:
+    return ScoreRequest(model="r1", query="q", documents=["a", "b"], extra=extra)
+
+
+async def test_embeddings_post_the_query_and_documents_in_one_request():
+    """CRL-171: OpenAI's embeddings shape; vectors come back in index order, the query's first."""
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content)
+        data = [{"index": i, "embedding": [float(i), 1.0]} for i in (2, 0, 1)]
+        return httpx.Response(200, json={"data": data})
+
+    vectors = await _backend(handler).embeddings(_score_request(truncate_prompt_tokens=512))
+    assert seen["url"] == "http://x/v1/embeddings"
+    assert seen["body"] == {"model": "r1", "input": ["q", "a", "b"], "truncate_prompt_tokens": 512}
+    assert vectors == [[0.0, 1.0], [1.0, 1.0], [2.0, 1.0]]
+
+
+async def test_rerank_posts_the_cohere_shape_and_scores_every_document():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content)
+        results = [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]
+        return httpx.Response(200, json={"results": results})
+
+    scores = await _backend(handler).rerank(_score_request(model="ignored"))
+    assert seen["url"] == "http://x/v1/rerank"
+    assert seen["body"] == {"model": "r1", "query": "q", "documents": ["a", "b"], "top_n": 2}
+    assert scores == [0.1, 0.9]
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({"data": [{"index": 0}]}, "malformed embeddings response"),
+        ({"data": [{"index": 0, "embedding": [1.0]}]}, "has 1 vectors for 3 inputs"),
+    ],
+)
+async def test_a_bad_embeddings_response_is_permanent(body, message):
+    backend = _backend(lambda r: httpx.Response(200, json=body))
+    with pytest.raises(PermanentBackendError, match=message):
+        await backend.embeddings(_score_request())
+
+
+@pytest.mark.parametrize(
+    ("results", "message"),
+    [
+        ([{"index": 0}], "malformed rerank response"),
+        ([{"index": -1, "relevance_score": 1}], "malformed rerank response"),
+        ([{"index": 5, "relevance_score": 1}], "malformed rerank response"),
+        ([{"index": 0, "relevance_score": 1}], "leaves documents unscored"),
+    ],
+)
+async def test_a_bad_rerank_response_is_permanent(results, message):
+    backend = _backend(lambda r: httpx.Response(200, json={"results": results}))
+    with pytest.raises(PermanentBackendError, match=message):
+        await backend.rerank(_score_request())
+
+
+async def test_a_ranker_error_status_is_classified_like_a_chat_one():
+    backend = _backend(lambda r: httpx.Response(503, text="busy"))
+    with pytest.raises(TransientBackendError):
+        await backend.rerank(_score_request())

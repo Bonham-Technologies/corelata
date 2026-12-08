@@ -459,6 +459,104 @@
       "title": "PriorReport",
       "type": "object"
     },
+    "RankedUnit": {
+      "properties": {
+        "rank": {
+          "description": "Its place among the units it was chosen from, from 1",
+          "title": "Rank",
+          "type": "integer"
+        },
+        "ref": {
+          "description": "The unit chosen, `<source_id>/<unit_id>`",
+          "title": "Ref",
+          "type": "string"
+        },
+        "score": {
+          "description": "Its score: the ranker's, or the lexical weighting's",
+          "title": "Score",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ref",
+        "score",
+        "rank"
+      ],
+      "title": "RankedUnit",
+      "type": "object"
+    },
+    "RankingSummary": {
+      "description": "What the trace summary and the Process tab show of a run's ranking.",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Why the ranker failed; absent when it did not",
+          "title": "Error"
+        },
+        "gate_units": {
+          "description": "The units the gate read in full, in the order chosen (its last call)",
+          "items": {
+            "$ref": "#/$defs/RankedUnit"
+          },
+          "title": "Gate Units",
+          "type": "array"
+        },
+        "kind": {
+          "description": "The ranker model's kind",
+          "enum": [
+            "embeddings",
+            "rerank"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "method": {
+          "description": "`ranker`: the scores are the ranker's; `lexical`: the ranker failed and the units were scored by a BM25-style lexical weighting instead",
+          "enum": [
+            "ranker",
+            "lexical"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "model": {
+          "description": "The ranker's model id, as sent to the server",
+          "title": "Model",
+          "type": "string"
+        },
+        "units": {
+          "description": "The units scored",
+          "title": "Units",
+          "type": "integer"
+        },
+        "writer_units": {
+          "description": "The units of digested sources the writer read in full beside their digests (its last call)",
+          "items": {
+            "$ref": "#/$defs/RankedUnit"
+          },
+          "title": "Writer Units",
+          "type": "array"
+        }
+      },
+      "required": [
+        "model",
+        "kind",
+        "method",
+        "units",
+        "gate_units",
+        "writer_units"
+      ],
+      "title": "RankingSummary",
+      "type": "object"
+    },
     "ReportStatus": {
       "enum": [
         "clean",
@@ -764,6 +862,17 @@
           },
           "title": "Prompt Versions",
           "type": "object"
+        },
+        "ranking": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RankingSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "run_id": {
           "title": "Run Id",

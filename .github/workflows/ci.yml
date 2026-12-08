@@ -200,7 +200,7 @@ jobs:
       # pinned, in requirements.txt too, to api/uv.lock's version (1.46.0 deprecates a module
       # fastapi 0.165.0 imports, which -W error fails on; CRL-197).
       - run: >-
-          CORELATA_FORBID_SKIP=1 uv run --with pyyaml==6.0.4 --with fastapi==0.165.0 --with httpx
+          CORELATA_FORBID_SKIP=1 uv run --with pyyaml==6.0.4 --with fastapi==0.165.1 --with httpx
           --with opentelemetry-api==1.45.3
           python -m pytest ../deploy/hosted/modal ../deploy/hosted/test_smoke.py
           -q -p no:cacheprovider --no-cov --rootdir ../deploy/hosted/modal

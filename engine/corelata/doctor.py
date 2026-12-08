@@ -18,6 +18,7 @@ from corelata.config import (
     CorelataConfig,
     EvidenceQuotes,
     ModelConfig,
+    ModelKind,
     StructuredOutput,
     load_config,
 )
@@ -57,6 +58,7 @@ from corelata.schema import (
 )
 from corelata.stages.audit import auditor_payload
 from corelata.stages.audit_schema import audit_output_type, to_audit_output
+from corelata.stages.rank import score_batch
 from corelata.stages.verify import verifier_payload
 from corelata.standards.loader import PACK_NAME_MAX_LENGTH, PACK_NAME_PATTERN, PackError, list_packs
 from corelata.storage import (
@@ -207,6 +209,13 @@ def verify_probe_payload(quoting: bool) -> dict[str, Any]:
     ]
     return verifier_payload(claim, cited)
 
+
+# CRL-171: the ranker probe, one small embeddings or rerank call as a run sends it
+# (`stages.rank.score_batch`): the probe statement against its unit and an unrelated one.
+RANKER_PROBE_DOCUMENTS = [
+    PROBE_PAYLOAD["units"][0]["text"],
+    "The city council approved a new cycle lane along the harbour front.",
+]
 
 PING_OK = "test completion succeeded"
 ERROR_CHARS = 200  # a server's error text in a check message is cut to this
@@ -601,6 +610,8 @@ async def _model(
         )
     if not probe:
         return _check(label, CheckStatus.PASS, "served"), False
+    if model.kind is not ModelKind.CHAT:
+        return await _ranker(label, key, model, backend), False
     parts: list[DoctorCheck] = []
     reply: ChatResponse | None = None  # the reply in the configured mode, for the reasoning part
     try:
@@ -633,6 +644,27 @@ async def _model(
     worst = max(parts, key=lambda c: _ORDER[c.status])
     fix = next((c.fix for c in parts if c.status is not CheckStatus.PASS), "")
     return _check(label, worst.status, "; ".join(c.message for c in parts), fix), pinged
+
+
+async def _ranker(label: str, key: str, model: ModelConfig, backend: Backend) -> DoctorCheck:
+    """CRL-171: an embeddings or rerank model (the ranker role's) gets one small scoring call
+    instead of the test completion, sent as a run sends it. It fails when the call does: a run
+    would fall back to lexical weighting on every report and name that among its degradations."""
+    try:
+        scores = await score_batch(
+            backend, key, model, PROBE_PAYLOAD["value_statement"], RANKER_PROBE_DOCUMENTS
+        )
+    except BackendError as e:
+        path = "embeddings" if model.kind is ModelKind.EMBEDDINGS else "rerank"
+        return _check(
+            label,
+            CheckStatus.FAIL,
+            f"{model.kind} call failed: {_cut(str(e))}; runs fall back to lexical weighting",
+            f"check that the server serves POST {path} under backends.{model.backend}.base_url "
+            f"for this model, or set models.{key}.kind to what it serves",
+        )
+    shown = ", ".join(f"{s:.3f}" for s in scores)
+    return _check(label, CheckStatus.PASS, f"{model.kind} call succeeded (scores {shown})")
 
 
 def _fixes(key: str, mode: StructuredOutput) -> tuple[str, str]:

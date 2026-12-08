@@ -63,5 +63,30 @@ class Backend(Protocol):
     async def aclose(self) -> None: ...
 
 
+class ScoreRequest(BaseModel):
+    """One request of the optional ranker role (CRL-171): `query` (the value statement) against
+    `documents` (unit texts), to an embeddings or a rerank endpoint. `extra` is the model's
+    `request_extra`, merged into the body under Corelata's own keys."""
+
+    model: str
+    query: str
+    documents: list[str]
+    extra: dict[str, Any] = Field(default_factory=dict)
+
+
+class RankingBackend(Protocol):
+    """What a backend needs for the ranker role (CRL-171), beside `Backend`. The OpenAI-compatible
+    backend has both; a plugin kind without them cannot serve a ranker, and a run falls back to
+    lexical weighting."""
+
+    async def embeddings(self, request: ScoreRequest) -> list[list[float]]:
+        """The query's vector first, then one per document, in order."""
+        ...
+
+    async def rerank(self, request: ScoreRequest) -> list[float]:
+        """One relevance score per document, in document order."""
+        ...
+
+
 # The request was too big for the model: the caller should send less (spec §7.2).
 OVERSIZE_ERRORS: tuple[type[Exception], ...] = (ContextOverflowError, OutputTruncatedError)
