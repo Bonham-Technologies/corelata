@@ -54,7 +54,7 @@ from corelata.stages.structure import REPORT_ID
 from corelata.standards.diff import diff_packs, format_diff
 from corelata.standards.loader import PackError, chain_profiles, load_pack, validate_pack
 from corelata.standards.schema import ResolvedPack
-from corelata.testing.fake_openai import REASONING_MODES, FakeOpenAIServer
+from corelata.testing.fake_openai import CHUNK_CHARS, REASONING_MODES, FakeOpenAIServer
 from corelata.trace import (
     TraceError,
     claim_provenance,
@@ -226,6 +226,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="reason like a reasoning model: in the reasoning or reasoning_content field, or in "
         "a <think> block before the content; chat_template_kwargs: {enable_thinking: false} in "
         "a request turns it off",
+    )
+    fake.add_argument(
+        "--chunk-delay",
+        type=float,
+        default=0.0,
+        metavar="SECONDS",
+        help="when a request streams (stream: true), wait this long before each chunk: a slow "
+        "server whose whole reply takes longer than a backend's timeout_s",
+    )
+    fake.add_argument(
+        "--chunk-chars",
+        type=int,
+        default=CHUNK_CHARS,
+        metavar="N",
+        help=f"characters of text per streamed chunk (default {CHUNK_CHARS})",
     )
     bench = sub.add_parser(
         "bench", help="play the scenario set against the configured models and report agreement"
@@ -913,6 +928,8 @@ def _fake_openai(args: argparse.Namespace) -> int:
         keep_requests=False,
         needs_repair=args.needs_repair,
         reasoning=args.reasoning,
+        chunk_delay_s=args.chunk_delay,
+        chunk_chars=args.chunk_chars,
     )
     print(f"fake OpenAI-compatible server at {server.base_url} (Ctrl+C to stop)", flush=True)
     try:

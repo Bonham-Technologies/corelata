@@ -57,6 +57,18 @@ Corelata is not a search engine over the customer's holdings).
   or three units per source does not hold for these two. The dev stack sets a ranker (the fake
   server answers both endpoints), so the end-to-end journeys and axe scans cover the Process
   tab's section.
+- **R-CRL171-9 (with streaming, CRL-148).** The embeddings and rerank calls never stream: they
+  go through `_send` as whole replies on a backend with `stream: true` too, with neither `stream`
+  nor `stream_options` in the body, and `request_extra` cannot add them (the reserved keys hold for
+  every model kind). `timeout_s` bounds each scoring reply as on a backend that does not stream;
+  `total_timeout_s` bounds a streamed chat reply only and does not apply to them, so on a
+  streamed backend that also serves the ranker, `timeout_s` must cover a whole batch (a separate
+  ranker backend, as the operator guide shows, keeps the two apart). The `ranking` stage runs
+  through `_watched` like every other stage: with a streamed backend a cancel cuts it, cancels
+  its batches, and records the row with `ok: false`, no `output` and `cancelled while it ran`;
+  `rank_units` lets the cancel through (`except Exception` does not catch it), so it is never the
+  lexical fallback. Doctor's ranker probe is `score_batch`, as a run sends it, and its chat probes
+  stream when their backend does.
 
 ## Deferred
 

@@ -10,6 +10,7 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import pytest
 import yaml
 from pydantic import ValidationError
@@ -17,9 +18,10 @@ from pydantic import ValidationError
 from corelata.config import CorelataConfig, config_hash, validate_config
 from corelata.doctor import RANKER_PROBE_DOCUMENTS, run_doctor
 from corelata.llm.agent import CallLog
+from corelata.llm.openai_compat import OpenAICompatBackend
 from corelata.llm.payload import parse_input
 from corelata.llm.registry import build_backends
-from corelata.llm.types import PermanentBackendError, TransientBackendError
+from corelata.llm.types import PermanentBackendError, ScoreRequest, TransientBackendError
 from corelata.pipeline import (
     DEGRADATION_CHARS,
     RANKER_FALLBACK,
@@ -778,3 +780,155 @@ async def test_a_scripted_text_is_a_permanent_ranker_error():
     backend.script("embeddings", "no such model")
     record, _ = await _run(ranked_config("embed-m"), backend=backend)
     assert record.stages[1].error == "no such model"
+
+
+# --- with streaming (CRL-148) ------------------------------------------------------------------
+
+
+def _streamed(cfg: CorelataConfig, **backend) -> CorelataConfig:
+    """`cfg` with every backend streamed (CRL-148)."""
+    data = cfg.model_dump(mode="json", exclude_none=True)
+    for b in data["backends"].values():
+        b.update(stream=True, **backend)
+    return CorelataConfig.model_validate(data)
+
+
+@pytest.mark.parametrize("kind", ["embeddings", "rerank"])
+async def test_a_streamed_backend_sends_the_ranker_no_stream_keys(kind):
+    """Embeddings and rerank replies are whole JSON bodies: on a backend with `stream: true` the
+    scoring calls carry neither `stream` nor `stream_options`, while the chat calls stream, and
+    the fake server answers both from one streaming instance."""
+    with FakeOpenAIServer(chunk_delay_s=0.001) as server:
+        cfg = _streamed(_served_config(server.base_url, kind), total_timeout_s=60)
+        backends = build_backends(cfg)
+        try:
+            record = await run_report(
+                cfg,
+                [text_source("src1", *SHORT), text_source("src2", *LONG)],
+                RunOptions(value_statement=STATEMENT),
+                backends=backends,
+                prompts=PromptLibrary(),
+                log=CallLog(),
+            )
+        finally:
+            for b in backends.values():
+                await b.aclose()
+        scored = [r for r in server.requests if "messages" not in r]
+        chats = [r for r in server.requests if "messages" in r]
+    assert record.state is RunState.COMPLETED and record.stages[1].ok
+    assert scored and all("stream" not in r and "stream_options" not in r for r in scored)
+    assert chats and all(r["stream"] is True for r in chats)
+
+
+@pytest.mark.parametrize("key", ["stream", "stream_options"])
+def test_a_ranker_models_request_extra_cannot_inject_the_stream_keys(key):
+    models = {**RANKER_MODELS, "rerank-m": {**RANKER_MODELS["rerank-m"], "request_extra": {}}}
+    models["rerank-m"]["request_extra"] = {key: True}
+    with pytest.raises(ValidationError, match=f"'{key}' cannot be sent from request_extra"):
+        build_config(models=models)
+
+
+@pytest.mark.parametrize("method", ["embeddings", "rerank"])
+async def test_total_timeout_s_leaves_a_scoring_call_on_timeout_s(method):
+    """A scoring call is a whole reply: `timeout_s` bounds it as on a backend that does not
+    stream, and `total_timeout_s`, which bounds a streamed chat reply, does not apply."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if method == "embeddings":
+            data = [{"index": i, "embedding": [1.0, float(i)]} for i in range(3)]
+            return httpx.Response(200, json={"data": data})
+        results = [{"index": i, "relevance_score": 0.5} for i in range(2)]
+        return httpx.Response(200, json={"results": results})
+
+    backend = OpenAICompatBackend(
+        "gpu-a",
+        "http://x/v1",
+        transport=httpx.MockTransport(handler),
+        stream=True,
+        timeout_s=7,
+        total_timeout_s=0.001,
+    )
+    request = ScoreRequest(model="m", query="q", documents=["a", "b"], extra={"truncate": 1})
+    await getattr(backend, method)(request)
+    await backend.aclose()
+    body = json.loads(seen[0].content)
+    assert "stream" not in body and "stream_options" not in body and body["truncate"] == 1
+    assert seen[0].extensions["timeout"]["read"] == 7
+
+
+@pytest.mark.parametrize("model", ["rerank-m", "embed-m"])
+async def test_with_a_streamed_backend_a_cancel_cuts_the_ranking_stage(model, monkeypatch):
+    """The `ranking` stage is cut like every other stage when a backend streams: its batches are
+    cancelled, the row records the cut, and the cancel never becomes the lexical fallback."""
+    from corelata import pipeline
+
+    monkeypatch.setattr(pipeline, "CANCEL_POLL_S", 0.01)
+    cut: list[int] = []
+
+    class Observer(NullObserver):
+        cancel = False
+
+        async def cancel_requested(self) -> bool:
+            return self.cancel
+
+    observer = Observer()
+
+    class Hangs(FakeBackend):
+        async def _hang(self, method: str, request):
+            self.score_requests.append((method, request))
+            observer.cancel = True
+            try:
+                await asyncio.Event().wait()  # a server that never answers
+            except asyncio.CancelledError:
+                cut.append(1)
+                raise
+
+        async def embeddings(self, request):
+            return await self._hang("embeddings", request)
+
+        async def rerank(self, request):
+            return await self._hang("rerank", request)
+
+    backend = Hangs()
+    cfg = _streamed(ranked_config(model, ranking={"batch_units": 10}))
+    record = await asyncio.wait_for(
+        run_report(
+            cfg,
+            [text_source("src1", *SHORT), text_source("src2", *LONG)],
+            RunOptions(value_statement=STATEMENT),
+            backends={"fake": backend},
+            prompts=PromptLibrary(),
+            log=CallLog(),
+            observer=observer,
+        ),
+        5,
+    )
+    assert record.state is RunState.CANCELLED
+    assert [(s.stage, s.ok, s.error) for s in record.stages] == [
+        ("ingesting", True, None),
+        ("ranking", False, pipeline.CANCELLED_IN_STAGE),
+    ]
+    assert record.stages[1].output is None  # no lexical ranking was recorded
+    assert summarize(record).ranking is None
+    assert len(cut) == len(backend.score_requests) == 5  # every batch was cut
+    assert [_task(r) for r in backend.requests] == ["digest"]  # the gate was never asked
+
+
+async def test_doctor_probes_a_ranker_on_a_streamed_backend_without_the_stream_keys(tmp_path):
+    """Doctor sends what a run sends: the chat models' probes stream, the ranker's call does
+    not."""
+    with FakeOpenAIServer() as server:
+        path = tmp_path / "corelata.yaml"
+        cfg = _streamed(_served_config(server.base_url, "rerank"))
+        data = cfg.model_dump(mode="json", exclude_none=True)
+        data["storage"] = {"path": str(tmp_path / "files")}
+        path.write_text(yaml.safe_dump(data), encoding="utf-8")
+        report = await run_doctor(path)
+        scored = [r for r in server.requests if "messages" not in r]
+        chats = [r for r in server.requests if "messages" in r]
+    statuses = {c.name: c.status for c in report.checks}
+    assert statuses["model rank"] is CheckStatus.PASS and statuses["model chat"] is CheckStatus.PASS
+    assert len(scored) == 1 and "stream" not in scored[0] and "stream_options" not in scored[0]
+    assert chats and all(r["stream"] is True for r in chats)
