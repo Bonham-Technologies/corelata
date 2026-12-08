@@ -38,6 +38,7 @@ from corelata.stages.rank import (
     cosine,
     document_bytes,
     lexical_scores,
+    rank_units,
 )
 from corelata.testing.fake_backend import FakeBackend
 from corelata.testing.fake_openai import FakeOpenAIServer
@@ -318,6 +319,102 @@ async def test_a_failed_batch_stops_the_others_at_once():
     assert record.stages[1].error == "fake: HTTP 500"
     assert record.state is RunState.COMPLETED
     assert len(started) == 5 and len(cancelled) == 4
+
+
+async def test_a_fallback_leaves_no_cancel_request_on_the_run():
+    """The run's own task carries no cancel request after a fallback, so a timeout the run
+    enters later still ends in TimeoutError, and Ctrl-C still reaches the CLI as such (on
+    Python 3.12 a task group over the batches left one behind)."""
+    backend = FakeBackend()
+    backend.script("rerank", PermanentBackendError("fake: HTTP 500"))
+    record, _ = await _run(ranked_config(ranking={"batch_units": 10}), backend=backend)
+    assert record.stages[1].error == "fake: HTTP 500"
+    assert asyncio.current_task().cancelling() == 0
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.01):
+            await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize("cancel_first", [True, False])
+async def test_a_cancel_beside_a_failed_batch_stops_the_run(cancel_first):
+    """A cancel (a stopped worker, Ctrl-C) landing in the same loop tick as a batch failure
+    cancels the run: no fallback, nothing after ranking runs, no batch left running."""
+    loop = asyncio.get_running_loop()
+    run: list[asyncio.Task] = []
+    left: list[int] = []
+    asked: list[int] = []  # the chat requests made by the time the batch failed
+
+    class FailBesideCancel(FakeBackend):
+        async def rerank(self, request):
+            self.score_requests.append(("rerank", request))
+            if len(self.score_requests) > 1:
+                try:
+                    await asyncio.Event().wait()  # a server that never answers
+                finally:
+                    left.append(1)
+            asked.append(len(self.requests))
+            if cancel_first:
+                run[0].cancel()
+            else:
+                loop.call_soon(run[0].cancel)  # after the batch's failure is seen
+            raise PermanentBackendError("fake: HTTP 500")
+
+    backend = FailBesideCancel()
+    run.append(
+        asyncio.create_task(_run(ranked_config(ranking={"batch_units": 10}), backend=backend))
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run[0], 10)
+    assert run[0].cancelled()
+    assert len(backend.score_requests) == 5 and len(left) == 4
+    assert len(backend.requests) == asked[0]  # neither the gate nor the writer was asked
+
+
+async def test_a_second_cancel_while_the_batches_wind_down_still_waits_for_them():
+    """A run cancelled again while its batches are still ending waits for every one of them,
+    then ends cancelled: no scoring request outlives the run."""
+    release = asyncio.Event()
+    started: list[int] = []
+    ended: list[int] = []
+
+    class SlowToStop(FakeBackend):
+        async def rerank(self, request):
+            started.append(1)
+            try:
+                await asyncio.Event().wait()  # a server that never answers
+            except asyncio.CancelledError:
+                await release.wait()  # a request that takes a while to wind down
+                raise
+            finally:
+                ended.append(1)
+            return []  # pragma: no cover - never reached
+
+    run = asyncio.create_task(
+        _run(ranked_config(ranking={"batch_units": 10}), backend=SlowToStop())
+    )
+    for _ in range(1000):
+        if len(started) == 5:
+            break
+        await asyncio.sleep(0)
+    assert len(started) == 5
+    run.cancel()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    run.cancel()
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert not run.done() and ended == []
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run, 10)
+    assert len(ended) == 5
+
+
+async def test_no_units_need_no_scoring_request():
+    backend = FakeBackend()
+    ranking = await rank_units(ranked_config(), {"fake": backend}, STATEMENT, [])
+    assert (ranking.method, ranking.scores, ranking.error) == ("ranker", {}, None)
+    assert backend.score_requests == []
 
 
 async def test_a_long_degradation_line_is_cut():

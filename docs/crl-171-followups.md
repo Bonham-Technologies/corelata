@@ -36,8 +36,15 @@ Corelata is not a search engine over the customer's holdings).
   an oversize retry.
 - **R-CRL171-6 (failure).** Any error from any batch, after the retry policy, leaves the whole
   run on the lexical weighting (no mix of the two); the batches still in flight are
-  cancelled at once, so a dead server costs one batch's retries, not every batch's. The `ranking` row records `ok: false` with the
-  error, the report a degradation line, so its status is `findings_open` like any degraded run.
+  cancelled at once, so a dead server costs one batch's retries, not every batch's; the error
+  recorded is that of the first failed batch in document order. The batches run as plain tasks,
+  not a task group: on Python 3.12 a task group cancels the run's own task when a batch fails,
+  so a cancel of the run (a stopped worker, Ctrl-C) landing beside a batch failure became a
+  fallback and the run went on, and every fallback left a cancel request on the run's task that
+  turned a later timeout into a cancellation. A cancel of the run is never a fallback: it waits
+  for every batch to end, through a second cancel too, then ends the run cancelled. The `ranking`
+  row records `ok: false` with the error, the report a degradation line, so its status is
+  `findings_open` like any degraded run.
   On the fallback a digested source's unit that shares no statement word is never added for the
   writer; the gate's order is the weighting's, then document order.
 - **R-CRL171-7 (doctor).** A non-chat model gets one small scoring call (two passages against the

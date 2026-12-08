@@ -154,6 +154,7 @@ async def rank_units(
     batches = [refs[i : i + size] for i in range(0, len(refs), size)]
     policy = RetryPolicy.from_config(cfg.retry)
     model_id = model.name or key
+    tasks: list[asyncio.Task[list[float]]] = []
     try:
         backend = backends[model.backend]
 
@@ -164,13 +165,19 @@ async def rank_units(
                 sleep=sleep,
             )
 
-        # The first batch that fails decides the fallback, so the task group cancels the rest
-        # at once instead of letting each spend the retry policy on a dead server.
-        async with asyncio.TaskGroup() as group:
-            tasks = [group.create_task(one(b)) for b in batches]
+        # The first batch that fails decides the fallback, so the rest are cancelled at once
+        # instead of each spending the retry policy on a dead server. Not a task group: on
+        # Python 3.12 one cancels the run's own task when a batch fails, which can turn a cancel
+        # of the run into a fallback and leaves a cancel request on the run's task.
+        tasks = [asyncio.ensure_future(one(b)) for b in batches]
+        try:
+            if tasks:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+        finally:
+            await _settle(tasks)
+        if (failure := _first_failure(tasks)) is not None:
+            raise failure
     except Exception as e:  # noqa: BLE001 - whatever the ranker did, the run goes on (CRL-171)
-        if isinstance(e, ExceptionGroup):
-            e = e.exceptions[0]
         return Ranking(
             model=model_id,
             kind=kind,
@@ -182,3 +189,25 @@ async def rank_units(
     for batch, task in zip(batches, tasks, strict=True):
         scores.update(zip(batch, task.result(), strict=True))
     return Ranking(model=model_id, kind=kind, method="ranker", scores=scores)
+
+
+async def _settle(tasks: list[asyncio.Task[list[float]]]) -> None:
+    """Cancel the batches still running and wait until every one has ended, through a cancel of
+    the run too, so no request outlives the stage; such a cancel is raised once they have ended."""
+    for task in tasks:
+        task.cancel()
+    cancelled: asyncio.CancelledError | None = None
+    while not all(task.done() for task in tasks):
+        try:
+            await asyncio.wait(tasks)
+        except asyncio.CancelledError as e:
+            cancelled = e
+    if cancelled is not None:
+        raise cancelled
+
+
+def _first_failure(tasks: list[asyncio.Task[list[float]]]) -> BaseException | None:
+    """The error of the first batch in document order that failed, if one did; every task has
+    ended, and those cancelled have none. Every error is read, so none is reported unretrieved."""
+    errors = [t.exception() for t in tasks if not t.cancelled()]
+    return next((e for e in errors if e is not None), None)
