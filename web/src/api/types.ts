@@ -114,6 +114,22 @@ export type ReportEdits = {
   removed_claims?: { claim_id: string; text: string; key_judgment: boolean }[];
 };
 
+/** How the claims bear on one hypothesis (CRL-149, the engine's `HypothesisEvidence`): the ids
+ * of the claims consistent with it and of those inconsistent with it. */
+export type HypothesisEvidence = { consistent: string[]; inconsistent: string[] };
+
+/** An alternative hypothesis as the delivered report has it (the engine's `Alternative`). Its
+ * column of the hypotheses matrix (CRL-149) is absent when empty: a pack without the
+ * `hypotheses_matrix` section, and every report before it. */
+export type ReportAlternative = {
+  hypothesis: string;
+  assessment: string;
+  claim_ids?: string[];
+  consistent?: string[];
+  inconsistent?: string[];
+  no_discriminating_evidence?: boolean;
+};
+
 /** The delivered report as `report.json` serves it (the engine's `Report`; not in the OpenAPI
  * document because the route returns bytes). Only the fields the review screen reads. */
 export type ReportJson = {
@@ -121,6 +137,10 @@ export type ReportJson = {
   claims: Claim[];
   /** Each source's entry; the details are absent when blank (CRL-96). */
   sources?: ReportSourceEntry[];
+  key_judgments?: { text: string; confidence: string; claim_ids: string[] }[];
+  alternatives?: ReportAlternative[];
+  /** The main judgment's column of the hypotheses matrix (CRL-149); absent without it. */
+  main_judgment_evidence?: HypothesisEvidence;
   metadata: {
     run_id: string;
     pack_name: string;

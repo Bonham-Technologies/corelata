@@ -55,6 +55,16 @@ _CHECKS: list[tuple[str, dict[str, object]]] = [
             "indicators": True,
         },
     ),
+    (  # CRL-149
+        "writer",
+        {
+            "tone": "",
+            "section_order": ["title", "alternatives", "hypotheses_matrix"],
+            "iteration": 0,
+            "extra_guidance": "",
+            "hypotheses_matrix": True,
+        },
+    ),
     ("conveyor", {"tone": "", "heading_style": "plain", "findings": []}),
     (
         "conveyor",
@@ -79,6 +89,10 @@ _CHECKS: list[tuple[str, dict[str, object]]] = [
             "assumptions": True,
             "indicators": True,
         },
+    ),
+    (  # CRL-149
+        "conveyor",
+        {"tone": "", "heading_style": "plain", "findings": [], "hypotheses_matrix": True},
     ),
     ("auditor", {}),
     ("auditor", {"evidence_quotes": "required"}),

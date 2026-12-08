@@ -168,6 +168,38 @@
   font-size: var(--text-sm);
 }
 
+/* CRL-149: the hypotheses matrix scrolls sideways inside its pane, never the page; each cell
+   says its bearing in words, and the colour only repeats it */
+.matrix-scroll {
+  overflow-x: auto;
+}
+
+.hypotheses table {
+  font-size: var(--text-sm);
+}
+
+.matrix-label,
+.matrix-flag {
+  display: block;
+}
+
+.matrix-flag {
+  font-weight: normal;
+}
+
+.bearing-consistent {
+  color: var(--ok);
+}
+
+.bearing-inconsistent {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.bearing-none {
+  color: var(--text-muted);
+}
+
 /* CRL-137: a source's flags, after its notes; spaced when they wrap */
 .source-flag {
   margin-block-start: var(--space-1);

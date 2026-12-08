@@ -1,11 +1,14 @@
 """The writer (spec §4.4): structured report from template, rules and cited units."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from corelata.assumptions import reply_errors
 from corelata.config import EvidenceQuotes
+from corelata.hypotheses import reply_errors as matrix_errors
 from corelata.schema import (
+    Alternative,
+    AlternativeCore,
     Finding,
     ReportBody,
     Source,
@@ -20,12 +23,13 @@ from corelata.stages.report_schema import report_output_type
 from corelata.stages.stated import apply_stated
 
 
-def report_schema(ctx: StageContext) -> dict[str, Any]:
+def report_schema(ctx: StageContext, claim_ids: Sequence[str] = ()) -> dict[str, Any]:
     """The writer's and conveyor's per-call schema (R-M12-1), with `Claim.quotes` unless
     `pipeline.evidence_quotes` is `off` (CRL-93), the source details and source summary the pack
     asks for (CRL-96), and `changes_from_previous` when the run read earlier accepted reports
-    (CRL-97), the handling marking unless the lexicon orders its markings (CRL-169), and the key
-    assumptions and indicators the template asks for (CRL-147)."""
+    (CRL-97), the handling marking unless the lexicon orders its markings (CRL-169), the key
+    assumptions and indicators the template asks for (CRL-147), and the hypotheses matrix it asks
+    for (CRL-149), its id lists drawn from `claim_ids` (the conveyor's draft) when given."""
     return report_output_type(
         ctx.index.refs(),
         [s.id for s in ctx.sources],
@@ -36,6 +40,8 @@ def report_schema(ctx: StageContext) -> dict[str, Any]:
         marking=not ctx.pack.lexicon.orders_markings,
         assumptions=ctx.pack.assumptions,
         indicators=ctx.pack.indicators,
+        hypotheses=ctx.pack.hypotheses_matrix,
+        claim_ids=claim_ids if ctx.pack.hypotheses_matrix else (),
     ).model_json_schema()
 
 
@@ -76,8 +82,9 @@ def shape_reply(ctx: StageContext, body: ReportBody) -> ReportBody:
     not ask for are dropped, as the parser ignored the unknown keys before they existed: quotes
     with `evidence_quotes: off` (CRL-93), `changes_from_previous` when the run read no earlier
     report (CRL-97), the source details or summary the pack does not ask for (CRL-96), and key
-    assumptions or indicators the template has no section for (CRL-147); source entries are
-    completed (`filled_entry`). Otherwise `body` unchanged."""
+    assumptions or indicators the template has no section for (CRL-147), and the hypotheses
+    matrix without its section (CRL-149); source entries are completed (`filled_entry`).
+    Otherwise `body` unchanged."""
     changes: dict[str, Any] = {}
     if ctx.evidence_quotes is EvidenceQuotes.OFF and any(c.quotes for c in body.claims):
         changes["claims"] = [c.model_copy(update={"quotes": []}) for c in body.claims]
@@ -89,10 +96,24 @@ def shape_reply(ctx: StageContext, body: ReportBody) -> ReportBody:
         changes["assumptions"] = []
     if body.indicators and not ctx.pack.indicators:
         changes["indicators"] = []
+    if not ctx.pack.hypotheses_matrix:
+        if body.main_judgment_evidence is not None:
+            changes["main_judgment_evidence"] = None
+        if any(
+            a.consistent or a.inconsistent or a.no_discriminating_evidence
+            for a in body.alternatives
+        ):
+            changes["alternatives"] = [
+                Alternative.model_validate(a.model_dump(include=_CORE)) for a in body.alternatives
+            ]
     sources = [filled_entry(ctx, e) for e in body.sources]
     if any(a is not b for a, b in zip(sources, body.sources, strict=True)):
         changes["sources"] = sources
     return body.model_copy(update=changes) if changes else body
+
+
+# The fields an alternative has without the hypotheses matrix (CRL-149).
+_CORE = set(AlternativeCore.model_fields)
 
 
 def change_errors(ctx: StageContext, body: ReportBody) -> list[str]:
@@ -163,6 +184,7 @@ def report_validator(ctx: StageContext) -> Callable[[ReportBody], list[str]]:
             errors.append(f"key judgments: {n} (allowed {limits.min}-{limits.max})")
         errors += source_reference_errors(ctx, body)
         errors += reply_errors(ctx.pack, body)  # CRL-147
+        errors += matrix_errors(ctx.pack, body)  # CRL-149
         return errors
 
     return validate
@@ -250,6 +272,7 @@ async def run_writer(
             "source_summary": ctx.pack.source_summary,
             "assumptions": ctx.pack.assumptions,
             "indicators": ctx.pack.indicators,
+            "hypotheses_matrix": ctx.pack.hypotheses_matrix,
             "prior_reports": bool(ctx.prior_reports),
             "reviewer_findings": reviewer,
         },
