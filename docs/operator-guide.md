@@ -219,8 +219,10 @@ backends:
     every half second, the model call in flight is dropped and its connection closed, so the
     server can stop generating (vLLM and most servers stop a request whose client hung up).
     That stage is recorded with the error `cancelled while it ran`, and the call it cut is not
-    recorded. This holds for every stage of a run once any backend has `stream: true`; with
-    none, a cancel waits for the current stage to end, as before.
+    recorded. This holds for every stage of a run once any backend has `stream: true`, the
+    likelihood probe and the re-digest after an oversize reply included; with none, a cancel
+    waits for the current stage to end, as before. A poll that fails while a stage runs (the
+    database briefly unreachable) is logged as a warning and the stage goes on.
 
   `corelata doctor` builds the backends a run builds, so its probes stream when the backend
   does. Check that your server accepts streamed requests with `stream_options` before you turn

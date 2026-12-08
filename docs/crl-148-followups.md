@@ -31,7 +31,14 @@ separate total timeout, and a cancel closes the connection.
   server counts the hang-up), the stage is recorded with `ok: false` and the error
   `cancelled while it ran`, and the cut call is not recorded (it has no reply or usage). The
   cut applies to every model call in the stage, streamed or not, since a stage is cancelled as
-  a whole.
+  a whole. The likelihood probe (CRL-146), which runs outside the stage ladder, is watched
+  the same way and its cut row has `ok: false` and the same error; so is the re-digest an
+  oversize reply sets off inside a stage, recorded as a second failed row of that stage. Every
+  model call a run makes is inside one of these.
+- **R-CRL148-6 (a failed poll).** A poll that raises while a stage runs reads as not cancelled
+  and is logged at warning, so a brief database outage never cuts a stage (and the worker's
+  retry of a database error never wipes a run for it). The check before each stage and the
+  recording of each stage's result still raise, so a lasting outage surfaces as before.
 - **R-CRL148-5 (the synthetic model).** `corelata fake-openai` answers a request with
   `stream: true` as vLLM does (a role chunk, the reasoning and the content in pieces of
   `--chunk-chars`, a finish chunk, usage when asked, `[DONE]`), derived from the whole reply it

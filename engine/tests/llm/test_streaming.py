@@ -329,7 +329,10 @@ async def test_a_cancelled_call_closes_its_connection_and_the_server_sees_it():
     with FakeOpenAIServer(chunk_delay_s=0.1, chunk_chars=1) as server:
         backend = OpenAICompatBackend("fake", server.base_url, stream=True)
         call = asyncio.create_task(backend.chat(_req()))
-        await asyncio.sleep(0.3)
+        deadline = time.monotonic() + 3
+        while not server.requests and time.monotonic() < deadline:  # the call is on the wire
+            await asyncio.sleep(0.01)
+        assert server.requests and not call.done()
         call.cancel()
         with pytest.raises(asyncio.CancelledError):
             await call
@@ -476,6 +479,120 @@ async def test_with_a_streamed_backend_a_cancel_cuts_the_stage_it_lands_in(
         ("drafting", pipeline.CANCELLED_IN_STAGE),
     ]
     assert [c.role for c in rec.llm_calls] == ["gate"]  # the cut call is not recorded
+
+
+def _hangs_on(fake_backend, observer, task: str, *, after: int = 0):
+    """Each call of `task` past the first `after` sets the cancel flag and hangs until cut."""
+    real = fake_backend.chat
+    seen = {"calls": 0, "cancelled": False}
+
+    async def chat(request):
+        if parse_input([m.model_dump() for m in request.messages])["task"] == task:
+            seen["calls"] += 1
+            if seen["calls"] > after:
+                observer.cancel = True
+                try:
+                    await asyncio.sleep(3600)
+                except asyncio.CancelledError:
+                    seen["cancelled"] = True
+                    raise
+        return await real(request)
+
+    fake_backend.chat = chat
+    return seen
+
+
+async def test_with_a_streamed_backend_a_cancel_cuts_the_likelihood_probe(
+    run, fake_backend, monkeypatch
+):
+    """The probe is cut like any other stage, and its cut row is not read as the run's probe."""
+    from corelata import pipeline
+    from corelata.schema import RunState
+    from corelata.schema.probe import PROBE_STAGE, probe_of
+
+    monkeypatch.setattr(pipeline, "CANCEL_POLL_S", 0.01)
+    observer = _Observer()
+    seen = _hangs_on(fake_backend, observer, "likelihood_probe")
+    cfg = build_config(
+        backends={"fake": {**BASE_CONFIG["backends"]["fake"], "stream": True}},
+        pipeline={"likelihood_probe": {"samples": 10}},
+    )
+    started = time.monotonic()
+    rec = await asyncio.wait_for(run(cfg=cfg, observer=observer), 5)
+    assert time.monotonic() - started < 2
+    assert rec.state is RunState.CANCELLED and seen["cancelled"] and seen["calls"] == 1
+    last = rec.stages[-1]
+    assert (last.stage, last.ok, last.error) == (PROBE_STAGE, False, pipeline.CANCELLED_IN_STAGE)
+    assert probe_of(rec.stages) is None
+
+
+async def test_with_a_streamed_backend_a_cancel_cuts_the_oversize_redigest(
+    run, fake_backend, monkeypatch
+):
+    """The re-digest an oversize reply sets off inside a stage is cut like the stage itself."""
+    from corelata import pipeline
+    from corelata.schema import RunState
+    from corelata.testing.sources import text_source
+
+    monkeypatch.setattr(pipeline, "CANCEL_POLL_S", 0.01)
+    observer = _Observer()
+    cfg = build_config(
+        backends={"fake": {**BASE_CONFIG["backends"]["fake"], "stream": True}},
+        pipeline={"digest_threshold_tokens": 1000, "digest_chunk_tokens": 1000},
+    )
+    big = text_source(
+        "src1", *[f"Paragraph {i} on Varna port capacity for shippers." for i in range(60)]
+    )
+    fake_backend.script("gate", ContextOverflowError("too long"))
+    seen = _hangs_on(fake_backend, observer, "digest", after=2)  # the first pass: 2 chunks
+    started = time.monotonic()
+    rec = await asyncio.wait_for(run(big, cfg=cfg, observer=observer), 5)
+    assert time.monotonic() - started < 2
+    assert rec.state is RunState.CANCELLED and seen["cancelled"] and seen["calls"] == 3
+    assert [(s.stage, s.error) for s in rec.stages[-2:]] == [
+        ("gating", "too long"),
+        ("gating", pipeline.CANCELLED_IN_STAGE),
+    ]
+
+
+async def test_a_cancel_poll_that_fails_does_not_cut_the_stage(
+    run, fake_backend, monkeypatch, caplog
+):
+    """A poll that raises (the database briefly unreachable) reads as not cancelled: the stage
+    goes on, the failure is logged, and the run ends as it would have."""
+    from corelata import pipeline
+    from corelata.schema import RunState
+
+    monkeypatch.setattr(pipeline, "CANCEL_POLL_S", 0.01)
+
+    class Flaky(_Observer):
+        def __init__(self) -> None:
+            super().__init__()
+            self.down = False
+            self.failed = 0
+
+        async def cancel_requested(self) -> bool:
+            if self.down:
+                self.failed += 1
+                raise OSError("database unreachable")
+            return await super().cancel_requested()
+
+    observer = Flaky()
+    real = fake_backend.chat
+
+    async def chat(request):
+        if parse_input([m.model_dump() for m in request.messages])["task"] == "writer":
+            observer.down = True
+            await asyncio.sleep(0.1)
+            observer.down = False
+        return await real(request)
+
+    fake_backend.chat = chat
+    with caplog.at_level("WARNING", logger="corelata.pipeline"):
+        rec = await run(cfg=_streaming_cfg(), observer=observer)
+    assert rec.state is RunState.COMPLETED and rec.error is None
+    assert observer.failed >= 2 and all(s.ok for s in rec.stages)
+    assert "database unreachable" in caplog.text
 
 
 async def test_without_one_a_cancel_waits_for_the_stage_to_end(run, fake_backend, monkeypatch):

@@ -267,7 +267,8 @@ the first likelihood term in the key judgment's text, else the `likelihood_term`
 or whose claims cite no unit, is not listed. Each call is an `llm_calls` entry with the role and
 prompt `likelihood_probe`, and `prompt_versions` lists that prompt. The probe is advisory: it
 adds no finding, no degradation and no revision, and a failed call leaves the run as it was.
-Without it the stage, the calls and the prompt are absent and the run is the one made before.
+A cancel that cuts the probe (a streamed backend, CRL-148) records the stage with `ok: false`,
+no `output` and the error `cancelled while it ran`, and the run has no probe result. Without it the stage, the calls and the prompt are absent and the run is the one made before.
 
 ## Derived views
 

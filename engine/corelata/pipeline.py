@@ -3,6 +3,7 @@ failure ends the run in `failed` with the error recorded; a conveyor or auditor 
 recorded as a degradation and the report is still delivered (R-M11-2). Nothing raises."""
 
 import asyncio
+import logging
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -124,6 +125,8 @@ class NullObserver:
 class RunCancelled(Exception):
     """The observer asked for a cancel; caught in execute(), never leaves run_report."""
 
+
+log = logging.getLogger("corelata.pipeline")
 
 # CRL-148: how often a run with a streamed backend asks its observer, while a stage runs,
 # whether it was cancelled
@@ -297,7 +300,10 @@ class _Run:
                     # `changes_from_previous` names only reports the run read
                     self.record.prior_reports = self._read_prior_reports() or []
                 try:
-                    await self._digest()
+                    await self._watched(self._digest)
+                except RunCancelled:
+                    await self._record_stage(state, iteration, self.now(), error=CANCELLED_IN_STAGE)
+                    raise
                 except StageError as redigest:
                     await self._record_stage(state, iteration, self.now(), error=str(redigest))
                     raise
@@ -325,7 +331,7 @@ class _Run:
                 done, _ = await asyncio.wait({task}, timeout=CANCEL_POLL_S)
                 if done:
                     return task.result()
-                if await self.observer.cancel_requested():
+                if await self._polled_cancel():
                     task.cancel()
                     await asyncio.wait({task})
                     if not task.cancelled():  # it ended meanwhile: its outcome is dropped
@@ -337,6 +343,21 @@ class _Run:
                 await asyncio.wait({task})
                 if not task.cancelled():
                     task.exception()
+
+    async def _polled_cancel(self) -> bool:
+        """The observer's answer to a poll while a stage runs; a poll that fails (the database
+        briefly unreachable) reads as not cancelled, so it never cuts a stage. The check before
+        each stage and the recording of its result still surface a lasting outage."""
+        try:
+            return await self.observer.cancel_requested()
+        except Exception as e:
+            log.warning(
+                "run %s: the cancel poll failed, the stage goes on: %s",
+                self.record.run_id,
+                e,
+                extra={"run_id": self.record.run_id},
+            )
+            return False
 
     async def _record_stage(
         self,
@@ -582,7 +603,20 @@ class _Run:
         if await self.observer.cancel_requested():
             raise RunCancelled
         started = self.now()
-        probe = await run_likelihood_probe(self.ctx, draft)
+        try:
+            probe = await self._watched(lambda: run_likelihood_probe(self.ctx, draft))
+        except RunCancelled:  # CRL-148: cut like any other stage; `probe_of` skips the row
+            cut = StageResult(
+                stage=PROBE_STAGE,
+                iteration=iteration,
+                ok=False,
+                error=CANCELLED_IN_STAGE,
+                started_at=started,
+                finished_at=self.now(),
+            )
+            self.record.stages.append(cut)
+            await self.observer.stage_recorded(self.record, cut)
+            raise
         result = StageResult(
             stage=PROBE_STAGE,
             iteration=iteration,
