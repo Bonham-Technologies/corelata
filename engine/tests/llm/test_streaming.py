@@ -548,7 +548,8 @@ async def test_with_a_streamed_backend_a_cancel_cuts_the_oversize_redigest(
     started = time.monotonic()
     rec = await asyncio.wait_for(run(big, cfg=cfg, observer=observer), 5)
     assert time.monotonic() - started < 2
-    assert rec.state is RunState.CANCELLED and seen["cancelled"] and seen["calls"] == 3
+    # The re-digest requests its chunks concurrently (CRL-170), so more than one may hang.
+    assert rec.state is RunState.CANCELLED and seen["cancelled"] and seen["calls"] >= 3
     assert [(s.stage, s.error) for s in rec.stages[-2:]] == [
         ("gating", "too long"),
         ("gating", pipeline.CANCELLED_IN_STAGE),
