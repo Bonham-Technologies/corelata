@@ -224,6 +224,16 @@ judgments or alternatives from 1. They are absent otherwise, and in every older 
 run from this release records `writer` version 8 and `conveyor` version 4 in `prompt_versions`,
 with the sections or without them.
 
+`report.main_judgment_evidence` and each `report.alternatives[]`'s `consistent`, `inconsistent`
+and `no_discriminating_evidence` (CRL-149) are the hypotheses matrix, present when the pack's
+template listed `hypotheses_matrix`: `main_judgment_evidence` is `{consistent, inconsistent}`,
+two lists of claim ids weighed against the main judgment (the first key judgment), and each
+alternative's two lists are claim ids weighed against it, with `no_discriminating_evidence: true`
+when the writer found no claim inconsistent with it. An empty list, an unset flag and a missing
+`main_judgment_evidence` are left out, so they are absent otherwise, and in every older trace; a
+reader takes an absent one as empty. Every run from that release records `writer` version 9 and
+`conveyor` version 5 in `prompt_versions`, with the section or without it.
+
 Renders number the sources in `sources[]` order and cite them by that number in superscript after
 each paragraph or item whose claims cite their units.
 

@@ -17,6 +17,11 @@ Markers in source text steer it so tests and demos have something to find:
   source says NOIFWRONG and findings are not routed back; with an `indicators` section it gives
   its key judgment an indicator, unless a source says NOINDICATOR and findings are not routed
   back.
+- With a `hypotheses_matrix` section in the template (CRL-149) the writer finds its fact claims
+  consistent with the main judgment and its first fact claim inconsistent with its alternative,
+  unless a source says NODISCRIMINATING and findings are not routed back: the alternative then
+  names no inconsistent claim and is not flagged. With no fact claim the alternative is flagged as
+  having no discriminating evidence.
 With `evidence_quotes` in the writer's input (CRL-93) every claim with evidence quotes the first
 words of its unit, except that a quotation in double quotes in the value statement becomes c0's
 quote, words no unit contains, until findings are routed back. With `source_access` in the lexicon
@@ -60,6 +65,7 @@ CONFLICT = "CONFLICT"
 MIXEDWORDING, OFFLEXICON = "MIXEDWORDING", "OFFLEXICON"
 NOCHANGES = "NOCHANGES"
 NOIFWRONG, NOINDICATOR = "NOIFWRONG", "NOINDICATOR"
+NODISCRIMINATING = "NODISCRIMINATING"
 ASSUMPTION_CLAIM = "Synthetic assumption: the sources' reporting is current."
 OVERREACH = "OVERREACH"
 OVERREACH_CLAIM = "Synthetic overreach: an assertion its cited passage does not make."
@@ -244,6 +250,15 @@ def _writer(p: Payload) -> Payload:
             {"text": "Synthetic: monthly throughput figures.", "moves": "judgment", "ref": 1},
             {"text": "Synthetic: a halt in construction.", "moves": "alternative", "ref": 1},
         ]
+    if "hypotheses_matrix" in sections:
+        facts = [f"c{i}" for i in range(1, len(cited[:5]) + 1)]
+        untested = NODISCRIMINATING in texts and not fixing
+        body["main_judgment_evidence"] = {"consistent": facts, "inconsistent": []}
+        body["alternatives"][0] |= {
+            "consistent": [],
+            "inconsistent": [] if untested else facts[:1],
+            "no_discriminating_evidence": not facts and not untested,
+        }
     if "source_summary" in sections:
         conflicting = {r.split("/")[0] for r, text in _unit_texts(p) if CONFLICT in text}
         body["source_summary"] = {

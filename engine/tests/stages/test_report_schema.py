@@ -42,6 +42,7 @@ def test_the_schema_is_report_body_with_one_enum_each_for_unit_refs_and_source_i
         summary=True,
         assumptions=True,
         indicators=True,
+        hypotheses=True,
     )
     assert model.__name__ == "ReportBody"  # the schema name the server sees
     want = ReportBody.model_json_schema()
@@ -60,6 +61,9 @@ def test_the_schema_is_report_body_with_one_enum_each_for_unit_refs_and_source_i
         summary[name]["items"] = {"$ref": "#/$defs/SourceId"}
     want["properties"]["source_summary"] = {"$ref": "#/$defs/SourceSummaryStatement"}
     want["required"].append("source_summary")
+    # CRL-149: the main judgment's column of the hypotheses matrix is asked for, not optional
+    want["properties"]["main_judgment_evidence"] = {"$ref": "#/$defs/HypothesisEvidence"}
+    want["required"].append("main_judgment_evidence")
     got = model.model_json_schema()
     assert got == want  # same fields, descriptions and required lists; three new defs
     fields = [f for f in ReportBody.model_fields if f != "changes_from_previous"]
@@ -257,8 +261,9 @@ def test_with_earlier_reports_and_a_source_summary_the_schema_has_both():
     got = report_output_type(
         REFS, SOURCES, prior_run_ids=PRIOR, access_terms=["unknown"], summary=True
     ).model_json_schema()
-    # every field but CRL-147's key assumptions and indicators, which this template does not have
-    assert list(got["properties"]) == list(ReportBody.model_fields)[:-2]
+    # every field but CRL-147's key assumptions and indicators and CRL-149's main judgment
+    # evidence, which this template does not have
+    assert list(got["properties"]) == list(ReportBody.model_fields)[:-3]
     assert got["properties"]["source_summary"] == {"$ref": "#/$defs/SourceSummaryStatement"}
     assert "PriorRunId" in got["$defs"] and "SourceAccess" in got["$defs"]
     strict_json_schema(got)

@@ -108,7 +108,7 @@ async def test_a_return_with_a_disputed_claim_and_no_note_queues_the_rerun(api):
     trace = (await api.client.get(f"/api/runs/{child['run_id']}/exports/trace.json")).json()
     [finding] = trace["reviewer_findings"]
     assert finding["claim_ids"] == [first] and finding["recommendation"] == "Which year?"
-    assert trace["prompt_versions"]["writer"] == 8  # CRL-147
+    assert trace["prompt_versions"]["writer"] == 9  # CRL-149
 
 
 def _packs_with_profile(tmp_path) -> str:
