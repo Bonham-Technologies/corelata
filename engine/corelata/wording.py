@@ -12,9 +12,10 @@ wins, so "very likely" is one term, not "likely", and "almost certainly" is the 
 "almost certain" rather than the unlisted "certainly". A likelihood term or alternate also
 matches its adverb ("almost certain" -> "almost certainly", "probable" -> "probably"), the
 "(ly)" forms of the ICD 203 table. A sentence ends at ".", "!" or "?" followed by whitespace,
-except a period after an abbreviation followed by a lowercase word (CRL-159): single letters
-("U.S.", "e.g.") or a short known one ("No.", "approx.", also before a number), so "high
-confidence that U.S. forces will likely withdraw" is one sentence; a title ("Gen. Smith") ends one
+except a period after an abbreviation followed by a lowercase word (CRL-159) or a capitalised one
+that does not start sentences (CRL-180): single letters ("U.S.", "e.g.") or a short known one
+("No.", "approx.", "St.", also before a number), so "high confidence that U.S. forces will likely
+withdraw" and "... that U.S. Navy vessels ..." are one sentence; a title ("Gen. Smith") ends one
 only before a word such as "It" or "We" that starts sentences. A claim's text is checked as
 stored, one sentence or several."""
 
@@ -36,8 +37,21 @@ _TITLES = frozenset(
     "adm brig capt cdr col cpl dr gen gov lt maj mr mrs ms pres pvt rep rev sen sgt".split()  # noqa: SIM905
 )
 # Words that start a sentence rather than follow a title: "promoted to Gen. It is likely ..."
+# Words that start sentences and are rarely part of a name. A capitalised word after a period
+# that is on this list starts a new sentence ("the U.S. However, ..."); one that is not carries the
+# sentence on ("the U.S. Navy"). Text alone can't tell "U.S. Moscow" from "U.S. Navy", so a proper
+# noun after a sentence-ending initialism still joins the two sentences (CRL-180). Given names
+# ("Will", "May") and words that begin names after an initialism ("Under Secretary", "First
+# Army", "One") stay off the list.
 _OPENERS = frozenset(
-    "a an he i in it its our she that the their there these they this those we".split()  # noqa: SIM905
+    "a an he i in it its our she that the their there these they this those we"  # noqa: SIM905
+    " additionally after again almost also although and another any as at because before both"
+    " but by can consequently despite during each either even every few for from furthermore"
+    " hence highly his how however if indeed instead is likely many meanwhile moreover most much"
+    " neither nevertheless no none nonetheless nor not of on or otherwise overall perhaps"
+    " possibly probably several should similarly since so some still such then therefore though"
+    " thus unless unlikely until very was were what when whereas whether which while why with"
+    " within without yet you".split()
 )
 _ABBREVIATIONS = _TITLES | frozenset(
     "approx cf dept est etc fig inc jr ltd mt no nos sr st vol vs"  # noqa: SIM905
@@ -50,11 +64,13 @@ def _continues(head: str, rest: str) -> bool:
     words = head[:-1].rsplit(None, 1)
     word = words[-1].lstrip("([{\"'\u201c\u2018").casefold() if words else ""
     following = rest[:1]
+    # A lowercase word, or a capitalised one that does not start sentences ("U.S. Navy"):
+    carries_on = following.islower() or (following.isupper() and _first_word(rest) not in _OPENERS)
     if word in _TITLES:  # unless a word that starts sentences follows ("Airport Dr. We ...")
         return not rest.strip() or _first_word(rest) not in _OPENERS
     if word in _ABBREVIATIONS:
-        return following.islower() or following.isdigit()  # "No. 5", "approx. 10"
-    return following.islower() and bool(_INITIALISM.fullmatch(word))
+        return carries_on or following.isdigit()  # "No. 5", "approx. 10", "St. Petersburg"
+    return carries_on and bool(_INITIALISM.fullmatch(word))
 
 
 def _first_word(text: str) -> str:
