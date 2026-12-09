@@ -151,6 +151,56 @@ def test_an_unknown_charset_is_read_as_utf8(tmp_path):
     assert ingest_file(path).blocks[1].text == "Café opens at nine."
 
 
+@pytest.mark.parametrize(
+    "content_type",
+    [b"", b"Content-Type: text/plain; charset=us-ascii\r\n"],
+    ids=["no charset", "us-ascii"],
+)
+def test_an_8bit_utf8_body_without_a_charset_is_read_as_utf8(tmp_path, content_type):
+    path = tmp_path / "u.eml"
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\n" + content_type + b"\r\n"
+        b"Le g\xc3\xa9n\xc3\xa9ral M\xc3\xbcller a quitt\xc3\xa9 K\xc3\xb6ln.\r\n"
+    )
+    assert ingest_file(path).blocks[1].text == "Le général Müller a quitté Köln."
+
+
+@pytest.mark.parametrize(
+    "headers, body",
+    [
+        (b"Content-Type: text/html\r\n", b"<p>K\xc3\xb6ln und M\xc3\xbcller.</p>\r\n"),
+        (
+            b"Content-Type: text/plain; charset=us-ascii\r\n"
+            b"Content-Transfer-Encoding: quoted-printable\r\n",
+            b"K=C3=B6ln und M=C3=BCller.\r\n",
+        ),
+    ],
+    ids=["html", "quoted-printable"],
+)
+def test_an_html_or_encoded_utf8_body_with_no_or_a_wrong_charset_is_read_as_utf8(
+    tmp_path, headers, body
+):
+    path = tmp_path / "h.eml"
+    path.write_bytes(b"From: a@example.org\r\nSubject: s\r\n" + headers + b"\r\n" + body)
+    assert ingest_file(path).blocks[1].text == "Köln und Müller."
+
+
+def test_a_latin1_body_is_still_read_by_its_declared_charset(tmp_path):
+    path = tmp_path / "l.eml"
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\n"
+        b"Content-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: 8bit\r\n"
+        b"\r\nLe g\xe9n\xe9ral M\xfcller a quitt\xe9 K\xf6ln.\r\n"
+    )
+    assert ingest_file(path).blocks[1].text == "Le général Müller a quitté Köln."
+
+
+def test_a_body_that_is_neither_its_charset_nor_utf8_keeps_its_replacement_marks(tmp_path):
+    path = tmp_path / "b.eml"
+    path.write_bytes(b"From: a@example.org\r\nSubject: s\r\n\r\nLe g\xe9n\xe9ral, K\xf6ln.\r\n")
+    assert ingest_file(path).blocks[1].text == "Le g\ufffdn\ufffdral, K\ufffdln."
+
+
 def test_an_attachment_without_a_name_is_counted(tmp_path):
     msg = _message()
     msg.set_content("Body.")
