@@ -296,6 +296,7 @@ def test_corelata_check_on_the_examples_writes_one_finding_per_rule(config_path,
         "report.md",
         "report.html",
         "report.docx",
+        "report.pdf",
     }
     trace = json.loads((out / "trace.json").read_text())
     rules = [r["id"] for r in trace["pack_snapshot"]["rules"]]

@@ -18,7 +18,7 @@ from lxml import etree
 from corelata.render.outline import Bullets, Heading, Marking, Para, Title, build_outline
 from corelata.schema import Finding, Report, Source
 from corelata.standards.loader import DOCX_OPEN_ERRORS
-from corelata.standards.schema import ResolvedPack
+from corelata.standards.schema import ProfileFormat, ResolvedPack
 
 
 class RenderError(ValueError):
@@ -122,6 +122,32 @@ def _mark(doc: DocxDocument, text: str) -> None:
             _mark_part(part, text)
 
 
+def _properties(doc: DocxDocument, title: str, fmt: ProfileFormat) -> None:
+    """The document properties (CRL-172): title, and the profile's author, subject and language.
+    The author replaces whatever the reference or python-docx's template carries; a language
+    other than the default "en" also becomes the default run language (`w:lang` in the styles'
+    run defaults), which a reference's own, more specific English variant otherwise keeps."""
+    props = doc.core_properties
+    props.title = title
+    props.author = fmt.author
+    props.subject = fmt.subject
+    props.language = fmt.language
+    if fmt.language == "en":
+        return
+    styles = doc.styles.element
+    rpr = _child(_child(_child(styles, "w:docDefaults", first=True), "w:rPrDefault"), "w:rPr")
+    _child(rpr, "w:lang").set(qn("w:val"), fmt.language)
+
+
+def _child(parent: etree._Element, tag: str, *, first: bool = False) -> etree._Element:
+    """`parent`'s `tag` child, added (first, or last) when it has none."""
+    found = parent.find(qn(tag))
+    if found is None:
+        found = etree.Element(qn(tag))
+        parent.insert(0 if first else len(parent), found)
+    return found
+
+
 _ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 
 
@@ -150,7 +176,7 @@ def render_docx(
     reference: Path | None = None,
 ) -> bytes:
     doc = _open(reference)
-    doc.core_properties.title = report.title
+    _properties(doc, report.title, pack.format)
     marked = False
     for block in build_outline(
         report, pack, sources, open_findings=open_findings, production=production

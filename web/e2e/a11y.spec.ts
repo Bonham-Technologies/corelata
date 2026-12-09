@@ -241,7 +241,7 @@ for (const theme of ["light", "dark"] as const) {
     await expectAccessible(page, `the Sources tab (${theme})`);
 
     await page.getByRole("button", { name: "Download" }).click();
-    await expect(page.getByRole("menu", { name: "Download" }).getByRole("menuitem")).toHaveCount(4);
+    await expect(page.getByRole("menu", { name: "Download" }).getByRole("menuitem")).toHaveCount(5);
     await expect(page.getByRole("menuitem").first()).toBeFocused();
     await expectAccessible(page, `the open Download menu (${theme})`);
     await page.keyboard.press("Escape");

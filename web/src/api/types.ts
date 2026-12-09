@@ -54,7 +54,7 @@ export type ErrorBody = S["ErrorBody"];
 export type LikelihoodProbe = S["LikelihoodProbe"]; // CRL-146
 export type RankingSummary = S["RankingSummary"]; // CRL-171
 
-export type ReportFormat = "json" | "md" | "html" | "docx";
+export type ReportFormat = "json" | "md" | "html" | "docx" | "pdf";
 export type ExportName =
   | "trace.json"
   | "gate.json"
@@ -62,6 +62,7 @@ export type ExportName =
   | "report.md"
   | "report.html"
   | "report.docx"
+  | "report.pdf"
   | "findings.csv";
 
 /** A source's entry in the delivered report (the engine's `SourceEntry`). */

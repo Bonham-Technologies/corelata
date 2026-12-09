@@ -254,6 +254,9 @@ export const resolvedPack: ResolvedPack = {
     heading_style: "plain",
     production_statement: false,
     likelihood_probe: false,
+    language: "en",
+    author: "",
+    subject: "",
   },
 };
 

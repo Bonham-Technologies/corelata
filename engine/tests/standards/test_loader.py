@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 from docx import Document
+from pydantic import ValidationError
 
 from corelata.standards.loader import (
     PackError,
@@ -17,7 +18,13 @@ from corelata.standards.loader import (
     read_pack_dir,
     validate_pack,
 )
-from corelata.standards.schema import Checkability, ResolvedPack, RouteTo, Severity
+from corelata.standards.schema import (
+    Checkability,
+    ProfileFormat,
+    ResolvedPack,
+    RouteTo,
+    Severity,
+)
 
 RULE = {
     "id": "test.r.1",
@@ -534,6 +541,33 @@ def test_a_profile_turns_on_the_production_statement_and_the_review_rule(tmp_pat
 
 
 PLAIN = {"name": "plain", "extends": "base"}
+
+
+def test_a_profile_sets_the_document_language_author_and_subject(tmp_path):
+    """CRL-172: the three reach the resolved pack and its snapshot; at their defaults they are
+    left out of every dump, so a profile without them hashes exactly as before."""
+    fmt = {"language": "en-GB", "author": "J2 Analysis", "subject": "Ports"}
+    team = {"name": "team", "extends": "base", "format": fmt}
+    english = {"name": "english", "extends": "base", "format": {"language": "en", "author": ""}}
+    write_pack(
+        tmp_path, "base", rules=[RULE], profiles={"team": team, "plain": PLAIN, "english": english}
+    )
+    pack = load_pack("base", packs_dir=tmp_path, profile="team")
+    dumped = pack.model_dump(mode="json")
+    assert {k: dumped["format"][k] for k in fmt} == fmt
+    assert ResolvedPack.model_validate(dumped).format.author == "J2 Analysis"
+    plain = load_pack("base", packs_dir=tmp_path, profile="plain")
+    english_pack = load_pack("base", packs_dir=tmp_path, profile="english")
+    assert not {"language", "author", "subject"} & set(plain.model_dump(mode="json")["format"])
+    assert plain.format.language == "en" and plain.format.author == plain.format.subject == ""
+    assert english_pack.model_dump(mode="json")["format"] == plain.model_dump(mode="json")["format"]
+    assert pack_hash(plain) != pack_hash(pack)
+
+
+@pytest.mark.parametrize("language", ["", "english", "en_GB", "e", "en-", "en GB"])
+def test_a_profile_language_must_be_a_language_tag(language):
+    with pytest.raises(ValidationError):
+        ProfileFormat(language=language)
 
 
 PRIOR = {"checkability": "verifiable", "evidence_required": "Compare with the earlier reports."}

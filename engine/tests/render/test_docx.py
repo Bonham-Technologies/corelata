@@ -310,3 +310,41 @@ def test_docx_lists_degradations():
     doc = _open(render_docx(report, PACK, SOURCES))
     assert _texts(doc, "Heading 2")[-1] == DEGRADATION_TITLE
     assert _texts(doc, "List Bullet")[-1] == "audit incomplete: boom"
+
+
+def test_docx_properties_come_from_the_profile(tmp_path):
+    """CRL-172: author, subject and language from `format`; python-docx's own author is never
+    left in. "en" keeps the template's run language; another language replaces it."""
+    plain = _open(render_docx(make_report(), PACK, SOURCES))
+    props = plain.core_properties
+    assert (props.title, props.author, props.subject, props.language) == (
+        "Varna port",
+        "",
+        "",
+        "en",
+    )
+    w_lang = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    lang = plain.styles.element.find(f".//{w_lang}rPrDefault//{w_lang}lang")
+    assert lang.get(f"{w_lang}val") == "en-US"  # python-docx's neutral template, kept
+    fmt = PACK.format.model_copy(update={"language": "fr-FR", "author": "J2", "subject": "Ports"})
+    doc = _open(render_docx(make_report(), PACK.model_copy(update={"format": fmt}), SOURCES))
+    props = doc.core_properties
+    assert (props.author, props.subject, props.language) == ("J2", "Ports", "fr-FR")
+    lang = doc.styles.element.find(f".//{w_lang}rPrDefault//{w_lang}lang")
+    assert lang.get(f"{w_lang}val") == "fr-FR"
+    # a reference whose styles have no run defaults at all gets them
+    ref = Document()
+    defaults = ref.styles.element.find(f"{w_lang}docDefaults")
+    ref.styles.element.remove(defaults)
+    ref.save(str(tmp_path / "bare.docx"))
+    bare = _open(
+        render_docx(
+            make_report(),
+            PACK.model_copy(update={"format": fmt}),
+            SOURCES,
+            reference=tmp_path / "bare.docx",
+        )
+    )
+    first = bare.styles.element[0]
+    assert first.tag == f"{w_lang}docDefaults"
+    assert first.find(f".//{w_lang}lang").get(f"{w_lang}val") == "fr-FR"

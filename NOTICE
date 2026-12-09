@@ -2,3 +2,12 @@ Corelata
 Copyright 2026 Bonham Technologies, LLC
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party software and fonts:
+
+- WeasyPrint (https://weasyprint.org), BSD 3-Clause License, Copyright 2011-2021 Simon Sapin and
+  contributors; installed as a Python dependency and used for the PDF export.
+- Noto Serif and Noto Sans (https://github.com/notofonts/latin-greek-cyrillic), Copyright 2022
+  The Noto Project Authors, SIL Open Font License, Version 1.1; shipped in
+  engine/corelata/render/fonts/ with the license text (OFL.txt) and embedded, subset, in every
+  PDF the product renders.

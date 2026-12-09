@@ -66,19 +66,22 @@ async def test_stored_report_bytes_match_the_export_row(api):
         "report.md",
         "report.html",
         "report.docx",
+        "report.pdf",
     }
     for fmt, media in (
         ("json", "application/json"),
         ("md", "text/markdown; charset=utf-8"),
         ("html", "text/html; charset=utf-8"),
         ("docx", DOCX),
+        ("pdf", "application/pdf"),
     ):
         response = await api.client.get(f"/api/runs/{run['run_id']}/report", params={"format": fmt})
         assert response.status_code == 200, (fmt, response.text)
         assert response.headers["content-type"] == media
         assert hashlib.sha256(response.content).hexdigest() == rows[f"report.{fmt}"]
         disposition = response.headers["content-disposition"]
-        assert disposition.startswith("attachment;" if fmt == "docx" else "inline;")
+        attached = fmt in ("docx", "pdf")
+        assert disposition.startswith("attachment;" if attached else "inline;")
         assert f'filename="report-{run["run_id"][:8]}.{fmt}"' in disposition
     forced = await api.client.get(
         f"/api/runs/{run['run_id']}/report", params={"format": "html", "download": "true"}
@@ -149,8 +152,58 @@ async def test_report_before_completion_is_409(api):
         assert response.status_code == 409, state
         assert response.json()["detail"] == f"run {run['run_id']} has no report (state {state})"
     assert (await api.client.get(f"/api/runs/{uuid.uuid4()}/report")).status_code == 404
-    bad = await api.client.get(f"/api/runs/{run['run_id']}/report", params={"format": "pdf"})
+    bad = await api.client.get(f"/api/runs/{run['run_id']}/report", params={"format": "rtf"})
     assert bad.status_code == 422
+
+
+async def test_a_failed_pdf_is_409_and_never_blocks_the_docx(api):
+    """CRL-172: each document format is refused only when its own export failed."""
+    run = await _completed(api)
+    run_id = uuid.UUID(run["run_id"])
+    async with api.db.session() as s, s.begin():
+        row = await runs.get_run(s, run_id, lock=True)
+        row.export_error = "PDF export failed: no Pango"
+        for export in await runs.list_exports(s, row.id):
+            if export.name == "report.pdf":
+                await s.delete(export)
+    url = f"/api/runs/{run_id}/report"
+    for params in ({"format": "pdf"}, {"format": "pdf", "with_claim_ids": "true"}):
+        response = await api.client.get(url, params=params)
+        assert response.status_code == 409
+        assert response.json()["detail"] == "PDF export failed: no Pango"
+    for params in ({"format": "docx"}, {"format": "docx", "with_claim_ids": "true"}):
+        docx = await api.client.get(url, params=params)
+        assert docx.status_code == 200 and docx.content[:2] == b"PK"
+    async with api.db.session() as s, s.begin():
+        row = await runs.get_run(s, run_id, lock=True)
+        row.export_error = "DOCX export failed: bad reference\nPDF export failed: no Pango"
+    docx = await api.client.get(url, params={"format": "docx"})
+    assert docx.status_code == 409 and docx.json()["detail"] == "DOCX export failed: bad reference"
+
+
+async def test_a_run_from_before_the_pdf_export_renders_its_pdf_once(api, monkeypatch):
+    run = await _completed(api)
+    run_id = uuid.UUID(run["run_id"])
+    async with api.db.session() as s, s.begin():
+        for export in await runs.list_exports(s, run_id):
+            if export.name == "report.pdf":
+                await s.delete(export)
+    real = reports._render
+    calls: list[tuple[str, bool]] = []
+
+    def counting(record, fmt, **kw):
+        calls.append((fmt, kw["with_claim_ids"]))
+        return real(record, fmt, **kw)
+
+    monkeypatch.setattr(reports, "_render", counting)
+    url = f"/api/runs/{run_id}/report"
+    first = await api.client.get(url, params={"format": "pdf"})
+    again = await api.client.get(url, params={"format": "pdf"})
+    assert first.status_code == again.status_code == 200
+    assert first.content == again.content and first.content[:5] == b"%PDF-"
+    ids = await api.client.get(url, params={"format": "pdf", "with_claim_ids": "true"})
+    assert ids.status_code == 200 and ids.content != first.content
+    assert calls == [("pdf", False), ("pdf", True)]  # each rendered once, cached apart
 
 
 async def test_report_docx_export_error_is_409(api):
@@ -301,7 +354,7 @@ async def test_stored_report_does_not_load_the_record(api, monkeypatch):
         raise AssertionError("the stored path must not load the record")
 
     monkeypatch.setattr(reports.service, "get_run_record", forbidden)
-    for fmt in ("json", "md", "html", "docx"):
+    for fmt in ("json", "md", "html", "docx", "pdf"):
         response = await api.client.get(f"/api/runs/{run['run_id']}/report", params={"format": fmt})
         assert response.status_code == 200, (fmt, response.text)
     exports = await api.client.get(f"/api/runs/{run['run_id']}/exports/trace.json")

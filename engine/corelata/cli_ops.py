@@ -11,7 +11,7 @@ from pathlib import Path
 
 from corelata import removal, service
 from corelata.config import ConfigError, CorelataConfig, default_config_path, load_config
-from corelata.exports import DocxExportError, dump_json, write_outputs
+from corelata.exports import ExportError, dump_json, write_outputs
 from corelata.ingest.base import MAX_UNITS, IngestError
 from corelata.ingest.ocr import OcrSettings
 from corelata.logs import configure_json_logging, remove_json_logging
@@ -657,8 +657,8 @@ def run_command(args: argparse.Namespace, command: str | None = None) -> int:
     except USER_ERRORS as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_USAGE
-    except DocxExportError as e:
-        print(f"error: the DOCX export failed: {e}", file=sys.stderr)
+    except ExportError as e:
+        print(f"error: {e}", file=sys.stderr)
     except DB_ERRORS as e:
         print(f"error: cannot reach the database: {error_reason(e)}", file=sys.stderr)
     except QueueUnavailableError as e:

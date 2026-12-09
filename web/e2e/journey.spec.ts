@@ -103,12 +103,14 @@ test("a new project, upload, suggest value, write, review, return and the revise
   const items = page.getByRole("menu", { name: "Download" }).getByRole("menuitem");
   await expect(items).toHaveText([
     "Word document (DOCX)",
+    "PDF (accessible, archival)",
     "Markdown",
     "Web page (HTML)",
     "Trace (JSON)",
   ]);
   const types = [
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/pdf",
     "text/markdown",
     "text/html",
     "application/json",

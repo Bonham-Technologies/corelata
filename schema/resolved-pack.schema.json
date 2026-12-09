@@ -174,6 +174,12 @@
     "ProfileFormat": {
       "additionalProperties": false,
       "properties": {
+        "author": {
+          "default": "",
+          "maxLength": 200,
+          "title": "Author",
+          "type": "string"
+        },
         "docx_reference": {
           "anyOf": [
             {
@@ -196,6 +202,12 @@
           "title": "Heading Style",
           "type": "string"
         },
+        "language": {
+          "default": "en",
+          "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
+          "title": "Language",
+          "type": "string"
+        },
         "likelihood_probe": {
           "default": false,
           "title": "Likelihood Probe",
@@ -205,6 +217,12 @@
           "default": false,
           "title": "Production Statement",
           "type": "boolean"
+        },
+        "subject": {
+          "default": "",
+          "maxLength": 500,
+          "title": "Subject",
+          "type": "string"
         }
       },
       "title": "ProfileFormat",

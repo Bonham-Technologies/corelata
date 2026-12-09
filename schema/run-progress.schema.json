@@ -268,6 +268,7 @@
         }
       ],
       "default": null,
+      "description": "The run completed but a document export failed: a line for each failed format, `DOCX export failed: <reason>` or `PDF export failed: <reason>` (CRL-172). The other exports were stored; only the failed format is refused.",
       "title": "Export Error"
     },
     "extra_guidance": {

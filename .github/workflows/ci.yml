@@ -39,11 +39,14 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
-      # CRL-95: the scanned-page test reads a page with the real Tesseract (English pack)
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+      # CRL-95: the scanned-page test reads a page with the real Tesseract (English pack);
+      # CRL-172: Pango and HarfBuzz's subsetter for the PDF export (WeasyPrint)
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+      # CRL-172: a rendered report passes veraPDF as PDF/A-2a and as PDF/UA-1
+      - run: make -C .. pdf-validate
   api:
     runs-on: ubuntu-24.04
     timeout-minutes: 15 # about 3 min; a hung job fails instead of holding the runner
@@ -71,6 +74,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
+      # CRL-172: Pango and HarfBuzz's subsetter for the PDF export (WeasyPrint)
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
@@ -124,6 +129,8 @@ jobs:
           python-version: "3.12"
       - run: uv sync --all-groups
         working-directory: api
+      # CRL-172: Pango and HarfBuzz's subsetter for the PDF export (WeasyPrint)
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json

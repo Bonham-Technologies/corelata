@@ -36,7 +36,7 @@ function serveCompleted(overrides: Parameters<typeof runProgress>[0] = {}) {
   );
 }
 
-it("offers the four downloads in a menu, with plain names (M18 spec §5.4)", async () => {
+it("offers the downloads in a menu, with plain names (M18 spec §5.4, CRL-172)", async () => {
   serveCompleted();
   const { user } = renderApp(`/runs/${RUN_ID}/review`);
   await user.click(await screen.findByRole("button", { name: "Download" }));
@@ -44,6 +44,7 @@ it("offers the four downloads in a menu, with plain names (M18 spec §5.4)", asy
   const items = within(menu).getAllByRole("menuitem");
   expect(items.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
     ["Word document (DOCX)", `/api/runs/${RUN_ID}/report?format=docx&download=true`],
+    ["PDF (accessible, archival)", `/api/runs/${RUN_ID}/report?format=pdf&download=true`],
     ["Markdown", `/api/runs/${RUN_ID}/report?format=md&download=true`],
     ["Web page (HTML)", `/api/runs/${RUN_ID}/report?format=html&download=true`],
     ["Trace (JSON)", `/api/runs/${RUN_ID}/exports/trace.json`],

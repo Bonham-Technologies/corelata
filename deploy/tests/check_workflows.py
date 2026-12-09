@@ -11,6 +11,8 @@
 - Every Postgres service image in ci.yml is bundle.sh's digest-pinned POSTGRES_IMAGE (CRL-115).
 - Every `playwright install --with-deps` retries once after refreshing the apt index, so a mirror
   caught mid-sync (a 404 on a package the index still lists) does not fail the job (CRL-144).
+- The engine job runs `make pdf-validate`, and the Makefile's veraPDF image is pinned by digest,
+  so the PDF/A-2a and PDF/UA-1 check always runs the same validator (CRL-172).
 
 Reads the workflow files as text, so it needs nothing beyond Python's standard library."""
 
@@ -21,6 +23,8 @@ from pathlib import Path
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 CHECKED = ("ci.yml", "hosted.yml", "release.yml")
 BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
+MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
+VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
 FORK_GUARD = "!github.event.pull_request.head.repo.fork"
 # The install, then once more after a pause and a fresh apt index if it failed.
 PLAYWRIGHT_RETRY = (
@@ -141,6 +145,18 @@ def check(name: str) -> list[str]:
             errors.append(f"{name}:{lineno}: playwright install --with-deps without the apt retry")
     if name == "release.yml":
         errors += check_release(lines)
+    if name == "ci.yml":
+        errors += check_pdf_validation(lines)
+    return errors
+
+
+def check_pdf_validation(lines: list[str]) -> list[str]:
+    errors = []
+    engine = jobs(lines).get("engine", [])
+    if not any(re.search(r"run:\s*make -C \.\. pdf-validate\s*$", line) for line in engine):
+        errors.append("ci.yml: the engine job does not run `make -C .. pdf-validate` (CRL-172)")
+    if not re.search(VERAPDF_PIN, MAKEFILE.read_text(), re.M):
+        errors.append("Makefile: VERAPDF_IMAGE is not verapdf/cli pinned by its sha256 digest")
     return errors
 
 
