@@ -64,15 +64,17 @@
           </p>
           <div class="note">
             <p>
-              The run used Corelata 0.1.8 with its <strong>synthetic test model</strong>, a
-              deterministic stand-in that ships with Corelata for tests and demonstrations. No
-              language model is involved, so the prose is placeholder text: a real model writes the
-              assessment itself. The pipeline, the checks, the revision loop, the exports and the
-              trace are the real ones.
+              The run used Corelata 0.1.9 with <strong>real language models</strong> through
+              OpenRouter, on 9 December 2026: OpenAI's GPT-4.1 mini gated the statement, drafted
+              and edited the report, and Google's Gemini 3.5 Flash-Lite audited it against the
+              standards. The prose, the claims, the findings and the revision are what the models
+              produced. The run kept no prompts or model replies (<code>audit.store_llm_io</code>
+              off), so <code>trace.json</code> records each model call's role, model, latency and
+              tokens only.
             </p>
             <p>
-              The second source ends with <code>UNSOURCED</code>, a marker that tells the synthetic
-              writer to add a claim with no evidence, so that the auditor has something to find.
+              The second source is a one-line trade note that repeats a forecast without naming
+              where it came from: a weak source beside a strong one, for the writer to weigh.
             </p>
           </div>
         </div>
@@ -91,7 +93,7 @@ Container traffic through Varna rose 40 percent.</code></pre>
           <h3><code>trade-note.txt</code></h3>
           <pre
             class="output"
-          ><code>A trade newsletter repeats, without naming a source, that the terminal will reach full capacity early. UNSOURCED</code></pre>
+          ><code>A trade newsletter repeats, without naming a source, that the terminal will reach full capacity early.</code></pre>
           <h3>Value statement</h3>
           <p>
             The port of Varna&#x27;s 2025 container expansion, financed by a state bank, is already
@@ -103,36 +105,30 @@ Container traffic through Varna rose 40 percent.</code></pre>
       <section class="section" aria-labelledby="audit-title">
         <div class="wrap prose">
           <p class="label">The audit</p>
-          <h2 id="audit-title">The auditor failed the first draft</h2>
+          <h2 id="audit-title">The engine failed the first draft</h2>
           <p>
-            The writer's first draft included claim <code>c99</code> with no evidence. The auditor
-            failed three rules over it. These are its findings for iteration 0 from
-            <code>GET /api/runs/{id}/findings</code>, keeping only the failed verdicts (the other
-            fourteen rules were passed or attested):
+            The writer's first draft rested judgment <code>c5</code> on all four passages but quoted
+            none of them, and this deployment requires a word-for-word quote from every passage a
+            claim cites (<code>pipeline.evidence_quotes: required</code>). The engine's own check
+            failed two blocking rules over it, beside the auditor's own verdicts. These are
+            the findings for iteration 0 from <code>GET /api/runs/{id}/findings</code>, keeping
+            only the failed verdicts (the other 15 rules were passed or attested):
           </p>
           <pre class="output"><code>[
   {
-    &quot;rule_id&quot;: &quot;icd203.as.5&quot;,
-    &quot;verdict&quot;: &quot;fail&quot;,
-    &quot;evidence&quot;: &quot;A tradecraft standard fails.&quot;,
-    &quot;cited_units&quot;: [],
-    &quot;claim_ids&quot;: [
-      &quot;c99&quot;
-    ],
-    &quot;recommendation&quot;: &quot;Resolve the failing tradecraft findings.&quot;,
-    &quot;severity&quot;: &quot;major&quot;,
-    &quot;route_to&quot;: &quot;writer&quot;,
-    &quot;iteration&quot;: 0
-  },
-  {
     &quot;rule_id&quot;: &quot;icd203.tc.8&quot;,
     &quot;verdict&quot;: &quot;fail&quot;,
-    &quot;evidence&quot;: &quot;Claims without evidence: c99.&quot;,
-    &quot;cited_units&quot;: [],
-    &quot;claim_ids&quot;: [
-      &quot;c99&quot;
+    &quot;evidence&quot;: &quot;engine check: no quote from src1/u1 (c5); no quote from src1/u2 (c5); no quote from src1/u3 (c5); no quote from src2/u1 (c5)&quot;,
+    &quot;cited_units&quot;: [
+      &quot;src1/u1&quot;,
+      &quot;src1/u2&quot;,
+      &quot;src1/u3&quot;,
+      &quot;src2/u1&quot;
     ],
-    &quot;recommendation&quot;: &quot;Cite a source unit for each claim or remove it.&quot;,
+    &quot;claim_ids&quot;: [
+      &quot;c5&quot;
+    ],
+    &quot;recommendation&quot;: &quot;Copy each quote word for word from the unit it cites, quoting every unit the claim cites, or cite the unit that says it.&quot;,
     &quot;severity&quot;: &quot;blocking&quot;,
     &quot;route_to&quot;: &quot;writer&quot;,
     &quot;iteration&quot;: 0
@@ -140,22 +136,27 @@ Container traffic through Varna rose 40 percent.</code></pre>
   {
     &quot;rule_id&quot;: &quot;icd206.src.2&quot;,
     &quot;verdict&quot;: &quot;fail&quot;,
-    &quot;evidence&quot;: &quot;Claims without evidence: c99.&quot;,
-    &quot;cited_units&quot;: [],
-    &quot;claim_ids&quot;: [
-      &quot;c99&quot;
+    &quot;evidence&quot;: &quot;engine check: no quote from src1/u1 (c5); no quote from src1/u2 (c5); no quote from src1/u3 (c5); no quote from src2/u1 (c5)&quot;,
+    &quot;cited_units&quot;: [
+      &quot;src1/u1&quot;,
+      &quot;src1/u2&quot;,
+      &quot;src1/u3&quot;,
+      &quot;src2/u1&quot;
     ],
-    &quot;recommendation&quot;: &quot;Cite a source unit for each claim or remove it.&quot;,
+    &quot;claim_ids&quot;: [
+      &quot;c5&quot;
+    ],
+    &quot;recommendation&quot;: &quot;Copy each quote word for word from the unit it cites, quoting every unit the claim cites, or cite the unit that says it.&quot;,
     &quot;severity&quot;: &quot;blocking&quot;,
     &quot;route_to&quot;: &quot;writer&quot;,
     &quot;iteration&quot;: 0
   }
 ]</code></pre>
           <p>
-            All three are routed to the writer and two are blocking, so the engine sent them back.
-            The writer's revision removed <code>c99</code>, and the second audit passed every
-            verifiable rule. The auditor changed nothing in the report itself: it only returned
-            findings.
+            Both are blocking and routed to the writer, so the engine sent the draft back. The
+            writer's revision reworded <code>c5</code> and quoted each passage it cites, and the
+            second audit passed every verifiable rule. The auditor changed nothing in the report
+            itself: it only returned findings.
           </p>
         </div>
       </section>
@@ -166,27 +167,27 @@ Container traffic through Varna rose 40 percent.</code></pre>
           <h2 id="trace-title">The whole run, from <code>corelata trace</code></h2>
           <pre
             class="output"
-          ><code>run 6756ba82-e4a7-4613-a204-a51852bb33c1: completed clean after 1 revision(s) (max 2)
-pack: icd203-base@cf6fc9be4160e0e0
+          ><code>run 881c53db-e41d-4456-b861-922d9e096cca: completed clean after 1 revision(s) (max 2)
+pack: icd203-base@746210afa5d4919a
 statement: The port of Varna&#x27;s 2025 container expansion, financed by a state bank, is already raising traffic; shippers and the port authority should plan for higher volumes.
 sources:
   src1 varna-port.txt (txt, 3 units)
   src2 trade-note.txt (txt, 1 units)
-gate: supported, sufficient; 7 of 16 key terms appear in the sources.
+gate: supported, sufficient; The port of Varna expanded its container capacity in 2025, confirming the timing of the expansion (src1/u1). The capacity expansion was financed by a state bank, supporting the financing claim (src1/u2). Container traffic through Varna rose 40 percent, indicating increased traffic following the expansion (src1/u3). A trade newsletter suggests the terminal will reach full capacity early, implying the need for planning for higher volumes (src2/u1).
 stages:
   ingesting   it0  ok        0 ms
-  gating      it0  ok       22 ms
-  drafting    it0  ok       10 ms
-  conveying   it0  ok        7 ms
-  auditing    it0  ok        8 ms
-  drafting    it1  ok        8 ms
-  conveying   it1  ok        7 ms
-  auditing    it1  ok        8 ms
+  gating      it0  ok     2797 ms
+  drafting    it0  ok    34550 ms
+  conveying   it0  ok    24151 ms
+  auditing    it0  ok    10301 ms
+  drafting    it1  ok    20534 ms
+  conveying   it1  ok    19256 ms
+  auditing    it1  ok     6495 ms
   rendering   it1  ok        0 ms
 findings:
-  iteration 0: failed icd203.as.5, icd203.tc.8, icd206.src.2; open 3; passed 9; attested 5; n/a 0
+  iteration 0: failed icd203.tc.8, icd206.src.2; open 2; passed 10; attested 5; n/a 0
   iteration 1: failed none; open 0; passed 12; attested 5; n/a 0
-usage: 7 calls, 70 in / 70 out tokens; auditor 2 call(s), 20 in / 20 out; conveyor 2 call(s), 20 in / 20 out; gate 1 call(s), 10 in / 10 out; writer 2 call(s), 20 in / 20 out</code></pre>
+usage: 8 calls, 50542 in / 10925 out tokens; auditor 2 call(s), 21846 in / 4646 out; conveyor 2 call(s), 8212 in / 2468 out; gate 1 call(s), 772 in / 144 out; writer 3 call(s), 19712 in / 3667 out</code></pre>
           <figure class="shot">
             <img
               src="/assets/walkthrough/07-process-1280.webp"
@@ -198,11 +199,12 @@ usage: 7 calls, 70 in / 70 out tokens; auditor 2 call(s), 20 in / 20 out; convey
               width="1280"
               height="1000"
               loading="lazy"
-              alt="The same run on the review screen's Process tab: a stage timeline with drafting, editing for the reader and checking against the standards in iterations 0 and 1, and a Drafts list ending with writer, iteration 1: title changed; removed c99; sections changed: Analysis."
+              alt="The same run on the review screen's Process tab, beside the report titled Assessment of Varna Port's 2025 Container Expansion and Traffic Increase: a stage table with checking the value statement in 2.8 seconds, then drafting, editing for the reader and checking against the standards in iterations 0 and 1, from 35 seconds for the first draft to 6.5 seconds for the second check, and the start of the Drafts list."
             />
             <figcaption>
-              The same run on the review screen's Process tab: each stage per iteration, and the
-              drafts, including the writer's revision that removed <code>c99</code>.
+              The same run on the review screen's Process tab: each stage per iteration with its
+              time, and below it the drafts, including the writer's revision that reworded
+              <code>c5</code>, and the model usage.
             </figcaption>
           </figure>
         </div>
@@ -211,18 +213,24 @@ usage: 7 calls, 70 in / 70 out tokens; auditor 2 call(s), 20 in / 20 out; convey
       <section class="section" aria-labelledby="claim-title">
         <div class="wrap prose">
           <p class="label">The source trail</p>
-          <h2 id="claim-title">Claim <code>c0</code> and its evidence</h2>
+          <h2 id="claim-title">Claim <code>c5</code> and its evidence</h2>
           <p>
-            <code>corelata trace --claim c0</code> prints a claim, its likelihood term, the source
+            <code>corelata trace --claim c5</code> prints a claim, its likelihood term, the source
             units it cites with their locators and text, and where the report cites it:
           </p>
           <pre
             class="output"
-          ><code>c0 (judgment): It is likely that The port of Varna&#x27;s 2025 container expansion, financed by a state bank, is already raising traffic; shippers and the port authority should plan for higher volumes.
+          ><code>c5 (judgment): It is likely that the port&#x27;s 2025 container expansion is already raising traffic and that shippers and the port authority should plan for higher volumes.
 likelihood: likely
+  src1/u1  varna-port.txt, para 1
+    The port of Varna expanded its container capacity in 2025.
   src1/u2  varna-port.txt, para 2
     Capacity expansion was financed by a state bank.
-cited by: key_judgments[0], analysis[0].paragraphs[0]</code></pre>
+  src1/u3  varna-port.txt, para 3
+    Container traffic through Varna rose 40 percent.
+  src2/u1  trade-note.txt, para 1
+    A trade newsletter repeats, without naming a source, that the terminal will reach full capacity early.
+cited by: key_judgments[0], analysis[3].paragraphs[0]</code></pre>
         </div>
       </section>
 
@@ -233,38 +241,66 @@ cited by: key_judgments[0], analysis[0].paragraphs[0]</code></pre>
           <p>The Markdown export, as downloaded:</p>
           <pre class="output"><code>UNCLASSIFIED
 
-# Conveyed: Synthetic assessment: The port of Varna&#x27;s 2025 container expan
+# Assessment of Varna Port&#x27;s 2025 Container Expansion and Traffic Increase
 
 ## Key judgments
 
-- **Moderate confidence.** The port of Varna&#x27;s 2025 container expansion, financed by a state bank, is already raising traffic; shippers and the port authority should plan for higher volumes.
+- **Moderate confidence.** The port of Varna&#x27;s 2025 container capacity expansion, financed by a state bank, has increased container traffic by about 40 percent. It is likely that shippers and the port authority should plan for higher volumes.^1,2^
 
 ## Scope note
 
-Synthetic scope note covering all sources.
+This assessment uses all available open-source textual information from two sources: an official government publication and a trade newsletter. No other relevant sources were available or set aside. This is initial coverage of the port&#x27;s 2025 expansion and its effects.
 
 ## Sources
 
-- varna-port.txt — open-source report; Synthetic: current and complete. (sha256 6d559cdc)
-- trade-note.txt — open-source report; Synthetic: current and complete. (sha256 b1fe2895)
+1. varna-port.txt — official government publication; date of information: 2025; access: direct; The source is an official government publication providing direct information on the port&#x27;s expansion and traffic statistics. The date of information is current as of 2025. No indication of incompleteness or denial and deception. (sha256 6d559cdc)
+2. trade-note.txt — open-source media article; date of information: 2025; access: indirect; This is an open-source trade newsletter providing indirect information without named sources. The information is less certain and not corroborated. Date of information is current as of 2025. (sha256 31c976ea)
 
-## Analysis
+## Source summary
 
-It is likely that The port of Varna&#x27;s 2025 container expansion, financed by a state bank, is already raising traffic; shippers and the port authority should plan for higher volumes.
+The source base includes an official government publication providing direct, current, and specific data on the port expansion and traffic increase, which is a strength. The trade newsletter is an open-source media article with indirect access and unnamed sources, reducing its reliability. Together, they provide corroborative but incomplete coverage of the situation.
 
-Source states: Capacity expansion was financed by a state bank.
+Most important to the key judgments: varna-port.txt.^1^
 
-Source states: The port of Varna expanded its container capacity in 2025.
+The official government publication and the trade newsletter corroborate the trend of increased traffic and capacity concerns, though the newsletter&#x27;s information is less direct and less certain.
 
-Source states: Container traffic through Varna rose 40 percent.
+## Port Expansion and Financing
+
+The port of Varna expanded its container capacity in 2025, financed by a state bank (c1, c2).^1^
+
+## Traffic Increase Following Expansion
+
+Container traffic through Varna increased by 40 percent after the expansion (c3).^1^
+
+## Forecast of Terminal Capacity and Planning Implications
+
+A trade newsletter reports, without naming a source, that the terminal will reach full capacity early, indicating that planning for higher volumes is necessary (c4).^2^
+
+## Judgment on Traffic and Planning
+
+Based on official data showing a 40 percent traffic increase and the trade newsletter&#x27;s report, it is likely that the port&#x27;s expansion is already raising traffic and that shippers and the port authority should plan for higher volumes (c5).^1,2^
 
 ## Alternatives considered
 
-- **The opposite holds.** Less likely.
+- **The reported increase in container traffic is temporary or overstated, and the terminal will not reach full capacity early, so extensive planning for higher volumes is unnecessary.** This alternative is less likely because the official government publication confirms a substantial 40 percent increase in container traffic after the expansion, which is a significant and concrete figure. The trade newsletter&#x27;s report, while less certain, aligns with this trend. Therefore, the evidence supports the judgment that traffic is rising and planning is needed.^1,2^
 
 ## Gaps and indicators
 
-- Synthetic gap.
+- No detailed data on monthly or quarterly traffic trends post-expansion to confirm sustained increase.
+- No direct statements from port authority or shippers about their planning or capacity concerns.
+- No independent third-party verification of the trade newsletter&#x27;s claim about early full capacity.
+- Additional information on the state bank&#x27;s financing terms and timeline could clarify the expansion&#x27;s operational impact.
+
+## Cited passages
+
+- **c1 · varna-port.txt, para 1** “The port of Varna expanded its container capacity in 2025.”
+- **c2 · varna-port.txt, para 2** “Capacity expansion was financed by a state bank.”
+- **c3 · varna-port.txt, para 3** “Container traffic through Varna rose 40 percent.”
+- **c4 · trade-note.txt, para 1** “A trade newsletter repeats, without naming a source, that the terminal will reach full capacity early.”
+- **c5 · varna-port.txt, para 1** “The port of Varna expanded its container capacity in 2025.”
+- **c5 · varna-port.txt, para 2** “Capacity expansion was financed by a state bank.”
+- **c5 · varna-port.txt, para 3** “Container traffic through Varna rose 40 percent.”
+- **c5 · trade-note.txt, para 1** “A trade newsletter repeats, without naming a source, that the terminal will reach full capacity early.”
 
 UNCLASSIFIED</code></pre>
           <h3>Download the exports</h3>
@@ -273,31 +309,31 @@ UNCLASSIFIED</code></pre>
               <a href="/sample/files/report.html"
                 ><code>report.html</code
                 ><span
-                  >Web page, self-contained, provenance attributes on every paragraph (3 KB)</span
+                  >Web page, self-contained, provenance attributes on every paragraph (7 KB)</span
                 ></a
               >
             </li>
             <li>
               <a href="/sample/files/report.docx"
-                ><code>report.docx</code><span>Word document (37 KB)</span></a
+                ><code>report.docx</code><span>Word document (39 KB)</span></a
               >
             </li>
             <li>
               <a href="/sample/files/report.md"
-                ><code>report.md</code><span>Markdown (1 KB)</span></a
+                ><code>report.md</code><span>Markdown (5 KB)</span></a
               >
             </li>
             <li>
               <a href="/sample/files/trace.json"
                 ><code>trace.json</code
                 ><span
-                  >The full trace: stages, drafts, findings, model-call metadata (49 KB)</span
+                  >The full trace: stages, drafts, findings, model-call metadata (85 KB)</span
                 ></a
               >
             </li>
           </ul>
           <p>
-            Run <code>6756ba82-e4a7-4613-a204-a51852bb33c1</code>.
+            Run <code>881c53db-e41d-4456-b861-922d9e096cca</code>.
             <code>corelata report</code> re-renders every export from <code>trace.json</code> alone.
           </p>
         </div>

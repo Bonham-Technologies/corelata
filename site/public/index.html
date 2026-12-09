@@ -275,11 +275,12 @@
           <h2 id="demo-title">A report, start to finish, in the review UI</h2>
           <div class="note">
             <p>
-              Recorded on 6 November 2026 with Corelata 0.1.8 running locally against its
-              <strong>synthetic test model</strong>: a deterministic stand-in that ships with
-              Corelata for tests and demonstrations. No language model is involved, so the prose is
-              placeholder text ("Synthetic assessment…") and writing takes under a second. With a
-              real model the steps and screens are the same and writing takes minutes.
+              Recorded on 9 December 2026 with Corelata 0.1.9 running locally against
+              <strong>real language models</strong> through OpenRouter: OpenAI's GPT-4.1 mini
+              gates, drafts and edits, and Google's Gemini 3.5 Flash-Lite checks the draft against
+              the standards. Nothing is staged: the report, its claims and the audit are what the
+              models produced in that run. Writing took about 90 seconds, including one revision
+              after the first check; the video shows that stretch at eight times speed.
             </p>
           </div>
 
@@ -308,7 +309,7 @@
             </video>
           </div>
           <p class="caption" id="video-note">
-            27 seconds, no sound, with captions. The captioned screenshots below show every step of
+            47 seconds, no sound, with captions. The captioned screenshots below show every step of
             the same journey.
           </p>
 
@@ -347,7 +348,7 @@
                   width="1280"
                   height="1000"
                   loading="lazy"
-                  alt="Writing the report: eight steps, from Waiting to start to Ready to review. Six are done, Preparing the documents is in progress and Ready to review is not yet reached. A Stop writing button is below."
+                  alt="Writing the report: eight steps, from Waiting to start to Ready to review. Five are done, Checking against the standards is in progress, and Preparing the documents and Ready to review are not yet reached. The page says this usually takes a few minutes and that the analyst can leave it. A Stop writing button is below."
                 />
                 <figcaption>
                   <strong>Writing, unattended</strong>
@@ -390,7 +391,7 @@
                   width="1280"
                   height="1000"
                   loading="lazy"
-                  alt="The review screen. On the left the report, marked UNCLASSIFIED, with its key judgment highlighted where claim c0 is cited. On the right the Claims tab lists claims c0 to c3; c0 is selected, and its evidence is shown: varna-port.txt, paragraph 2, Capacity expansion was financed by a state bank, cited in Key judgments item 1 and Analysis section 1 paragraph 1."
+                  alt="The review screen for the report titled Varna Port 2025 Container Expansion and Traffic Increase, marked Meets the standards. On the left the report, with the paragraph under Port Expansion and Financing highlighted where claim c1 is cited. On the right the Claims tab lists claims c1 to c6: three facts taken from varna-port.txt, such as Container traffic through Varna rose 40 percent, and judgments with likelihood terms, such as It is very likely that the port of Varna's 2025 container expansion, financed by a state bank, is already raising container traffic. Claim c1 is selected."
                 />
                 <figcaption>
                   <strong>Claims, linked to evidence</strong>
@@ -412,7 +413,7 @@
                   width="1280"
                   height="1000"
                   loading="lazy"
-                  alt="The Standards tab: Every standard that could be checked was met. Under Met and not applicable, rules such as icd203.as.4 Based on all available sources of intelligence information, each marked met, Major, with a Why link."
+                  alt="The Standards tab: Every standard that could be checked was met. Under Met and not applicable, rules such as icd203.as.4 Based on all available sources of intelligence information, icd203.as.5 and icd203.tc.1, each marked met, Major, with a Why link and its verdict in each check, met then met."
                 />
                 <figcaption>
                   <strong>The standards audit</strong>
@@ -434,7 +435,7 @@
                   width="1280"
                   height="1000"
                   loading="lazy"
-                  alt="The Sources tab: standards pack icd203-base with its hash, and a table with one source, varna-port.txt, kind TXT, its SHA-256 prefix and 3 units."
+                  alt="The Sources tab: standards pack icd203-base with its hash, and a table with one source, varna-port.txt, kind TXT, its SHA-256 prefix and 3 units, and a source reference the model inferred: descriptor open-source report, a reliability note, date of information 2025 and access direct, each marked inferred by model."
                 />
                 <figcaption>
                   <strong>The source trail</strong>

@@ -73,10 +73,11 @@ await page.getByRole("button", { name: "Write the report" }).click();
 await page.waitForURL(/\/runs\/[0-9a-f-]+$/);
 const steps = page.getByRole("list", { name: "Steps" });
 await steps.waitFor();
-// keep the latest frame that still shows a stage in progress
+// keep the latest frame that still shows a stage in progress; a real model takes minutes
+const writingDeadline = Date.now() + 20 * 60_000;
 let best = null;
 let preferred = null;
-for (let i = 0; i < 600; i++) {
+while (Date.now() < writingDeadline) {
   const statuses = await steps.locator("li").evaluateAll((els) => els.map((e) => e.dataset.status));
   const now = statuses.indexOf("now");
   if (statuses.length > 0 && statuses.every((s) => s === "done")) break;
@@ -88,11 +89,11 @@ for (let i = 0; i < 600; i++) {
       if (now === 5 && !preferred) preferred = png;
     }
   }
-  await page.waitForTimeout(40);
+  await page.waitForTimeout(preferred ? 1000 : 40);
 }
 if (preferred || best) writeFileSync(join(out, "02-writing.png"), preferred || best);
 const review = page.getByRole("link", { name: "Review the report" });
-await review.waitFor({ timeout: 90_000 });
+await review.waitFor({ timeout: 120_000 });
 mark("ready");
 await pause(1500);
 await shot("03-ready");

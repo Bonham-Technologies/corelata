@@ -39,7 +39,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'none'; style-src 'sha256-UMEhMkQ4+0CoY+GDnzdsGoAzG4ZnX/HamqwJDjAAaSI='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+          "value": "default-src 'none'; style-src 'sha256-d4C8yBA3hV2jKp76IRcweHvkli4dKQVILicIf1tVEp4='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         }
       ]
     },

@@ -113,29 +113,38 @@ changed `report.css`, update the hash in `vercel.json`; `check.mjs` reports the 
 
 ## How the demo and the sample were made
 
-Both are real product output from Corelata 0.1.8 running locally with its synthetic test model
-(`corelata fake-openai`), which `api/devstack.py` starts. No language model is involved; the pages
-say so. The hosted demo's seeded example (a real-model run) was not used: this session has no
-access to the hosted demo.
+Both are real product output from Corelata 0.1.9 running locally against real language models
+through OpenRouter, recorded on 2026-12-09 (the release rehearsal,
+`docs/rehearsals/2026-12-09-real-servers.md`): `openai/gpt-4.1-mini` for the gate, the writer and
+the conveyor, and `google/gemini-3.5-flash-lite` for the auditor. These are the hosted demo's
+models (`deploy/hosted/corelata.hosted.yaml`), except the auditor: OpenRouter no longer serves
+`google/gemini-2.5-flash`. The pages name the models and say it was a real run. Earlier versions
+of both were made with the synthetic test model (`corelata fake-openai`).
 
-1. Start a throwaway stack on a free port:
-   `cd api && uv run python devstack.py --host 127.0.0.1 --port <free port> --web-dir ../web/dist`
-   (after `cd web && pnpm build`; it needs `CORELATA_TEST_DATABASE_URL`).
+1. Start a throwaway stack on a free port with the models, a worker and the API serving the
+   built web app (after `cd web && pnpm build`). `api/devstack.py` starts the synthetic model
+   instead; the rehearsal used a copy of it that writes the OpenRouter `backends`, `models` and
+   `roles` into the stack's config and starts no model server, with `pipeline.evidence_quotes:
+   required` as devstack sets it and the key in `CORELATA_OPENROUTER_KEY` (never in the repository).
 2. Record the walkthrough with the hosted demo's seed (the source `docs/examples/varna-port.txt`
    and the statement in `deploy/hosted/modal/settings.py`):
    `node site/tools/record-walkthrough.mjs http://127.0.0.1:<port> <out> docs/examples/varna-port.txt "<statement>"`.
-   Playwright's `recordVideo` needs the ffmpeg build its version expects; where only an older one
-   is installed, point `PLAYWRIGHT_BROWSERS_PATH` at a directory whose `ffmpeg-<n>/ffmpeg-linux`
-   links to a system ffmpeg with libvpx. The script prints each step's time, which the captions
-   in `walkthrough.vtt` follow. The writing step takes under a second on the synthetic model, so
-   the in-progress screenshot is sometimes missed; run it again on a fresh stack.
-3. Convert: `convert <png> -quality 82 -define webp:method=6 <name>-1280.webp` (and
-   `-resize 720x -quality 80` for `-720`), and
-   `ffmpeg -i walkthrough-raw.webm -vf scale=960:750:flags=lanczos -c:v libvpx-vp9 -b:v 0 -crf 34 -an walkthrough.webm`.
+   Set `CHROMIUM_PATH` to a Chromium when Playwright's own revision is not installed. The script
+   prints each step's time. Writing took about 90 seconds (one revision), so the WebM shows the
+   writing stretch at eight times speed and the captions in `walkthrough.vtt` follow the printed
+   times mapped onto the cut (step 3).
+3. Convert: `cwebp -q 82 -m 6 <png> -o <name>-1280.webp` and
+   `cwebp -q 80 -m 6 -resize 720 0 <png> -o <name>-720.webp`; the poster is `04-claims` at
+   960x750. The video keeps the steps before and after writing at normal speed:
+   `ffmpeg -i walkthrough-raw.webm -filter_complex "[0:v]trim=0:23.7,setpts=PTS-STARTPTS[a];[0:v]trim=23.7:106.7,setpts=(PTS-STARTPTS)/8[b];[0:v]trim=start=106.7,setpts=PTS-STARTPTS[c];[a][b][c]concat=n=3:v=1:a=0,scale=960:750:flags=lanczos[v]" -map "[v]" -c:v libvpx-vp9 -b:v 0 -crf 34 -an walkthrough.webm`
+   (the cut points come from the printed `write` and `ready` times).
 4. The sample run, on a stack whose config adds `audit: {store_llm_io: false}` so the trace
-   carries no prompts or model replies (the samples are published): a second project with `varna-port.txt` and a `trade-note.txt` whose text ends
-   with the synthetic model's `UNSOURCED` marker, started through the API with the same
-   statement. Its exports come from `GET /api/runs/{id}/exports/{name}`, the findings from
-   `GET /api/runs/{id}/findings` (iteration 0, verdict `fail`), and the printed trace from
-   `corelata trace <dir>` and `corelata trace <dir> --claim c0` on the exported directory. The
-   Process screenshot (`07-process`) is that run's review screen.
+   carries no prompts or model replies (the samples are published): a second project with
+   `varna-port.txt` and a one-line `trade-note.txt` (a trade newsletter repeating an unsourced
+   forecast), started through the API with the same statement. Its exports come from
+   `GET /api/runs/{id}/exports/{name}` (`report.html` gets the canonical tag, its one added
+   line), the findings from `GET /api/runs/{id}/findings` (iteration 0, verdict `fail`), and the
+   printed trace from `corelata trace <dir>` and `corelata trace <dir> --claim c5` on the exported
+   directory. The Process screenshot (`07-process`) is that run's review screen. A real model
+   decides what the first draft gets wrong, so the page describes what this run's findings were;
+   a new recording needs its prose checked against the new findings.
