@@ -28,6 +28,20 @@ APP_NAME = "corelata"
 API_LABEL = "corelata-api"  # the web endpoint URLs are https://<workspace>--<label>.modal.run
 KICK_LABEL = "corelata-kick"
 
+# The last install step: the image fails to build unless bonham-keel is the version
+# engine/pyproject.toml pins (R-CRL3-6).
+KEEL_CHECK = (
+    "python -c '"
+    "import importlib.metadata as m, re, tomllib; "
+    'f = open("/src/engine/pyproject.toml", "rb"); '
+    'deps = tomllib.load(f)["project"]["dependencies"]; '
+    '[pin] = [re.search(r"/v([0-9.]+)/bonham_keel-", d)[1] '
+    'for d in deps if d.startswith("bonham-keel")]; '
+    'got = m.version("bonham-keel"); '
+    'assert got == pin, f"the image has bonham-keel {got}; engine/pyproject.toml pins {pin}"'
+    "'"
+)
+
 app = modal.App(APP_NAME)
 secret = modal.Secret.from_name("corelata-hosted")
 
@@ -37,11 +51,15 @@ app_image = (
     .add_local_dir(REPO / "engine", "/src/engine", copy=True, ignore=IGNORE)
     .add_local_dir(REPO / "api", "/src/api", copy=True, ignore=IGNORE)
     .run_commands(
-        # the locked dependencies, then the two projects, into the system Python Modal runs
-        # --extra s3: boto3 for Supabase Storage (the air-gapped app image leaves it out)
-        "cd /src/api && uv export --frozen --no-dev --extra s3 --no-emit-project --no-hashes"
+        # the locked dependencies, each checked against its SHA-256 in api/uv.lock (bonham-keel's
+        # release wheel included, CRL-3), then the two projects alone, into the system Python
+        # Modal runs (building them still fetches hatchling, unhashed, as before). --extra s3:
+        # boto3 for Supabase Storage (the air-gapped image leaves it out)
+        "cd /src/api && uv export --frozen --no-dev --extra s3 --no-emit-project"
         " | grep -v '^-e ' > /tmp/req.txt",
-        "uv pip install --system -r /tmp/req.txt /src/engine /src/api",
+        "uv pip install --system --require-hashes -r /tmp/req.txt",
+        "uv pip install --system --no-deps /src/engine /src/api",
+        KEEL_CHECK,
     )
     .add_local_file(HOSTED_TEMPLATE, str(CONFIG), copy=True)
     .add_local_file(REPO / "docs" / "examples" / "varna-port.txt", EXAMPLE_SOURCE, copy=True)

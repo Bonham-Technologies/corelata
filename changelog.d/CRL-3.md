@@ -1,0 +1,1 @@
+- The bundle carries a `wheels/` directory with the wheel of `bonham-keel`, the open-source package Corelata now shares with Bonham Technologies' other offline products, as installed in the app image; `manifest.json` records its version and SHA-256. It is for your records: `install.sh` never installs from it. Ticket: CRL-3

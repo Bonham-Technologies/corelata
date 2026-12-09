@@ -5,6 +5,9 @@ description = "Standards-enforced intelligence report production with a full tra
 requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
+  # The shared base (CRL-3, R-CRL3-6): an exact release wheel by URL, never looked up on an
+  # index by name; uv.lock holds its SHA-256. Bump it with the plan's next C pull request.
+  "bonham-keel[store,worker] @ https://github.com/Bonham-Technologies/bonham-keel/releases/download/v0.0.2/bonham_keel-0.0.2-py3-none-any.whl",
   "pydantic>=2.12,<3",
   "httpx>=0.27,<1",
   "pyyaml>=6.0",
@@ -44,6 +47,9 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # the bonham-keel wheel above
 
 [tool.hatch.build.targets.wheel]
 packages = ["corelata"]

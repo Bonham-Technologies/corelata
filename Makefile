@@ -77,6 +77,7 @@ deploy-check:
 	deploy/tests/test-release-tag.sh
 	python3 deploy/tests/check_compose.py
 	python3 deploy/tests/check_workflows.py
+	python3 deploy/tests/check_keel_wheel.py
 
 # The public site's check (site/README.md); needs `cd web && pnpm install` for Playwright and axe.
 site-check:
