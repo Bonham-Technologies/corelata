@@ -682,6 +682,13 @@ request that announces more than the limit plus 64 KB for the form's own framing
 once it passes that size. Nothing past the limit is written to the API's temp disk, and the
 partly written temp file is removed. A proxy's body limit is still worth keeping: it refuses an
 oversized upload before it reaches the API at all.
+An upload's answer, and the project's source list, give each source's `units`, its
+`hidden_units` (kept in the trace, never sent to a model) and its `notices`: what of the file was
+not read, each with a `code` (`formula_without_value`, `attachments_not_read`, `parts_not_read`),
+a `count` and the sentence the web app shows. `notices` is empty when everything was read and
+null for a source uploaded before Corelata recorded them; its counts are exact either way. The
+notices are stored with the source's provenance under a key of their own that no run, trace or
+model sees; rolling back to an older version would let it reach the writer's view of the source.
 `auth` is explained in section 6.
 
 The worker tells the API about every change to a run through the database (Postgres
@@ -738,7 +745,9 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 | `.eml` | the subject; the body's paragraphs; a plain-text alternative's paragraphs the HTML body leaves out, hidden; an inline forwarded message's subject, sender, date and paragraphs; one listing the attachments' names | `subject`, `para:2`, `plain:3`, `forwarded:1/para:2`, `attachments` |
 
 - **XLSX**: a formula is read as the value the file last saved for it and never computed (a
-  formula the file saved no value for is left out), links to other workbooks are dropped, and the
+  formula the file saved no value for is left out, and the upload says how many were, on which
+  sheets: open the workbook in a spreadsheet application and save it to keep their values), links
+  to other workbooks are dropped, and the
   rows of a hidden sheet, hidden rows and the cells of hidden columns are kept in the trace but no
   model reads them (section 5, "Instructions in sources"); a hidden row is never the header. A row
   of zero height, a column of zero width and, on a sheet that hides rows by default (Excel's "zero
@@ -761,6 +770,7 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   and other parts with no text to read, an encrypted part (named "encrypted part" when it has no
   file name), a text part with a file name of its own (unless it is the body) and a forwarded
   message attached as a file are named, never read: upload one as a source of its own to use it.
+  The upload says how many attachments, and how many other parts, were not read.
   A PGP message in any text the email reads, a forwarded message's or a second text part's as
   much as the body's, refuses the whole email, as an encrypted one is.
   The `Date` and `From` headers become the source's date and origin hints, as a DOCX file's
@@ -1149,7 +1159,10 @@ grouped Today, This week and Earlier, each with one status: "… writing", "● 
 wide the sidebar opens from the header's **Your projects**. **New report** asks which project the
 report is for, or creates one. A project's page holds its **Sources** (drop files or click to
 choose; **Add as** documents or Coglossa exports; a file over `api.max_upload_mb` or of another
-type is marked and not sent; **Upload** sends the others one after another), the **Value
+type is marked and not sent; **Upload** sends the others one after another; a file whose source
+has hidden passages, or that held something Corelata did not read, keeps its chip saying so, such
+as "42 passages, 3 hidden and withheld from the models; 1 attachment was not read", and the source
+list repeats it), the **Value
 statement** with **Suggest value**, **More options** (team profile, revision rounds), **Write the
 report**, and the project's **Reports**. **Writing the report** lists the steps, each with ✓ done,
 ● now, ! failed or ○ not yet; **Details** holds each step's duration and error and the model usage;

@@ -48,6 +48,9 @@ export const source: SourceView = {
   provenance: {},
   created_at: "2026-10-13T10:01:00Z",
   already_in_project: false,
+  units: 3,
+  hidden_units: 0,
+  notices: [],
 };
 
 export const RUN_ID = "33333333-3333-3333-3333-333333333333";

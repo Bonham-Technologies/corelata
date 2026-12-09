@@ -8,8 +8,8 @@ import pytest
 from corelata.ingest import eml
 from corelata.ingest.base import IngestError
 from corelata.ingest.registry import ingest_file
-from corelata.ingest.units import make_source
-from corelata.schema import BlockKind
+from corelata.ingest.units import make_source, read_source
+from corelata.schema import BlockKind, NoticeCode, SourceNotice
 
 
 def _message(**headers):
@@ -48,6 +48,55 @@ def test_subject_body_and_attachment_names_become_units(tmp_path):
     source = make_source("src1", path)
     assert source.provenance == {"date": "2026-08-01", "origin": "Ina Berg <ina@example.org>"}
     assert [u.id for u in source.units] == ["u1", "u2", "u3", "u4"]
+    # CRL-182: both are attached files, a picture attached as a file among them
+    assert doc.notices == [
+        SourceNotice(
+            code=NoticeCode.ATTACHMENTS_NOT_READ, count=2, text="2 attachments were not read"
+        )
+    ]
+    assert read_source("src1", path) == (source, doc.notices)
+
+
+def _notices(path):
+    return [(n.code, n.count) for n in ingest_file(path).notices]
+
+
+def test_a_message_read_whole_has_no_notice(tmp_path):
+    msg = _message()
+    msg.set_content("Body.\n")
+    assert ingest_file(_write(tmp_path, msg)).notices == []
+
+
+def test_pictures_and_parts_with_nothing_to_read_are_other_parts_not_attachments(tmp_path):
+    """CRL-182: an inline picture, a part with nothing to read and an encrypted part are other
+    parts; a file attached, or named inline, is an attachment. The attachments unit is as it was."""
+    msg = _message()
+    msg.set_content("Body.\n")
+    msg.add_attachment(b"\x89PNG", maintype="image", subtype="png", disposition="inline")
+    msg.add_attachment(
+        b"\x89PNG", maintype="image", subtype="png", filename="dock.png", disposition="inline"
+    )
+    msg.add_attachment(
+        b"%PDF", maintype="application", subtype="pdf", filename="annex.pdf", disposition="inline"
+    )
+    msg.add_attachment(b"MIAG", maintype="application", subtype="pkcs7-mime")
+    del msg.get_payload()[4]["Content-Disposition"]
+    path = _write(tmp_path, msg)
+    doc = ingest_file(path)
+    assert doc.blocks[-1].text == (
+        "Attachments (not read): (unnamed); dock.png; annex.pdf; encrypted part"
+    )
+    assert doc.notices == [
+        SourceNotice(
+            code=NoticeCode.ATTACHMENTS_NOT_READ, count=1, text="1 attachment was not read"
+        ),
+        SourceNotice(
+            code=NoticeCode.PARTS_NOT_READ,
+            count=3,
+            text="3 other parts were not read (pictures, forwarded messages too deep to read, "
+            "parts with no text)",
+        ),
+    ]
 
 
 def test_an_html_only_body_is_read_as_html_with_hidden_text_marked(tmp_path):
@@ -624,6 +673,11 @@ def test_forwards_nested_past_the_depth_limit_are_named_not_read(tmp_path, monke
             'Attachments (not read): forwarded message "Level 3"; forwarded message; deep.pdf',
             "attachments",
         ),
+    ]
+    # CRL-182: the forwards too deep to read are other parts; the file in one, an attachment
+    assert _notices(_write(tmp_path, msg)) == [
+        (NoticeCode.ATTACHMENTS_NOT_READ, 1),
+        (NoticeCode.PARTS_NOT_READ, 2),
     ]
 
 

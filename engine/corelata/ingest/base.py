@@ -113,6 +113,11 @@ def check_package(path: Path, kind: str) -> None:
         )
 
 
+def plural(n: int, one: str, many: str | None = None) -> str:
+    """ "1 cell", "3 cells", "1,200 cells": a count and the word that goes with it."""
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
+
+
 def strip_nul(text: str) -> str:
     """NUL characters carry no text and Postgres cannot store them."""
     return text.replace("\x00", "")
