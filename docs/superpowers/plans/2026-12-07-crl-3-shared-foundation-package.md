@@ -1,4 +1,4 @@
-# CRL-3 Shared Foundation Package Plan
+# CRL-3 Shared Package Plan (bonham-keel)
 
 Ticket: CRL-3. Class: owner-merge (a contract both products depend on); every pull request in
 this plan waits for the owner's merge.
@@ -13,6 +13,14 @@ not edited here (R-CRL3-2).
 
 **Spec:** `docs/superpowers/specs/2026-10-12-corelata-v1-design.md` §4.3 (the copy rule and its
 divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
+
+**Scope (owner, 2026-12-08).** bonham-keel is the shared base for Bonham's offline Python AI
+products: Corelata, Coglossa, and any later product of that shape. It is not a base for every
+Bonham repository: ESCAPESUITE, utah-neat and Bonham.Tech share no Python model code with them.
+Unvarnish is left out for now. It is a command-line tool with no database, worker, API or web
+app, and its model layer (the OpenAI and Anthropic SDKs, its own structured output, cache and
+budget) was written on its own rather than copied, so there is nothing to extract. Whether it
+adopts `bonham_keel.llm` once phase 2 ships is open question 5.
 
 **Coglossa reference:** a read-only clone of `Bonham-Technologies/coglossa` at `ad33bbf`
 (2026-12-06), compared with Corelata at `f2628ba`. Nothing was pushed or opened there.
@@ -35,17 +43,17 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
   replaces the §15 line and the "only after both products are deployed" clause of the 2026-10-12
   row in §2.2. §4.3's copy rule stays in force for every module that has not moved yet. The §2.2
   row "Coglossa hook: … no shared code dependency at runtime" is untouched: it keeps Corelata from
-  importing Coglossa, and the foundation package is neither product's code.
+  importing Coglossa, and the shared package package is neither product's code.
 - **R-CRL3-2 (spec edits come with the code).** The first Corelata adoption pull request (C1)
   strikes the §15 line, adds a dated row to §2.2, adds to §4.3 "modules listed in
   `docs/crl-3-followups.md` come from the shared package", and adds the package to §4.1 and
   §12. Rulings made during execution and anything deferred go into `docs/crl-3-followups.md`.
-- **R-CRL3-3 (repository).** `Bonham-Technologies/foundation`, **public**, Apache-2.0 with the
+- **R-CRL3-3 (repository).** `Bonham-Technologies/bonham-keel`, **public**, Apache-2.0 with the
   DCO sign-off check, as both products are. Public because a public product cannot build, and an
   outside contributor's pull request cannot run CI, against a private dependency, and because the
   bundle's SBOM names it anyway. The owner creates it (see "Owner steps").
-- **R-CRL3-4 (names).** Python distribution `bonham-foundation`, import name
-  `bonham_foundation`, one distribution with optional extras rather than several packages:
+- **R-CRL3-4 (names).** Python distribution `bonham-keel`, import name
+  `bonham_keel`, one distribution with optional extras rather than several packages:
   `store` (SQLAlchemy, Alembic, psycopg), `worker` (procrastinate), `api` (FastAPI,
   python-multipart), `s3` (boto3), `testing` (pytest plugin). The core needs only pydantic,
   httpx, PyYAML and Jinja2. Dependency ranges are the ones both products already declare; they
@@ -71,7 +79,7 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
 
   ```toml
   dependencies = [
-    "bonham-foundation[store,worker] @ https://github.com/Bonham-Technologies/foundation/releases/download/v0.1.0/bonham_foundation-0.1.0-py3-none-any.whl",
+    "bonham-keel[store,worker] @ https://github.com/Bonham-Technologies/bonham-keel/releases/download/v0.1.0/bonham_keel-0.1.0-py3-none-any.whl",
     ...
   ]
 
@@ -81,7 +89,7 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
 
   The URL is in the package's own metadata, not in `[tool.uv.sources]`, so every installer (uv,
   `uv --no-sources`, plain pip, a plugin author's environment) fetches the same file and none
-  looks the name up on an index: a bare `bonham-foundation==0.1.0` with the URL only in
+  looks the name up on an index: a bare `bonham-keel==0.1.0` with the URL only in
   `[tool.uv.sources]` would resolve from PyPI wherever that table is ignored, and anyone could
   register the name there. The version is the one in the URL ("the pin" below). `uv.lock`
   records the wheel's SHA-256, so `uv sync --frozen` refuses a changed file; an install that
@@ -95,7 +103,7 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
   the one SHA-256 in `api/uv.lock`, the lock the image is built from: by the image build's
   existing `uv sync --frozen` step (`deploy/docker/app.Dockerfile`), which installs it into
   `images/app.tar`; and by `bundle.sh`, which reads the URL and hash from `api/uv.lock`, refuses a
-  mismatch, and writes the file under `wheels/` with a line in `SHA256SUMS` and a `foundation`
+  mismatch, and writes the file under `wheels/` with a line in `SHA256SUMS` and a `bonham-keel`
   entry (version, file, sha256) in `manifest.json`. The image build keeps no copy of the wheel
   file, which is why `bundle.sh` fetches its own. `install.sh` never installs from `wheels/`:
   the package reaches the site inside `images/app.tar`, and `wheels/` is inventory, so the site
@@ -123,7 +131,7 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
   a design of its own: phase 6 is a go/no-go, not a commitment.
 - **R-CRL3-10 (which side wins).** "Coglossa leads; improvements may flow back." The shared
   module starts from Coglossa's current file. Each Corelata change logged as **backport** is
-  added to it in the same foundation pull request, with its test. Where the two conflict, the
+  added to it in the same bonham-keel pull request, with its test. Where the two conflict, the
   shared code takes Coglossa's shape and Corelata keeps its behaviour through a parameter whose
   default is Coglossa's. Coglossa-only behaviour that Corelata has never run (streamed answers,
   the repetition guard, pictures) arrives in Corelata **off**, and is turned on only by its own
@@ -157,7 +165,7 @@ divergence log), §12 (the bundle), §13 (the gates), §15 (out of scope).
   100), pytest with `filterwarnings = ["error"]` and a 95% branch-coverage gate, on Python 3.12
   and 3.13, once against the lowest declared dependency versions and once against the newest. An
   aggregate `ci-status` job is the one required check.
-- **R-CRL3-15 (order inside a slice).** Foundation release, then Coglossa adopts it (mostly its
+- **R-CRL3-15 (order inside a slice).** The bonham-keel release, then Coglossa adopts it (mostly its
   own code coming back, but the shared modules also carry Corelata's backports, such as the
   reasoning fields of `LLMCallRecord` and `ChatResponse` and the storage methods of R-CRL3-10,
   so Coglossa's generated schemas may change from G1 on), then Corelata adopts it (which is
@@ -190,7 +198,7 @@ and says "not logged" otherwise.
 
 ### Engine (`engine/corelata/` against `engine/coglossa/`)
 
-| Module | Corelata | Coglossa | Common | Status | Log | Target in `bonham_foundation` | Phase |
+| Module | Corelata | Coglossa | Common | Status | Log | Target in `bonham_keel` | Phase |
 | --- | ---: | ---: | ---: | --- | --- | --- | --- |
 | `logs.py` | 47 | 47 | 45 | parameterisable (field list) | M3 | `logs` | 0 |
 | `text.py` | 26 | 40 | 17 | `clean_text` shared; the rest product-specific | M1 | `text` | 0 |
@@ -275,7 +283,7 @@ and the release carries its assets (R-CRL3-5).
   Content: `Product` (R-CRL3-12), `logs`, `text.clean_text`, `records` (`LLMCallRecord`,
   `Usage`, the doctor records).
   Accept: the wheel installs into an empty Python 3.12 and 3.13 environment with only the core
-  dependencies; `python -c "import bonham_foundation"` imports no SQLAlchemy, FastAPI or boto3.
+  dependencies; `python -c "import bonham_keel"` imports no SQLAlchemy, FastAPI or boto3.
   Verify: `make lint && make test && make build`.
   After merge, the owner pushes `v0.0.1` (R-CRL3-5). C1 opens only once the `v0.0.1` release
   carries its wheel, `SHA256SUMS` and attestation.
@@ -291,7 +299,7 @@ and the release carries its assets (R-CRL3-5).
   /src/api`, which checks no hash and re-reads the engine's `pyproject.toml` outside the lock.
   C1 keeps the hashes in the export, installs it with `--require-hashes`, then installs the two
   local projects with `--no-deps`, and adds a last build step that fails unless the installed
-  `bonham-foundation` version equals the pin. `.github/workflows/hosted.yml` deploys that image
+  `bonham-keel` version equals the pin. `.github/workflows/hosted.yml` deploys that image
   after CI passes on `main`.
   Accept: `make schema` leaves `schema/` and `web/src/api/schema.d.ts` unchanged; the engine and
   API coverage gates hold, with the before and after percentages in the pull request; the
@@ -360,7 +368,7 @@ and the release carries its assets (R-CRL3-5).
   Rollback: revert.
 
 **Phase 5: `1.0.0`.** After each product has shipped one release built on `0.4.x`, an F pull
-request writes the compatibility promise into the foundation's README, and the owner tags
+request writes the compatibility promise into the shared package's README, and the owner tags
 `v1.0.0` on it with no code change. Each product then closes the "Divergences from Coglossa"
 bullets for moved modules in its follow-up files.
 
@@ -379,7 +387,7 @@ cannot be split; if review asks, the three `testing` fakes move to a separate F2
   figure before and after; when it would fall below 95%, the pull request adds tests for what
   remains. The gate is never lowered and no file is added to an omit list.
 - **`filterwarnings = ["error"]`.** A warning raised inside the shared package fails both
-  products' suites. The foundation runs the same setting, on both Python versions and both ends
+  products' suites. The shared package runs the same setting, on both Python versions and both ends
   of its dependency ranges, and never adds a `DeprecationWarning` in a patch release.
 - **Generated schemas.** `LLMCallRecord` and `Usage` appear in `schema/run-trace.schema.json`
   and others. Moving a class must not change its name, field order or description; "`make
@@ -396,14 +404,14 @@ cannot be split; if review asks, the three `testing` fakes move to a separate F2
   Mirroring the asset is open question 1's alternative.
 - **No automatic bumps or advisories.** Dependabot proposes no bump for a URL-sourced
   dependency, and advisory databases match by name and index version, so neither will flag a
-  foundation release. Foundation bumps are manual, through the G and C pull requests; the
-  foundation's own Dependabot and security sweep watch its dependencies.
+  bonham-keel release. bonham-keel bumps are manual, through the G and C pull requests; the
+  shared package's own Dependabot and security sweep watch its dependencies.
 - **Python versions.** CI and the image run 3.12; local development often runs 3.13. The
-  foundation tests both and declares `>=3.12`. Corelata already uses 3.12-only syntax
+  shared package tests both and declares `>=3.12`. Corelata already uses 3.12-only syntax
   (`def capped[T]`), so nothing below 3.12 is in reach.
-- **Release coupling.** A fix now takes two steps (foundation release, then the pin). The exact
+- **Release coupling.** A fix now takes two steps (bonham-keel release, then the pin). The exact
   pin means neither product moves until it chooses to, and neither product's CI runs in the
-  foundation's. A product that needs an urgent fix may patch locally, log it in its follow-up
+  shared package's. A product that needs an urgent fix may patch locally, log it in its follow-up
   file as a divergence, and remove the patch at the next pin.
 - **Drift during the work.** Coglossa keeps changing while slices are in flight. Each F pull
   request names the Coglossa commit it started from; the matching G pull request must show no
@@ -411,24 +419,26 @@ cannot be split; if review asks, the three `testing` fakes move to a separate F2
 - **Plugin authors.** R-CRL3-13 keeps the old import paths. Without the re-exports this would be
   a breaking change to an integration API.
 - **Two logs become three places.** Until phase 5, a module is either copied (log in
-  `m<N>-followups.md`) or shared (change it in the foundation). `docs/crl-3-followups.md` lists
+  `m<N>-followups.md`) or shared (change it in the shared package). `docs/crl-3-followups.md` lists
   which is which, so nobody edits a re-export.
 
 ## Owner steps
 
-1. Create the repository `Bonham-Technologies/foundation`: public, Apache-2.0, default branch
+1. Create the repository `Bonham-Technologies/bonham-keel`: public, Apache-2.0, default branch
    `main`, squash merges only, delete head branches on merge. Grant the Claude GitHub App access
-   to it and add it to the fleet registry, so autopilot sessions can open its pull requests.
+   to it. Done on 2026-12-08, still private and empty: make it public before C1, and give `main`
+   a first commit (the `LICENSE` file) so F0's pull request has a base. Its fleet registry entry
+   comes in a bonham-ops pull request.
 2. Add a ruleset on `main`: pull request required, the status check `ci-status` required and
    strict (branch up to date), no force pushes, no deletions. Add a tag ruleset on `v*` that
    blocks deletion and update (or turn on immutable releases), so a release is never deleted or
    re-tagged (R-CRL3-5).
 3. Install the DCO app on the repository, as on the two products.
-4. Reserve the PyPI name `bonham-foundation` before F0 opens: an empty placeholder release
+4. Reserve the PyPI name `bonham-keel` before F0 opens: an empty placeholder release
    (`0.0.0`, a README pointing to the repository, no code).
 5. Enable Dependabot alerts and security updates, private vulnerability reporting, and secret
    scanning with push protection.
-6. Answer open questions 1 and 2 before F0 opens; 3 and 4 can wait for their phases.
+6. Answer open question 1 before F0 merges (question 2 is answered); 3, 4 and 5 can wait for their phases.
 7. Merge each pull request of the plan in order. After merging each F pull request, push its tag
    (`v0.0.1`, `v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.4.0`, then `v1.0.0`) on the merge commit; the
    adoption pull requests open only once that release's assets exist. Before merging C3, read the
@@ -446,9 +456,9 @@ cannot be split; if review asks, the three `testing` fakes move to a separate F2
    from the direct reference to a name pin with hashes. (c) Releases plus the wheel committed in
    each product: no download at build time, a binary in git. **Recommendation: (a) with the
    name reserved now, (b) at `1.0.0`.**
-2. **The names.** `Bonham-Technologies/foundation` and `bonham-foundation` / `bonham_foundation`
-   are descriptive, not a brand. A product-style name is possible but would need the same checks
-   as a product name. **Recommendation: keep the descriptive names.**
+2. **The names.** Answered by the owner on 2026-12-08: repository
+   `Bonham-Technologies/bonham-keel` (created that day), distribution `bonham-keel`, import name
+   `bonham_keel`. The plan first proposed `foundation` / `bonham-foundation`.
 3. **A shared web package later?** (a) Leave the web copied for good. (b) After phase 5, plan an
    npm package for the primitives and the test harness, with its own offline path.
    **Recommendation: decide after phase 5, with a fresh measurement; nothing is lost by
@@ -457,3 +467,8 @@ cannot be split; if review asks, the three `testing` fakes move to a separate F2
    guard into reach, off. Turning them on is a product choice for the air-gapped customer's
    model servers: (a) stay off, (b) a ticket to bench and enable. **Recommendation: (b), after
    phase 2 merges.**
+5. **Unvarnish and the model client.** After phase 2, the shared client has strict JSON schemas,
+   streaming and the repetition guard. (a) Unvarnish keeps its own model layer. (b) A ticket to
+   measure whether `bonham_keel.llm` can replace its OpenAI-compatible backend, keeping its
+   Anthropic backend. **Recommendation: decide after phase 2 merges, with (b) only if the
+   measurement shows less code and no lost behaviour.**
