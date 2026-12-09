@@ -153,6 +153,21 @@ def test_formula_cells_without_a_saved_value_are_counted_by_sheet(tmp_path, monk
     assert source.provenance == {}
 
 
+def test_a_string_formulas_saved_empty_value_is_not_counted(tmp_path):
+    """CRL-182: Excel and LibreOffice save a formula that gives "" as `t="str"` and an empty
+    `<v>`: a saved value with nothing to read, not a formula without one."""
+    path = _workbook(tmp_path / "e.xlsx", {"S": [["a", "b", "c"], [1, '=IF(1,"","x")', "=1+1"]]})
+    _rewrite(
+        path,
+        "xl/worksheets/sheet1.xml",
+        lambda xml: re.sub(r'<c r="B2"([^>]*)>', r'<c r="B2"\1 t="str">', xml),
+    )
+    assert '<c r="B2" t="str">' in zipfile.ZipFile(path).read("xl/worksheets/sheet1.xml").decode()
+    doc = ingest_file(path)
+    assert doc.blocks[0].text == "a: 1"
+    assert [(n.code, n.count) for n in doc.notices] == [(NoticeCode.FORMULA_WITHOUT_VALUE, 1)]
+
+
 def test_a_workbook_without_formulas_has_no_notice(tmp_path):
     path = _workbook(tmp_path / "v.xlsx", {"S": [["k"], ["v"]]})
     assert ingest_file(path).notices == []

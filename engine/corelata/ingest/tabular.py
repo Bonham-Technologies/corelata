@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import openpyxl
-from openpyxl.worksheet._reader import FORMULA_TAG, WorkSheetParser
+from openpyxl.worksheet._reader import FORMULA_TAG, VALUE_TAG, WorkSheetParser
 
 from corelata.ingest.base import (
     MAX_UNITS,
@@ -210,14 +210,18 @@ def _hidden_columns(dimensions: dict[str, dict[str, str]]) -> Callable[[int], bo
 class _Parser(WorkSheetParser):
     """openpyxl's sheet parser, counting the formula cells the file saved no value for
     (CRL-182): a file written by a program that does not compute formulas, and never opened in
-    a spreadsheet application since. Their value is not read and never computed."""
+    a spreadsheet application since. Their value is not read and never computed. A string
+    formula's empty saved value (`t="str"` and an empty `<v>`, as Excel and LibreOffice save
+    `=IF(…,"",…)`) is a saved value, the empty string: it has nothing to read and is not counted."""
 
     uncached = 0
 
     def parse_cell(self, element: Any) -> dict[str, Any]:
         cell: dict[str, Any] = super().parse_cell(element)
         if cell["value"] is None and element.find(FORMULA_TAG) is not None:
-            self.uncached += 1
+            saved_empty = element.get("t") == "str" and element.find(VALUE_TAG) is not None
+            if not saved_empty:
+                self.uncached += 1
         return cell
 
 

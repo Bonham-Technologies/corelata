@@ -22,6 +22,9 @@ report page shows them on the file's chip and in the source list.
 - **R-CRL182-4 (types).** `NoticeCode` and `SourceNotice` live in `corelata.schema.document` beside
   `SourceDocument`, which carries them (the source module imports the document module, so the
   other way round would be an import cycle), and are exported from `corelata.schema`.
+- **R-CRL182-5 (XLSX).** A formula cell counts when its saved `<v>` is missing or empty, except a
+  string formula's (`t="str"`) empty `<v>`: Excel and LibreOffice save a formula that gives `""`
+  that way, so it is a saved value, the empty string, and resaving the workbook would not change it.
 
 ## Later
 
