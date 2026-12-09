@@ -1,4 +1,6 @@
-from corelata.ingest.units import UnitIndex
+import openpyxl
+
+from corelata.ingest.units import UnitIndex, make_source
 from corelata.stages.context import StageError, estimate_tokens
 from corelata.testing.sources import text_source
 
@@ -22,6 +24,19 @@ def test_context_payload_helpers(make_ctx):
         "provenance": {},
     }
     assert ctx.digest_payload() == []
+
+
+def test_an_uploads_notices_never_reach_the_writer(make_ctx, tmp_path):
+    """CRL-182: a source read from a file with something unread carries no notice, so the
+    writer's payload is the one sent before."""
+    wb = openpyxl.Workbook()
+    wb.active.append(["k", "total"])
+    wb.active.append(["v", "=1+1"])
+    wb.save(tmp_path / "f.xlsx")
+    source = make_source("src1", tmp_path / "f.xlsx")
+    assert make_ctx(source).source_payload() == [
+        {"id": "src1", "name": "f.xlsx", "format": "xlsx", "provenance": {}}
+    ]
 
 
 def test_stage_error_carries_stage():

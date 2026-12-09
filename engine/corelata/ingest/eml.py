@@ -7,9 +7,9 @@ keeps them and no model reads them. A message in parts is read part by part as a
 it (CRL-179): every inline text part in order, its paragraphs numbered through the body, and an
 inline forwarded message with its own subject, sender and date, located under `forwarded:N/`.
 Attachments, pictures (inline ones, and those beside a multipart/related's root) and other parts
-with nothing to read are named in one unit (`attachments`) and never read. `Date` and `From`
-become the source's date and origin hints (CRL-96). An encrypted message (S/MIME, PGP) is
-refused."""
+with nothing to read are named in one unit (`attachments`) and never read; notices count the
+attachments and the other parts apart (CRL-182). `Date` and `From` become the source's date and
+origin hints (CRL-96). An encrypted message (S/MIME, PGP) is refused."""
 
 import email
 import email.policy
@@ -26,11 +26,12 @@ from corelata.ingest.base import (
     IngestError,
     is_scene_break,
     make_blocks,
+    plural,
     source_meta,
     split_paragraphs,
 )
 from corelata.ingest.html import html_document
-from corelata.schema import BlockKind, SourceDocument
+from corelata.schema import BlockKind, NoticeCode, SourceDocument, SourceNotice
 
 Item = tuple[BlockKind, str, str | None]
 
@@ -202,6 +203,9 @@ class _Reader:
         self.items: list[Item] = []
         self.hidden: set[int] = set()
         self.names: list[str] = []
+        # CRL-182: how many of the named parts are attached files, and how many other parts
+        self.attached = 0
+        self.other = 0
         self._named: set[int] = set()
         self._bodies: set[int] = set()
         # Whether a part has a body of a kind, by the part's id: each part is asked about once,
@@ -220,9 +224,47 @@ class _Reader:
                 self._bodies.add(id(body))
         self.show(msg, scope)
 
-    def name(self, part: EmailMessage, name: str | None = None) -> None:
+    def name(
+        self, part: EmailMessage, name: str | None = None, *, attached: bool | None = None
+    ) -> None:
+        """Name a part that is not read. `attached`: whether it is an attached file (CRL-182);
+        by default, a part with an attachment disposition, or a file name on anything but a
+        picture."""
         self._named.add(id(part))
         self.names.append(name or part.get_filename() or "(unnamed)")
+        if attached is None:
+            attached = part.is_attachment() or (
+                part.get_filename() is not None and part.get_content_maintype() != "image"
+            )
+        if attached:
+            self.attached += 1
+        else:
+            self.other += 1
+
+    def notices(self) -> list[SourceNotice]:
+        """What the message held that was not read (CRL-182): its attached files, and its other
+        parts (pictures, forwarded messages too deep to read, parts with nothing to read)."""
+        out = []
+        if self.attached:
+            was = "was" if self.attached == 1 else "were"
+            out.append(
+                SourceNotice(
+                    code=NoticeCode.ATTACHMENTS_NOT_READ,
+                    count=self.attached,
+                    text=f"{plural(self.attached, 'attachment')} {was} not read",
+                )
+            )
+        if self.other:
+            was = "was" if self.other == 1 else "were"
+            out.append(
+                SourceNotice(
+                    code=NoticeCode.PARTS_NOT_READ,
+                    count=self.other,
+                    text=f"{plural(self.other, 'other part')} {was} not read (pictures, "
+                    "forwarded messages too deep to read, parts with no text)",
+                )
+            )
+        return out
 
     def unnamed_attachments(self, msg: EmailMessage) -> None:
         """Name the attachments not named as the message was read: in an alternative a client
@@ -365,7 +407,7 @@ class _Reader:
         encoding = (header(part, "Content-Transfer-Encoding") or "7bit").strip().lower()
         if scope.depth >= MAX_FORWARDED_DEPTH or encoding not in _PLAIN_ENCODINGS:
             label = f'forwarded message "{subject}"' if subject else "forwarded message"
-            self.name(part, part.get_filename() or label)
+            self.name(part, part.get_filename() or label, attached=False)
             return
         inner = _Scope(f"{scope.prefix}forwarded:{scope.forwards}/", scope.depth + 1)
         if subject:
@@ -413,4 +455,5 @@ class EmlIngestor:
             sha256=hashlib.sha256(data).hexdigest(),
             blocks=make_blocks(str(path), items, reader.hidden),
             meta=source_meta(_date(header(msg, "Date")), header(msg, "From")),
+            notices=reader.notices(),
         )

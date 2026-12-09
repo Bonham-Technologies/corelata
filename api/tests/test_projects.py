@@ -1,9 +1,13 @@
 import asyncio
+import io
 import json
 import uuid
 from datetime import datetime
+from email.message import EmailMessage
 
+import openpyxl
 from corelata.ingest import ocr
+from corelata.store import runs
 from corelata.testing.pdf import Scan, make_pdf
 
 from tests.conftest import STATEMENT, coglossa_export, project_with_source, set_run_state
@@ -103,6 +107,75 @@ async def test_uploading_the_same_file_twice_gives_one_source(api):
     listed = (await api.client.get(f"/api/projects/{project['id']}/sources")).json()
     assert listed == [source]
     assert len([p for p in api.storage_root.rglob("*") if p.is_file()]) == 1
+
+
+def _workbook_with_uncached_formulas() -> bytes:
+    """A sheet of three rows under a header, one of them hidden, whose `total` column is formulas
+    openpyxl saves without a value (as a file no spreadsheet application has opened would)."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Totals"
+    ws.append(["port", "tonnes", "total"])
+    for i, (port, tonnes) in enumerate([("Varna", 1200), ("Burgas", 800), ("Constanta", 5)]):
+        ws.append([port, tonnes, f"=B{i + 2}*2"])
+    ws.row_dimensions[4].hidden = True
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def _mail_with_an_attachment() -> bytes:
+    msg = EmailMessage()
+    msg["Subject"] = "Port report"
+    msg["From"] = "ana@example.org"
+    msg.set_content("The port of Varna handles grain.")
+    msg.add_attachment(b"%PDF-1.4", maintype="application", subtype="pdf", filename="annex.pdf")
+    return bytes(msg)
+
+
+async def test_an_upload_reports_units_hidden_units_and_notices(api):
+    """CRL-182: the upload's answer, and the list, say how many units the source gave, how many
+    of them are hidden and withheld from the models, and what was left unread: formula cells
+    without a saved value, attachments not read. The record of it never shows in `provenance`;
+    a source stored before CRL-182 has its counts and `notices` null."""
+    project = await _project(api)
+    sheet = await _upload(api, project["id"], "ports.xlsx", _workbook_with_uncached_formulas())
+    assert sheet.status_code == 201, sheet.text
+    [view] = sheet.json()
+    assert (view["units"], view["hidden_units"]) == (3, 1)
+    assert view["notices"] == [
+        {
+            "code": "formula_without_value",
+            "count": 3,
+            "text": "3 formula cells have no saved value and were not read (sheet Totals)",
+        }
+    ]
+    assert view["provenance"] == {}
+    mail = await _upload(api, project["id"], "report.eml", _mail_with_an_attachment())
+    assert mail.status_code == 201, mail.text
+    [message] = mail.json()
+    assert (message["units"], message["hidden_units"]) == (3, 0)
+    assert message["notices"] == [
+        {"code": "attachments_not_read", "count": 1, "text": "1 attachment was not read"}
+    ]
+    plain = await _upload(api, project["id"], "port.txt", PORT_TEXT.encode())
+    [text] = plain.json()
+    assert (text["units"], text["hidden_units"], text["notices"]) == (3, 0, [])
+    listed = await api.client.get(f"/api/projects/{project['id']}/sources")
+    assert listed.json() == [view, message, text]
+    # a source stored before CRL-182 has no record of its notices: null, its counts exact
+    async with api.db.session() as s, s.begin():
+        row = await runs.get_source(s, uuid.UUID(view["id"]))
+        row.provenance = {}
+    [old, *_] = (await api.client.get(f"/api/projects/{project['id']}/sources")).json()
+    assert old == {**view, "notices": None}
+    edited = await api.client.patch(
+        f"/api/projects/{project['id']}/sources/{message['id']}", json={"origin": "Ana"}
+    )
+    assert edited.status_code == 200, edited.text
+    assert {k: edited.json()[k] for k in ("units", "hidden_units", "notices")} == {
+        k: message[k] for k in ("units", "hidden_units", "notices")
+    }
 
 
 async def test_upload_rejections(api):

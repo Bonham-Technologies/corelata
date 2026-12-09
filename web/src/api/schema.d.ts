@@ -1001,6 +1001,12 @@ export interface components {
             mark: components["schemas"]["ClaimMark"];
         };
         /**
+         * NoticeCode
+         * @description What an upload's file held that was not read (CRL-182).
+         * @enum {string}
+         */
+        NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read";
+        /**
          * PackSummary
          * @description One entry of `GET /api/packs` (spec §10.1): a pack directory as found, built-in packs
          *     included. `name` is the directory name, which is what `load_pack` takes.
@@ -1603,6 +1609,18 @@ export interface components {
          */
         SourceKind: "file" | "coglossa_export";
         /**
+         * SourceNotice
+         * @description Something of a file the source was not read from, as the upload's answer reports it
+         *     (CRL-182): its code, how many there were, and the sentence a reader is shown.
+         */
+        SourceNotice: {
+            code: components["schemas"]["NoticeCode"];
+            /** Count */
+            count: number;
+            /** Text */
+            text: string;
+        };
+        /**
          * SourceStatement
          * @description What the analyst states about a source for its entry in the report (CRL-138). A stated
          *     value replaces whatever the writer or conveyor gives that field; a blank one is not stated
@@ -1688,11 +1706,21 @@ export interface components {
             created_at: string;
             /** Format */
             format: string;
+            /**
+             * Hidden Units
+             * @description How many of the units the document hides from its reader: kept in the trace and withheld from the models (CRL-137, CRL-182)
+             */
+            hidden_units: number;
             /** Id */
             id: string;
             kind: components["schemas"]["SourceKind"];
             /** Name */
             name: string;
+            /**
+             * Notices
+             * @description What of the file was not read, each with its count and a sentence to show (CRL-182): formula cells without a saved value, attachments and other parts of a message. Empty when everything was read; null for a source uploaded before CRL-182, which has no record of it.
+             */
+            notices: components["schemas"]["SourceNotice"][] | null;
             /** Project Id */
             project_id: string;
             /** Provenance */
@@ -1703,6 +1731,11 @@ export interface components {
             sha256: string;
             /** @description What the analyst states about the source for its entry in a report (CRL-138); a run writes each stated value over the model's. Left out when nothing is stated. */
             stated?: components["schemas"]["SourceStatement"];
+            /**
+             * Units
+             * @description How many units (passages, rows, records) the source was read into, its hidden ones among them (CRL-182)
+             */
+            units: number;
         };
         /** StageLine */
         StageLine: {
