@@ -60,6 +60,7 @@ grep -Eq '^CORELATA_DB_PASSWORD=[0-9a-f]{48}$' "$b/.env" || fail ".env has no 48
 grep -q "docker compose up -d --wait --force-recreate migrate api worker" "$work/out" \
   || fail "how to apply a config change is not printed"
 # CRL-3: wheels/ is inventory; the package is inside images/app.tar
+if grep -n wheels "$deploy/install.sh"; then fail "install.sh names wheels/ (CRL-3: inventory only)"; fi
 if grep -q wheels "$work/log"; then fail "fresh install: install.sh used wheels/: $(cat "$work/log")"; fi
 echo "ok - a fresh install"
 

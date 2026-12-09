@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build the offline bundle (spec §12) on a machine with Docker, curl and internet access.
+# Build the offline bundle (spec §12) on a machine with Docker, curl, Python 3.11+ and internet
+# access.
 #   deploy/bundle.sh                      -> dist/corelata-<version>-linux-amd64.tar (+ .sha256)
 # Options: --version V (default: the tag at HEAD, else <corelata version>-g<sha>), --out DIR
 # (default: dist), --allow-dirty, --keep-stage (keep the unpacked directory next to the tarball).
@@ -54,6 +55,12 @@ rm -rf "$stage"
 mkdir -p "$stage/images" "$stage/config" "$stage/sbom" "$stage/examples"
 app="corelata/app:$version"
 
+# CRL-3: the bonham-keel wheel both locks pin, checked before the long image build
+keel=$(python3 "$repo/deploy/keel_wheel.py" "$repo") || die "the bonham-keel wheel in the locks (see above)"
+read -r keel_url keel_file keel_sha < <(python3 -c \
+  'import json, sys; w = json.load(sys.stdin); print(w["url"], w["file"], w["sha256"])' <<<"$keel") \
+  || die "could not read the bonham-keel wheel's URL and SHA-256"
+
 echo "== image ($PLATFORM)"
 # --provenance=false: buildx's provenance attestation turns `docker save` into a multi-manifest
 # tar and confuses `docker image inspect` ids.
@@ -85,9 +92,6 @@ echo "== wheels"
 # Inventory, not an install source (CRL-3, R-CRL3-6): the app image already holds bonham-keel,
 # installed by the image build's `uv sync --frozen` against the same SHA-256 in api/uv.lock.
 # install.sh never installs from wheels/; the site compares it with what the image carries.
-keel=$(python3 "$repo/deploy/keel_wheel.py" "$repo") || die "the bonham-keel wheel in the locks (see above)"
-read -r keel_url keel_file keel_sha < <(python3 -c \
-  'import json, sys; w = json.load(sys.stdin); print(w["url"], w["file"], w["sha256"])' <<<"$keel")
 mkdir -p "$stage/wheels"
 curl -fsSL --retry 3 -o "$stage/wheels/$keel_file" "$keel_url" || die "could not download $keel_url"
 got=$(sha256 "$stage/wheels/$keel_file" | cut -d' ' -f1)

@@ -9,8 +9,12 @@ Usage: python3 deploy/keel_wheel.py [REPO]   (default: this file's repository)
 import json
 import re
 import sys
-import tomllib
 from pathlib import Path
+
+if sys.version_info < (3, 11):  # tomllib; stock macOS python3 is older
+    sys.exit("error: deploy/keel_wheel.py needs Python 3.11 or newer; put a newer python3 first on PATH")
+
+import tomllib  # noqa: E402
 
 NAME = "bonham-keel"
 URL = re.compile(

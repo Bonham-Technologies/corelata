@@ -23,7 +23,7 @@ request of the plan.
 
 | Corelata path | bonham-keel | Since | Notes |
 | --- | --- | --- | --- |
-| `engine/corelata/logs.py` | `bonham_keel.logs` | 0.0.2 (C1) | Corelata keeps `configure_json_logging(level, stream)` and its field list (`FIELDS`, which adds `discovery_id`); the handler, formatter and `remove_json_logging` are the shared objects. |
+| `engine/corelata/logs.py` | `bonham_keel.logs` | 0.0.2 (C1) | Corelata keeps `configure_json_logging(level, stream)` and its field list (`FIELDS`, which adds `discovery_id`); the handler, formatter and `remove_json_logging` are the shared objects. Code that builds `JsonFormatter` itself passes `FIELDS`: its default leaves out `discovery_id`. |
 | `engine/corelata/text.py` (`clean_text`) | `bonham_keel.text` | 0.0.2 (C1) | `key_terms` stays in Corelata. |
 | `engine/corelata/schema/common.py` | `bonham_keel.records` (`LLMCallRecord`, `Usage`) | 0.0.2 (C1) | The two reasoning fields (CRL-140) went into the shared record as a backport; `make schema` is unchanged. |
 | `engine/corelata/schema/doctor.py` | `bonham_keel.records` (`CheckStatus`, `DoctorCheck`, `DoctorReport`) | 0.0.2 (C1) | |

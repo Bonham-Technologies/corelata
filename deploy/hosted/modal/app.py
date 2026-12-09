@@ -53,7 +53,8 @@ app_image = (
     .run_commands(
         # the locked dependencies, each checked against its SHA-256 in api/uv.lock (bonham-keel's
         # release wheel included, CRL-3), then the two projects alone, into the system Python
-        # Modal runs. --extra s3: boto3 for Supabase Storage (the air-gapped image leaves it out)
+        # Modal runs (building them still fetches hatchling, unhashed, as before). --extra s3:
+        # boto3 for Supabase Storage (the air-gapped image leaves it out)
         "cd /src/api && uv export --frozen --no-dev --extra s3 --no-emit-project"
         " | grep -v '^-e ' > /tmp/req.txt",
         "uv pip install --system --require-hashes -r /tmp/req.txt",

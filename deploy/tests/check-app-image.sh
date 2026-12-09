@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# What the app image must provide (spec §12), checked with the image alone and no network.
+# What the app image must provide (spec §12), checked with the image and no network; the
+# bonham-keel version is read from the repository's uv.lock files with the host's python3 3.11+.
 # Usage: deploy/tests/check-app-image.sh IMAGE
 set -euo pipefail
 image=${1:?usage: check-app-image.sh IMAGE}

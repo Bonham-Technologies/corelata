@@ -25,7 +25,7 @@ def test_json_logging_is_idempotent_and_structured():
         "discovery_id": "d1",
         "duration_ms": 5,
     }
-    assert "other" not in lines[1]  # only Corelata's FIELDS
+    assert list(lines[1]) == ["ts", "level", "logger", "message", "discovery_id", "duration_ms"]
     assert "ValueError: x" in lines[2]["exception"]
     remove_json_logging(handler)
     assert handler not in logging.getLogger("corelata").handlers
