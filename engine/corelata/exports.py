@@ -181,6 +181,14 @@ class ExportError(Exception):
             "; ".join(f"the {DOCUMENT_FORMATS[f]} export failed: {r}" for f, r in failures.items())
         )
 
+    @property
+    def fatal(self) -> bool:
+        """Whether the CLI fails the command (exit 1) on it (R-CRL172-8): a DOCX failure comes
+        from the operator's own reference document, so it does, as before CRL-172; a PDF failure
+        alone comes from the report's characters or the host's libraries, so the command reports
+        it and keeps its exit code."""
+        return "docx" in self.failures
+
 
 def write_outputs(
     out_dir: Path, record: RunRecord, pack: ResolvedPack, with_claim_ids: bool
@@ -189,7 +197,8 @@ def write_outputs(
     Markdown and the HTML, then the DOCX and the PDF. Each export is rendered and written on its
     own, so the trace is on disk even if an export fails; the DOCX (which reads the profile's
     reference document) and the PDF (which needs the Pango libraries) are each written when they
-    render, and when either fails the rest are still written and ExportError is raised."""
+    render, and when either fails the rest are still written and ExportError is raised (see
+    `ExportError.fatal` for what the CLI makes of it)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     for name in OUTPUT_FILES:  # a rerun never leaves stale files from an earlier run
         (out_dir / name).unlink(missing_ok=True)

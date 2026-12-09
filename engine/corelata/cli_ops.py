@@ -528,7 +528,13 @@ def _export(args: argparse.Namespace) -> int:
     if reference is not None:
         (out / "reference.docx").write_bytes(reference)
         pack.docx_reference_path = out / "reference.docx"
-    write_outputs(out, record, pack, with_claim_ids=False)
+    try:
+        write_outputs(out, record, pack, with_claim_ids=False)
+    except ExportError as e:
+        if e.fatal:  # a DOCX failure: `run_command` reports it and exits 1
+            raise
+        # a PDF failure alone is reported and the export still succeeds (R-CRL172-8)
+        print(f"run {run_id}: {e}; every other file was written", file=sys.stderr)
     print(f"run {run_id} ({record.state.value}) -> {out}")
     return EXIT_OK
 

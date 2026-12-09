@@ -42,9 +42,13 @@ later. The owner chose option A: PDF/UA-1 and PDF/A-2a from the HTML render, wit
   has no stored PDF and no PDF line: its PDF is rendered from the stored record on the first
   request and cached under `pdf-plain`.
 - **R-CRL172-8 (CLI).** `write_outputs` renders the DOCX and the PDF each on its own; when
-  either fails, every other file is written and `ExportError` names each failure. `corelata run`,
-  `check` and `export` exit 1 with it, as a DOCX failure did before (the DOCX precedent).
-  `corelata report --format pdf` needs `--out`.
+  either fails, every other file is written and `ExportError` names each failure. A DOCX failure
+  still makes `corelata run`, `check` and `export` exit 1, as before (it comes from the
+  operator's own reference document). A PDF failure alone does not: it depends on the report's
+  characters (glyphs the vendored fonts lack) and on the host (no Pango, no
+  `libharfbuzz-subset0`), so the command prints `the PDF export failed: <reason>; every other
+  file was written` on stderr and keeps its exit code (0, 3 with findings open, 4 gate rejected),
+  which scripts read (`ExportError.fatal`). `corelata report --format pdf` needs `--out`.
 - **R-CRL172-9 (claim ids).** As for the DOCX: never in a run directory's or the worker's stored
   PDF, only on an explicit request (`with_claim_ids`, `--claim-ids`). `render_outputs`'
   `docx_claim_ids` became `document_claim_ids`.
@@ -57,8 +61,12 @@ later. The owner chose option A: PDF/UA-1 and PDF/A-2a from the HTML render, wit
 
 ## Later
 
-- Scripts beyond Latin, Greek and Cyrillic (CJK, Arabic, Hebrew, Indic) and emoji: vendor more
-  Noto fonts, mind the image size, and right-to-left layout. — CRL-209
+- Wider character coverage — CRL-209. First step: vendor a symbols and math subset (Noto Sans
+  Symbols 2 and Noto Sans Math, or a subset of them) covering arrows (→ ←), comparison signs
+  (≤ ≥ ≠ ≈), geometric bullets (■ ● ◆), check marks (✓ ✗) and the private-use bullet U+F0B7
+  that Word lists leave in pasted text, since those will be the commonest refusals. Then scripts
+  beyond Latin, Greek and Cyrillic (CJK, Arabic, Hebrew, Indic) and emoji: vendor more Noto
+  fonts, mind the image size, and right-to-left layout.
 - The page size as a profile setting (A4 for customers outside the US).
 - The pin `weasyprint>=70,<71` guards three uses of WeasyPrint internals (`render/_weasy.py`):
   the XMP generator, the finisher's reading of the tag map and the stream operators, and the URL

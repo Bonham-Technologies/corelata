@@ -406,12 +406,15 @@ def _run(args: argparse.Namespace) -> int:
     try:
         write_outputs(out_dir, record, pack, args.claim_ids)
     except ExportError as e:
-        print(
-            f"run {record.run_id}: completed {record.status.value} after {record.iterations} "
-            f"revision(s), but {e} -> {out_dir}",
-            file=sys.stderr,
-        )
-        return EXIT_FAILED
+        if not e.fatal:  # a PDF failure alone keeps the run's exit code (R-CRL172-8)
+            print(f"run {record.run_id}: {e}; every other file was written", file=sys.stderr)
+        else:
+            print(
+                f"run {record.run_id}: completed {record.status.value} after {record.iterations} "
+                f"revision(s), but {e} -> {out_dir}",
+                file=sys.stderr,
+            )
+            return EXIT_FAILED
     if record.state is RunState.GATE_REJECTED:
         reasons = "; ".join(record.gate.reasons) if record.gate else ""
         print(f"run {record.run_id}: gate rejected ({reasons}) -> {out_dir}")
@@ -554,8 +557,11 @@ def _execute_check(
     try:
         write_outputs(out_dir, record, pack, args.claim_ids)
     except ExportError as e:
-        print(f"check {record.run_id}: {e} -> {out_dir}", file=sys.stderr)
-        return EXIT_FAILED
+        if not e.fatal:  # a PDF failure alone keeps the check's exit code (R-CRL172-8)
+            print(f"check {record.run_id}: {e}; every other file was written", file=sys.stderr)
+        else:
+            print(f"check {record.run_id}: {e} -> {out_dir}", file=sys.stderr)
+            return EXIT_FAILED
     if record.state is not RunState.COMPLETED:
         print(f"check {record.run_id}: {record.state.value}: {record.error} -> {out_dir}")
         return EXIT_FAILED

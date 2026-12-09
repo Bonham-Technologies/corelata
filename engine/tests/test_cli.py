@@ -539,19 +539,39 @@ def test_run_docx_export_failure_keeps_the_trace_and_other_exports(
     assert json.loads((out / "trace.json").read_text())["state"] == "completed"
 
 
-def test_run_pdf_export_failure_keeps_the_docx(config_path, inputs, tmp_path, capsys, monkeypatch):
+def test_run_pdf_export_failure_keeps_the_exit_code(
+    config_path, inputs, tmp_path, capsys, monkeypatch
+):
+    """R-CRL172-8: a PDF failure alone is reported on stderr and the run keeps its exit code."""
+
     def broken(*args, **kwargs):
         raise RenderError("no Pango")
 
     monkeypatch.setattr("corelata.exports.render_pdf", broken)
     out = tmp_path / "out"
     args = ["run", *inputs, "--statement", STATEMENT, "--config", str(config_path), "--out"]
-    assert main([*args, str(out)]) == 1
-    err = capsys.readouterr().err
-    assert "completed clean after 0 revision(s), but the PDF export failed: no Pango ->" in err
-    assert "report.docx" in {p.name for p in out.iterdir()}
-    assert "report.pdf" not in {p.name for p in out.iterdir()}
-    monkeypatch.setattr("corelata.exports.render_docx", broken)
+    assert main([*args, str(out)]) == 0
+    captured = capsys.readouterr()
+    assert "the PDF export failed: no Pango; every other file was written" in captured.err
+    assert "completed clean after 0 revision(s)" in captured.out and str(out) in captured.out
+    assert {p.name for p in out.iterdir()} == {
+        "trace.json",
+        "gate.json",
+        "report.json",
+        "report.md",
+        "report.html",
+        "report.docx",
+    }
+    src = tmp_path / "s.txt"  # with open findings the run still exits 3
+    src.write_text("\n\n".join([*PORT, "UNSOURCED UNFIXABLE detail on Varna."]), encoding="utf-8")
+    findings = tmp_path / "findings"
+    argv = ["run", str(src), "--statement", STATEMENT, "--config", str(config_path), "--out"]
+    assert main([*argv, str(findings)]) == 3
+    captured = capsys.readouterr()
+    assert "the PDF export failed: no Pango" in captured.err
+    assert "completed findings_open" in captured.out
+    assert "report.pdf" not in {p.name for p in findings.iterdir()}
+    monkeypatch.setattr("corelata.exports.render_docx", broken)  # a DOCX failure still exits 1
     assert main([*args, str(out)]) == 1
     err = capsys.readouterr().err
     assert "but the DOCX export failed: no Pango; the PDF export failed: no Pango ->" in err

@@ -1083,9 +1083,12 @@ with a character outside them (Chinese, Arabic, Hebrew, emoji, ...) gets no PDF;
 `export error` names the characters, and the Word, HTML and Markdown files are unaffected (wider
 script coverage: CRL-209). The same run always gives the same PDF bytes. When the PDF or the Word
 export fails, the run still completes: `corelata status` shows `export error: PDF export failed:
-...` (a line per format), only that format's download answers 409, and `corelata run` or
-`corelata export` writes every other file and exits 1 naming the failed export. A run made before
-this version has no stored PDF: its first PDF download renders it from the stored run.
+...` (a line per format), and only that format's download answers 409. `corelata run`, `check`
+and `export` write every other file either way. A PDF failure alone is printed on stderr ("the
+PDF export failed: ...; every other file was written") and the command keeps its usual exit code
+(0, 3 with findings open, 4 gate rejected); a Word failure, which comes from the profile's
+reference document, makes it exit 1 naming the failed export, as before. A run made before this
+version has no stored PDF: its first PDF download renders it from the stored run.
 
 An accept is final: `review --return` (or **Return with note…**) on an accepted run is refused
 with "run … was accepted; start a new run to change it". Start a new run on the same sources
