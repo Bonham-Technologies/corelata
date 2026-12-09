@@ -33,6 +33,23 @@ class Block(BaseModel):
     provenance: Provenance
 
 
+class NoticeCode(StrEnum):
+    """What an upload's file held that was not read (CRL-182)."""
+
+    FORMULA_WITHOUT_VALUE = "formula_without_value"  # an XLSX formula cell with no saved value
+    ATTACHMENTS_NOT_READ = "attachments_not_read"  # an EML's attached files
+    PARTS_NOT_READ = "parts_not_read"  # an EML's pictures and other parts with nothing to read
+
+
+class SourceNotice(BaseModel):
+    """Something of a file the source was not read from, as the upload's answer reports it
+    (CRL-182): its code, how many there were, and the sentence a reader is shown."""
+
+    code: NoticeCode
+    count: int = Field(ge=1)
+    text: str
+
+
 class SourceDocument(BaseModel):
     source_path: str
     format: str
@@ -42,3 +59,6 @@ class SourceDocument(BaseModel):
     # (when it was issued, ISO 8601 where the file gives one) and "origin" (its author or
     # publisher). They become the source's provenance.
     meta: dict[str, str] = Field(default_factory=dict)
+    # CRL-182: what the file held that was not read, reported on the upload's answer; never part
+    # of the source a run reads
+    notices: list[SourceNotice] = Field(default_factory=list)
