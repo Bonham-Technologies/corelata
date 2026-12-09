@@ -348,3 +348,27 @@ def test_docx_properties_come_from_the_profile(tmp_path):
     first = bare.styles.element[0]
     assert first.tag == f"{w_lang}docDefaults"
     assert first.find(f".//{w_lang}lang").get(f"{w_lang}val") == "fr-FR"
+
+
+def test_docx_language_keeps_the_styles_schema_order(tmp_path):
+    """CRL-172: a run-defaults `w:lang` and `w:rPrDefault` added to a reference's styles go where
+    the schema puts them (Word refuses a part whose children are out of order)."""
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    ref = Document()
+    defaults = ref.styles.element.find(f"{w}docDefaults")
+    defaults.remove(defaults.find(f"{w}rPrDefault"))  # pPrDefault alone
+    ref.save(str(tmp_path / "ppr-only.docx"))
+    fmt = PACK.format.model_copy(update={"language": "fr-FR"})
+    pack = PACK.model_copy(update={"format": fmt})
+    doc = _open(render_docx(make_report(), pack, SOURCES, reference=tmp_path / "ppr-only.docx"))
+    defaults = doc.styles.element.find(f"{w}docDefaults")
+    assert [c.tag for c in defaults] == [f"{w}rPrDefault", f"{w}pPrDefault"]
+    ref = Document()
+    rpr = ref.styles.element.find(f"{w}docDefaults/{w}rPrDefault/{w}rPr")
+    rpr.remove(rpr.find(f"{w}lang"))
+    rpr.append(rpr.makeelement(f"{w}eastAsianLayout", {}))
+    ref.save(str(tmp_path / "east.docx"))
+    doc = _open(render_docx(make_report(), pack, SOURCES, reference=tmp_path / "east.docx"))
+    rpr = doc.styles.element.find(f"{w}docDefaults/{w}rPrDefault/{w}rPr")
+    tags = [c.tag for c in rpr]
+    assert tags.index(f"{w}lang") == tags.index(f"{w}eastAsianLayout") - 1

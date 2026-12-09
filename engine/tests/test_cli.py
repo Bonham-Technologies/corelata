@@ -586,6 +586,17 @@ def test_report_renders_only_the_requested_format(run_dir, tmp_path, capsys):
         render_outputs(record, pack, with_claim_ids=False, formats=("rtf",))
 
 
+def test_the_html_export_declares_the_profiles_language(run_dir):
+    """CRL-172: `format.language` is the HTML's `lang`, as it is the PDF's and the DOCX's."""
+    record, pack = _load_run(run_dir)
+    html = render_outputs(record, pack, with_claim_ids=False, formats=("html",))["report.html"]
+    assert isinstance(html, str) and '<html lang="en">' in html
+    fmt = pack.format.model_copy(update={"language": "fr-FR"})
+    french = pack.model_copy(update={"format": fmt})
+    html = render_outputs(record, french, with_claim_ids=False, formats=("html",))["report.html"]
+    assert isinstance(html, str) and '<html lang="fr-FR">' in html
+
+
 def test_render_outputs_without_a_report_is_the_trace_alone(rejected_dir):
     record, pack = _load_run(rejected_dir)
     assert set(render_outputs(record, pack, with_claim_ids=False)) == {"trace.json", "gate.json"}

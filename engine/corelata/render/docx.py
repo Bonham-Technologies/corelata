@@ -135,16 +135,26 @@ def _properties(doc: DocxDocument, title: str, fmt: ProfileFormat) -> None:
     if fmt.language == "en":
         return
     styles = doc.styles.element
-    rpr = _child(_child(_child(styles, "w:docDefaults", first=True), "w:rPrDefault"), "w:rPr")
-    _child(rpr, "w:lang").set(qn("w:val"), fmt.language)
+    defaults = _child(styles, "w:docDefaults", before=None)
+    rpr = _child(_child(defaults, "w:rPrDefault", before=None), "w:rPr", before=None)
+    _child(rpr, "w:lang", before=_AFTER_LANG).set(qn("w:val"), fmt.language)
 
 
-def _child(parent: etree._Element, tag: str, *, first: bool = False) -> etree._Element:
-    """`parent`'s `tag` child, added (first, or last) when it has none."""
+# The elements CT_RPr places after `w:lang` (ECMA-376 17.3.2.28): a new `w:lang` goes before them,
+# since Word refuses a part whose children are out of schema order.
+_AFTER_LANG = ("w:eastAsianLayout", "w:specVanish", "w:oMath", "w:rPrChange")
+
+
+def _child(
+    parent: etree._Element, tag: str, *, before: tuple[str, ...] | None = ()
+) -> etree._Element:
+    """`parent`'s `tag` child, added when it has none: first (`before=None`), or before the
+    first of the `before` children it has, else last."""
     found = parent.find(qn(tag))
     if found is None:
         found = etree.Element(qn(tag))
-        parent.insert(0 if first else len(parent), found)
+        later = [i for i, c in enumerate(parent) if c.tag in {qn(t) for t in before or ()}]
+        parent.insert(0 if before is None else (later[0] if later else len(parent)), found)
     return found
 
 

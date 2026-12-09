@@ -98,7 +98,11 @@ def _report_file(
         )
     if fmt == "html":
         return render_html(
-            *args, with_claim_ids=with_claim_ids, open_findings=open_, production=production
+            *args,
+            with_claim_ids=with_claim_ids,
+            open_findings=open_,
+            production=production,
+            lang=pack.format.language,  # CRL-172
         )
     if fmt == "pdf":
         return render_pdf(
