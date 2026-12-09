@@ -19,8 +19,10 @@ from corelata.schema.doctor import CheckStatus, DoctorCheck, DoctorReport
 from corelata.schema.document import (
     Block,
     BlockKind,
+    NoticeCode,
     Provenance,
     SourceDocument,
+    SourceNotice,
 )
 from corelata.schema.gate import (
     CandidateStatement,
@@ -110,6 +112,8 @@ __all__ = [
     "Provenance",
     "Block",
     "SourceDocument",
+    "SourceNotice",
+    "NoticeCode",
     "SourceKind",
     "SourceUnit",
     "Source",

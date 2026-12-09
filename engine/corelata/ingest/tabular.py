@@ -6,13 +6,14 @@ import io
 import json
 import threading
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Callable, Iterator
 from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
 import openpyxl
-from openpyxl.worksheet._reader import WorkSheetParser
+from openpyxl.worksheet._reader import FORMULA_TAG, WorkSheetParser
 
 from corelata.ingest.base import (
     MAX_UNITS,
@@ -23,11 +24,12 @@ from corelata.ingest.base import (
     error_reason,
     file_sha256,
     make_blocks,
+    plural,
     read_utf8,
     strip_nul,
     too_many_units,
 )
-from corelata.schema import BlockKind, SourceDocument
+from corelata.schema import BlockKind, NoticeCode, SourceDocument, SourceNotice
 
 Item = tuple[BlockKind, str, str | None]
 
@@ -205,15 +207,32 @@ def _hidden_columns(dimensions: dict[str, dict[str, str]]) -> Callable[[int], bo
     return hidden
 
 
-def _sheet_rows(workbook: Any, sheet: Any) -> Iterator[tuple[int, bool, dict[int, str], set[int]]]:
+class _Parser(WorkSheetParser):
+    """openpyxl's sheet parser, counting the formula cells the file saved no value for
+    (CRL-182): a file written by a program that does not compute formulas, and never opened in
+    a spreadsheet application since. Their value is not read and never computed."""
+
+    uncached = 0
+
+    def parse_cell(self, element: Any) -> dict[str, Any]:
+        cell: dict[str, Any] = super().parse_cell(element)
+        if cell["value"] is None and element.find(FORMULA_TAG) is not None:
+            self.uncached += 1
+        return cell
+
+
+def _sheet_rows(
+    workbook: Any, sheet: Any, uncached: Counter[str]
+) -> Iterator[tuple[int, bool, dict[int, str], set[int]]]:
     """The rows the sheet's XML holds: the row number, whether the row is hidden, its cells as
     {column: text} without blank ones, and the columns of those that are hidden (CRL-137).
     openpyxl's own row iterator fills every row and column missing between the first and the one
     a row names, so a tiny file naming row 10^12 would never finish; its parser yields only the
     rows that are there (openpyxl 3.1, read-only mode). It reads the `<sheetFormatPr>` and
-    `<cols>` elements, which come before the rows, before it yields the first row."""
+    `<cols>` elements, which come before the rows, before it yields the first row. Once the rows
+    are read, `uncached` counts the sheet's formula cells without a saved value (CRL-182)."""
     with sheet._get_source() as src:
-        parser = WorkSheetParser(
+        parser = _Parser(
             src,
             sheet._shared_strings,
             data_only=True,
@@ -232,6 +251,28 @@ def _sheet_rows(workbook: Any, sheet: Any) -> Iterator[tuple[int, bool, dict[int
             row = {column: text for column, text in texts.items() if text}
             row_hidden = _row_is_hidden(parser.row_dimensions.get(str(number), {}), zero_height)
             yield number, row_hidden, row, {column for column in row if column_hidden(column)}
+        if parser.uncached:
+            uncached[sheet.title] += parser.uncached
+
+
+# The most sheets a formula notice names (CRL-182); it counts the rest.
+MAX_NOTICE_SHEETS = 5
+
+
+def formula_notice(uncached: Counter[str]) -> list[SourceNotice]:
+    """The notice for a workbook's formula cells without a saved value (CRL-182), naming the
+    sheets they are on; none when there are none."""
+    count = sum(uncached.values())
+    if not count:
+        return []
+    sheets = list(uncached)
+    named = ", ".join(sheets[:MAX_NOTICE_SHEETS])
+    if len(sheets) > MAX_NOTICE_SHEETS:
+        named += f" and {len(sheets) - MAX_NOTICE_SHEETS:,} more"
+    verbs = "has no saved value and was" if count == 1 else "have no saved value and were"
+    where = f"sheet {named}" if len(sheets) == 1 else f"sheets {named}"
+    text = f"{plural(count, 'formula cell')} {verbs} not read ({where})"
+    return [SourceNotice(code=NoticeCode.FORMULA_WITHOUT_VALUE, count=count, text=text)]
 
 
 def _row_text(header: dict[int, str], cells: dict[int, str]) -> str:
@@ -245,7 +286,8 @@ class XlsxIngestor:
     header, as the CSV ingestor reads one (CRL-142). Formulas are read as the values the file
     cached, never evaluated; links to other workbooks are dropped; the rows of a hidden sheet,
     hidden rows and the cells of hidden columns are marked hidden (CRL-137), as are rows and
-    columns of zero size (CRL-165), and a hidden row is never the header."""
+    columns of zero size (CRL-165), and a hidden row is never the header. A formula cell the file
+    saved no value for is left out, and a notice counts them (CRL-182)."""
 
     format = "xlsx"
     extensions = (".xlsx",)
@@ -257,6 +299,7 @@ class XlsxIngestor:
         check_package(path, "XLSX")
         items: list[Item] = []
         hidden: set[int] = set()
+        uncached: Counter[str] = Counter()
         chars = 0
         with path.open("rb") as f:
             try:
@@ -270,7 +313,9 @@ class XlsxIngestor:
                 for sheet in workbook.worksheets:
                     sheet_hidden = sheet.sheet_state != "visible"
                     header: dict[int, str] | None = None
-                    for number, row_hidden, row, hidden_columns in _sheet_rows(workbook, sheet):
+                    for number, row_hidden, row, hidden_columns in _sheet_rows(
+                        workbook, sheet, uncached
+                    ):
                         if not row:
                             continue
                         if header is None and not row_hidden:  # a hidden row names nothing
@@ -307,4 +352,5 @@ class XlsxIngestor:
             format=self.format,
             sha256=file_sha256(path),
             blocks=make_blocks(str(path), items, hidden),
+            notices=formula_notice(uncached),
         )

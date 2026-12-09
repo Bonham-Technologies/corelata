@@ -1220,6 +1220,16 @@
         "title": "MarkRequest",
         "type": "object"
       },
+      "NoticeCode": {
+        "description": "What an upload's file held that was not read (CRL-182).",
+        "enum": [
+          "formula_without_value",
+          "attachments_not_read",
+          "parts_not_read"
+        ],
+        "title": "NoticeCode",
+        "type": "string"
+      },
       "PackSummary": {
         "description": "One entry of `GET /api/packs` (spec §10.1): a pack directory as found, built-in packs\nincluded. `name` is the directory name, which is what `load_pack` takes.",
         "properties": {
@@ -2535,6 +2545,30 @@
         "title": "SourceKind",
         "type": "string"
       },
+      "SourceNotice": {
+        "description": "Something of a file the source was not read from, as the upload's answer reports it\n(CRL-182): its code, how many there were, and the sentence a reader is shown.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/NoticeCode"
+          },
+          "count": {
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "count",
+          "text"
+        ],
+        "title": "SourceNotice",
+        "type": "object"
+      },
       "SourceStatement": {
         "description": "What the analyst states about a source for its entry in the report (CRL-138). A stated\nvalue replaces whatever the writer or conveyor gives that field; a blank one is not stated\nand is left out of every dump, so a source with nothing stated serialises as it did before.",
         "properties": {
@@ -2684,6 +2718,11 @@
             "title": "Format",
             "type": "string"
           },
+          "hidden_units": {
+            "description": "How many of the units the document hides from its reader: kept in the trace and withheld from the models (CRL-137, CRL-182)",
+            "title": "Hidden Units",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -2694,6 +2733,21 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "notices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceNotice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What of the file was not read, each with its count and a sentence to show (CRL-182): formula cells without a saved value, attachments and other parts of a message. Empty when everything was read; null for a source uploaded before CRL-182, which has no record of it.",
+            "title": "Notices"
           },
           "project_id": {
             "title": "Project Id",
@@ -2711,6 +2765,11 @@
           "stated": {
             "$ref": "#/components/schemas/SourceStatement",
             "description": "What the analyst states about the source for its entry in a report (CRL-138); a run writes each stated value over the model's. Left out when nothing is stated."
+          },
+          "units": {
+            "description": "How many units (passages, rows, records) the source was read into, its hidden ones among them (CRL-182)",
+            "title": "Units",
+            "type": "integer"
           }
         },
         "required": [
@@ -2721,7 +2780,10 @@
           "format",
           "sha256",
           "provenance",
-          "created_at"
+          "created_at",
+          "units",
+          "hidden_units",
+          "notices"
         ],
         "title": "SourceView",
         "type": "object"

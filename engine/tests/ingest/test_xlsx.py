@@ -10,8 +10,8 @@ import pytest
 from corelata.ingest import base, tabular
 from corelata.ingest.base import IngestError
 from corelata.ingest.registry import ingest_file
-from corelata.ingest.units import make_source
-from corelata.schema import BlockKind
+from corelata.ingest.units import make_source, read_source
+from corelata.schema import BlockKind, NoticeCode, SourceNotice
 
 
 def _workbook(path, sheets):
@@ -113,6 +113,49 @@ def test_formulas_are_read_as_cached_values_never_evaluated(tmp_path):
     )
     doc = ingest_file(path)
     assert doc.blocks[0].text == "a: 1; b: 42"
+    # CRL-182: the cell without a saved value is counted; the one with a value is read
+    assert doc.notices == [
+        SourceNotice(
+            code=NoticeCode.FORMULA_WITHOUT_VALUE,
+            count=1,
+            text="1 formula cell has no saved value and was not read (sheet S)",
+        )
+    ]
+
+
+def test_formula_cells_without_a_saved_value_are_counted_by_sheet(tmp_path, monkeypatch):
+    """CRL-182: one notice for the workbook, its count every sheet's uncached formula cells
+    (hidden rows and the header among them), naming the sheets they are on up to the cap."""
+    path = _workbook(
+        tmp_path / "f.xlsx",
+        {
+            "Totals": [["a", "=1+1"], [1, "=A2*2"], [2, "=A3*2"]],
+            "Plain": [["k"], ["v"]],
+            "Q2": [["b"], ["=SUM(1,2)"]],
+            "Q3": [["c"], ["=SUM(1,2)"]],
+        },
+    )
+    source, notices = read_source("src1", path)
+    assert notices == [
+        SourceNotice(
+            code=NoticeCode.FORMULA_WITHOUT_VALUE,
+            count=5,
+            text="5 formula cells have no saved value and were not read (sheets Totals, Q2, Q3)",
+        )
+    ]
+    assert [u.text for u in source.units] == ["a: 1", "a: 2", "k: v"]
+    monkeypatch.setattr(tabular, "MAX_NOTICE_SHEETS", 1)
+    assert read_source("src1", path)[1][0].text == (
+        "5 formula cells have no saved value and were not read (sheets Totals and 2 more)"
+    )
+    # make_source drops them: the source never carries them
+    assert make_source("src1", path) == source
+    assert source.provenance == {}
+
+
+def test_a_workbook_without_formulas_has_no_notice(tmp_path):
+    path = _workbook(tmp_path / "v.xlsx", {"S": [["k"], ["v"]]})
+    assert ingest_file(path).notices == []
 
 
 def test_hidden_sheets_are_marked_hidden(tmp_path):
@@ -409,8 +452,8 @@ def test_a_workbook_with_more_rows_than_the_cap_is_refused(tmp_path, monkeypatch
     read = []
     sheet_rows = tabular._sheet_rows
 
-    def counted(workbook, sheet):
-        for row in sheet_rows(workbook, sheet):
+    def counted(workbook, sheet, uncached):
+        for row in sheet_rows(workbook, sheet, uncached):
             read.append(row)
             yield row
 

@@ -183,6 +183,11 @@ async def test_the_same_coglossa_export_twice_is_one_import(svc, tmp_path):
     assert len(first.ids) == 2 and again.existing and again.ids == first.ids
     assert [r.id for r in await service.list_sources(svc.db, pid)] == first.ids
     assert _stored_dirs(tmp_path, pid) == [str(first.ids[0])]
+    # CRL-182: a Coglossa export and its guide record that nothing of them went unread
+    rows = await service.list_sources(svc.db, pid)
+    assert [runs.stored_notices(r.provenance)[1] for r in rows] == [[], []]
+    counts = await service.source_unit_counts(svc.db, first.ids)
+    assert all(units > 0 and hidden == 0 for units, hidden in counts.values())
 
 
 async def test_a_duplicate_that_lands_while_parsing_is_found_under_the_lock(
