@@ -22,8 +22,9 @@ from corelata.bench.text import format_bench
 from corelata.cli_ops import COMMANDS, add_commands, run_command
 from corelata.config import ConfigError, CorelataConfig, default_config_path, load_config
 from corelata.exports import (
+    DOCUMENT_FORMATS,
     REPORT_FORMATS,
-    DocxExportError,
+    ExportError,
     dump_json,
     render_outputs,
     write_outputs,
@@ -158,8 +159,12 @@ def build_parser() -> argparse.ArgumentParser:
     rep = sub.add_parser("report", help="re-render a finished run's report from its directory")
     rep.add_argument("run_dir", type=Path, help="a directory written by `corelata run`")
     rep.add_argument("--format", choices=REPORT_FORMATS, default="md")
-    rep.add_argument("--claim-ids", action="store_true", help="show claim ids (md, html, docx)")
-    rep.add_argument("--out", type=Path, help="write here instead of stdout (required for docx)")
+    rep.add_argument(
+        "--claim-ids", action="store_true", help="show claim ids (md, html, docx, pdf)"
+    )
+    rep.add_argument(
+        "--out", type=Path, help="write here instead of stdout (required for docx and pdf)"
+    )
     rep.add_argument(
         "--docx-reference", type=Path, help="reference .docx for styles (else the neutral built-in)"
     )
@@ -400,13 +405,16 @@ def _run(args: argparse.Namespace) -> int:
         return _usage(str(e))
     try:
         write_outputs(out_dir, record, pack, args.claim_ids)
-    except DocxExportError as e:
-        print(
-            f"run {record.run_id}: completed {record.status.value} after {record.iterations} "
-            f"revision(s), but the DOCX export failed: {e} -> {out_dir}",
-            file=sys.stderr,
-        )
-        return EXIT_FAILED
+    except ExportError as e:
+        if not e.fatal:  # a PDF failure alone keeps the run's exit code (R-CRL172-8)
+            print(f"run {record.run_id}: {e}; every other file was written", file=sys.stderr)
+        else:
+            print(
+                f"run {record.run_id}: completed {record.status.value} after {record.iterations} "
+                f"revision(s), but {e} -> {out_dir}",
+                file=sys.stderr,
+            )
+            return EXIT_FAILED
     if record.state is RunState.GATE_REJECTED:
         reasons = "; ".join(record.gate.reasons) if record.gate else ""
         print(f"run {record.run_id}: gate rejected ({reasons}) -> {out_dir}")
@@ -548,9 +556,12 @@ def _execute_check(
     record = asyncio.run(go())
     try:
         write_outputs(out_dir, record, pack, args.claim_ids)
-    except DocxExportError as e:
-        print(f"check {record.run_id}: the DOCX export failed: {e} -> {out_dir}", file=sys.stderr)
-        return EXIT_FAILED
+    except ExportError as e:
+        if not e.fatal:  # a PDF failure alone keeps the check's exit code (R-CRL172-8)
+            print(f"check {record.run_id}: {e}; every other file was written", file=sys.stderr)
+        else:
+            print(f"check {record.run_id}: {e} -> {out_dir}", file=sys.stderr)
+            return EXIT_FAILED
     if record.state is not RunState.COMPLETED:
         print(f"check {record.run_id}: {record.state.value}: {record.error} -> {out_dir}")
         return EXIT_FAILED
@@ -619,8 +630,8 @@ def _report(args: argparse.Namespace) -> int:
         return _usage(str(e))
     if record.report is None:
         return _usage(f"run {record.run_id} has no report (state {record.state.value})")
-    if args.format == "docx" and args.out is None:
-        return _usage("--format docx needs --out FILE")
+    if args.format in DOCUMENT_FORMATS and args.out is None:
+        return _usage(f"--format {args.format} needs --out FILE")
     reference = args.docx_reference
     if reference is None and (args.run_dir / "reference.docx").is_file():
         reference = args.run_dir / "reference.docx"
@@ -636,7 +647,7 @@ def _report(args: argparse.Namespace) -> int:
             record,
             pack,
             with_claim_ids=args.claim_ids,
-            docx_claim_ids=args.claim_ids,
+            document_claim_ids=args.claim_ids,
             docx_reference=reference,
             formats=(args.format,),
         )
@@ -644,7 +655,7 @@ def _report(args: argparse.Namespace) -> int:
         return _usage(str(e))
     content = outputs[f"report.{args.format}"]
     if args.out is None:
-        sys.stdout.write(content)  # text formats only; docx was refused above
+        sys.stdout.write(content)  # text formats only; docx and pdf were refused above
         return EXIT_OK
     try:
         if isinstance(content, bytes):

@@ -52,7 +52,7 @@ standing for a claim that is gone, to the structurer and the auditor. `report.me
 one. The review model (accept or return once) is unchanged and there is no in-app editing.
 Rulings R-CRL168-1 to R-CRL168-8 in `docs/crl-94-followups.md`.
 
-**Out of scope for v1** (see §15): PDF rendering, user management and billing, live web collection, multiple report products in the base pack, classification-guide enforcement beyond ordering handling markings (CRL-169), bundled models.
+**Out of scope for v1** (see §15): user management and billing, live web collection, multiple report products in the base pack, classification-guide enforcement beyond ordering handling markings (CRL-169), bundled models.
 
 ## §2 Context and decisions
 
@@ -738,6 +738,25 @@ section after the key judgments in all three renders, one item per entry: "Consi
 earlier analysis." or "Changed from earlier analysis.", the explanation, and the earlier judgment
 with the earlier report's title and acceptance date (never its run id).
 
+CRL-172 amendment: a fourth render, the PDF (`report.pdf`; `GET /runs/{id}/report?format=pdf`,
+the Download menu's "PDF (accessible, archival)", `corelata run` and `corelata report --format
+pdf --out FILE`). It is the HTML render's page printed by WeasyPrint (`render/pdf.py`), with no
+network and no host fonts: the vendored OFL fonts (Noto Serif and Noto Sans; Latin, Greek and
+Cyrillic) through a print-only stylesheet (`templates/report-print.css`), the handling marking at
+the top and bottom of every page and "page N of M" at the foot. The file declares PDF/A-2a and
+PDF/UA-1 in one XMP packet, with the report's title, the profile's language, tagged headings,
+lists and links, and the margin content marked as pagination artifacts; the in-flow markings stay
+as the tagged copy. Source reference superscripts link to their numbered source and show the
+HTML's numbers; claim ids appear only on an explicit request, as in the DOCX. Same record, same
+bytes: no dates, and HarfBuzz subsets the fonts. A report with a character the fonts lack is
+refused rather than drawn in a host font (wider scripts: CRL-209). The PDF and the DOCX are each
+rendered on their own; either failing is recorded in `export_error`, a line per format, and
+refuses only that format (409). The profile's `format.language` (BCP 47, default `en`),
+`format.author` and `format.subject` set the HTML's `lang`, the PDF's language and properties and
+the DOCX's core properties (and, for a language other than `en`, its default run language); all
+three are left out of the pack's dump at their defaults. CI validates a rendered fixture with
+veraPDF under both flavours (`make pdf-validate`).
+
 ## §10 API, CLI and web
 
 ### §10.1 API (`corelata_api`)
@@ -747,7 +766,7 @@ with the earlier report's title and acceptance date (never its run id).
 - `POST /projects/{id}/sources/from-coglossa` `{run_id}` (only when `integrations.coglossa` is configured)
 - `POST /discoveries` `{project_id, source_ids, audience_hint?}`, `GET /discoveries/{id}`
 - `POST /runs` `{project_id, source_ids, value_statement, profile?, max_iterations?}`, `GET /runs/{id}`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`
-- `GET /runs/{id}/report?format=json|md|html|docx[&with_claim_ids=1]`
+- `GET /runs/{id}/report?format=json|md|html|docx|pdf[&with_claim_ids=1]` (pdf: CRL-172)
 - `GET /runs/{id}/trace` (stage results, drafts, findings, token usage), `GET /runs/{id}/findings`, `GET /runs/{id}/claims/{claim_id}` (claim + evidence units)
 - `POST /runs/{id}/review` `{action: accept | return, note?}` → `return` creates a linked run seeded with the note as additional writer guidance and returns its id. A second `return` on the same run is a 409 conflict; the first rerun is the only one.
 - `GET /packs`, `GET /packs/{name}/resolved?profile=`, `GET /packs/{name}/validate`
@@ -1092,7 +1111,8 @@ M6 may slip past the first customer deployment.
 
 ## §15 Out of scope for v1 (candidates for later)
 
-- PDF rendering (needs an offline HTML-to-PDF toolchain; evaluate weasyprint).
+- ~~PDF rendering (needs an offline HTML-to-PDF toolchain; evaluate weasyprint).~~ Delivered by
+  CRL-172 (§9): WeasyPrint prints the HTML render as PDF/UA-1 and PDF/A-2a.
 - Additional report products in the base pack (short alert / BOLO, situational report).
 - ~~Prior-report memory so `icd203.tc.7` becomes verifiable.~~ Delivered by CRL-97 in its
   narrow, project-local form: a run reads only the key judgments of Corelata's own accepted

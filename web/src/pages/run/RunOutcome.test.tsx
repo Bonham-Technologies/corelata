@@ -40,12 +40,15 @@ it("says how many standards a delivered report did not meet and surfaces an expo
   renderTerminal({
     state: "completed",
     status: "findings_open",
-    export_error: "pdf export failed",
+    export_error: "DOCX export failed: bad reference\nPDF export failed: no Pango",
   });
   expect(
     await screen.findByText("1 standard not met; they're listed under Standards."),
   ).toBeInTheDocument();
-  expect(screen.getByRole("alert")).toHaveTextContent("pdf export failed");
+  expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
+    expect.stringContaining("DOCX export failed: bad reference"),
+    expect.stringContaining("PDF export failed: no Pango"),
+  ]);
 });
 
 it("falls back to a generic message for a failed run without an error", async () => {

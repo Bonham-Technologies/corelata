@@ -52,11 +52,30 @@ path.write_bytes(make_pdf([Scan(("The port of Varna handled more containers.",))
 unit = make_source("src1", path, ocr=OcrSettings()).units[0]
 assert unit.meta["ocr"] and "Varna" in unit.text, unit
 ' || die "the image cannot read a scanned PDF page (ingest.ocr)"
+# CRL-172: the PDF export renders with no network, from the packaged fonts alone.
+run python -c '
+import io
+from pdfminer.pdfdocument import PDFDocument
+from pdfminer.pdfparser import PDFParser
+from pdfminer.pdftypes import resolve1
+from corelata.render.pdf import render_pdf
+from corelata.schema import Report, ReportMetadata
+from corelata.standards.loader import load_pack
+report = Report(
+    title="Varna port", handling_marking="UNCLASSIFIED", key_judgments=[], scope_note="One source.",
+    sources=[], analysis=[], alternatives=[], gaps_and_indicators=[], claims=[],
+    metadata=ReportMetadata(pack_name="icd203-base", pack_hash="h"),
+)
+data = render_pdf(report, load_pack("icd203-base"), [])
+catalog = PDFDocument(PDFParser(io.BytesIO(data))).catalog
+assert b"pdfuaid:part=\"1\"" in resolve1(catalog["Metadata"]).get_data(), "no PDF/UA-1 claim"
+' || die "the image cannot render a PDF (render.pdf: Pango, HarfBuzz subset, fonts)"
 run test -f /opt/corelata/examples/varna-port.txt || die "the example source is missing"
 run sh -c 'touch /data/files/.probe && rm /data/files/.probe' || die "/data/files is not writable by the app user"
 site=$(run python -c 'import corelata, pathlib; print(pathlib.Path(corelata.__file__).parent)')
 for f in store/migrations/versions/0002_corelata_schema.py store/migrations/versions/0001_procrastinate_3_10_0.sql \
   prompts/templates/gate/v1.j2 render/templates/report.html.j2 render/templates/report.css \
+  render/templates/report-print.css render/fonts/NotoSerif-Regular.ttf render/fonts/OFL.txt \
   standards/packs/icd203-base/pack.yaml \
   ingest/vendor/coglossa-report-1.schema.json bench/scenarios/clean-single-source.yaml \
   bench/scenarios-real/corroborated-port-expansion.yaml; do

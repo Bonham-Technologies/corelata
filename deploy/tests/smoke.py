@@ -68,6 +68,7 @@ def wait_terminal(base, run_id, timeout_s=300):
 def check_exports(base, run_id):
     for fmt, prefix, ctype in (
         ("docx", b"PK", DOCX),
+        ("pdf", b"%PDF-", "application/pdf"),  # CRL-172
         ("html", b"<!DOCTYPE html", "text/html"),
         ("md", b"", "text/markdown"),
         ("json", b"{", "application/json"),

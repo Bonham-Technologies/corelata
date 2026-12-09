@@ -69,6 +69,7 @@ def test_run_clean(config_path, inputs, tmp_path, capsys):
         "report.md",
         "report.html",
         "report.docx",
+        "report.pdf",
         "report.json",
         "trace.json",
         "gate.json",
@@ -77,6 +78,7 @@ def test_run_clean(config_path, inputs, tmp_path, capsys):
     assert html.startswith("<!DOCTYPE html>") and 'class="claim-ids"' not in html
     assert '<sup class="source-refs">1</sup>' in html  # source references always show (CRL-96)
     assert (out / "report.docx").read_bytes()[:2] == b"PK"
+    assert (out / "report.pdf").read_bytes()[:5] == b"%PDF-"
     trace = json.loads((out / "trace.json").read_text())
     assert trace["state"] == "completed" and trace["status"] == "clean"
     assert [s["id"] for s in trace["sources"]] == ["src1", "src2"]
@@ -273,8 +275,8 @@ def test_rerun_into_same_out_leaves_no_stale_files(config_path, inputs, tmp_path
     out = tmp_path / "out"
     base = ["run", *inputs, "--config", str(config_path), "--out", str(out)]
     assert main([*base, "--statement", "Varna port capacity expansion matters to shippers"]) == 0
-    all_six = {"report.md", "report.html", "report.docx", "report.json", "trace.json", "gate.json"}
-    assert {p.name for p in out.iterdir()} == all_six
+    every = {"report.md", "report.html", "report.docx", "report.pdf", "report.json"}
+    assert {p.name for p in out.iterdir()} == every | {"trace.json", "gate.json"}
     assert main([*base, "--statement", "Lunar helium mining"]) == 4
     assert {p.name for p in out.iterdir()} == {"trace.json", "gate.json"}
 
@@ -348,7 +350,7 @@ def rejected_dir(config_path, inputs, tmp_path) -> Path:
     return out
 
 
-def test_run_claim_ids_apply_to_md_and_html_but_never_docx(config_path, inputs, tmp_path):
+def test_run_claim_ids_apply_to_md_and_html_but_never_docx_or_pdf(config_path, inputs, tmp_path):
     out = tmp_path / "out"
     args = [
         "run",
@@ -368,6 +370,21 @@ def test_run_claim_ids_apply_to_md_and_html_but_never_docx(config_path, inputs, 
     doc = Document(str(out / "report.docx"))
     sups = [r.text for p in doc.paragraphs for r in p.runs if r.font.superscript]
     assert sups and all(s.replace(",", "").isdigit() for s in sups)  # source references only
+    record, pack = _load_run(out)
+    ids = render_outputs(
+        record, pack, with_claim_ids=True, document_claim_ids=True, formats=("pdf",)
+    )["report.pdf"]
+    assert _pdf_text(ids).count("c0") > _pdf_text((out / "report.pdf").read_bytes()).count("c0")
+
+
+def _pdf_text(data: bytes) -> str:
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(data)
+    try:
+        return "".join(pdf[i].get_textpage().get_text_range() for i in range(len(pdf)))
+    finally:
+        pdf.close()
 
 
 def test_report_reproduces_the_run_outputs(run_dir, capsys, tmp_path):
@@ -380,6 +397,9 @@ def test_report_reproduces_the_run_outputs(run_dir, capsys, tmp_path):
     target = tmp_path / "again.docx"
     assert main(["report", str(run_dir), "--format", "docx", "--out", str(target)]) == 0
     assert target.read_bytes() == (run_dir / "report.docx").read_bytes()
+    target = tmp_path / "again.pdf"
+    assert main(["report", str(run_dir), "--format", "pdf", "--out", str(target)]) == 0
+    assert target.read_bytes() == (run_dir / "report.pdf").read_bytes()
     assert (
         main(
             [
@@ -399,7 +419,9 @@ def test_report_reproduces_the_run_outputs(run_dir, capsys, tmp_path):
 
 def test_report_docx_needs_out_and_notes_unresolvable_reference(run_dir, capsys, tmp_path):
     assert main(["report", str(run_dir), "--format", "docx"]) == 2
-    assert "--out" in capsys.readouterr().err
+    assert "--format docx needs --out FILE" in capsys.readouterr().err
+    assert main(["report", str(run_dir), "--format", "pdf"]) == 2
+    assert "--format pdf needs --out FILE" in capsys.readouterr().err
     trace = json.loads((run_dir / "trace.json").read_text())
     trace["pack_snapshot"]["format"]["docx_reference"] = "templates/east.docx"
     (run_dir / "trace.json").write_text(json.dumps(trace))
@@ -512,8 +534,48 @@ def test_run_docx_export_failure_keeps_the_trace_and_other_exports(
         "report.json",
         "report.md",
         "report.html",
+        "report.pdf",  # rendered on its own (CRL-172)
     }
     assert json.loads((out / "trace.json").read_text())["state"] == "completed"
+
+
+def test_run_pdf_export_failure_keeps_the_exit_code(
+    config_path, inputs, tmp_path, capsys, monkeypatch
+):
+    """R-CRL172-8: a PDF failure alone is reported on stderr and the run keeps its exit code."""
+
+    def broken(*args, **kwargs):
+        raise RenderError("no Pango")
+
+    monkeypatch.setattr("corelata.exports.render_pdf", broken)
+    out = tmp_path / "out"
+    args = ["run", *inputs, "--statement", STATEMENT, "--config", str(config_path), "--out"]
+    assert main([*args, str(out)]) == 0
+    captured = capsys.readouterr()
+    assert "the PDF export failed: no Pango; every other file was written" in captured.err
+    assert "completed clean after 0 revision(s)" in captured.out and str(out) in captured.out
+    assert {p.name for p in out.iterdir()} == {
+        "trace.json",
+        "gate.json",
+        "report.json",
+        "report.md",
+        "report.html",
+        "report.docx",
+    }
+    src = tmp_path / "s.txt"  # with open findings the run still exits 3
+    src.write_text("\n\n".join([*PORT, "UNSOURCED UNFIXABLE detail on Varna."]), encoding="utf-8")
+    findings = tmp_path / "findings"
+    argv = ["run", str(src), "--statement", STATEMENT, "--config", str(config_path), "--out"]
+    assert main([*argv, str(findings)]) == 3
+    captured = capsys.readouterr()
+    assert "the PDF export failed: no Pango" in captured.err
+    assert "completed findings_open" in captured.out
+    assert "report.pdf" not in {p.name for p in findings.iterdir()}
+    monkeypatch.setattr("corelata.exports.render_docx", broken)  # a DOCX failure still exits 1
+    assert main([*args, str(out)]) == 1
+    err = capsys.readouterr().err
+    assert "but the DOCX export failed: no Pango; the PDF export failed: no Pango ->" in err
+    assert not {"report.docx", "report.pdf"} & {p.name for p in out.iterdir()}
 
 
 def test_report_renders_only_the_requested_format(run_dir, tmp_path, capsys):
@@ -538,9 +600,21 @@ def test_report_renders_only_the_requested_format(run_dir, tmp_path, capsys):
         "report.md",
         "report.html",
         "report.docx",
+        "report.pdf",
     }
-    with pytest.raises(ValueError, match="unknown report format 'pdf'"):
-        render_outputs(record, pack, with_claim_ids=False, formats=("pdf",))
+    with pytest.raises(ValueError, match="unknown report format 'rtf'"):
+        render_outputs(record, pack, with_claim_ids=False, formats=("rtf",))
+
+
+def test_the_html_export_declares_the_profiles_language(run_dir):
+    """CRL-172: `format.language` is the HTML's `lang`, as it is the PDF's and the DOCX's."""
+    record, pack = _load_run(run_dir)
+    html = render_outputs(record, pack, with_claim_ids=False, formats=("html",))["report.html"]
+    assert isinstance(html, str) and '<html lang="en">' in html
+    fmt = pack.format.model_copy(update={"language": "fr-FR"})
+    french = pack.model_copy(update={"format": fmt})
+    html = render_outputs(record, french, with_claim_ids=False, formats=("html",))["report.html"]
+    assert isinstance(html, str) and '<html lang="fr-FR">' in html
 
 
 def test_render_outputs_without_a_report_is_the_trace_alone(rejected_dir):

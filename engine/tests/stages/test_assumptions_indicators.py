@@ -131,12 +131,14 @@ def test_the_base_pack_does_not_have_the_sections():
     assert pack.for_check() is pack
 
 
-# sha256 of the DOCX renders of the shared fixture report, made on main before CRL-147
+# sha256 of the DOCX renders of the shared fixture report, made on main before CRL-147.
+# CRL-172 changed only docProps/core.xml (the profile's author, subject and language: the
+# python-docx author cleared, language "en"); every other part of the package is unchanged.
 DOCX_BEFORE = {
-    ("plain", False): "dbb9c39dd539e333d601b2b2f51fc7bff2ce2dd79db8deb96ec200d050e444b2",
-    ("plain", True): "f47f7f6dcd12eb118bc1a53b9ba99040d4c12f69631006996a200fda63eacdc2",
-    ("numbered", False): "d34a0688a8de3ce190dbf1a13dfe00588cd7f6c6bbbff70506dc15e7695a2c0b",
-    ("numbered", True): "bde93dfc1b92d1f8ed3d786285b6c5731bc6efedc4052bdc774964a7a8945478",
+    ("plain", False): "06c7f11f4905fbbcb683aa90962b309f45ad54403fbb41118a739518577036bb",
+    ("plain", True): "065a65991615d51876b9cee62f9e463c244bd12b8a9fc53e3475b8288aabaf9e",
+    ("numbered", False): "cd87673777b6a5a9bdf2c8c3563c10c660697617496b6e632623810976788584",
+    ("numbered", True): "6280c904758a411bd26ca39c6de27750b3efd1546966332fe69112e2db2ea1ca",
 }
 
 

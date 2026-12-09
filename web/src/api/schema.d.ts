@@ -418,8 +418,10 @@ export interface paths {
          * Get Report
          * @description The delivered report. Without claim ids: the worker's stored file, byte for byte (404 if
          *     none is stored). With them: re-rendered from the stored record (spec §9), as is a report whose
-         *     profile's "How this report was produced" counts review marks made since (CRL-139). 409 while
-         *     the run has no report, or when its DOCX export failed.
+         *     profile's "How this report was produced" counts review marks made since (CRL-139). A run that
+         *     completed before the PDF export existed has its PDF rendered from the stored record, once
+         *     (CRL-172). 409 while the run has no report, or when the requested format's export failed (a
+         *     failed PDF never blocks the DOCX, nor the reverse).
          */
         get: operations["get_report_api_runs__run_id__report_get"];
         put?: never;
@@ -1077,6 +1079,11 @@ export interface components {
         };
         /** ProfileFormat */
         ProfileFormat: {
+            /**
+             * Author
+             * @default
+             */
+            author: string;
             /** Docx Reference */
             docx_reference?: string | null;
             /**
@@ -1085,6 +1092,11 @@ export interface components {
              * @enum {string}
              */
             heading_style: "plain" | "numbered";
+            /**
+             * Language
+             * @default en
+             */
+            language: string;
             /**
              * Likelihood Probe
              * @default false
@@ -1095,6 +1107,11 @@ export interface components {
              * @default false
              */
             production_statement: boolean;
+            /**
+             * Subject
+             * @default
+             */
+            subject: string;
         };
         /**
          * ProfileReview
@@ -1446,7 +1463,10 @@ export interface components {
             derived_from_run_id?: string | null;
             /** Error */
             error?: string | null;
-            /** Export Error */
+            /**
+             * Export Error
+             * @description The run completed but a document export failed: a line for each failed format, `DOCX export failed: <reason>` or `PDF export failed: <reason>` (CRL-172). The other exports were stored; only the failed format is refused.
+             */
             export_error?: string | null;
             /**
              * Extra Guidance
@@ -3288,7 +3308,7 @@ export interface operations {
             header?: never;
             path: {
                 run_id: string;
-                name: "trace.json" | "gate.json" | "report.json" | "report.md" | "report.html" | "report.docx" | "findings.csv";
+                name: "trace.json" | "gate.json" | "report.json" | "report.md" | "report.html" | "report.docx" | "report.pdf" | "findings.csv";
             };
             cookie?: never;
         };
@@ -3301,6 +3321,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/pdf": unknown;
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
                     "text/csv; charset=utf-8": unknown;
                     "text/html; charset=utf-8": unknown;
@@ -3591,7 +3612,7 @@ export interface operations {
     get_report_api_runs__run_id__report_get: {
         parameters: {
             query?: {
-                format?: "json" | "md" | "html" | "docx";
+                format?: "json" | "md" | "html" | "docx" | "pdf";
                 with_claim_ids?: boolean;
                 download?: boolean;
             };
@@ -3610,6 +3631,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/pdf": unknown;
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
                     "text/html; charset=utf-8": unknown;
                     "text/markdown; charset=utf-8": unknown;

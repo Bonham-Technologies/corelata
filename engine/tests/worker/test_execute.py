@@ -18,6 +18,7 @@ from corelata.llm.openai_compat import OpenAICompatBackend
 from corelata.llm.payload import parse_input
 from corelata.llm.types import PermanentBackendError
 from corelata.prompts.check import run_prompt_ids
+from corelata.render import RenderError
 from corelata.schema import ReportStatus, RunState
 from corelata.standards.schema import ResolvedPack
 from corelata.store import records, runs
@@ -30,7 +31,15 @@ from tests.conftest import db_now, on_db_clock, skew_clock
 from tests.standards.test_loader import write_pack
 from tests.worker.conftest import drain, make_services, state, submit, tasks_sent
 
-EXPORTS = {"trace.json", "gate.json", "report.json", "report.md", "report.html", "report.docx"}
+EXPORTS = {
+    "trace.json",
+    "gate.json",
+    "report.json",
+    "report.md",
+    "report.html",
+    "report.docx",
+    "report.pdf",
+}
 
 
 def _as_bytes(value: str | bytes) -> bytes:
@@ -60,6 +69,7 @@ async def test_a_queued_run_completes_and_its_exports_are_reproducible(services)
     assert progress.usage is not None and progress.usage.calls == 4
     stored = await _exports(services, run_id)
     assert set(stored) == EXPORTS and stored["report.docx"][:2] == b"PK"
+    assert stored["report.pdf"][:5] == b"%PDF-"
     record = await service.get_run_record(services.db, run_id)
     pack = ResolvedPack.model_validate(record.pack_snapshot)
     again = render_outputs(record, pack, with_claim_ids=False)
@@ -368,6 +378,25 @@ async def test_a_broken_reference_document_fails_only_the_docx_export(db, fake_b
         "DOCX export failed"
     )
     assert set(await _exports(svc, run_id)) == EXPORTS - {"report.docx"}
+
+
+async def test_a_pdf_failure_fails_only_the_pdf_export(services, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RenderError("no Pango")
+
+    monkeypatch.setattr("corelata.exports.render_pdf", broken)
+    run_id = await submit(services)
+    await drain(services)
+    progress = await service.run_progress(services.db, run_id)
+    assert progress.state is RunState.COMPLETED
+    assert progress.export_error == "PDF export failed: no Pango"
+    assert set(await _exports(services, run_id)) == EXPORTS - {"report.pdf"}
+    monkeypatch.setattr("corelata.exports.render_docx", broken)
+    run_id = await submit(services)
+    await drain(services)
+    progress = await service.run_progress(services.db, run_id)
+    assert progress.export_error == "DOCX export failed: no Pango\nPDF export failed: no Pango"
+    assert set(await _exports(services, run_id)) == EXPORTS - {"report.docx", "report.pdf"}
 
 
 async def test_a_configuration_change_since_submit_is_recorded(services, caplog):

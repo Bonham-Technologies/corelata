@@ -171,7 +171,8 @@ class Run(Base):
     cancel_requested: Mapped[bool] = mapped_column(default=False)
     attempts: Mapped[int] = mapped_column(default=0)  # executions the worker started
     error: Mapped[str | None]
-    export_error: Mapped[str | None]  # the DOCX export failed after the run completed
+    # a document export (DOCX, PDF) failed after the run completed: a line per format (CRL-172)
+    export_error: Mapped[str | None]
     review_state: Mapped[Json | None]  # ReviewState JSON, written by review_run (CRL-17)
     # list[Finding] (CRL-139, migration 0012): the disputed claims of the returned report this
     # rerun's writer is given; NULL for every other run, read as none

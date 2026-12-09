@@ -1399,6 +1399,12 @@
       "ProfileFormat": {
         "additionalProperties": false,
         "properties": {
+          "author": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Author",
+            "type": "string"
+          },
           "docx_reference": {
             "anyOf": [
               {
@@ -1420,6 +1426,12 @@
             "title": "Heading Style",
             "type": "string"
           },
+          "language": {
+            "default": "en",
+            "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
+            "title": "Language",
+            "type": "string"
+          },
           "likelihood_probe": {
             "default": false,
             "title": "Likelihood Probe",
@@ -1429,6 +1441,12 @@
             "default": false,
             "title": "Production Statement",
             "type": "boolean"
+          },
+          "subject": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Subject",
+            "type": "string"
           }
         },
         "title": "ProfileFormat",
@@ -2119,6 +2137,7 @@
                 "type": "null"
               }
             ],
+            "description": "The run completed but a document export failed: a line for each failed format, `DOCX export failed: <reason>` or `PDF export failed: <reason>` (CRL-172). The other exports were stored; only the failed format is refused.",
             "title": "Export Error"
           },
           "extra_guidance": {
@@ -4936,6 +4955,7 @@
                 "report.md",
                 "report.html",
                 "report.docx",
+                "report.pdf",
                 "findings.csv"
               ],
               "title": "Name",
@@ -4947,6 +4967,7 @@
           "200": {
             "content": {
               "application/json": {},
+              "application/pdf": {},
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {},
               "text/csv; charset=utf-8": {},
               "text/html; charset=utf-8": {},
@@ -5300,7 +5321,7 @@
     },
     "/api/runs/{run_id}/report": {
       "get": {
-        "description": "The delivered report. Without claim ids: the worker's stored file, byte for byte (404 if\nnone is stored). With them: re-rendered from the stored record (spec §9), as is a report whose\nprofile's \"How this report was produced\" counts review marks made since (CRL-139). 409 while\nthe run has no report, or when its DOCX export failed.",
+        "description": "The delivered report. Without claim ids: the worker's stored file, byte for byte (404 if\nnone is stored). With them: re-rendered from the stored record (spec §9), as is a report whose\nprofile's \"How this report was produced\" counts review marks made since (CRL-139). A run that\ncompleted before the PDF export existed has its PDF rendered from the stored record, once\n(CRL-172). 409 while the run has no report, or when the requested format's export failed (a\nfailed PDF never blocks the DOCX, nor the reverse).",
         "operationId": "get_report_api_runs__run_id__report_get",
         "parameters": [
           {
@@ -5323,7 +5344,8 @@
                 "json",
                 "md",
                 "html",
-                "docx"
+                "docx",
+                "pdf"
               ],
               "title": "Format",
               "type": "string"
@@ -5354,6 +5376,7 @@
           "200": {
             "content": {
               "application/json": {},
+              "application/pdf": {},
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {},
               "text/html; charset=utf-8": {},
               "text/markdown; charset=utf-8": {}

@@ -219,6 +219,19 @@ def _off(value: bool) -> bool:
     return not value
 
 
+def _english(value: str) -> bool:
+    return value == "en"
+
+
+def _blank(value: str) -> bool:
+    return not value
+
+
+# A BCP 47 language tag in its common shape: a 2-3 letter language, then subtags ("en", "en-GB",
+# "sr-Latn-RS"); the renderers write it as given.
+LANGUAGE_TAG = r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$"
+
+
 class ProfileFormat(_Strict):
     docx_reference: Path | None = None
     heading_style: Literal["plain", "numbered"] = "plain"
@@ -230,6 +243,12 @@ class ProfileFormat(_Strict):
     # run's likelihood probe flagged (`pipeline.likelihood_probe`). Off by default and left out
     # of every dump while off, so a pack without it hashes and renders as before.
     likelihood_probe: bool = Field(False, exclude_if=_off)
+    # CRL-172: the language the HTML, Word and PDF renders declare, and the author and subject
+    # properties of the Word and PDF files. Left out of every dump at their defaults ("en", none),
+    # so a pack without them hashes and renders as before.
+    language: str = Field("en", pattern=LANGUAGE_TAG, exclude_if=_english)
+    author: str = Field("", max_length=200, exclude_if=_blank)
+    subject: str = Field("", max_length=500, exclude_if=_blank)
 
 
 class ProfileReview(_Strict):

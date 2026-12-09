@@ -10,6 +10,7 @@ from pathlib import Path
 from corelata.render.docx import render_docx
 from corelata.render.html import render_html
 from corelata.render.markdown import render_markdown
+from corelata.render.pdf import render_pdf
 from corelata.render.production import production_lines
 from corelata.schema import RunKind, RunRecord
 from corelata.standards.schema import ResolvedPack
@@ -22,9 +23,14 @@ OUTPUT_FILES = (
     "report.md",
     "report.html",
     "report.docx",
+    "report.pdf",
     "findings.csv",
 )
-REPORT_FORMATS = ("json", "md", "html", "docx")
+REPORT_FORMATS = ("json", "md", "html", "docx", "pdf")
+# The document exports (CRL-172): rendered after the text ones, each on its own, and a failure of
+# one is reported, not fatal (`ExportError`, `RunProgress.export_error`). Claim ids appear in
+# them only on an explicit request (`document_claim_ids`), never in a run directory's files.
+DOCUMENT_FORMATS = {"docx": "DOCX", "pdf": "PDF"}
 FINDINGS_SHEET = "findings.csv"
 FINDINGS_COLUMNS = (
     "rule_id",
@@ -76,7 +82,7 @@ def _report_file(
     pack: ResolvedPack,
     *,
     with_claim_ids: bool,
-    docx_claim_ids: bool,
+    document_claim_ids: bool,
     docx_reference: Path | None,
 ) -> str | bytes:
     """One export of a finished run's report (`fmt` is one of REPORT_FORMATS)."""
@@ -92,13 +98,21 @@ def _report_file(
         )
     if fmt == "html":
         return render_html(
-            *args, with_claim_ids=with_claim_ids, open_findings=open_, production=production
+            *args,
+            with_claim_ids=with_claim_ids,
+            open_findings=open_,
+            production=production,
+            lang=pack.format.language,  # CRL-172
+        )
+    if fmt == "pdf":
+        return render_pdf(
+            *args, with_claim_ids=document_claim_ids, open_findings=open_, production=production
         )
     if fmt != "docx":
         raise ValueError(f"unknown report format '{fmt}'")
     return render_docx(
         *args,
-        with_claim_ids=docx_claim_ids,
+        with_claim_ids=document_claim_ids,
         open_findings=open_,
         production=production,
         reference=docx_reference,
@@ -117,7 +131,7 @@ def render_outputs(
     pack: ResolvedPack,
     *,
     with_claim_ids: bool,
-    docx_claim_ids: bool = False,
+    document_claim_ids: bool = False,
     docx_reference: Path | None = None,
     formats: Iterable[str] = REPORT_FORMATS,
 ) -> dict[str, str | bytes]:
@@ -134,7 +148,7 @@ def render_outputs(
                 record,
                 pack,
                 with_claim_ids=with_claim_ids,
-                docx_claim_ids=docx_claim_ids,
+                document_claim_ids=document_claim_ids,
                 docx_reference=docx_reference,
             )
     return out
@@ -144,17 +158,47 @@ def dump_json(data: object) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
-class DocxExportError(Exception):
-    """The DOCX export failed after every other output was written."""
+def export_failure(fmt: str, error: BaseException) -> str:
+    """ "PDF export failed: <reason>": one document export's failure as `RunProgress.export_error`
+    records it, a line each."""
+    return f"{DOCUMENT_FORMATS[fmt]} export failed: {str(error) or type(error).__name__}"
+
+
+def format_failure(export_error: str | None, fmt: str) -> str | None:
+    """The line of a run's `export_error` that says `fmt`'s export failed, or None."""
+    prefix = f"{DOCUMENT_FORMATS[fmt]} export failed"
+    lines = (export_error or "").splitlines()
+    return next((line for line in lines if line.startswith(prefix)), None)
+
+
+class ExportError(Exception):
+    """A document export (DOCX, PDF) failed after every other output was written; `failures` maps
+    each failed format to its reason."""
+
+    def __init__(self, failures: dict[str, str]) -> None:
+        self.failures = failures
+        super().__init__(
+            "; ".join(f"the {DOCUMENT_FORMATS[f]} export failed: {r}" for f, r in failures.items())
+        )
+
+    @property
+    def fatal(self) -> bool:
+        """Whether the CLI fails the command (exit 1) on it (R-CRL172-8): a DOCX failure comes
+        from the operator's own reference document, so it does, as before CRL-172; a PDF failure
+        alone comes from the report's characters or the host's libraries, so the command reports
+        it and keeps its exit code."""
+        return "docx" in self.failures
 
 
 def write_outputs(
     out_dir: Path, record: RunRecord, pack: ResolvedPack, with_claim_ids: bool
 ) -> list[Path]:
     """Write the run directory in order of importance: trace and gate, then report.json, the
-    Markdown and the HTML, then the DOCX. Each export is rendered and written on its own, so the
-    trace is on disk even if an export fails; a DOCX failure (the only export that reads an
-    external file, the profile's reference document) raises DocxExportError."""
+    Markdown and the HTML, then the DOCX and the PDF. Each export is rendered and written on its
+    own, so the trace is on disk even if an export fails; the DOCX (which reads the profile's
+    reference document) and the PDF (which needs the Pango libraries) are each written when they
+    render, and when either fails the rest are still written and ExportError is raised (see
+    `ExportError.fatal` for what the CLI makes of it)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     for name in OUTPUT_FILES:  # a rerun never leaves stale files from an earlier run
         (out_dir / name).unlink(missing_ok=True)
@@ -179,7 +223,7 @@ def write_outputs(
             record,
             pack,
             with_claim_ids=with_claim_ids,
-            docx_claim_ids=False,
+            document_claim_ids=False,
             docx_reference=pack.docx_reference_path,
         )
 
@@ -187,9 +231,14 @@ def write_outputs(
         put(FINDINGS_SHEET, findings_sheet(record, pack))
     for fmt in ("json", "md", "html"):
         put(f"report.{fmt}", render(fmt))
-    try:
-        docx = render("docx")
-    except Exception as e:  # noqa: BLE001 - whatever the reference document provokes
-        raise DocxExportError(str(e) or type(e).__name__) from e
-    put("report.docx", docx)
+    failures: dict[str, str] = {}
+    for fmt in DOCUMENT_FORMATS:
+        try:
+            content = render(fmt)
+        except Exception as e:  # noqa: BLE001 - whatever the reference or the host provokes
+            failures[fmt] = str(e) or type(e).__name__
+            continue
+        put(f"report.{fmt}", content)
+    if failures:
+        raise ExportError(failures)
     return written

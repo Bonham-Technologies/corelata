@@ -1,4 +1,4 @@
-.PHONY: test test-engine test-api test-web e2e dev-stack lint fmt schema db-up db-down image-app demo demo-down deploy-check site-check bundle airgap-test
+.PHONY: test test-engine test-api test-web e2e dev-stack lint fmt schema db-up db-down image-app demo demo-down deploy-check site-check bundle airgap-test pdf-validate
 
 CORELATA_VERSION ?= dev
 # deploy/bundle.sh refuses any other platform: the bundle is linux/amd64 only
@@ -44,6 +44,21 @@ schema:
 	cd engine && uv run python -m corelata.schema.export ../schema
 	cd api && uv run python -m corelata_api.openapi ../schema/openapi.json
 	cd web && pnpm gen:api
+
+# CRL-172: veraPDF validates a rendered PDF as PDF/A-2a and as PDF/UA-1, with no network. The
+# image is pinned by digest (veraPDF 1.30.4; deploy/tests/check_workflows.py checks the pin).
+VERAPDF_IMAGE := verapdf/cli@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733
+PDF_FIXTURE_DIR := $(CURDIR)/.pdf-validate
+
+pdf-validate:
+	mkdir -p $(PDF_FIXTURE_DIR) && chmod 755 $(PDF_FIXTURE_DIR)
+	cd engine && uv run python -m tests.render.write_fixture_pdf $(PDF_FIXTURE_DIR)/report.pdf
+	@for flavour in 2a ua1; do \
+	  result=$$(docker run --rm --network none -v "$(PDF_FIXTURE_DIR):/data:ro" $(VERAPDF_IMAGE) \
+	    --flavour $$flavour --format text -v /data/report.pdf); \
+	  echo "$$result"; \
+	  echo "$$result" | grep -q "^PASS /data/report.pdf $$flavour" || exit 1; \
+	done
 
 # --provenance=false: buildx's attestation would make `docker save` a multi-manifest tar
 image-app:

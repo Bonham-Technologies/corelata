@@ -146,6 +146,35 @@ def test_queued_run_lifecycle(setup, capsys, tmp_path):
     assert trace["run_id"] == run_id and trace["state"] == "completed"
 
 
+def test_export_keeps_exit_0_when_only_the_pdf_fails(setup, capsys, tmp_path, monkeypatch):
+    """R-CRL172-8: `corelata export` reports a PDF failure and succeeds; a DOCX failure exits 1."""
+    from corelata.render import RenderError
+
+    config, doc = setup
+    args = ["--config", str(config)]
+    code, out, _ = _cli(capsys, "run", str(doc), "--project", "p", "--statement", STATEMENT, *args)
+    run_id = _run_id(out)
+    assert _cli(capsys, "worker", "--burst", *args)[0] == 0
+
+    def broken(*a, **kw):
+        raise RenderError("missing glyphs")
+
+    monkeypatch.setattr("corelata.exports.render_pdf", broken)
+    out_dir = tmp_path / "export"
+    code, out, err = _cli(capsys, "export", run_id, "--out", str(out_dir), *args)
+    assert code == 0 and str(out_dir) in out
+    assert (
+        err
+        == f"run {run_id}: the PDF export failed: missing glyphs; every other file was written\n"
+    )
+    names = {p.name for p in out_dir.iterdir()}
+    assert names == set(OUTPUT_FILES) - {FINDINGS_SHEET, "report.pdf"}
+    monkeypatch.setattr("corelata.exports.render_docx", broken)
+    code, out, err = _cli(capsys, "export", run_id, "--out", str(out_dir), *args)
+    assert code == 1 and out == ""
+    assert err.startswith("error: the DOCX export failed: missing glyphs; the PDF export failed")
+
+
 def test_ingest_then_run_by_source_id(setup, capsys):
     config, doc = setup
     args = ["--config", str(config)]

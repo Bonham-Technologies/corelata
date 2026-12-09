@@ -1,0 +1,33 @@
+/* The PDF render's stylesheet (CRL-172), given to WeasyPrint alone on top of report.css: the HTML
+   render, its golden file and the review frame's CSP hash never see it. WeasyPrint applies it as a
+   user stylesheet, below the report's own author styles, so each override here is !important.
+   Every font is one of the vendored OFL fonts in ../fonts (Noto Serif and Noto Sans, Latin, Greek
+   and Cyrillic): the host's fonts are never used, so a report renders the same everywhere, and
+   render.pdf refuses a report with a character these fonts lack. */
+@font-face { font-family: "Corelata Serif"; font-weight: 400; src: url(../fonts/NotoSerif-Regular.ttf); }
+@font-face { font-family: "Corelata Serif"; font-weight: 700; src: url(../fonts/NotoSerif-Bold.ttf); }
+@font-face { font-family: "Corelata Sans"; font-weight: 400; src: url(../fonts/NotoSans-Regular.ttf); }
+@font-face { font-family: "Corelata Sans"; font-weight: 700; src: url(../fonts/NotoSans-Bold.ttf); }
+
+/* The handling marking at the top and bottom of every page, and "page N of M". The in-flow
+   p.marking blocks stay: they are the tagged copy a screen reader reads; these margin boxes are
+   marked as pagination artifacts (render._weasy). */
+@page {
+  size: letter;
+  margin: 22mm 20mm;
+  @top-center { content: string(marking); font: 700 9pt "Corelata Sans", "Corelata Serif"; letter-spacing: .08em; }
+  @bottom-center { content: string(marking); font: 700 9pt "Corelata Sans", "Corelata Serif"; letter-spacing: .08em; }
+  @bottom-right { content: "page " counter(page) " of " counter(pages); font: 8pt "Corelata Sans", "Corelata Serif"; }
+}
+p.marking { string-set: marking content(); }
+
+* { font-family: "Corelata Serif", "Corelata Sans" !important; }
+.marking, .marking *, sup.claim-ids, footer.meta { font-family: "Corelata Sans", "Corelata Serif" !important; }
+
+body.corelata-report { max-width: none !important; margin: 0 !important; padding: 0 !important; font-size: 10.5pt; }
+h1, h2 { break-after: avoid; }
+li, p { orphans: 2; widows: 2; }
+sup.source-refs a { color: inherit !important; text-decoration: none !important; }
+/* Opacity puts content in a transparency group, whose marked content WeasyPrint 70 cannot tie to
+   the structure tree (PDF/UA-1 7.1): the same grey, without it. */
+sup.claim-ids, footer.meta { opacity: 1 !important; color: #555 !important; }
