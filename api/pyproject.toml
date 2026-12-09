@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
   "corelata",
+  "bonham-keel[api] @ https://github.com/Bonham-Technologies/bonham-keel/releases/download/v0.0.2/bonham_keel-0.0.2-py3-none-any.whl",  # the same wheel as the engine's pin (CRL-3)
   "fastapi>=0.115,<1",
   "uvicorn>=0.32,<1",
   "python-multipart>=0.0.18",
@@ -31,6 +32,9 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # the bonham-keel wheel above
 
 [tool.hatch.build.targets.wheel]
 packages = ["corelata_api"]

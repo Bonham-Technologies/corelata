@@ -23,10 +23,11 @@ export PATH="$work/bin:$PATH"
 new_bundle() {  # a fresh bundle directory, checksummed as bundle.sh does; prints its path
   local b
   b=$(mktemp -d "$work/bundle-XXXXXX")
-  mkdir -p "$b/images" "$b/config/packs.example/icd203-base"
+  mkdir -p "$b/images" "$b/wheels" "$b/config/packs.example/icd203-base"
   cp "$deploy/install.sh" "$deploy/backup.sh" "$deploy/restore.sh" "$b/"
   echo app >"$b/images/app.tar"
   echo postgres >"$b/images/postgres.tar"
+  echo wheel >"$b/wheels/bonham_keel-0.0.0-py3-none-any.whl"
   echo "name: icd203-base" >"$b/config/packs.example/icd203-base/pack.yaml"
   cp "$deploy/config/corelata.example.yaml" "$deploy/config/corelata.demo.yaml" "$b/config/"
   cp "$deploy/compose.yaml" "$deploy/compose.demo.yaml" "$b/"
@@ -58,6 +59,8 @@ grep -Eq '^CORELATA_DB_PASSWORD=[0-9a-f]{48}$' "$b/.env" || fail ".env has no 48
   || fail "the next steps are not printed"
 grep -q "docker compose up -d --wait --force-recreate migrate api worker" "$work/out" \
   || fail "how to apply a config change is not printed"
+# CRL-3: wheels/ is inventory; the package is inside images/app.tar
+if grep -q wheels "$work/log"; then fail "fresh install: install.sh used wheels/: $(cat "$work/log")"; fi
 echo "ok - a fresh install"
 
 # a second run keeps the config, the edited pack and .env; none of them is checked against
@@ -82,6 +85,14 @@ grep -q "^error: the bundle is damaged or incomplete (.*images/postgres.tar" "$w
 if grep -q "^load" "$work/log"; then fail "damaged: an image was loaded"; fi
 [ ! -e "$b/.env" ] || fail "damaged: .env was created"
 echo "ok - a damaged bundle is refused"
+
+b=$(new_bundle)
+echo x >>"$b/wheels/bonham_keel-0.0.0-py3-none-any.whl"
+if install "$b"; then fail "a bundle with a damaged wheel was installed"; fi
+grep -q "^error: the bundle is damaged or incomplete (.*wheels/bonham_keel-0.0.0-py3-none-any.whl" "$work/out" \
+  || fail "damaged wheel: $(cat "$work/out")"
+if grep -q "^load" "$work/log"; then fail "damaged wheel: an image was loaded"; fi
+echo "ok - a damaged wheel is refused"
 
 b=$(new_bundle)
 rm "$b/images/app.tar"

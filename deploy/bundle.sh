@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the offline bundle (spec §12) on a machine with Docker and internet access.
+# Build the offline bundle (spec §12) on a machine with Docker, curl and internet access.
 #   deploy/bundle.sh                      -> dist/corelata-<version>-linux-amd64.tar (+ .sha256)
 # Options: --version V (default: the tag at HEAD, else <corelata version>-g<sha>), --out DIR
 # (default: dist), --allow-dirty, --keep-stage (keep the unpacked directory next to the tarball).
@@ -81,6 +81,18 @@ cp "$repo/docs/operator-guide.md" "$stage/operator-guide.md"
 echo "$version" >"$stage/VERSION"
 chmod -R a+rX "$stage/config" "$stage/examples" # the containers run as uid 10001
 
+echo "== wheels"
+# Inventory, not an install source (CRL-3, R-CRL3-6): the app image already holds bonham-keel,
+# installed by the image build's `uv sync --frozen` against the same SHA-256 in api/uv.lock.
+# install.sh never installs from wheels/; the site compares it with what the image carries.
+keel=$(python3 "$repo/deploy/keel_wheel.py" "$repo") || die "the bonham-keel wheel in the locks (see above)"
+read -r keel_url keel_file keel_sha < <(python3 -c \
+  'import json, sys; w = json.load(sys.stdin); print(w["url"], w["file"], w["sha256"])' <<<"$keel")
+mkdir -p "$stage/wheels"
+curl -fsSL --retry 3 -o "$stage/wheels/$keel_file" "$keel_url" || die "could not download $keel_url"
+got=$(sha256 "$stage/wheels/$keel_file" | cut -d' ' -f1)
+[ "$got" = "$keel_sha" ] || die "$keel_file has SHA-256 $got; api/uv.lock records $keel_sha"
+
 echo "== SBOMs (CycloneDX)"
 # syft runs as the caller (so the SBOMs are theirs) and unpacks every layer into /tmp, which is
 # a disk-backed directory under --out, not a tmpfs (RAM).
@@ -105,10 +117,11 @@ done
 sbom web dir:/src "$repo/web:/src:ro" --exclude './node_modules/**'
 
 echo "== manifest and checksums"
-python3 - "$stage" "$version" "$(git -C "$repo" rev-parse HEAD)" "$PLATFORM" "$POSTGRES_IMAGE" "$app" "$POSTGRES_TAG" <<'PY'
+python3 - "$stage" "$version" "$(git -C "$repo" rev-parse HEAD)" "$PLATFORM" "$POSTGRES_IMAGE" "$keel" "$app" "$POSTGRES_TAG" <<'PY'
 import datetime, json, subprocess, sys
 from pathlib import Path
-stage, version, commit, platform, postgres_pin, *images = sys.argv[1:]
+stage, version, commit, platform, postgres_pin, keel, *images = sys.argv[1:]
+keel = json.loads(keel)
 def inspect(image):
     out = subprocess.run(["docker", "image", "inspect", image], capture_output=True, text=True, check=True)
     info = json.loads(out.stdout)[0]
@@ -120,6 +133,8 @@ manifest = {
     "images": [{"file": f, "tag": i, **inspect(i)} for f, i in zip(files, images)],
     "postgres_image": postgres_pin,  # the digest bundle.sh pulled (CRL-115)
     "packs": sorted(p.name for p in Path(stage, "config", "packs.example").iterdir() if p.is_dir()),
+    # CRL-3: the shared package inside images/app.tar, and its wheel under wheels/
+    "bonham-keel": {"version": keel["version"], "file": f"wheels/{keel['file']}", "sha256": keel["sha256"]},
 }
 Path(stage, "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 PY

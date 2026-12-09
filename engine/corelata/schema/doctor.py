@@ -1,27 +1,6 @@
-"""`corelata doctor` results (spec §10.1 GET /system/doctor, §10.2)."""
+"""`corelata doctor` results (spec §10.1 GET /system/doctor, §10.2). The records live in
+bonham-keel (CRL-3): change them there, not here."""
 
-from enum import StrEnum
+from bonham_keel.records import CheckStatus, DoctorCheck, DoctorReport
 
-from pydantic import BaseModel
-
-
-class CheckStatus(StrEnum):
-    PASS = "pass"
-    WARN = "warn"
-    FAIL = "fail"
-
-
-class DoctorCheck(BaseModel):
-    name: str
-    status: CheckStatus
-    message: str
-    fix: str = ""
-
-
-class DoctorReport(BaseModel):
-    checks: list[DoctorCheck]
-    ok: bool
-
-    @classmethod
-    def of(cls, checks: list[DoctorCheck]) -> "DoctorReport":
-        return cls(checks=checks, ok=all(c.status is not CheckStatus.FAIL for c in checks))
+__all__ = ["CheckStatus", "DoctorCheck", "DoctorReport"]

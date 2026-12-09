@@ -66,6 +66,51 @@ wheels = [
 ]
 
 [[package]]
+name = "bonham-keel"
+version = "0.0.2"
+source = { url = "https://github.com/Bonham-Technologies/bonham-keel/releases/download/v0.0.2/bonham_keel-0.0.2-py3-none-any.whl" }
+dependencies = [
+    { name = "httpx" },
+    { name = "jinja2" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+]
+wheels = [
+    { url = "https://github.com/Bonham-Technologies/bonham-keel/releases/download/v0.0.2/bonham_keel-0.0.2-py3-none-any.whl", hash = "sha256:f94fa448858992aad111016393b869169b4af1541f031dfa07f89eddc135b12d" },
+]
+
+[package.optional-dependencies]
+api = [
+    { name = "fastapi" },
+    { name = "python-multipart" },
+]
+store = [
+    { name = "alembic" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "sqlalchemy", extra = ["asyncio"] },
+]
+worker = [
+    { name = "procrastinate" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "alembic", marker = "extra == 'store'", specifier = ">=1.14,<2" },
+    { name = "boto3", marker = "extra == 's3'", specifier = ">=1.36,<2" },
+    { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.115,<1" },
+    { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "jinja2", specifier = ">=3.1" },
+    { name = "procrastinate", marker = "extra == 'worker'", specifier = ">=3.12,<3.13" },
+    { name = "psycopg", extras = ["binary"], marker = "extra == 'store'", specifier = ">=3.2,<4" },
+    { name = "pydantic", specifier = ">=2.12,<3" },
+    { name = "pytest", marker = "extra == 'testing'", specifier = ">=8.3" },
+    { name = "python-multipart", marker = "extra == 'api'", specifier = ">=0.0.18" },
+    { name = "pyyaml", specifier = ">=6.0.2" },
+    { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'store'", specifier = ">=2.0.36,<3" },
+]
+provides-extras = ["api", "s3", "store", "testing", "worker"]
+
+[[package]]
 name = "boto3"
 version = "1.44.12"
 source = { registry = "https://pypi.org/simple" }
@@ -342,6 +387,7 @@ version = "0.1.9"
 source = { editable = "../engine" }
 dependencies = [
     { name = "alembic" },
+    { name = "bonham-keel", extra = ["store", "worker"] },
     { name = "httpx" },
     { name = "jinja2" },
     { name = "lxml" },
@@ -365,6 +411,7 @@ s3 = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.14,<2" },
+    { name = "bonham-keel", extras = ["store", "worker"], url = "https://github.com/Bonham-Technologies/bonham-keel/releases/download/v0.0.2/bonham_keel-0.0.2-py3-none-any.whl" },
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.36,<2" },
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "jinja2", specifier = ">=3.1" },
@@ -398,6 +445,7 @@ name = "corelata-api"
 version = "0.1.9"
 source = { editable = "." }
 dependencies = [
+    { name = "bonham-keel", extra = ["api"] },
     { name = "corelata" },
     { name = "fastapi" },
     { name = "python-multipart" },
@@ -419,6 +467,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "bonham-keel", extras = ["api"], url = "https://github.com/Bonham-Technologies/bonham-keel/releases/download/v0.0.2/bonham_keel-0.0.2-py3-none-any.whl" },
     { name = "corelata", editable = "../engine" },
     { name = "corelata", extras = ["s3"], marker = "extra == 's3'", editable = "../engine" },
     { name = "fastapi", specifier = ">=0.115,<1" },
