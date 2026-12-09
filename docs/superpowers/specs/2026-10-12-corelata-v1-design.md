@@ -72,6 +72,7 @@ Same first customer as Coglossa: air-gapped, in-house models exposed over OpenAI
 | 2026-10-12 | Agent loop: linear with one bounded loop (default 2 iterations); report always delivered; auditor cannot edit (schema has no report field). |
 | 2026-10-12 | Operating model: analyst kicks off; system runs unattended to a finished report; analyst reviews output and trace. |
 | 2026-10-12 | Coglossa hook: Coglossa export is a source kind; optional API fetch; no shared code dependency at runtime. |
+| 2026-12-05 | Shared package (CRL-3): the owner approved extracting the code copied from Coglossa now, before both products are deployed, into a new public repository whose release wheel ships inside the offline bundle. This replaces the "only after both products are deployed" clause of the 2026-10-12 code-sharing row and the §15 line. On 2026-12-08 the owner named it `bonham-keel` (import `bonham_keel`, repository `Bonham-Technologies/bonham-keel`). Corelata pins an exact release wheel by URL with its SHA-256 in `uv.lock`; the plan is `docs/superpowers/plans/2026-12-07-crl-3-shared-foundation-package.md` and what has moved is listed in `docs/crl-3-followups.md`. The Coglossa hook row above is unchanged: bonham-keel is neither product's code. |
 
 ### §2.3 Non-goals
 
@@ -100,7 +101,7 @@ Corelata is not a collection tool, not a search engine over the customer's holdi
 
 ### §4.1 Stack
 
-Python 3.12+, uv, hatchling, pydantic v2, jinja2, httpx, SQLAlchemy 2 async, psycopg 3, alembic, procrastinate (Postgres-backed job queue), python-docx, lxml, pdfminer, FastAPI. Web: React 19, Vite 7, TypeScript, @tanstack/react-query, openapi-fetch, react-router 7. Node 22+, pnpm. Tests: pytest, pytest-asyncio, pytest-cov, hypothesis, Vitest, msw, Playwright.
+Python 3.12+, uv, hatchling, bonham-keel (the shared base, CRL-3), pydantic v2, jinja2, httpx, SQLAlchemy 2 async, psycopg 3, alembic, procrastinate (Postgres-backed job queue), python-docx, lxml, pdfminer, FastAPI. Web: React 19, Vite 7, TypeScript, @tanstack/react-query, openapi-fetch, react-router 7. Node 22+, pnpm. Tests: pytest, pytest-asyncio, pytest-cov, hypothesis, Vitest, msw, Playwright.
 
 ### §4.2 Repository layout
 
@@ -126,6 +127,7 @@ Rules:
 1. Product name is parameterised: env prefix `CORELATA_`, entry-point group `corelata.backends`, queue name `corelata`.
 2. Every intentional change to a copied module is recorded in `docs/m<N>-followups.md` under **Divergences from Coglossa**, with a one-line reason, so extraction into a shared package later is a checklist, not an archaeology project.
 3. An improvement discovered while building Corelata that would help Coglossa is noted in the same section tagged **backport**.
+4. *CRL-3 amendment:* modules listed in `docs/crl-3-followups.md` come from the shared package `bonham-keel`. They are changed there, not in Corelata; Corelata keeps each old import path as a re-export (R-CRL3-13). This rule still governs every module that has not moved.
 
 ### §4.4 Roles
 
@@ -1025,6 +1027,12 @@ Coglossa). No `.env.example` ships: `install.sh` creates `.env` with the generat
 password, and the guide documents the other variables (`CORELATA_HTTP_BIND`, `CORELATA_HTTP_PORT`,
 model-server keys named by `api_key_env`).
 
+CRL-3 amendment: the app image installs `bonham-keel` from the release wheel both `uv.lock`
+files pin by SHA-256, downloaded only on the connected machine that builds the bundle. The
+bundle also carries that wheel under `wheels/`, with its line in `SHA256SUMS` and a `bonham-keel`
+entry (version, file, sha256) in the manifest, as inventory: `install.sh` never installs from it.
+`check-bundle.sh` and `check-app-image.sh` hold the wheel and the installed version to the locks.
+
 M17 amendment: migration 0006 adds an index (§8.3) and runs inside `migrate` like every other;
 a restore of an older backup is migrated by the restore's final `docker compose up -d --wait`.
 
@@ -1098,7 +1106,9 @@ M6 may slip past the first customer deployment.
 - User management, billing, cost estimation.
 - Live collection or search.
 - Bundled models.
-- Extraction of the shared Coglossa/Corelata foundation package (after both products are deployed).
+- ~~Extraction of the shared Coglossa/Corelata foundation package (after both products are
+  deployed).~~ Brought forward by the owner on 2026-12-05 (CRL-3, §2.2): `bonham-keel`, moving
+  in phases (`docs/crl-3-followups.md`).
 
 ## §16 Assumptions
 

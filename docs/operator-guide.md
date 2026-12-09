@@ -28,7 +28,8 @@ corelata-<version>/
   install.sh  backup.sh  restore.sh    install or upgrade, back up, restore
   operator-guide.md                    this guide
   sbom/                                software bills of materials (CycloneDX)
-  manifest.json                        version, commit, platform, image ids, Postgres digest, packs
+  wheels/                              the shared Python package inside the app image, for your records
+  manifest.json                        version, commit, platform, image ids, Postgres digest, packs, wheel
   VERSION                              the bundle's version
   SHA256SUMS                           checksums of every file in the bundle
 ```
@@ -1712,9 +1713,15 @@ without `-v`. If you ran the demo, remove it too:
 - **`sbom/`** holds a software bill of materials in CycloneDX JSON for the app image
   (`app.cdx.json`), the database image (`postgres.cdx.json`) and the web app's dependencies
   (`web.cdx.json`).
+- **`wheels/`** holds the wheel of `bonham-keel`, the open-source Python package Corelata shares
+  with Bonham Technologies' other offline products, exactly as it is installed in the app image.
+  It is there so you can verify and record what the image contains: `install.sh` never installs
+  from it, and nothing at your site downloads it. Its SHA-256 is in `SHA256SUMS` and in
+  `manifest.json`.
 - **`manifest.json`** records the bundle's `version`, the source `commit`, the `platform`, when it
   was built, the id and tag of each image, the digest the database image was pulled by
-  (`postgres_image`), and the `packs` it carries.
+  (`postgres_image`), the `packs` it carries, and the `bonham-keel` wheel (`version`, `file`,
+  `sha256`).
 - **Versions.** `VERSION`, the image's `org.opencontainers.image.version` label
   (`docker image inspect corelata/app:<version>`), `manifest.json`, `GET /api/health`, the foot of
   the web app's sidebar, Settings ▸ Technical details and `corelata --version` all carry the bundle's version. The Python package

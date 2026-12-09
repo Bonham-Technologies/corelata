@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# What the app image must provide (spec §12), checked with the image alone and no network.
+# What the app image must provide (spec §12), checked with the image and no network; the
+# bonham-keel version is read from the repository's uv.lock files with the host's python3 3.11+.
 # Usage: deploy/tests/check-app-image.sh IMAGE
 set -euo pipefail
 image=${1:?usage: check-app-image.sh IMAGE}
@@ -17,6 +18,14 @@ run corelata-api --help >/dev/null || die "corelata-api --help does not work"
 # M19: the S3 client belongs to the hosted demo (the `s3` extra); the air-gapped image has none.
 run python -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("boto3") is not None)' \
   || die "boto3 is in the image: the app image must not install the s3 extra"
+# CRL-3: the shared package is the release both uv.lock files pin (R-CRL3-6); the image build's
+# `uv sync --frozen` already refused any other file by its SHA-256.
+here=$(cd "$(dirname "$0")" && pwd)
+keel=$(python3 "$here/../keel_wheel.py" "$here/../..") || die "the bonham-keel wheel in the locks (see above)"
+pinned=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["version"])' <<<"$keel")
+installed=$(run python -c 'from importlib.metadata import version; print(version("bonham-keel"))') \
+  || die "bonham-keel is not installed in the image"
+[ "$installed" = "$pinned" ] || die "the image has bonham-keel $installed; the locks pin $pinned"
 [ "$(run sh -c 'echo $CORELATA_CONFIG')" = /etc/corelata/corelata.yaml ] \
   || die "CORELATA_CONFIG must be /etc/corelata/corelata.yaml"
 run test -f /opt/corelata/web/index.html || die "the web app is missing (/opt/corelata/web/index.html)"

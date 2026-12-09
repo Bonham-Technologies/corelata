@@ -85,6 +85,9 @@ the full pytest and Vitest suites concurrently; both are timing-sensitive.
   Every schema stays inside the strict subset (`llm/schema.strict_json_schema`). Every model request
   goes through `llm/agent.request_messages` and `build_request`, so `corelata doctor` sends what a run
   sends.
+- Modules listed in `docs/crl-3-followups.md` come from the shared package `bonham-keel`, pinned
+  by release-wheel URL in both `pyproject.toml` files; their Corelata files are re-exports. Change
+  them in bonham-keel; that file says how to move the pin.
 - Anything the API serves is generated into `schema/openapi.json` and the web client together.
   Anything that walks the filesystem or parses on a request path runs in `asyncio.to_thread`.
 - The version lives in `engine/pyproject.toml`, `api/pyproject.toml`, `web/package.json`, both

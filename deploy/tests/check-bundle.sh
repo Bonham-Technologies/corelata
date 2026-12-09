@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks a built bundle: its transfer checksum, its own SHA256SUMS, every file the operator
-# guide promises, the versions in the compose files, the images' tags, the SBOMs, and that the
-# compose files resolve. Usage: deploy/tests/check-bundle.sh corelata-V-linux-amd64.tar
+# guide promises, the versions in the compose files, the images' tags, the bonham-keel wheel
+# against both uv.lock files, the SBOMs, and that the compose files resolve.
+# Usage: deploy/tests/check-bundle.sh corelata-V-linux-amd64.tar
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tar_file=$(cd "$(dirname "${1:?usage: check-bundle.sh TAR}")" && pwd)/$(basename "$1")
@@ -46,10 +47,12 @@ cmp -s "$b/config/corelata.example.yaml" "$here/../config/corelata.example.yaml"
 diff -r -x __pycache__ -x '*.pyc' "$b/config/packs.example/icd203-base" \
   "$here/../../engine/corelata/standards/packs/icd203-base" >/dev/null \
   || fail "config/packs.example/icd203-base differs from the engine's built-in pack"
-python3 - "$b" "$version" "$tar_file" <<'PY' || fail "owners, manifest, image tags or SBOMs (see above)"
-import json, sys, tarfile
+# CRL-3: wheels/ holds exactly the bonham-keel wheel both locks record, by hash
+keel=$(python3 "$here/../keel_wheel.py" "$here/../..") || fail "the bonham-keel wheel in the locks (see above)"
+python3 - "$b" "$version" "$tar_file" "$keel" <<'PY' || fail "owners, manifest, image tags, wheels or SBOMs (see above)"
+import hashlib, json, sys, tarfile
 from pathlib import Path
-b, version = Path(sys.argv[1]), sys.argv[2]
+b, version, keel = Path(sys.argv[1]), sys.argv[2], json.loads(sys.argv[4])
 with tarfile.open(sys.argv[3]) as bundle:  # root-owned, so `sudo tar -xf` maps no local account
     for m in bundle:
         assert (m.uid, m.gid) == (0, 0) and m.uname in ("", "root") and m.gname in ("", "root"), (
@@ -68,6 +71,11 @@ for archive, tag in expected.items():
         tags = [tag for entry in json.load(t.extractfile("manifest.json")) for tag in entry.get("RepoTags") or []]
     assert any(t in (tag, f"docker.io/library/{tag}") for t in tags), (archive, tags)
     assert any(i["file"] == f"images/{archive}" for i in manifest["images"]), archive
+wheels = sorted(p.relative_to(b).as_posix() for p in (b / "wheels").rglob("*") if p.is_file())
+assert wheels == [f"wheels/{keel['file']}"], (wheels, keel["file"])
+digest = hashlib.sha256((b / wheels[0]).read_bytes()).hexdigest()
+assert digest == keel["sha256"], (wheels[0], digest, "uv.lock:", keel["sha256"])
+assert manifest["bonham-keel"] == {"version": keel["version"], "file": wheels[0], "sha256": digest}, manifest.get("bonham-keel")
 for sbom in (b / "sbom").glob("*.cdx.json"):
     assert json.loads(sbom.read_text())["bomFormat"] == "CycloneDX", sbom
 PY
