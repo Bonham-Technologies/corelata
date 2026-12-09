@@ -722,7 +722,7 @@ browser ──HTTPS──▶ Vercel (always on)
               ▼                    ▼                     ▼
    Supabase Postgres      Supabase Storage (S3 API)   OpenRouter
    (session pooler,       bucket corelata-files       gpt-4.1-mini (gate, writer, editor)
-    IPv4, port 5432)                                  gemini-2.5-flash (standards check)
+    IPv4, port 5432)                                  gemini-3.5-flash-lite (standards check)
 ```
 
 | Part | Runs | Cost when idle |
@@ -879,7 +879,7 @@ models:
     temperature: 0.2
   auditor-model:           # a different family for the standards check (spec §4.4)
     backend: openrouter
-    name: google/gemini-2.5-flash
+    name: google/gemini-3.5-flash-lite
     context_window: 128000
     structured_output: json_schema
     max_output_tokens: 8192
@@ -922,6 +922,8 @@ auth:
   writer and editor; `gemini-2.5-flash` for the standards check). Coglossa's Gemma 4 and Qwen3.6
   have never been run against Corelata's strict schemas. `corelata doctor` and
   `corelata bench --scenarios real` against this config are part of M19's acceptance.
+  2026-12-09 (CRL-207): OpenRouter no longer serves `gemini-2.5-flash`, so the standards check moved
+  to `gemini-3.5-flash-lite`; its doctor and real-bench numbers go on CRL-207.
 - **Standards:** the built-in `icd203-base`, no profiles of the customer's.
 - **Integrations:** no `integrations.coglossa` (the Coglossa preview is behind its own front door).
   Coglossa export files can still be uploaded.
