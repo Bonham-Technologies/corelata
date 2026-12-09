@@ -82,10 +82,16 @@ def _date(raw: str | None) -> str | None:
 
 def _text(part: EmailMessage) -> str:
     try:
-        return part.get_content()
+        text = part.get_content()
     except LookupError:  # a charset Python does not know: read it as UTF-8
         payload = part.get_payload(decode=True)
         return payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else ""
+    if "\ufffd" in text:  # no charset or a wrong one (CRL-181): UTF-8 bytes, if they all are
+        try:  # a text part's decoded payload is always bytes, as get_content() just read it
+            return part.get_payload(decode=True).decode("utf-8")
+        except UnicodeDecodeError:
+            pass
+    return text
 
 
 # How many characters the plain-text alternatives' paragraphs may scan of the HTML bodies' text in
