@@ -18,7 +18,7 @@ models:
     temperature: 0.2
   auditor-model:           # a different family for the standards check (spec §4.4)
     backend: openrouter
-    name: google/gemini-2.5-flash
+    name: google/gemini-3.5-flash-lite
     context_window: 128000
     structured_output: json_schema
     max_output_tokens: 8192

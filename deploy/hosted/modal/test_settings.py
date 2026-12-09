@@ -97,7 +97,7 @@ def test_the_rendered_config_is_valid(tmp_path, monkeypatch):
     assert cfg.integrations.coglossa is None and cfg.standards.packs_dir is None
     roles = dict(cfg.roles.all_roles())
     assert roles["auditor"] != roles["writer"]  # a different family checks the standards
-    assert cfg.models[roles["auditor"]].name == "google/gemini-2.5-flash"
+    assert cfg.models[roles["auditor"]].name == "google/gemini-3.5-flash-lite"
 
 
 def test_the_rendered_config_needs_every_secret(tmp_path, monkeypatch):
