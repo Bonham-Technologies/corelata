@@ -3,6 +3,7 @@ import { ApiError, errorText } from "../../api/client";
 import { useUploadSource } from "../../api/projects";
 import type { SourceKind, SourceView } from "../../api/types";
 import { messageOf } from "../../components/ErrorMessage";
+import { plural } from "../../lib/words";
 
 /** The file types the API parses (spec §5): the engine's built-in ingestors' extensions.
  * engine/tests/ingest/test_registry.py reads this declaration and pins it to the registry
@@ -59,12 +60,26 @@ export function alreadyText(file: File, existing: SourceView): string {
   return `${file.name}: already in this project${as}`;
 }
 
+/** What a source's upload read and left out (CRL-182): its passages, those hidden and withheld
+ * from the models, as the review page's Sources tab says it, and what of the file was not read
+ * (formula cells without a saved value, attachments). Null when everything was read and nothing
+ * is hidden, or for a source uploaded before CRL-182 with nothing hidden. */
+export function readNote(source: SourceView): string | null {
+  const notices = source.notices ?? [];
+  if (source.hidden_units === 0 && notices.length === 0) return null;
+  let read = plural(source.units, "passage");
+  if (source.hidden_units > 0)
+    read += `, ${source.hidden_units} hidden and withheld from the models`;
+  return [read, ...notices.map((n) => n.text)].join("; ");
+}
+
 type Chosen = {
   key: number;
   file: File;
   uploading: boolean;
   error: string | null;
-  /** Set when the project had the file already: nothing was added and nothing is left to send. */
+  /** Set when the project had the file already, or when the file went up and its answer says
+   * something was hidden or not read (CRL-182): nothing is left to send. */
   note: string | null;
 };
 
@@ -76,7 +91,8 @@ let counter = 0;
  * chips; Upload sends them one after another, one request each, as the API takes them. A file
  * that fails keeps its chip with the reason and Try again; the others carry on. A file the
  * project has already keeps its chip, saying so, until it is removed; it is not handed on, so
- * the selection stays as the analyst left it (CRL-126). */
+ * the selection stays as the analyst left it (CRL-126). A file whose source has hidden passages
+ * or parts not read keeps its chip, saying so, until it is removed (CRL-182). */
 export function AddSources({
   projectId,
   maxUploadMb,
@@ -137,7 +153,10 @@ export function AddSources({
           patch(item.key, { uploading: false, note: alreadyText(item.file, added[0]) });
           continue;
         }
-        setChosen((current) => current.filter((c) => c.key !== item.key));
+        // a chip stays to say what of the file was hidden or not read (CRL-182)
+        const note = added[0] ? readNote(added[0]) : null;
+        if (note) patch(item.key, { uploading: false, note: `${item.file.name} added: ${note}` });
+        else setChosen((current) => current.filter((c) => c.key !== item.key));
         onAdded(added);
         sent = true;
       } catch (error) {

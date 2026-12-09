@@ -24,7 +24,7 @@ from corelata.ingest.base import MAX_UNITS, IngestError
 from corelata.ingest.coglossa import load_coglossa_export
 from corelata.ingest.ocr import OcrSettings
 from corelata.ingest.registry import check_extension
-from corelata.ingest.units import make_source
+from corelata.ingest.units import read_source
 from corelata.pipeline import load_run_pack
 from corelata.prompts.check import check_prompt_ids, run_prompt_ids
 from corelata.prompts.library import PromptLibrary
@@ -48,6 +48,7 @@ from corelata.schema import (
     RunSummary,
     Source,
     SourceKind,
+    SourceNotice,
     SourceStatement,
     Usage,
 )
@@ -294,6 +295,14 @@ async def list_sources(db: Database, project_id: uuid.UUID) -> list[SourceRow]:
         return await runs.list_sources(s, project_id)
 
 
+async def source_unit_counts(
+    db: Database, source_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, tuple[int, int]]:
+    """Each source's units and hidden units (CRL-182), counted in the database."""
+    async with db.session() as s:
+        return await runs.source_unit_counts(s, source_ids)
+
+
 def _statement_lexicon(cfg: CorelataConfig) -> Lexicon:
     return statement_lexicon(cfg.standards.default_pack, packs_dir=cfg.standards.packs_dir)
 
@@ -347,13 +356,14 @@ def _nothing_left(data: BinaryIO) -> bool:
 
 def _parse_stored(
     storage: Storage, key: str, coglossa_export: bool, ocr: OcrSettings | None, max_units: int
-) -> list[Source]:
+) -> list[tuple[Source, list[SourceNotice]]]:
     """Parsing a PDF can take seconds, and reading its scanned pages with OCR a second or two a
-    page per CPU: it runs off the event loop so the API keeps answering."""
+    page per CPU: it runs off the event loop so the API keeps answering. Each source comes with
+    what of its file was not read (CRL-182): nothing, for a Coglossa export and its guide."""
     with storage.local_file(key) as path:
         if coglossa_export:
-            return load_coglossa_export("src1", path, max_units=max_units)
-        return [make_source("src1", path, ocr=ocr, max_units=max_units)]
+            return [(s, []) for s in load_coglossa_export("src1", path, max_units=max_units)]
+        return [read_source("src1", path, ocr=ocr, max_units=max_units)]
 
 
 def _sha256(data: bytes | BinaryIO) -> str:
@@ -444,8 +454,12 @@ async def store_source(
         parsed = await asyncio.to_thread(
             _parse_stored, storage, key, coglossa_export, ocr, max_units
         )
-        parsed[0] = parsed[0].model_copy(
-            update={"name": name, "stated": SourceStatement.model_validate(statement or {})}
+        first, notices = parsed[0]
+        parsed[0] = (
+            first.model_copy(
+                update={"name": name, "stated": SourceStatement.model_validate(statement or {})}
+            ),
+            notices,
         )
         ids: list[uuid.UUID] = []
         async with db.session() as s, s.begin():
@@ -453,13 +467,14 @@ async def store_source(
             # an identical upload may have been inserted while this one was parsed
             if found := await runs.find_source(s, project_id, sha256, kind):
                 raise _AlreadyThere(found)
-            for i, source in enumerate(parsed):
+            for i, (source, notices) in enumerate(parsed):
                 row = await runs.add_source(
                     s,
                     project_id,
                     source,
                     storage_key=key,
                     source_id=source_id if i == 0 else None,
+                    notices=notices,
                 )
                 ids.append(row.id)
     except _AlreadyThere as there:
