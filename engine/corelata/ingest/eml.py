@@ -86,12 +86,10 @@ def _text(part: EmailMessage) -> str:
         payload = part.get_payload(decode=True)
         return payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else ""
     if "\ufffd" in text:  # no charset or a wrong one (CRL-181): UTF-8 bytes, if they all are
-        payload = part.get_payload(decode=True)
-        if isinstance(payload, bytes):
-            try:
-                return payload.decode("utf-8")
-            except UnicodeDecodeError:
-                pass
+        try:  # a text part's decoded payload is always bytes, as get_content() just read it
+            return part.get_payload(decode=True).decode("utf-8")
+        except UnicodeDecodeError:
+            pass
     return text
 
 

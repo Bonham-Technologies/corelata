@@ -116,6 +116,26 @@ def test_an_8bit_utf8_body_without_a_charset_is_read_as_utf8(tmp_path, content_t
     assert ingest_file(path).blocks[1].text == "Le général Müller a quitté Köln."
 
 
+@pytest.mark.parametrize(
+    "headers, body",
+    [
+        (b"Content-Type: text/html\r\n", b"<p>K\xc3\xb6ln und M\xc3\xbcller.</p>\r\n"),
+        (
+            b"Content-Type: text/plain; charset=us-ascii\r\n"
+            b"Content-Transfer-Encoding: quoted-printable\r\n",
+            b"K=C3=B6ln und M=C3=BCller.\r\n",
+        ),
+    ],
+    ids=["html", "quoted-printable"],
+)
+def test_an_html_or_encoded_utf8_body_with_no_or_a_wrong_charset_is_read_as_utf8(
+    tmp_path, headers, body
+):
+    path = tmp_path / "h.eml"
+    path.write_bytes(b"From: a@example.org\r\nSubject: s\r\n" + headers + b"\r\n" + body)
+    assert ingest_file(path).blocks[1].text == "Köln und Müller."
+
+
 def test_a_latin1_body_is_still_read_by_its_declared_charset(tmp_path):
     path = tmp_path / "l.eml"
     path.write_bytes(
