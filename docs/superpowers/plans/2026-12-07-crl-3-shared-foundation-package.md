@@ -94,8 +94,9 @@ adopts `bonham_keel.llm` once phase 2 ships is open question 5.
   register the name there. The version is the one in the URL ("the pin" below). `uv.lock`
   records the wheel's SHA-256, so `uv sync --frozen` refuses a changed file; an install that
   bypasses the lock gets the right URL but no hash check, which is why C1 hashes the hosted
-  image's install too. The API adds the `api` extra the same way. Nothing is published to a
-  package index; the owner reserves the PyPI name all the same (owner step 4, open question 1).
+  image's install too. The API adds the `api` extra the same way. Each release is also uploaded
+  to PyPI (open question 1), the same wheel with the same SHA-256, but no product install looks
+  the name up there.
   Neither product is published to an index either, which would refuse a direct reference.
   **Air gap:** the wheel is downloaded only on the connected machine that builds the bundle
   (`make bundle` on a developer machine, or the `airgap` and `release` jobs, which build before
@@ -286,7 +287,10 @@ and the release carries its assets (R-CRL3-5).
   dependencies; `python -c "import bonham_keel"` imports no SQLAlchemy, FastAPI or boto3.
   Verify: `make lint && make test && make build`.
   After merge, the owner pushes `v0.0.1` (R-CRL3-5). C1 opens only once the `v0.0.1` release
-  carries its wheel, `SHA256SUMS` and attestation.
+  carries its wheel, `SHA256SUMS` and attestation. *As it went (2026-12-09):* the `v0.0.1`
+  release workflow failed before publishing, so the tag has no release; bonham-keel 0.0.2 fixed
+  the workflow, added the PyPI upload and is the first release. C1 and G1 pin `0.0.2`
+  (Corelata's `docs/crl-3-followups.md`, R-CRL3-C1-1).
   Rollback: none needed; nothing depends on it yet.
 - **C1: Corelata pins `0.0.1` and ships it in the bundle.** The direct reference and hatchling
   setting of R-CRL3-6 in `engine/` and `api/`; `logs.py`, `text.clean_text`, `schema/common.py`
@@ -435,10 +439,13 @@ cannot be split; if review asks, the three `testing` fakes move to a separate F2
    re-tagged (R-CRL3-5).
 3. Install the DCO app on the repository, as on the two products.
 4. Reserve the PyPI name `bonham-keel` before F0 opens: an empty placeholder release
-   (`0.0.0`, a README pointing to the repository, no code).
+   (`0.0.0`, a README pointing to the repository, no code). *Done differently:* the owner set up
+   PyPI trusted publishing for `release.yml`, and the 0.0.2 release (2026-12-09) holds the name
+   with the real package.
 5. Enable Dependabot alerts and security updates, private vulnerability reporting, and secret
    scanning with push protection.
-6. Answer open question 1 before F0 merges (question 2 is answered); 3, 4 and 5 can wait for their phases.
+6. Answer open question 1 before F0 merges (questions 1 and 2 are answered); 3, 4 and 5 can wait
+   for their phases.
 7. Merge each pull request of the plan in order. After merging each F pull request, push its tag
    (`v0.0.1`, `v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.4.0`, then `v1.0.0`) on the merge commit; the
    adoption pull requests open only once that release's assets exist. Before merging C3, read the
@@ -455,7 +462,11 @@ cannot be split; if review asks, the three `testing` fakes move to a separate F2
    can propose the bump, but it is a public promise before `1.0`, and the products would switch
    from the direct reference to a name pin with hashes. (c) Releases plus the wheel committed in
    each product: no download at build time, a binary in git. **Recommendation: (a) with the
-   name reserved now, (b) at `1.0.0`.**
+   name reserved now, (b) at `1.0.0`.** **Answered by the owner, 2026-12-08:** releases go to
+   PyPI as well; the owner set up trusted publishing and asked for the upload, which bonham-keel's
+   release workflow does from 0.0.2 on. The products keep the direct reference of R-CRL3-6 until
+   `1.0.0`, so nothing they install changes; switching to a name pin with hashes is (b)'s step,
+   decided then.
 2. **The names.** Answered by the owner on 2026-12-08: repository
    `Bonham-Technologies/bonham-keel` (created that day), distribution `bonham-keel`, import name
    `bonham_keel`. The plan first proposed `foundation` / `bonham-foundation`.
