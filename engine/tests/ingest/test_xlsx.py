@@ -95,7 +95,126 @@ def test_values_read_as_text(tmp_path):
         },
     )
     doc = ingest_file(path)
-    assert doc.blocks[0].text == "when: 2026-08-01; at: 2026-08-01 09:30:00; flag: TRUE; ratio: 0.5"
+    assert doc.blocks[0].text == "when: 2026-08-01; at: 2026-08-01T09:30:00; flag: TRUE; ratio: 0.5"
+
+
+def _formatted(path, cells):
+    """A one-row sheet S under a header: `cells` is {header: (value, number format)}."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "S"
+    ws.append(list(cells))
+    for column, (value, number_format) in enumerate(cells.values(), start=1):
+        cell = ws.cell(row=2, column=column, value=value)
+        cell.number_format = number_format
+    wb.save(path)
+    return path
+
+
+def test_percent_and_time_formats_read_as_shown(tmp_path):
+    """CRL-183: a percent cell reads as the sheet shows it, to the format's decimal places;
+    dates, times and date-times read in ISO 8601 form, an elapsed time as hours:mm:ss."""
+    path = _formatted(
+        tmp_path / "n.xlsx",
+        {
+            "share": (0.15, "0%"),
+            "rate": (0.1525, "0.00%"),
+            "growth": (-0.125, "0.0%"),
+            "half": (0.125, "0%"),
+            "whole": (2, "0%"),
+            "on": (dt.datetime(2026, 8, 1), "yyyy-mm-dd"),
+            "at": (dt.datetime(2026, 8, 1, 14, 30), "yyyy-mm-dd h:mm"),
+            "time": (dt.time(14, 30), "h:mm:ss"),
+            "took": (dt.timedelta(days=1, hours=6), "[h]:mm:ss"),
+        },
+    )
+    assert ingest_file(path).blocks[0].text == (
+        "share: 15%; rate: 15.25%; growth: -12.5%; half: 13%; whole: 200%; on: 2026-08-01; "
+        "at: 2026-08-01T14:30:00; time: 14:30:00; took: 30:00:00"
+    )
+
+
+def test_other_number_formats_keep_the_value(tmp_path):
+    """CRL-183: currency, thousands and other number formats are not applied: the value is read
+    as it is stored, with no separator or currency text added, and a percent-styled text cell
+    stays text."""
+    path = _formatted(
+        tmp_path / "n.xlsx",
+        {
+            "price": (1234.5, '"$"#,##0.00'),
+            "count": (1234567, "#,##0"),
+            "plain": (0.15, "General"),
+            "note": ("about 15", "0%"),
+            "literal": (0.15, '0.00"%"'),
+        },
+    )
+    assert ingest_file(path).blocks[0].text == (
+        "price: 1234.5; count: 1234567; plain: 0.15; note: about 15; literal: 0.15"
+    )
+
+
+def test_an_elapsed_time_keeps_its_sign_and_fraction_of_a_second(tmp_path):
+    """CRL-183: an elapsed time past a day counts on in hours; a negative one keeps its sign and
+    a fraction of a second is kept, without trailing zeros."""
+    path = _formatted(
+        tmp_path / "e.xlsx",
+        {
+            "long": (dt.timedelta(days=3, minutes=5, seconds=7), "[h]:mm:ss"),
+            "back": (dt.timedelta(hours=-1, minutes=-30), "[h]:mm"),
+            "lap": (dt.timedelta(minutes=1, seconds=2, milliseconds=500), "[mm]:ss.000"),
+        },
+    )
+    assert ingest_file(path).blocks[0].text == "long: 72:05:07; back: -1:30:00; lap: 0:01:02.5"
+
+
+def test_only_a_percent_sign_that_scales_makes_a_percentage(tmp_path):
+    """CRL-183: a `%` escaped or quoted in the format is text, so the value reads as stored; a
+    quoted `;` does not end the format's first section; a huge value still reads in full."""
+    path = _formatted(
+        tmp_path / "p.xlsx",
+        {
+            "escaped": (0.15, "0\\%"),
+            "padded": (0.15, "0_%"),
+            "labelled": (0.15, '"up; "0%;"down "0%'),
+            "huge": (1e30, "0%"),
+        },
+    )
+    assert ingest_file(path).blocks[0].text == (
+        "escaped: 0.15; padded: 0.15; labelled: 15%; huge: " + "1" + "0" * 32 + "%"
+    )
+
+
+def test_a_percent_of_no_finite_number_reads_as_stored():
+    """CRL-183: an infinity or NaN under a percent format reads as stored, never failing."""
+    assert tabular._cell_text(float("inf"), 0) == "inf"
+    assert tabular._cell_text(float("nan"), 2) == "nan"
+
+
+def test_a_time_of_day_format_shows_no_date_for_a_day_or_more(tmp_path):
+    """CRL-183: a time-of-day format shows only the time, even for a value of a day or more,
+    so no 1900 date is invented; a date and time format still shows the date."""
+    path = _formatted(
+        tmp_path / "t.xlsx",
+        {
+            "shift": (1.25, "h:mm:ss"),
+            "lap": (2.5, "mm:ss"),
+            "stamp": (dt.datetime(2026, 8, 1, 6), "yyyy-mm-dd hh:mm"),
+        },
+    )
+    assert ingest_file(path).blocks[0].text == (
+        "shift: 06:00:00; lap: 12:00:00; stamp: 2026-08-01T06:00:00"
+    )
+
+
+def test_a_cell_naming_a_style_the_workbook_lacks_reads_its_value(tmp_path):
+    """CRL-183: a cell whose style index is past the workbook's styles reads as stored."""
+    path = _formatted(tmp_path / "s.xlsx", {"share": (0.15, "0%")})
+    _rewrite(
+        path,
+        "xl/worksheets/sheet1.xml",
+        lambda xml: re.sub(r'(<c r="A2"[^>]*?) s="\d+"', r'\1 s="999"', xml),
+    )
+    assert ingest_file(path).blocks[0].text == "share: 0.15"
 
 
 def test_formulas_are_read_as_cached_values_never_evaluated(tmp_path):
