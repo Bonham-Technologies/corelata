@@ -300,6 +300,14 @@ def test_hidden_text_inside_pre_is_held_apart(tmp_path):
         "overflow: hidden; color: red; height: 0px",
         "max-height:0 !important;overflow:hidden !important",
         "font-size:0;max-height:0;overflow:hidden;opacity:0;mso-hide:all",
+        "font-size:/**/0",
+        "font-size:0 /* a comment left open",
+        "font-size:0e3px",
+        "opacity:0E0",
+        "opacity:-1",
+        "opacity:-50%",
+        "font-size:0;color:red",
+        "font-size:0; font-size:1.5em",
     ],
 )
 def test_zero_size_and_transparent_inline_styles_are_hidden(tmp_path, style):
@@ -337,12 +345,41 @@ def test_zero_size_and_transparent_inline_styles_are_hidden(tmp_path, style):
         "letter-spacing:0; word-spacing: 0",
         "border-opacity:0; xfont-size:0; mso-hide-all",
         "font-size:0x0;opacity:0 1",
+        "font-size:/* 0 */ 12px",
+        "opacity:1e-1",
     ],
 )
 def test_non_zero_sizes_and_partial_styles_stay_visible(tmp_path, style):
     """CRL-184: only a zero size or opacity hides text; a zero height needs `overflow:hidden`."""
     html = f"<body><p style='{style}'>Shown</p></body>"
     assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [(P, "Shown", False)]
+
+
+def test_text_that_sets_its_own_size_under_a_zero_font_size_is_visible(tmp_path):
+    """CRL-184: mail layouts set `font-size:0` on a wrapper to close the gaps between columns
+    and set the size again inside; that text is shown, and the wrapper's own text is not."""
+    html = (
+        "<body><div style='font-size:0px;display:inline-block'>"
+        "<table><tr><td style='font-size:0px;padding:10px'>"
+        "<div style='font-family:Arial;font-size:13px'>Column <b>one</b></div>"
+        "</td></tr></table>"
+        "Planted <i>here</i><div style='font-size:MEDIUM'>Column two</div>"
+        "<p>Seen<span style='font-size:12pt'>A</span> <span style='font-size:9px'>B</span>"
+        "<span style='font-size:150%'>relative</span></p>"
+        "<p style='font-size:1rem'>Restored <span style='font-size:2em'>again</span></p>"
+        "</div><pre>Kept <span style='font-size:0'>dropped</span></pre></body>"
+    )
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [
+        (TD, "Column one", False),
+        (P, "Planted here", True),
+        (P, "Column two", False),
+        (P, "A B", False),
+        (P, "Seen", True),
+        (P, "relative", True),
+        (P, "Restored again", False),
+        (P, "Kept", False),
+        (P, "dropped", True),
+    ]
 
 
 def test_a_page_without_hidden_text_reads_as_before(tmp_path):

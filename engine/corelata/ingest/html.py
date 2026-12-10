@@ -5,7 +5,9 @@ comments and note-reference markers are skipped. Text the page hides from its re
 `hidden` attribute, `aria-hidden="true"`, an inline `display:none` or `visibility:hidden`,
 and the inline styles HTML mail hides a preheader with: `font-size:0`, `opacity:0`,
 `mso-hide:all`, or `height:0` or `max-height:0` with `overflow:hidden`, CRL-184) becomes blocks
-of its own marked hidden (CRL-137): the trace keeps them and no model reads them.
+of its own marked hidden (CRL-137): the trace keeps them and no model reads them. Under a
+`font-size:0`, text whose own element sets a size again in an absolute unit (`13px`) or keyword
+(`medium`) is visible, as in HTML mail layouts that close the gaps between columns that way.
 Stylesheets and classes are not evaluated, so text hidden only by a stylesheet stays visible."""
 
 import re
@@ -88,7 +90,9 @@ _NOTEREF_TYPES = frozenset({"noteref"})
 _LINE_BREAK = "\ue000"  # private-use char standing for <br> until whitespace is normalized
 _WHITESPACE = re.compile(r"\s+")
 _XML_DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
-_ZERO = r"[+-]?(?:0+(?:\.0*)?|\.0+)(?:%|[a-z]+)?"  # a zero length or number, any unit (CRL-184)
+_NUMBER = r"(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?"  # an unsigned CSS number, `1e3` included
+# A zero length or number, any unit, `0e0` included (CRL-184)
+_ZERO = r"[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?(?:%|[a-z]+)?"
 
 
 def _declaration(property_value: str) -> re.Pattern[str]:
@@ -99,16 +103,31 @@ def _declaration(property_value: str) -> re.Pattern[str]:
     )
 
 
-# A declaration that hides its element on its own: `display:none`, `visibility:hidden` (CRL-137),
-# and the zero font size, zero opacity and Outlook's `mso-hide:all` of HTML mail (CRL-184).
+# A declaration that hides its element and everything in it: `display:none`, `visibility:hidden`
+# (CRL-137), and HTML mail's zero opacity (a negative one is clamped to zero) and Outlook's
+# `mso-hide:all` (CRL-184).
 _HIDDEN_STYLE = _declaration(
     r"display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)"
-    rf"|font-size\s*:\s*{_ZERO}|opacity\s*:\s*{_ZERO}|mso-hide\s*:\s*all"
+    rf"|opacity\s*:\s*(?:{_ZERO}|-{_NUMBER}%?)|mso-hide\s*:\s*all"
 )
 # A zero height hides its element only with its overflow hidden too (CRL-184).
 _ZERO_HEIGHT = _declaration(rf"(?:max-)?height\s*:\s*{_ZERO}")
 _OVERFLOW_HIDDEN = _declaration(r"overflow\s*:\s*hidden")
-_HIDING_STYLES = (_HIDDEN_STYLE, _ZERO_HEIGHT, _OVERFLOW_HIDDEN)  # timed in test_injection.py
+# A zero font size hides the element's text, but not a descendant's that sets a size of its own
+# in an absolute unit or keyword, as HTML mail layouts do to close the gaps between columns; a
+# size relative to the parent's (`em`, `%`, `smaller`) stays zero (CRL-184).
+_ZERO_FONT = _declaration(rf"font-size\s*:\s*{_ZERO}")
+_FONT_SIZE = _declaration(
+    rf"font-size\s*:\s*(?:\+?{_NUMBER}(?:px|pt|pc|in|cm|mm|q|rem|vw|vh|vmin|vmax)"
+    r"|(?:x{1,3}-)?(?:small|large)|medium|initial)"
+)
+_HIDING_STYLES = (  # timed in test_injection.py
+    _HIDDEN_STYLE,
+    _ZERO_HEIGHT,
+    _OVERFLOW_HIDDEN,
+    _ZERO_FONT,
+    _FONT_SIZE,
+)
 
 
 def _tag(el: Any) -> str | None:
@@ -135,10 +154,37 @@ def _is_hidden(el: Any) -> bool:
         return True
     if (el.get("aria-hidden") or "").strip().casefold() == "true":
         return True
-    style = el.get("style") or ""
+    style = _style(el)
     if _HIDDEN_STYLE.search(style):
         return True
     return bool(_ZERO_HEIGHT.search(style) and _OVERFLOW_HIDDEN.search(style))
+
+
+def _style(el: Any) -> str:
+    """The element's inline style without its `/* comments */`, which CSS ignores (CRL-184).
+    An unclosed comment runs to the end. Found with `str.find`, so in linear time."""
+    style = el.get("style") or ""
+    parts: list[str] = []
+    start = 0
+    while (opened := style.find("/*", start)) != -1:
+        parts.append(style[start:opened])
+        closed = style.find("*/", opened + 2)
+        if closed == -1:
+            return "".join(parts)
+        start = closed + 2
+    parts.append(style[start:])
+    return "".join(parts)
+
+
+def _zero_font(el: Any, inherited: bool) -> bool:
+    """The element's own text is set in a zero font size (CRL-184): `font-size:0` makes it so,
+    a size in an absolute unit or keyword undoes it, any other size keeps the parent's."""
+    style = _style(el)
+    if _ZERO_FONT.search(style):
+        return True
+    if _FONT_SIZE.search(style):
+        return False
+    return inherited
 
 
 def _clean(text: str) -> str:
@@ -161,8 +207,29 @@ class _Collector:
         self._kinds: list[BlockKind] = [kind]
         self._hiding = hiding  # collecting a hidden element's text
         self._pending: list[Item] = []  # hidden inline text, placed after its block
+        self._zero = False  # the text being read is in a zero font size (CRL-184)
+        self._zero_buffer: list[str] = []  # a run of such text, kept as one hidden item
+
+    def _append(self, text: str) -> None:
+        if self._zero and not self._hiding:
+            self._zero_buffer.append(text)
+        else:
+            self._close_zero()
+            self._buffer.append(text)
+
+    def _close_zero(self) -> None:
+        """A run of zero-size text as a hidden item placed after its block, like hidden inline
+        text; a space it held still parts the visible words around it."""
+        raw = "".join(self._zero_buffer)
+        self._zero_buffer.clear()
+        text = _normalize(raw)
+        if text:
+            self._pending.append((self._kinds[-1], text, self.locator))
+        if _WHITESPACE.search(raw):
+            self._buffer.append(" ")
 
     def flush(self) -> None:
+        self._close_zero()
         text = _normalize("".join(self._buffer))
         self._buffer.clear()
         if text:
@@ -186,6 +253,7 @@ class _Collector:
             self.flush()
             self._add_hidden(items)
         else:
+            self._close_zero()
             self._pending.extend(items)
 
     def _hidden_items(self, el: Any) -> list[Item]:
@@ -200,7 +268,7 @@ class _Collector:
         parts = [el.text or ""]
         for child in el:
             if isinstance(child.tag, str):
-                if not self._hiding and _is_hidden(child):
+                if not self._hiding and (_is_hidden(child) or _zero_font(child, False)):
                     self._pending.extend(self._hidden_items(child))
                 else:
                     parts.append(self._pre_text(child))
@@ -215,7 +283,7 @@ class _Collector:
             self._hide(el, tag)
             return
         if tag == "br":
-            self._buffer.append(_LINE_BREAK)
+            self._append(_LINE_BREAK)
             return
         if tag == "hr":
             self.flush()
@@ -231,18 +299,21 @@ class _Collector:
             else:
                 kind = BlockKind.FOOTNOTE if footnote else _KIND_OF_TAG.get(tag, outer)
             self._kinds.append(kind)
+        outer_zero = self._zero
+        self._zero = _zero_font(el, outer_zero)
         if tag == "pre":
-            self._buffer.append(_clean(self._pre_text(el)).replace("\n", _LINE_BREAK))
+            self._append(_clean(self._pre_text(el)).replace("\n", _LINE_BREAK))
         else:
             if el.text:
-                self._buffer.append(_clean(el.text))
+                self._append(_clean(el.text))
             for child in el:
                 self.walk(child)
                 if child.tail:
-                    self._buffer.append(_clean(child.tail))
+                    self._append(_clean(child.tail))
         if block:
             self.flush()
             self._kinds.pop()
+        self._zero = outer_zero
 
 
 def parse_html(data: bytes) -> Any | None:

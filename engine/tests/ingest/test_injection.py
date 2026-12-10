@@ -114,6 +114,10 @@ def test_the_model_input_flag_names_only_suspect_units():
         "height:0 ;" * 20_000 + "x",
         "font-size" + " :" * 100_000,
         "overflow\t\n\u00a0" * 60_000,
+        "font-size:" + "1" * 200_000 + "x",
+        "font-size:" + "1" * 100_000 + "." + "1" * 100_000 + "e" + "1" * 1_000 + "x",
+        "opacity:-" + "1" * 200_000 + "e",
+        "opacity:0" + "e1" * 100_000,
     ],
 )
 def test_no_pattern_backtracks_on_long_runs(text):
