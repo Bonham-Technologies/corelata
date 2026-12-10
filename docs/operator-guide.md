@@ -753,6 +753,16 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   of zero height, a column of zero width and, on a sheet that hides rows by default (Excel's "zero
   height" sheet format), every row without a custom height of its own count as hidden too, since
   Excel does not show them. Save `.xls` and `.xlsm` workbooks as `.xlsx` first.
+  Of a cell's number format, only two kinds are applied. A percentage reads as the sheet shows
+  it, to the format's decimal places (0.15 under `0%` reads `15%`, 0.1525 under `0.00%` reads
+  `15.25%`, rounding half away from zero as Excel does). Dates, times and elapsed times read in
+  one fixed form whatever their format: a date as `2026-08-01`, a date and time as
+  `2026-08-01T14:30:00`, a time of day as `14:30:00` and an elapsed time (a `[h]`, `[m]` or `[s]`
+  format) as hours, minutes and seconds with the hours counting on past a day, so 30 hours read
+  `30:00:00` and a negative one `-1:30:00`. Every other number reads as its stored value:
+  currency symbols, thousands separators, fixed decimal places, fractions, scientific notation,
+  colours and literal text in the format are not applied, so 1234.5 under `"$"#,##0.00` reads
+  `1234.5`.
 - **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
   treated like a hidden sheet's.
   Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.

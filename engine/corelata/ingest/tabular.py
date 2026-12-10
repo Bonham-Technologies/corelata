@@ -4,15 +4,18 @@ import csv
 import datetime as dt
 import io
 import json
+import re
 import threading
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterator
+from decimal import ROUND_HALF_UP, Decimal
 from itertools import accumulate
 from pathlib import Path
 from typing import Any
 
 import openpyxl
+from openpyxl.styles.numbers import BUILTIN_FORMATS, BUILTIN_FORMATS_MAX_SIZE, STRIP_RE
 from openpyxl.worksheet._reader import FORMULA_TAG, VALUE_TAG, WorkSheetParser
 
 from corelata.ingest.base import (
@@ -141,15 +144,67 @@ class CsvIngestor:
 MAX_TEXT_CHARS = MAX_UNPACKED_BYTES
 
 
-def _cell_text(value: object) -> str:
-    """A cell's cached value as text: what the sheet shows, never what a formula would compute."""
+def _percent_places(code: str) -> int | None:
+    """The decimal places a number format shows a percentage with, or None when the format (its
+    first section, quoted text and bracketed codes aside) is not a percentage."""
+    section = STRIP_RE.sub("", code.split(";")[0])
+    if "%" not in section:
+        return None
+    decimals = re.search(r"\.([0#?]+)", section)
+    return len(decimals.group(1)) if decimals else 0
+
+
+def _percent(value: float, places: int) -> str:
+    """A percentage as the sheet shows it, rounded half away from zero as Excel rounds; never
+    with a thousands separator, and never "-0%"."""
+    shown = (Decimal(repr(value)) * 100).quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP)
+    return f"{shown + 0:f}%"
+
+
+def _elapsed(value: dt.timedelta) -> str:
+    """An elapsed time as hours:mm:ss, the hours counting on past a day as `[h]:mm:ss` shows
+    them, whatever unit the format counts in; a fraction of a second follows the seconds."""
+    sign = "-" if value < dt.timedelta(0) else ""
+    hours, rest = divmod(abs(value), dt.timedelta(hours=1))
+    minutes, rest = divmod(rest, dt.timedelta(minutes=1))
+    fraction = f".{rest.microseconds:06}".rstrip("0") if rest.microseconds else ""
+    return f"{sign}{hours}:{minutes:02}:{rest.seconds:02}{fraction}"
+
+
+def _cell_text(value: object, percent_places: int | None = None) -> str:
+    """A cell's cached value as text, never what a formula would compute. Of its number format
+    only these are applied (CRL-183): a percentage shows as the sheet shows it, to the format's
+    decimal places; a date reads as YYYY-MM-DD, a date and time as YYYY-MM-DDTHH:MM:SS, a time
+    of day as HH:MM:SS and an elapsed time (`[h]`, `[m]` or `[s]` formats) as hours:mm:ss. Any
+    other number reads as its stored value: no thousands separator, currency, fixed decimals or
+    other format text is applied."""
     if value is None:
         return ""
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
     if isinstance(value, dt.datetime):
-        return value.date().isoformat() if value.time() == dt.time() else str(value)
+        return value.date().isoformat() if value.time() == dt.time() else value.isoformat()
+    if isinstance(value, dt.timedelta):
+        return _elapsed(value)
+    if percent_places is not None and isinstance(value, (int, float)):
+        return _percent(value, percent_places)
     return strip_nul(str(value)).strip()
+
+
+def _percent_styles(workbook: Any) -> Callable[[int], int | None]:
+    """The decimal places a cell style shows a percentage with, None for a style that is not a
+    percentage or that the workbook does not have; each style is looked up once."""
+    styles = workbook._cell_styles
+    custom = dict(enumerate(workbook._number_formats, BUILTIN_FORMATS_MAX_SIZE))
+    places: dict[int, int | None] = {}
+
+    def lookup(style: int) -> int | None:
+        if style not in places:
+            fmt = styles[style].numFmtId if style < len(styles) else 0
+            places[style] = _percent_places(custom.get(fmt) or BUILTIN_FORMATS.get(fmt, ""))
+        return places[style]
+
+    return lookup
 
 
 # An XML Schema boolean that is true, as a `hidden` attribute holds one.
@@ -244,6 +299,7 @@ def _sheet_rows(
             date_formats=workbook._date_formats,
             timedelta_formats=workbook._timedelta_formats,
         )
+        percent = _percent_styles(workbook)
         column_hidden: Callable[[int], bool] | None = None
         zero_height = False
         for number, cells in parser.parse():
@@ -251,7 +307,7 @@ def _sheet_rows(
                 column_hidden = _hidden_columns(parser.column_dimensions)
                 sheet_format = getattr(parser, "sheet_format", None)
                 zero_height = bool(sheet_format is not None and sheet_format.zeroHeight)
-            texts = {c["column"]: _cell_text(c["value"]) for c in cells}
+            texts = {c["column"]: _cell_text(c["value"], percent(c["style_id"])) for c in cells}
             row = {column: text for column, text in texts.items() if text}
             row_hidden = _row_is_hidden(parser.row_dimensions.get(str(number), {}), zero_height)
             yield number, row_hidden, row, {column for column in row if column_hidden(column)}
@@ -291,7 +347,8 @@ class XlsxIngestor:
     cached, never evaluated; links to other workbooks are dropped; the rows of a hidden sheet,
     hidden rows and the cells of hidden columns are marked hidden (CRL-137), as are rows and
     columns of zero size (CRL-165), and a hidden row is never the header. A formula cell the file
-    saved no value for is left out, and a notice counts them (CRL-182)."""
+    saved no value for is left out, and a notice counts them (CRL-182). Of a cell's number format,
+    only percentages and dates, times and elapsed times are applied (`_cell_text`, CRL-183)."""
 
     format = "xlsx"
     extensions = (".xlsx",)
