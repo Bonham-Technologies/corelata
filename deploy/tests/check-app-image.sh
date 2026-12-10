@@ -52,6 +52,10 @@ path.write_bytes(make_pdf([Scan(("The port of Varna handled more containers.",))
 unit = make_source("src1", path, ocr=OcrSettings()).units[0]
 assert unit.meta["ocr"] and "Varna" in unit.text, unit
 ' || die "the image cannot read a scanned PDF page (ingest.ocr)"
+# CRL-186: openpyxl and python-pptx are in the image, and an XLSX and a PPTX are read with no
+# network, their hidden sheet and hidden slide marked hidden.
+docker run --rm -i --network none --entrypoint "" "$image" python - <"$here/office_smoke.py" \
+  || die "the image cannot read an XLSX workbook or a PPTX deck (openpyxl, python-pptx)"
 # CRL-172: the PDF export renders with no network, from the packaged fonts alone.
 run python -c '
 import io
