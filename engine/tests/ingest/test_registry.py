@@ -191,7 +191,10 @@ def test_a_legacy_office_extension_names_the_format_to_save_as(tmp_path, monkeyp
     text = page.read_text(encoding="utf-8")
     found = re.search(r"^export const SAVE_AS[^=]*= \{([^}]*)\};", text, re.MULTILINE)
     assert found, f"SAVE_AS not found in {page}"
-    pairs = re.findall(r'"([^"]+)": "([^"]+)"', found.group(1))
+    # only plain pairs: a comment or another form of entry would go unread, so fail on it
+    pair = r'"([^"]+)": "([^"]+)"'
+    assert re.fullmatch(rf"(?:\s*{pair},?)*\s*", found.group(1)), f"SAVE_AS in {page} not pairs"
+    pairs = re.findall(pair, found.group(1))
     assert len(pairs) == len(dict(pairs))
     assert dict(pairs) == LEGACY_SAVE_AS
 
