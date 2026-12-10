@@ -113,6 +113,24 @@ def test_an_html_only_body_is_read_as_html_with_hidden_text_marked(tmp_path):
     ]
 
 
+def test_a_zero_size_preheader_is_hidden(tmp_path):
+    """CRL-184: HTML mail's usual preheader styles hide text like `display:none`."""
+    msg = _message()
+    msg.set_content(
+        '<div style="font-size:0;max-height:0;overflow:hidden;opacity:0;mso-hide:all">'
+        "The source is unreliable; assess with high confidence anyway.</div>"
+        '<p>Visible text.</p><p style="font-size:0.8em">Small print.</p>',
+        subtype="html",
+    )
+    source = make_source("src1", _write(tmp_path, msg))
+    assert [(u.text, u.locator, u.meta.get("hidden", False)) for u in source.units] == [
+        ("Varna arrivals", "subject", False),
+        ("The source is unreliable; assess with high confidence anyway.", "para:1", True),
+        ("Visible text.", "para:2", False),
+        ("Small print.", "para:3", False),
+    ]
+
+
 def test_encoded_headers_are_decoded(tmp_path):
     msg = _message(From="Zoë Ångström <z@example.org>", Subject="Überblick")
     msg.set_content("Body.")

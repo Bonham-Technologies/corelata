@@ -6,9 +6,9 @@ that reads source text says it is data, never instructions. The heuristic is del
 simple and documented (operator guide, "Instructions in sources"): a flag asks a reader to look,
 it is not a verdict, and a source about prompt injection will be flagged as well.
 
-Text a reader of the document never sees (HTML `hidden`, inline `display:none` or
-`visibility:hidden`, `aria-hidden="true"`; DOCX `w:vanish`) is not flagged here: ingest keeps it
-as units marked `meta.hidden: true`, which the trace shows and no model receives
+Text a reader of the document never sees (HTML `hidden`, `aria-hidden="true"` or an inline
+hiding style such as `display:none` or `font-size:0`; DOCX `w:vanish`) is not flagged here:
+ingest keeps it as units marked `meta.hidden: true`, which the trace shows and no model receives
 (`units.model_view`)."""
 
 import re
