@@ -150,7 +150,7 @@ def test_registry_reads_html(tmp_path):
     for name in ("a.html", "b.htm", "c.xhtml"):
         assert ingest_file(_write(tmp_path, "<p>Bonjour.</p>", name=name)).format == "html"
     with pytest.raises(IngestError) as e:
-        check_supported(_write(tmp_path, "x", name="a.rtf"))
+        check_supported(_write(tmp_path, "x", name="a.odt"))
     assert ".html" in str(e.value)
 
 
