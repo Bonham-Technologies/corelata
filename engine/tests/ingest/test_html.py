@@ -1,3 +1,5 @@
+from html import escape
+
 import pytest
 
 from corelata.ingest.base import HINT_MAX_CHARS, IngestError, source_meta
@@ -380,6 +382,86 @@ def test_text_that_sets_its_own_size_under_a_zero_font_size_is_visible(tmp_path)
         (P, "Kept", False),
         (P, "dropped", True),
     ]
+
+
+@pytest.mark.parametrize("hiding", ["display:none", "font-size:0", "opacity:0"])
+@pytest.mark.parametrize(
+    "before",
+    [
+        'font-family:"/*"',
+        "font-family:'/*'",
+        'font-family:"a\\"/*"',
+        "background:url(/*)",
+        "background:URL( /* )",
+        "background:url('/*')",
+    ],
+)
+def test_comment_marks_inside_strings_and_urls_do_not_hide_a_hiding_style(tmp_path, before, hiding):
+    """CRL-184 review: `/*` in a CSS string or `url()` starts no comment, so the declarations
+    after it still apply."""
+    style = escape(f"{before};{hiding}", quote=True)
+    html = f'<body><p style="{style}">Planted</p><p>Shown</p></body>'
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [
+        (P, "Planted", True),
+        (P, "Shown", False),
+    ]
+
+
+def test_a_size_set_inside_a_css_string_does_not_show_zero_size_text(tmp_path):
+    """CRL-184 review: only a real declaration sets the size again, not one quoted in a string."""
+    html = (
+        "<body><div style='font-size:0'><span style='font-family:\";font-size:13px;\"'>"
+        "Planted</span></div></body>"
+    )
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [(P, "Planted", True)]
+
+
+def test_a_line_break_under_a_zero_font_size_still_parts_the_lines(tmp_path):
+    """CRL-184 review: a `<br>` between two sized lines in a zero-size cell keeps them apart."""
+    html = (
+        "<body><table><tr><td style='font-size:0px'><span style='font-size:13px'>Line one</span>"
+        "<br><span style='font-size:13px'>Line two</span></td></tr></table></body>"
+    )
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [
+        (TD, "Line one\nLine two", False)
+    ]
+
+
+@pytest.mark.parametrize(
+    "child",
+    [
+        "<span style='font:13px Arial'>Shown</span>",
+        "<span style='font: bold 12pt/1.4 serif'>Shown</span>",
+        "<span style='FONT: italic small-caps 700 condensed 1rem/2 \"A B\"'>Shown</span>",
+        "<span style='font:large serif'>Shown</span>",
+        "<font size='3'>Shown</font>",
+        "<font size='+1' face='Arial'>Shown</font>",
+        "<font size='2' style='font-family:Arial'>Shown</font>",
+    ],
+)
+def test_a_font_shorthand_or_font_size_attribute_sets_the_size_again(tmp_path, child):
+    """CRL-184 review: `font:13px Arial` and `<font size=3>` set a size like `font-size:13px`."""
+    html = f"<body><div style='font-size:0'>{child}</div></body>"
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [(P, "Shown", False)]
+
+
+@pytest.mark.parametrize(
+    "child",
+    [
+        "<span style='font:1.5em Arial'>Kept</span>",
+        "<span style='font:0/13px Arial'>Kept</span>",
+        "<span style='font:0 large'>Kept</span>",
+        "<span style='font:13px'>Kept</span>",
+        "<span style='font:small-caps 0 a'>Kept</span>",
+        "<font size='big'>Kept</font>",
+        "<font size='3' style='font-size:150%'>Kept</font>",
+        "<font size='3' style='font:1em a'>Kept</font>",
+    ],
+)
+def test_a_relative_or_zero_font_shorthand_keeps_the_zero_size(tmp_path, child):
+    """CRL-184 review: a relative or zero size, or a shorthand without a family, sets nothing."""
+    html = f"<body><div style='font-size:0'>{child}</div></body>"
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [(P, "Kept", True)]
 
 
 def test_a_page_without_hidden_text_reads_as_before(tmp_path):

@@ -856,12 +856,14 @@ setting.
   on the text, its character style or its paragraph style), become passages of their own marked
   `hidden: true` in the trace. No model reads them, so the reviewer can see what was withheld
   without the report resting on it. Inside a `font-size:0` element, text whose own element sets
-  a size again in an absolute unit or keyword (`13px`, `1rem`, `medium`) is visible, since mail
-  layouts use that pair to close the gaps between columns; a relative size (`1.5em`, `150%`)
-  stays zero. Stylesheets and classes are not evaluated, and other tricks
-  (white text, a tiny but non-zero font size, text off the page) are read as visible text. An
-  email's plain-text alternative is hidden in the same way where it says what its HTML body does
-  not (CRL-178). A file whose only text is hidden is refused as having no usable text.
+  a size again in an absolute unit or keyword (`font-size:13px`, `1rem`, `medium`, the `font`
+  shorthand as in `font:bold 12pt/1.4 serif`, or a `<font size>` attribute) is visible, since
+  mail layouts use that pair to close the gaps between columns; a relative size (`1.5em`, `150%`)
+  stays zero. A style is read as CSS reads it: a `/* comment */` is skipped, and a `/*` inside a
+  quoted string or `url(...)` starts none. Stylesheets and classes are not evaluated, and other
+  tricks (white text, a tiny but non-zero font size, text off the page) are read as visible text.
+  An email's plain-text alternative is hidden in the same way where it says what its HTML body
+  does not (CRL-178). A file whose only text is hidden is refused as having no usable text.
 - **Visible text that reads as an instruction is flagged.** A passage that matches a short list
   of patterns is marked `suspect: true` and still reaches the models, flagged, so the writer does
   not rest a claim on it and the auditor fails `icd203.tc.8` for a claim that does. The patterns

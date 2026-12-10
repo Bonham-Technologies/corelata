@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from corelata.ingest.html import _HIDING_STYLES
+from corelata.ingest.html import _HIDING_STYLES, _STYLE_TOKEN
 from corelata.ingest.injection import (
     INSTRUCTION_PATTERNS,
     instruction_match,
@@ -118,6 +118,20 @@ def test_the_model_input_flag_names_only_suspect_units():
         "font-size:" + "1" * 100_000 + "." + "1" * 100_000 + "e" + "1" * 1_000 + "x",
         "opacity:-" + "1" * 200_000 + "e",
         "opacity:0" + "e1" * 100_000,
+        "font:" + "a " * 100_000,
+        "font:" + "1" * 200_000,
+        "font:" + "700 " * 50_000 + "x",
+        "font:12px" + " " * 200_000,
+        "font:12px/" + " " * 200_000,
+        "font:" + "12px/" * 40_000,
+        "font" + ":" * 200_000,
+        "/*" * 100_000,
+        "/**" * 70_000,
+        '"' + "\\" * 200_001,
+        "'\\\n" * 70_000,
+        "url(" * 50_000,
+        "url(" + " " * 200_000 + "'",
+        'url("' * 40_000,
     ],
 )
 def test_no_pattern_backtracks_on_long_runs(text):
@@ -127,3 +141,6 @@ def test_no_pattern_backtracks_on_long_runs(text):
         started = time.perf_counter()
         pattern.search(text)
         assert time.perf_counter() - started < 2
+    started = time.perf_counter()
+    _STYLE_TOKEN.sub("", text)  # every token, not just the first (CRL-184)
+    assert time.perf_counter() - started < 2

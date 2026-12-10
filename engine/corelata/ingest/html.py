@@ -7,7 +7,8 @@ and the inline styles HTML mail hides a preheader with: `font-size:0`, `opacity:
 `mso-hide:all`, or `height:0` or `max-height:0` with `overflow:hidden`, CRL-184) becomes blocks
 of its own marked hidden (CRL-137): the trace keeps them and no model reads them. Under a
 `font-size:0`, text whose own element sets a size again in an absolute unit (`13px`) or keyword
-(`medium`) is visible, as in HTML mail layouts that close the gaps between columns that way.
+(`medium`), in `font-size`, the `font` shorthand or a `<font size>` attribute, is visible, as in
+HTML mail layouts that close the gaps between columns that way.
 Stylesheets and classes are not evaluated, so text hidden only by a stylesheet stays visible."""
 
 import re
@@ -121,12 +122,33 @@ _FONT_SIZE = _declaration(
     rf"font-size\s*:\s*(?:\+?{_NUMBER}(?:px|pt|pc|in|cm|mm|q|rem|vw|vh|vmin|vmax)"
     r"|(?:x{1,3}-)?(?:small|large)|medium|initial)"
 )
+# The `font` shorthand sets a size again too: style, variant, weight and stretch words, then
+# the size, an optional `/line-height`, and a family, which the shorthand needs to apply.
+_FONT_SHORTHAND = _declaration(
+    r"font\s*:\s*(?:[a-z-]+\s+|[1-9]\d{0,3}\s+)*"
+    rf"(?:\+?{_NUMBER}(?:px|pt|pc|in|cm|mm|q|rem|vw|vh|vmin|vmax)|(?:x{{1,3}}-)?(?:small|large)"
+    r"|medium)(?![\w%-])(?:\s*/\s*[^\s;/]+)?\s+[^;]+"
+)
+# A `font` or `font-size` declaration of any value: it outranks a `<font size>` attribute.
+_ANY_FONT_SIZE = _declaration(r"font(?:-size)?\s*:[^;]*")
+_FONT_SIZE_ATTRIBUTE = re.compile(r"\s*[+-]?\d")  # `<font size>`: 1 to 7, or +n or -n from 3
+# What CSS reads in a style apart from its declarations: a comment (an unclosed one runs to the
+# end), a quoted string, whose `/*` starts no comment, or an unquoted `url(...)`, likewise.
+# Alternatives that start on different characters and runs that end on one, so linear time.
+_STYLE_TOKEN = re.compile(
+    r"""/\*.*?(?:\*/|\Z)|"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?"""
+    r"""|(?<![\w-])url\((?!\s*["'])[^)]*\)?""",
+    re.IGNORECASE | re.DOTALL,
+)
 _HIDING_STYLES = (  # timed in test_injection.py
     _HIDDEN_STYLE,
     _ZERO_HEIGHT,
     _OVERFLOW_HIDDEN,
     _ZERO_FONT,
     _FONT_SIZE,
+    _FONT_SHORTHAND,
+    _ANY_FONT_SIZE,
+    _STYLE_TOKEN,
 )
 
 
@@ -154,35 +176,47 @@ def _is_hidden(el: Any) -> bool:
         return True
     if (el.get("aria-hidden") or "").strip().casefold() == "true":
         return True
-    style = _style(el)
-    if _HIDDEN_STYLE.search(style):
+    styles = _styles(el)
+    if _found(_HIDDEN_STYLE, styles):
         return True
-    return bool(_ZERO_HEIGHT.search(style) and _OVERFLOW_HIDDEN.search(style))
+    return _found(_ZERO_HEIGHT, styles) and _found(_OVERFLOW_HIDDEN, styles)
 
 
-def _style(el: Any) -> str:
-    """The element's inline style without its `/* comments */`, which CSS ignores (CRL-184).
-    An unclosed comment runs to the end. Found with `str.find`, so in linear time."""
+def _blank(token: re.Match[str]) -> str:
+    text = token.group()
+    if text.startswith("/*"):
+        return ""
+    if text[0] in "\"'":
+        return text[0] * 2
+    return "url()"
+
+
+def _styles(el: Any) -> tuple[str, str]:
+    """The element's inline style as written and as CSS reads its declarations: without
+    `/* comments */`, and with strings and `url(...)` emptied (CRL-184). A hiding style found in
+    either hides, so a stray `/*` or quote can neither hide a declaration nor make one up."""
     style = el.get("style") or ""
-    parts: list[str] = []
-    start = 0
-    while (opened := style.find("/*", start)) != -1:
-        parts.append(style[start:opened])
-        closed = style.find("*/", opened + 2)
-        if closed == -1:
-            return "".join(parts)
-        start = closed + 2
-    parts.append(style[start:])
-    return "".join(parts)
+    return style, _STYLE_TOKEN.sub(_blank, style)
+
+
+def _found(pattern: re.Pattern[str], styles: tuple[str, str]) -> bool:
+    return any(pattern.search(style) for style in styles)
 
 
 def _zero_font(el: Any, inherited: bool) -> bool:
-    """The element's own text is set in a zero font size (CRL-184): `font-size:0` makes it so,
-    a size in an absolute unit or keyword undoes it, any other size keeps the parent's."""
-    style = _style(el)
-    if _ZERO_FONT.search(style):
+    """The element's own text is set in a zero font size (CRL-184): `font-size:0` makes it so; a
+    size in an absolute unit or keyword, in `font-size` or the `font` shorthand, or a `<font
+    size>` attribute undoes it; any other size keeps the parent's. Only the style as CSS reads it
+    can undo it, so a size quoted in a string does not."""
+    styles = _styles(el)
+    if _found(_ZERO_FONT, styles):
         return True
-    if _FONT_SIZE.search(style):
+    read = styles[1]
+    if _FONT_SIZE.search(read) or _FONT_SHORTHAND.search(read):
+        return False
+    if _ANY_FONT_SIZE.search(read):
+        return inherited
+    if _tag(el) == "font" and _FONT_SIZE_ATTRIBUTE.match(el.get("size") or ""):
         return False
     return inherited
 
@@ -219,13 +253,15 @@ class _Collector:
 
     def _close_zero(self) -> None:
         """A run of zero-size text as a hidden item placed after its block, like hidden inline
-        text; a space it held still parts the visible words around it."""
+        text; a line break or space it held still parts the visible text around it."""
         raw = "".join(self._zero_buffer)
         self._zero_buffer.clear()
         text = _normalize(raw)
         if text:
             self._pending.append((self._kinds[-1], text, self.locator))
-        if _WHITESPACE.search(raw):
+        if _LINE_BREAK in raw:
+            self._buffer.append(_LINE_BREAK)
+        elif _WHITESPACE.search(raw):
             self._buffer.append(" ")
 
     def flush(self) -> None:
