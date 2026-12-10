@@ -24,7 +24,7 @@ jobs:
       contents: read
       checks: read # the tagged commit's ci-status (CRL-163)
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0 # bundle.sh names the bundle after the tag at HEAD; the gate reads main
           fetch-tags: true
@@ -84,7 +84,7 @@ jobs:
           mkdir release
           mv "dist/corelata-$v-linux-amd64.tar" "dist/corelata-$v-linux-amd64.tar.sha256" \
             "dist/corelata-$v-manifest.json" dist/SHA256SUMS dist/notes.md release/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: release
           path: release
@@ -116,7 +116,7 @@ jobs:
           # SHA256SUMS covers every published asset (CRL-163)
           (cd release && sha256sum "corelata-$v-linux-amd64.tar" "corelata-$v-linux-amd64.tar.sha256" \
             "corelata-$v-manifest.json" "corelata-$v.spdx.json" >SHA256SUMS)
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-path: |
             release/*.tar
