@@ -163,6 +163,60 @@ def test_the_web_upload_picker_accepts_exactly_the_built_in_extensions(monkeypat
     assert set(accepted) == built_in
 
 
+LEGACY_SAVE_AS = {
+    ".xls": ".xlsx",
+    ".xlsm": ".xlsx",
+    ".doc": ".docx",
+    ".rtf": ".docx",
+    ".ppt": ".pptx",
+    ".pptm": ".pptx",
+    ".msg": ".eml",  # until a .msg reader lands (CRL-164)
+}
+
+
+@pytest.mark.parametrize(("ext", "target"), sorted(LEGACY_SAVE_AS.items()))
+def test_a_legacy_office_extension_names_the_format_to_save_as(tmp_path, monkeypatch, ext, target):
+    """CRL-185: a refused legacy Office file says what to save it as, in the engine (the API's
+    422 and the CLI) and in the web upload picker, from one table both sides pin."""
+    monkeypatch.setattr(registry, "entry_points", lambda group: [])  # built-ins only
+    built_in = {e for i in registry.available_ingestors() for e in i.extensions}
+    assert registry.SAVE_AS == LEGACY_SAVE_AS
+    assert target in built_in and ext not in built_in
+    path = tmp_path / f"Report{ext.upper()}"
+    path.write_bytes(b"x")
+    message = rf"^unsupported file type '\{ext}'; save it as \{target} and try again$"
+    with pytest.raises(UnsupportedFormatError, match=message):
+        registry.ingest_file(path)
+    page = Path(__file__).parents[3] / "web" / "src" / "pages" / "new" / "AddSources.tsx"
+    text = page.read_text(encoding="utf-8")
+    found = re.search(r"^export const SAVE_AS[^=]*= \{([^}]*)\};", text, re.MULTILINE)
+    assert found, f"SAVE_AS not found in {page}"
+    # only plain pairs: a comment or another form of entry would go unread, so fail on it
+    pair = r'"([^"]+)": "([^"]+)"'
+    assert re.fullmatch(rf"(?:\s*{pair},?)*\s*", found.group(1)), f"SAVE_AS in {page} not pairs"
+    pairs = re.findall(pair, found.group(1))
+    assert len(pairs) == len(dict(pairs))
+    assert dict(pairs) == LEGACY_SAVE_AS
+
+
+def test_a_plugin_reader_for_a_legacy_extension_wins_over_the_hint(tmp_path, monkeypatch):
+    class MsgIngestor:
+        format = "msg"
+        extensions = (".msg",)
+
+        def ingest(self, path):  # pragma: no cover - never reached: only the check runs
+            raise AssertionError
+
+    class EP:
+        name = "msg"
+
+        def load(self):
+            return MsgIngestor
+
+    monkeypatch.setattr(registry, "entry_points", lambda group: [EP()])
+    registry.check_extension("mail.msg")
+
+
 def test_a_source_with_more_units_than_the_cap_is_refused(tmp_path):
     """CRL-177: every format is capped after it is read, a plugin's as well; a break is no unit."""
     path = tmp_path / "long.txt"

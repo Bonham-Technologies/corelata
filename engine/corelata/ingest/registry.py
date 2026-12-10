@@ -22,6 +22,18 @@ from corelata.ingest.txt import TextIngestor
 from corelata.schema import BlockKind, SourceDocument
 from corelata.text import clean_text
 
+# A file type Corelata does not read, and the one to save it as (CRL-185). The web upload picker
+# keeps the same table (SAVE_AS in web/src/pages/new/AddSources.tsx); test_registry pins the two.
+SAVE_AS = {
+    ".xls": ".xlsx",
+    ".xlsm": ".xlsx",
+    ".doc": ".docx",
+    ".rtf": ".docx",
+    ".ppt": ".pptx",
+    ".pptm": ".pptx",
+    ".msg": ".eml",  # until a .msg reader lands (CRL-164): then drop this entry
+}
+
 
 def available_ingestors(
     ocr: OcrSettings | None = None, *, max_units: int = MAX_UNITS
@@ -49,6 +61,10 @@ def check_extension(name: str) -> None:
     ext = PurePosixPath(name).suffix.lower()
     ingestors = available_ingestors()
     if not any(ext in i.extensions for i in ingestors):
+        if ext in SAVE_AS:
+            raise UnsupportedFormatError(
+                f"unsupported file type '{ext}'; save it as {SAVE_AS[ext]} and try again"
+            )
         supported = sorted({e for i in ingestors for e in i.extensions})
         raise UnsupportedFormatError(
             f"unsupported file type '{ext or name}'; supported: {', '.join(supported)}"

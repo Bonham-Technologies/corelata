@@ -5,7 +5,15 @@ import { project, source } from "../../test/fixtures";
 import { nodeFormData, NodeFileClass } from "../../test/node-web";
 import { renderWithClient } from "../../test/render";
 import { server } from "../../test/server";
-import { AddSources, fileProblem, readNote, sizeText, uploadErrorText } from "./AddSources";
+import {
+  ACCEPTED,
+  AddSources,
+  fileProblem,
+  readNote,
+  SAVE_AS,
+  sizeText,
+  uploadErrorText,
+} from "./AddSources";
 
 const MB = 1024 * 1024;
 const file = (name: string, bytes = 10) => new File(["x".repeat(bytes)], name);
@@ -283,6 +291,26 @@ it("words sizes and problems as Coglossa does", () => {
     "too large for this server",
   );
   expect(uploadErrorText(new ApiError(422, "x.txt is empty"))).toBe("x.txt is empty");
+});
+
+it("names the format to save a legacy Office file as (CRL-185)", () => {
+  // engine/tests/ingest/test_registry.py pins SAVE_AS to the engine's own table
+  expect(SAVE_AS).toEqual({
+    ".xls": ".xlsx",
+    ".xlsm": ".xlsx",
+    ".doc": ".docx",
+    ".rtf": ".docx",
+    ".ppt": ".pptx",
+    ".pptm": ".pptx",
+    ".msg": ".eml",
+  });
+  for (const [ext, target] of Object.entries(SAVE_AS)) {
+    expect(ACCEPTED).toContain(target);
+    expect(fileProblem(file(`Report${ext.toUpperCase()}`), 1)).toBe(
+      `Report${ext.toUpperCase()} isn't a file type Corelata reads: save it as ${target} and upload again.`,
+    );
+  }
+  expect(fileProblem(file("photo.png"), 1)).toMatch(/reads \(\.docx .*\)\.$/);
 });
 
 it("shows the drop target while a file is dragged over it", () => {
