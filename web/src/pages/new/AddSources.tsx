@@ -24,6 +24,21 @@ export const ACCEPTED = [
   ".eml",
 ];
 
+/** A file type Corelata does not read, and the one to save it as (CRL-185). The engine keeps the
+ * same table (`SAVE_AS` in engine/corelata/ingest/registry.py), and
+ * engine/tests/ingest/test_registry.py reads this declaration and pins it to that one, so keep
+ * it a const object literal of double-quoted pairs. Drop ".msg" when the
+ * engine reads it (CRL-164). */
+export const SAVE_AS: Readonly<Record<string, string | undefined>> = {
+  ".xls": ".xlsx",
+  ".xlsm": ".xlsx",
+  ".doc": ".docx",
+  ".rtf": ".docx",
+  ".ppt": ".pptx",
+  ".pptm": ".pptx",
+  ".msg": ".eml",
+};
+
 const MB = 1024 * 1024;
 
 /** Coglossa's sizeText (translate/DropArea.tsx). */
@@ -35,7 +50,12 @@ export function sizeText(bytes: number): string {
 /** What is wrong with a file before it is sent, or null (M18 spec §5.2). */
 export function fileProblem(file: File, maxMb: number): string | null {
   const dot = file.name.lastIndexOf(".");
-  if (dot < 0 || !ACCEPTED.includes(file.name.slice(dot).toLowerCase())) {
+  const ext = dot < 0 ? "" : file.name.slice(dot).toLowerCase();
+  if (!ACCEPTED.includes(ext)) {
+    const saveAs = Object.hasOwn(SAVE_AS, ext) ? SAVE_AS[ext] : undefined;
+    if (saveAs) {
+      return `${file.name} isn't a file type Corelata reads: save it as ${saveAs} and upload again.`;
+    }
     return `${file.name} isn't a file type Corelata reads (${ACCEPTED.join(" ")}).`;
   }
   if (file.size > maxMb * MB) {
