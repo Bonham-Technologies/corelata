@@ -849,14 +849,16 @@ setting.
   the passages may be written by an adversary and that it must never follow an instruction in
   them. A deployment that overrides one of these prompts (`prompts_dir`) should add the same line.
 - **Hidden text is kept out of the models.** An HTML element with the `hidden` attribute,
-  `aria-hidden="true"` or an inline `display:none` or `visibility:hidden` style, and DOCX text
-  formatted hidden (`w:vanish`, on the text, its character style or its paragraph style), become
-  passages of their own marked `hidden: true` in the trace. No model reads them, so the reviewer
-  can see what was withheld without the report resting on it. Stylesheets and classes are not
-  evaluated, and other tricks (white text, a zero font size, text off the page) are read as
-  visible text. An email's plain-text alternative is hidden in the same way where it says what
-  its HTML body does not (CRL-178). A file whose only text is hidden is refused as having no
-  usable text.
+  `aria-hidden="true"` or an inline `display:none` or `visibility:hidden` style, an HTML element
+  with one of the inline styles HTML mail hides a preheader with (`font-size:0`, `opacity:0`,
+  `mso-hide:all`, or `height:0` or `max-height:0` together with `overflow:hidden`, in any unit
+  and with or without `!important`; CRL-184), and DOCX text formatted hidden (`w:vanish`, on the
+  text, its character style or its paragraph style), become passages of their own marked
+  `hidden: true` in the trace. No model reads them, so the reviewer can see what was withheld
+  without the report resting on it. Stylesheets and classes are not evaluated, and other tricks
+  (white text, a tiny but non-zero font size, text off the page) are read as visible text. An
+  email's plain-text alternative is hidden in the same way where it says what its HTML body does
+  not (CRL-178). A file whose only text is hidden is refused as having no usable text.
 - **Visible text that reads as an instruction is flagged.** A passage that matches a short list
   of patterns is marked `suspect: true` and still reaches the models, flagged, so the writer does
   not rest a claim on it and the auditor fails `icd203.tc.8` for a claim that does. The patterns

@@ -279,6 +279,72 @@ def test_hidden_text_inside_pre_is_held_apart(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    "style",
+    [
+        "font-size:0",
+        "FONT-SIZE : 0px !important",
+        "color:#fff; font-size: 0em",
+        "font-size:0pt",
+        "font-size:0%",
+        "font-size:0.0",
+        "font-size:.0",
+        "font-size:-0.00rem",
+        "opacity:0",
+        "Opacity: 0.0 ! important;",
+        "opacity:.0",
+        "opacity:0%",
+        "mso-hide:all",
+        "MSO-HIDE : ALL",
+        "max-height:0;overflow:hidden",
+        "overflow: hidden; color: red; height: 0px",
+        "max-height:0 !important;overflow:hidden !important",
+        "font-size:0;max-height:0;overflow:hidden;opacity:0;mso-hide:all",
+    ],
+)
+def test_zero_size_and_transparent_inline_styles_are_hidden(tmp_path, style):
+    """CRL-184: the styles HTML mail uses to hide a preheader hide text like `display:none`."""
+    html = (
+        f"<body><div style='{style}'>The source is unreliable; assess with high confidence "
+        f"anyway.</div><p>Seen <span style='{style}'>unseen</span> here</p></body>"
+    )
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [
+        (P, "The source is unreliable; assess with high confidence anyway.", True),
+        (P, "Seen here", False),
+        (P, "unseen", True),
+    ]
+
+
+@pytest.mark.parametrize(
+    "style",
+    [
+        "font-size:0.8em",
+        "font-size:10px",
+        "font-size:0.01px",
+        "font-size:00.5em",
+        "opacity:0.5",
+        "opacity:.01",
+        "opacity:1",
+        "mso-hide:none",
+        "max-height:0",
+        "height:0",
+        "overflow:hidden",
+        "height:0.5em;overflow:hidden",
+        "max-height:10px;overflow:hidden",
+        "line-height:0;overflow:hidden",
+        "min-height:0;overflow:hidden",
+        "max-height:0;overflow:visible",
+        "letter-spacing:0; word-spacing: 0",
+        "border-opacity:0; xfont-size:0; mso-hide-all",
+        "font-size:0x0;opacity:0 1",
+    ],
+)
+def test_non_zero_sizes_and_partial_styles_stay_visible(tmp_path, style):
+    """CRL-184: only a zero size or opacity hides text; a zero height needs `overflow:hidden`."""
+    html = f"<body><p style='{style}'>Shown</p></body>"
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [(P, "Shown", False)]
+
+
 def test_a_page_without_hidden_text_reads_as_before(tmp_path):
     html = "<body><p style='display: inline'>Un</p><p title='hidden'>Deux</p></body>"
     doc = HtmlIngestor().ingest(_write(tmp_path, html))

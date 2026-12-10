@@ -2,8 +2,10 @@
 elements become blocks in document order: headings, paragraphs, list items, table cells,
 footnotes and breaks. Inline markup is flattened to its text; the head, scripts, styles,
 comments and note-reference markers are skipped. Text the page hides from its reader (the
-`hidden` attribute, `aria-hidden="true"`, an inline `display:none` or `visibility:hidden`)
-becomes blocks of its own marked hidden (CRL-137): the trace keeps them and no model reads them.
+`hidden` attribute, `aria-hidden="true"`, an inline `display:none` or `visibility:hidden`,
+and the inline styles HTML mail hides a preheader with: `font-size:0`, `opacity:0`,
+`mso-hide:all`, or `height:0` or `max-height:0` with `overflow:hidden`, CRL-184) becomes blocks
+of its own marked hidden (CRL-137): the trace keeps them and no model reads them.
 Stylesheets and classes are not evaluated, so text hidden only by a stylesheet stays visible."""
 
 import re
@@ -86,11 +88,27 @@ _NOTEREF_TYPES = frozenset({"noteref"})
 _LINE_BREAK = "\ue000"  # private-use char standing for <br> until whitespace is normalized
 _WHITESPACE = re.compile(r"\s+")
 _XML_DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
-_HIDDEN_STYLE = re.compile(
-    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*"
-    r"(?:!\s*important\s*)?(?=;|$)",
-    re.IGNORECASE,
+_ZERO = r"[+-]?(?:0+(?:\.0*)?|\.0+)(?:%|[a-z]+)?"  # a zero length or number, any unit (CRL-184)
+
+
+def _declaration(property_value: str) -> re.Pattern[str]:
+    """One whole declaration in an inline style, `!important` or not. No two neighbouring
+    quantifiers can match the same characters, so a hostile style is matched in linear time."""
+    return re.compile(
+        rf"(?:^|;)\s*(?:{property_value})\s*(?:!\s*important\s*)?(?=;|$)", re.IGNORECASE
+    )
+
+
+# A declaration that hides its element on its own: `display:none`, `visibility:hidden` (CRL-137),
+# and the zero font size, zero opacity and Outlook's `mso-hide:all` of HTML mail (CRL-184).
+_HIDDEN_STYLE = _declaration(
+    r"display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)"
+    rf"|font-size\s*:\s*{_ZERO}|opacity\s*:\s*{_ZERO}|mso-hide\s*:\s*all"
 )
+# A zero height hides its element only with its overflow hidden too (CRL-184).
+_ZERO_HEIGHT = _declaration(rf"(?:max-)?height\s*:\s*{_ZERO}")
+_OVERFLOW_HIDDEN = _declaration(r"overflow\s*:\s*hidden")
+_HIDING_STYLES = (_HIDDEN_STYLE, _ZERO_HEIGHT, _OVERFLOW_HIDDEN)  # timed in test_injection.py
 
 
 def _tag(el: Any) -> str | None:
@@ -117,7 +135,10 @@ def _is_hidden(el: Any) -> bool:
         return True
     if (el.get("aria-hidden") or "").strip().casefold() == "true":
         return True
-    return bool(_HIDDEN_STYLE.search(el.get("style") or ""))
+    style = el.get("style") or ""
+    if _HIDDEN_STYLE.search(style):
+        return True
+    return bool(_ZERO_HEIGHT.search(style) and _OVERFLOW_HIDDEN.search(style))
 
 
 def _clean(text: str) -> str:

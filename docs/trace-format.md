@@ -55,10 +55,11 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   `prior_reports[]` (CRL-97, below). A unit OCR read from a scanned PDF page has `meta`
   `{"ocr": true, "ocr_confidence": <0-100>}` (Tesseract's mean word confidence), and its source's
   `provenance` names `ocr_pages` and `ocr_languages` (`ingest.ocr: auto`, CRL-95). A unit whose
-  text the document hides from its reader (HTML `hidden`, `aria-hidden="true"`, inline
-  `display:none` or `visibility:hidden`; DOCX `w:vanish`) has `"hidden": true`: it is kept here
-  and no model request contains it. A unit whose text reads as an instruction to an AI system has
-  `"suspect": true` and reaches the models flagged the same way (CRL-137, operator guide
+  text the document hides from its reader (HTML `hidden`, `aria-hidden="true"`, an inline
+  hiding style such as `display:none`, `visibility:hidden` or `font-size:0`, listed in the
+  operator guide's "Instructions in sources"; DOCX `w:vanish`) has `"hidden": true`: it is kept
+  here and no model request contains it. A unit whose text reads as an instruction to an AI system
+  has `"suspect": true` and reaches the models flagged the same way (CRL-137, operator guide
   "Instructions in sources"). Other units have empty `meta`.
 - Process: `stages[]` — one entry per attempt of every stage, with `iteration`, `ok`,
   `started_at`, `finished_at`, `output` (small, stage-specific) or `error`; `drafts[]` — every

@@ -2,6 +2,7 @@ import time
 
 import pytest
 
+from corelata.ingest.html import _HIDING_STYLES
 from corelata.ingest.injection import (
     INSTRUCTION_PATTERNS,
     instruction_match,
@@ -102,11 +103,23 @@ def test_the_model_input_flag_names_only_suspect_units():
         "ignore all of the " * 12_000,
         "ignore\n\t\u00a0" * 60_000,
         "ignore all\nof the\n" * 12_000,
+        # inline styles that hide HTML text (CRL-184)
+        "font-size:" + "0" * 200_000 + "x",
+        "opacity:" + "0" * 100_000 + "." + "0" * 100_000 + "1",
+        "font-size:0" + "a" * 200_000 + "1",
+        ";" + " " * 200_000,
+        "max-height:0" + " " * 200_000 + "x",
+        "opacity:0 !" + " " * 200_000 + "x",
+        ";font-size:" * 20_000,
+        "height:0 ;" * 20_000 + "x",
+        "font-size" + " :" * 100_000,
+        "overflow\t\n\u00a0" * 60_000,
     ],
 )
 def test_no_pattern_backtracks_on_long_runs(text):
-    """A planted run of spaces, newlines or words must not stall ingest (CRL-137 review)."""
-    for pattern in INSTRUCTION_PATTERNS:
+    """A planted run of spaces, newlines or words must not stall ingest (CRL-137 review), nor a
+    planted inline style (CRL-184)."""
+    for pattern in (*INSTRUCTION_PATTERNS, *_HIDING_STYLES):
         started = time.perf_counter()
         pattern.search(text)
         assert time.perf_counter() - started < 2
