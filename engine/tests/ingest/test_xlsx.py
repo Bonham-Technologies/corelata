@@ -167,6 +167,45 @@ def test_an_elapsed_time_keeps_its_sign_and_fraction_of_a_second(tmp_path):
     assert ingest_file(path).blocks[0].text == "long: 72:05:07; back: -1:30:00; lap: 0:01:02.5"
 
 
+def test_only_a_percent_sign_that_scales_makes_a_percentage(tmp_path):
+    """CRL-183: a `%` escaped or quoted in the format is text, so the value reads as stored; a
+    quoted `;` does not end the format's first section; a huge value still reads in full."""
+    path = _formatted(
+        tmp_path / "p.xlsx",
+        {
+            "escaped": (0.15, "0\\%"),
+            "padded": (0.15, "0_%"),
+            "labelled": (0.15, '"up; "0%;"down "0%'),
+            "huge": (1e30, "0%"),
+        },
+    )
+    assert ingest_file(path).blocks[0].text == (
+        "escaped: 0.15; padded: 0.15; labelled: 15%; huge: " + "1" + "0" * 32 + "%"
+    )
+
+
+def test_a_percent_of_no_finite_number_reads_as_stored():
+    """CRL-183: an infinity or NaN under a percent format reads as stored, never failing."""
+    assert tabular._cell_text(float("inf"), 0) == "inf"
+    assert tabular._cell_text(float("nan"), 2) == "nan"
+
+
+def test_a_time_of_day_format_shows_no_date_for_a_day_or_more(tmp_path):
+    """CRL-183: a time-of-day format shows only the time, even for a value of a day or more,
+    so no 1900 date is invented; a date and time format still shows the date."""
+    path = _formatted(
+        tmp_path / "t.xlsx",
+        {
+            "shift": (1.25, "h:mm:ss"),
+            "lap": (2.5, "mm:ss"),
+            "stamp": (dt.datetime(2026, 8, 1, 6), "yyyy-mm-dd hh:mm"),
+        },
+    )
+    assert ingest_file(path).blocks[0].text == (
+        "shift: 06:00:00; lap: 12:00:00; stamp: 2026-08-01T06:00:00"
+    )
+
+
 def test_a_cell_naming_a_style_the_workbook_lacks_reads_its_value(tmp_path):
     """CRL-183: a cell whose style index is past the workbook's styles reads as stored."""
     path = _formatted(tmp_path / "s.xlsx", {"share": (0.15, "0%")})

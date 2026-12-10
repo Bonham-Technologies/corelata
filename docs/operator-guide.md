@@ -755,9 +755,12 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   Excel does not show them. Save `.xls` and `.xlsm` workbooks as `.xlsx` first.
   Of a cell's number format, only two kinds are applied. A percentage reads as the sheet shows
   it, to the format's decimal places (0.15 under `0%` reads `15%`, 0.1525 under `0.00%` reads
-  `15.25%`, rounding half away from zero as Excel does). Dates, times and elapsed times read in
-  one fixed form whatever their format: a date as `2026-08-01`, a date and time as
-  `2026-08-01T14:30:00`, a time of day as `14:30:00` and an elapsed time (a `[h]`, `[m]` or `[s]`
+  `15.25%`, rounding half away from zero as Excel does). Only the format's first section decides,
+  so a negative percentage reads with a minus sign whatever the format shows for negatives, and a
+  `%` that is quoted or escaped (`0\%`) is text, so the value reads as stored. Dates, times and
+  elapsed times read in one fixed form whatever their format: a date as `2026-08-01`, a date and
+  time as `2026-08-01T14:30:00`, a time of day as `14:30:00` (also under a time-of-day format
+  holding a day or more, as the sheet shows it) and an elapsed time (a `[h]`, `[m]` or `[s]`
   format) as hours, minutes and seconds with the hours counting on past a day, so 30 hours read
   `30:00:00` and a negative one `-1:30:00`. Every other number reads as its stored value:
   currency symbols, thousands separators, fixed decimal places, fractions, scientific notation,
