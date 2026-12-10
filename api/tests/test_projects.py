@@ -184,6 +184,9 @@ async def test_upload_rejections(api):
     assert empty.status_code == 422 and empty.json()["detail"] == "x.txt is empty"
     png = await _upload(api, project["id"], "x.png", b"\x89PNG")
     assert png.status_code == 422 and "unsupported file type" in png.json()["detail"]
+    xls = await _upload(api, project["id"], "Budget.XLS", b"\xd0\xcf\x11\xe0")  # CRL-185
+    assert xls.status_code == 422
+    assert xls.json()["detail"] == "unsupported file type '.xls'; save it as .xlsx and try again"
     blank = await _upload(api, project["id"], "blank.txt", b"\n\n  \n")
     assert blank.status_code == 422 and "no usable text" in blank.json()["detail"]
     no_file = await api.client.post(f"/api/projects/{project['id']}/sources", data={"kind": "file"})
