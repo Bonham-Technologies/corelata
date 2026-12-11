@@ -13,7 +13,8 @@ tried); "11 percent", "11 per cent" and "11%" are 11. "2 May 2026", "May 2, 2026
 the number words zero to twenty count too ("Six trains"), and a month named without its year
 ("July") matches the claim's month when the year appears anywhere in the cited sources or their
 date. A hedge ("about 15,000") or a magnitude word lets the evidence round to the claim's
-significant figures; "more than"/"over" and "less than"/"under" take any value on that side.
+significant figures; "more than"/"over" and "less than"/"under" take any value on that side. A
+year of the evidence is never such a value ("about 2,000" is not "In 2024").
 
 Not read, so never flagged: a number touching a letter, "_" or "/" (src2/u14, c3, icd203, 1st),
 part of a dotted chain or a time (3.2.1, tc.8, 14:00), cut by a comma (a truncated "14,8"), after a
@@ -27,7 +28,7 @@ writes, when the claim says so with a word such as "fewer", "rose", "total" or "
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import permutations
 
 from corelata.ingest.units import UnitIndex
@@ -204,11 +205,18 @@ def claim_values(text: str) -> list[Value]:
 
 @dataclass
 class _Evidence:
-    numbers: list[float]  # every reading of every number, year and number word
-    counted: list[float]  # numbers proper: the operands of a derived value
-    dates: list[tuple[int | None, int | None, int | None]]
-    months: set[int]  # months the evidence names, with or without a year
-    years: set[int]  # years of the evidence and of the cited sources as a whole
+    numbers: list[float] = field(default_factory=list)  # every number, year and number word
+    counted: list[float] = field(default_factory=list)  # numbers proper: derived operands
+    words: list[float] = field(default_factory=list)  # number words ("Six")
+    dates: list[tuple[int | None, int | None, int | None]] = field(default_factory=list)
+    months: set[int] = field(default_factory=set)  # months named, with or without a year
+    years: set[int] = field(default_factory=set)  # of the evidence and the cited sources
+
+    @property
+    def amounts(self) -> list[float]:
+        """The values a hedge ("about", "more than") may match: never a year, so "about 2,000
+        troops" is not found in "In 2024, 1,200 troops"."""
+        return self.counted + self.words
 
     def add(self, text: str) -> None:
         values = claim_values(text)
@@ -222,7 +230,9 @@ class _Evidence:
                 self.dates.append(v.date)
                 if v.date[0] is not None:
                     self.years.add(v.date[0])
-        self.numbers += [float(_WORDS[w.group().casefold()]) for w in _NUMBER_WORD.finditer(text)]
+        words = [float(_WORDS[w.group().casefold()]) for w in _NUMBER_WORD.finditer(text)]
+        self.words += words
+        self.numbers += words
         self.months |= {_MONTHS[m.group("month")] for m in _MONTH_NAME.finditer(text)}
 
 
@@ -236,10 +246,13 @@ def _round_sig(x: float, sig: int) -> float:
     return float(f"{x:.{sig - 1}e}")
 
 
-def _number_found(v: Value, numbers: Iterable[float]) -> bool:
-    for e in numbers:
+def _number_found(v: Value, numbers: Iterable[float], amounts: Iterable[float] = ()) -> bool:
+    """`v` is one of `numbers`, or within what its hedge allows of one of `amounts`."""
+    if any(_same(c, e) for e in numbers for c in v.numbers):
+        return True
+    for e in amounts:
         for c in v.numbers:
-            if _same(c, e) or (v.side > 0 and e >= c) or (v.side < 0 and e <= c):
+            if (v.side > 0 and e >= c) or (v.side < 0 and e <= c):
                 return True
             if v.sig is not None and _same(_round_sig(e, v.sig), _round_sig(c, v.sig)):
                 return True
@@ -248,9 +261,9 @@ def _number_found(v: Value, numbers: Iterable[float]) -> bool:
 
 def _found(v: Value, ev: _Evidence) -> bool:
     if v.kind == "number":
-        return _number_found(v, ev.numbers)
+        return _number_found(v, ev.numbers, ev.amounts)
     if v.kind == "year":
-        return _number_found(v, ev.numbers) or int(v.numbers[0]) in ev.years
+        return _number_found(v, ev.numbers, ev.amounts) or int(v.numbers[0]) in ev.years
     year, month, day = v.date
     for y, m, d in ev.dates:
         same_day = m == month and (day is None or d == day)
@@ -283,32 +296,34 @@ def _derived(v: Value, ev: _Evidence, cued: bool) -> bool:
     return False
 
 
-def _context_years(sources: Iterable[Source]) -> set[int]:
-    years: set[int] = set()
-    for s in sources:
-        texts = [u.text for u in s.units]
-        texts += [str(s.provenance.get("date") or ""), s.stated.date_of_information]
-        for t in texts:
-            years |= {int(y) for y in _ANY_YEAR.findall(t)}
-    return years
+def _source_years(s: Source) -> set[int]:
+    texts = [u.text for u in s.units]
+    texts += [str(s.provenance.get("date") or ""), s.stated.date_of_information]
+    return {int(y) for t in texts for y in _ANY_YEAR.findall(t)}
 
 
-def _evidence(claim: Claim, index: UnitIndex) -> _Evidence | None:
+def _evidence(claim: Claim, index: UnitIndex, years: dict[str, set[int]]) -> _Evidence | None:
     refs = [r for r in dict.fromkeys(claim.evidence) if index.has(r)]
     if not refs:
         return None
-    ev = _Evidence([], [], [], set(), _context_years(index.get(r)[0] for r in refs))
+    ev = _Evidence()
+    for source in {s.id: s for s, _ in map(index.get, refs)}.values():
+        # a source's years once per check, however many of its units the claims cite
+        if source.id not in years:
+            years[source.id] = _source_years(source)
+        ev.years |= years[source.id]
     quoted = {q.ref for q in claim.quotes if index.has(q.ref)}
     for q in claim.quotes:
         if q.ref not in quoted:
             continue
-        unit = _Evidence([], [], [], set(), set())
+        unit = _Evidence()
         unit.add(index.text(q.ref))
-        mine = _Evidence([], [], [], set(), set())
+        mine = _Evidence()
         mine.add(q.text)
         # a quoted figure counts only where its unit gives it too (a fuzzy quote may change it)
         ev.numbers += [n for n in mine.numbers if any(_same(n, u) for u in unit.numbers)]
         ev.counted += [n for n in mine.counted if any(_same(n, u) for u in unit.counted)]
+        ev.words += [n for n in mine.words if any(_same(n, u) for u in unit.words)]
         ev.dates += [d for d in mine.dates if d in unit.dates]
         ev.months |= mine.months & unit.months
         ev.years |= mine.years & unit.years
@@ -318,9 +333,12 @@ def _evidence(claim: Claim, index: UnitIndex) -> _Evidence | None:
     return ev
 
 
-def check_claim(claim: Claim, index: UnitIndex) -> FigureCheck | None:
-    """The claim's unmatched figures; None when it has none or no evidence the run holds."""
-    ev = _evidence(claim, index)
+def check_claim(
+    claim: Claim, index: UnitIndex, years: dict[str, set[int]] | None = None
+) -> FigureCheck | None:
+    """The claim's unmatched figures; None when it has none or no evidence the run holds.
+    `years` keeps each source's years from one claim to the next."""
+    ev = _evidence(claim, index, {} if years is None else years)
     if ev is None:
         return None
     words = {w.casefold() for w in _WORD.findall(claim.text)}
@@ -345,7 +363,9 @@ def check_claim(claim: Claim, index: UnitIndex) -> FigureCheck | None:
 
 def figure_checks(draft: ReportBody, index: UnitIndex) -> list[FigureCheck]:
     """Every claim's unmatched figures, in claim order; claims with none are left out."""
-    return [c for c in (check_claim(claim, index) for claim in draft.claims) if c is not None]
+    years: dict[str, set[int]] = {}
+    checks = (check_claim(claim, index, years) for claim in draft.claims)
+    return [c for c in checks if c is not None]
 
 
 def figure_problems(checks: list[FigureCheck]) -> dict[str, list[str]]:

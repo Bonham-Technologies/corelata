@@ -104,6 +104,9 @@ def test_a_figure_written_another_way_is_found(claim, evidence):
         ("in 2025", "summary dated 14 July 2026"),
         ("about 10 trains", "0 trains"),
         ("on 6 July", "trains ran in July"),
+        # a hedge never reaches a year
+        ("about 2,000 troops", "In 2024, 1,200 troops were deployed."),
+        ("more than 500 casualties", "In 2025, 120 casualties were reported."),
     ],
 )
 def test_a_different_figure_is_not_found(claim, evidence):
