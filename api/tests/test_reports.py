@@ -10,7 +10,7 @@ from collections.abc import Iterator
 
 import httpx
 import yaml
-from corelata import service
+from corelata import exports, service
 from corelata.exports import OUTPUT_FILES
 from corelata.schema import Finding
 from corelata.storage import LocalStorage
@@ -327,6 +327,24 @@ async def test_docx_re_render_uses_the_stored_reference(make_api, tmp_path):
         )
         assert docx.status_code == 200 and docx.content[:2] == b"PK"
         assert hashlib.sha256(docx.content).hexdigest() != rows["report.docx"]
+
+
+async def test_a_re_render_does_not_build_the_trace(api, monkeypatch):
+    """CRL-187: a re-render keeps only `report.<fmt>`, so it never serialises the record to a
+    trace nobody reads."""
+    run = await _completed(api)
+    base = f"/api/runs/{run['run_id']}/report"
+    stored = await api.client.get(base, params={"format": "html"})
+
+    def forbidden(record):
+        raise AssertionError("a re-render must not build the trace files")
+
+    monkeypatch.setattr(exports, "_trace_files", forbidden)
+    for fmt in ("html", "md", "docx"):
+        response = await api.client.get(base, params={"format": fmt, "with_claim_ids": "true"})
+        assert response.status_code == 200, (fmt, response.text)
+    marked = await api.client.get(base, params={"format": "html", "with_claim_ids": "true"})
+    assert 'class="claim-ids"' in marked.text and marked.text != stored.text
 
 
 async def test_re_render_failures(api, monkeypatch):

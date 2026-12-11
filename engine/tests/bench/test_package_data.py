@@ -35,6 +35,7 @@ def test_shipped_scenarios_load_and_are_the_known_set():
         "clean-single-source",
         "clean-two-sources",
         "conflict-named-in-source-summary",
+        "figure-unmatched-flagged",
         "gate-rejected",
         "long-source-digested",
         "many-sources-writer-budget",

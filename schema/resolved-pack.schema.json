@@ -17,6 +17,15 @@
       "title": "Confidence",
       "type": "string"
     },
+    "FigureCheckMode": {
+      "description": "CRL-212: what the engine does with a figure or date a claim states that its cited\nevidence does not give (`corelata.figures`). `flag` (the default) records it for the\nreviewer; `fail` also fails icd203.tc.8, which sends the draft back to the writer.",
+      "enum": [
+        "flag",
+        "fail"
+      ],
+      "title": "FigureCheckMode",
+      "type": "string"
+    },
     "ItemLimits": {
       "additionalProperties": false,
       "properties": {
@@ -370,6 +379,9 @@
   },
   "description": "What a run snapshots (spec §6.6). Rules are sorted by id so the hash is stable.",
   "properties": {
+    "figure_check": {
+      "$ref": "#/$defs/FigureCheckMode"
+    },
     "format": {
       "$ref": "#/$defs/ProfileFormat"
     },

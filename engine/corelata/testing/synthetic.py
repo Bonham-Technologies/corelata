@@ -3,6 +3,8 @@ Markers in source text steer it so tests and demos have something to find:
 - UNSOURCED: the writer emits a claim with no evidence; it removes it when findings are routed
   back, unless the text also says UNFIXABLE.
 - BADTERM: the writer puts the word BADTERM in a key judgment; the auditor fails icd203.tc.2.
+- FIGUREDRIFT (CRL-212): the writer adds fact claim c96, which states a figure its cited unit
+  does not give ("14,800 containers"), until findings are routed back.
 - MIXEDWORDING: the writer's judgment c0 gives a confidence level and its likelihood in one
   sentence, and OFFLEXICON: c0 adds "probably", a word off the lexicon's row, until findings are
   routed back (CRL-136: the engine fails icd203.tc.2; the auditor does not).
@@ -68,6 +70,8 @@ NOIFWRONG, NOINDICATOR = "NOIFWRONG", "NOINDICATOR"
 NODISCRIMINATING = "NODISCRIMINATING"
 ASSUMPTION_CLAIM = "Synthetic assumption: the sources' reporting is current."
 OVERREACH = "OVERREACH"
+FIGUREDRIFT = "FIGUREDRIFT"
+FIGURE_CLAIM = "The source counts 14,800 containers."
 OVERREACH_CLAIM = "Synthetic overreach: an assertion its cited passage does not make."
 _MARKING = re.compile(r"^[A-Z]+(//[A-Z][A-Z /,-]*)+$")
 _NUMBERED = re.compile(r"^\d+\.\s")
@@ -195,6 +199,16 @@ def _writer(p: Payload) -> Payload:
         )
     if p.get("evidence_quotes"):
         _quote(claims, {u["ref"]: u["text"] for u in units}, statement, fixing)
+    if FIGUREDRIFT in texts and not fixing and cited:
+        claims.append(
+            {
+                "id": "c96",
+                "text": FIGURE_CLAIM,
+                "kind": "fact",
+                "evidence": [cited[0]["ref"]],
+                "likelihood_term": None,
+            }
+        )
     if UNSOURCED in texts and (not fixing or UNFIXABLE in texts):
         claims.append(
             {

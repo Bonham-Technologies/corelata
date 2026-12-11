@@ -10,7 +10,7 @@ from pathlib import Path as FilePath
 from typing import Annotated, Literal
 
 from corelata import service
-from corelata.exports import DOCUMENT_FORMATS, export_failure, format_failure, render_outputs
+from corelata.exports import DOCUMENT_FORMATS, export_failure, format_failure, render_report
 from corelata.schema import Finding, RunRecord, RunState
 from corelata.schema.coverage import SourcePassages
 from corelata.service import InvalidRunStateError
@@ -74,14 +74,14 @@ def _render(record: RunRecord, fmt: str, *, with_claim_ids: bool, reference: byt
         if fmt == "docx" and reference is not None:
             path = FilePath(tmp) / "reference.docx"
             path.write_bytes(reference)
-        out = render_outputs(
+        out = render_report(
             record,
             pack,
+            fmt,
             with_claim_ids=with_claim_ids,
             document_claim_ids=with_claim_ids,
             docx_reference=path,
-            formats=(fmt,),
-        )[f"report.{fmt}"]
+        )
     return out if isinstance(out, bytes) else out.encode("utf-8")
 
 

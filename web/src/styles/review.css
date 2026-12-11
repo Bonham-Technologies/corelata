@@ -141,6 +141,12 @@
   margin: var(--space-1) 0 var(--space-3);
 }
 
+/* the figures a claim states that its cited evidence does not give (CRL-212) */
+.figure-note {
+  margin: var(--space-1) 0 var(--space-3);
+  padding-inline-start: var(--space-4);
+}
+
 .rule {
   padding: var(--space-3) 0;
   border-bottom: var(--border-width) solid var(--border);
