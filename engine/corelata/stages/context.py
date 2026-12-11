@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from corelata.config import CorelataConfig, EvidenceQuotes
+from corelata.figures import figure_checks, figure_problems
 from corelata.ingest.base import HINT_KEYS
 from corelata.ingest.injection import suspect_flag
 from corelata.ingest.units import UnitIndex
@@ -13,15 +14,17 @@ from corelata.quotes import QuoteCheck
 from corelata.schema import (
     ClaimVerification,
     Digest,
+    FigureCheck,
     Finding,
     MarkingBasis,
     PriorReport,
+    ReportBody,
     Source,
     SourceUnit,
     reliability_tier,
 )
 from corelata.schema.ranking import RankedUnit
-from corelata.standards.schema import ResolvedPack
+from corelata.standards.schema import FigureCheckMode, ResolvedPack
 
 if TYPE_CHECKING:  # stages.rank needs this module's estimate_tokens
     from corelata.stages.rank import Ranking
@@ -166,6 +169,18 @@ class StageContext:
                 and (self.index.get(ref)[0].id not in self.digests or ref in ranked)
             ),
         )
+
+    def figure_checks(self, draft: ReportBody) -> list[FigureCheck]:
+        """The draft's claims with figures or dates their cited evidence does not give
+        (CRL-212); the delivered report records them whatever the profile says."""
+        return figure_checks(draft, self.index)
+
+    def figure_problems(self, draft: ReportBody) -> dict[str, list[str]]:
+        """The engine's `icd203.tc.8` problems for those figures (CRL-212): none unless the
+        profile says `figure_check: fail`."""
+        if self.pack.figure_check is not FigureCheckMode.FAIL:
+            return {}
+        return figure_problems(self.figure_checks(draft))
 
     def check_refs(self, refs: list[str]) -> list[str]:
         """Validation errors for refs that are not in the index (used by every validator),

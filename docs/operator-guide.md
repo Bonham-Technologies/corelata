@@ -473,6 +473,31 @@ config/packs/icd203-base/
   `review.require_key_judgments_checked: true` makes **Accept** (and `corelata review --accept`)
   refuse, naming the claims, until every claim a key judgment rests on is marked checked and no
   claim of the report is marked disputed. Without it Accept works as it always has, marks or not.
+- **Figures and dates in claims (CRL-212).** The engine reads every number (with its percent
+  and magnitude words), date and year in each claim and looks for it in the claim's evidence:
+  its quotes, and the full text of each cited unit it does not quote. "14,800", "14.8 thousand"
+  and "14.8k" are one figure, as are "11 percent" and "11%", and "2 May 2026", "May 2, 2026" and
+  "2026-05-02". A month the evidence names without its year matches when the year is anywhere in
+  the cited sources or their date, and "about 15,000" or "more than 14,000" accepts what the
+  hedge allows. Ordinals, section and table numbers, unit refs (`src2/u14`), claim ids, rule ids
+  and times are not read. A figure found nowhere is recorded on the delivered report
+  (`metadata.figures`, `docs/trace-format.md`) and shown on the review screen's Claims tab as
+  "Figure not in cited evidence". By default that is all: a note for the reviewer. A profile
+  makes it a failure:
+
+  ```yaml
+  figure_check: fail   # default flag; left out of the pack's hash while flag
+  ```
+
+  With `fail` each such figure fails `icd203.tc.8` as an engine check routed to the writer, so
+  the draft goes back for a revision as for any engine finding, at most `pipeline.max_iterations`
+  times; a check run (CRL-94, CRL-168) has no writer and delivers the report with `icd203.tc.8`
+  open. Two kinds of figure are only ever worded softly and never fail a rule: those of a
+  `judgment` claim (estimates), and a figure the claim works out from two figures of its
+  evidence (a sum, difference, ratio as a percent or percent change, at the precision the claim
+  writes it) when it says so with a word such as "fewer", "rose", "total" or "percent".
+  Assumption claims are checked like facts. A profile that disables `icd203.tc.8` or lowers it
+  below major records the figures without sending the draft back.
 - **The documents' language, author and subject (CRL-172).** Three more `format` settings, left
   out of the pack's hash at their defaults:
 

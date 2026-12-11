@@ -464,6 +464,20 @@ def _no_edits(edits: "ReportEdits | None") -> bool:
     return edits is None
 
 
+class FigureCheck(BaseModel):
+    """CRL-212: the figures and dates a claim states that its cited evidence does not give
+    (`corelata.figures`), on the delivered report's `metadata.figures`."""
+
+    claim_id: str
+    # Every unmatched value as the claim writes it, in order.
+    unmatched_values: list[str]
+    # Those of them the claim works out from two figures of its evidence: worded softly on the
+    # Claims tab and never failing a rule.
+    derived_values: list[str] = Field(default_factory=list)
+    # A `judgment` claim: every value is worded softly and fails no rule.
+    judgment: bool = False
+
+
 class ReportMetadata(BaseModel):
     run_id: str | None = None
     pack_name: str
@@ -487,6 +501,9 @@ class ReportMetadata(BaseModel):
     # unit, when `roles.verifier` is set; left out when there are none, so a report made without
     # the verifier serialises as it did before.
     verifications: list[ClaimVerification] = Field(default_factory=list, exclude_if=_empty)
+    # CRL-212: each claim with a figure or date its cited evidence does not give; left out when
+    # there are none, so a report from before the check serialises as it did.
+    figures: list[FigureCheck] = Field(default_factory=list, exclude_if=_empty)
 
 
 class Report(ReportBody):
