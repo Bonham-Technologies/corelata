@@ -13,6 +13,8 @@
   caught mid-sync (a 404 on a package the index still lists) does not fail the job (CRL-144).
 - The engine job runs `make pdf-validate`, and the Makefile's veraPDF image is pinned by digest,
   so the PDF/A-2a and PDF/UA-1 check always runs the same validator (CRL-172).
+- The operator guide's section 3 names exactly the assets release.yml publishes, so an operator
+  checking a download before carrying it into an air gap knows every file (CRL-188).
 
 Reads the workflow files as text, so it needs nothing beyond Python's standard library."""
 
@@ -24,6 +26,7 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 CHECKED = ("ci.yml", "hosted.yml", "release.yml")
 BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
 MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
+GUIDE = Path(__file__).resolve().parents[2] / "docs" / "operator-guide.md"
 VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
 FORK_GUARD = "!github.event.pull_request.head.repo.fork"
 # The install, then once more after a pause and a fresh apt index if it failed.
@@ -145,6 +148,7 @@ def check(name: str) -> list[str]:
             errors.append(f"{name}:{lineno}: playwright install --with-deps without the apt retry")
     if name == "release.yml":
         errors += check_release(lines)
+        errors += check_release_docs(lines)
     if name == "ci.yml":
         errors += check_pdf_validation(lines)
     return errors
@@ -157,6 +161,37 @@ def check_pdf_validation(lines: list[str]) -> list[str]:
         errors.append("ci.yml: the engine job does not run `make -C .. pdf-validate` (CRL-172)")
     if not re.search(VERAPDF_PIN, MAKEFILE.read_text(), re.M):
         errors.append("Makefile: VERAPDF_IMAGE is not verapdf/cli pinned by its sha256 digest")
+    return errors
+
+
+def release_assets(lines: list[str]) -> set[str]:
+    """The asset names `gh release create` publishes, with `$v` written as `<version>`."""
+    text = "\n".join(lines)
+    m = re.search(r'gh release create "\$GITHUB_REF_NAME" \\\n(.*?)--verify-tag', text, re.S)
+    if m is None:
+        return set()
+    paths = re.findall(r'"?release/([^"\s]+)"?', m.group(1))
+    return {path.replace("$v", "<version>") for path in paths}
+
+
+def guide_section(number: int) -> str:
+    """The text of the guide's `## <number>.` section, up to the next `## ` heading."""
+    m = re.search(rf"^## {number}\. .*?(?=^## )", GUIDE.read_text(), re.S | re.M)
+    return m.group(0) if m else ""
+
+
+def check_release_docs(lines: list[str]) -> list[str]:
+    errors = []
+    published = release_assets(lines)
+    if not published:
+        return ["release.yml: no `gh release create` asset list found"]
+    install = guide_section(3)
+    named = set(re.findall(r"`((?:corelata-<version>[^`\s]*)|SHA256SUMS)`", install))
+    where = "docs/operator-guide.md: section 3"
+    for asset in sorted(published - named):
+        errors.append(f"{where} does not name the release asset `{asset}`")
+    for asset in sorted(named - published):
+        errors.append(f"{where} names `{asset}`, which release.yml does not publish")
     return errors
 
 
