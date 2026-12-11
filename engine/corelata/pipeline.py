@@ -12,6 +12,7 @@ from typing import Any, Protocol
 
 from corelata import __version__
 from corelata.config import CorelataConfig, config_hash
+from corelata.coverage import source_coverage
 from corelata.ingest.units import UnitIndex, model_view
 from corelata.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
 from corelata.llm.types import OVERSIZE_ERRORS, Backend
@@ -36,6 +37,7 @@ from corelata.schema import (
     StageResult,
     Substance,
 )
+from corelata.schema.coverage import COVERAGE, SourceCoverage
 from corelata.schema.probe import PROBE_STAGE
 from corelata.schema.ranking import RANKING_STAGE, RankedUnit, ranked_output
 from corelata.stages.audit import (
@@ -660,11 +662,26 @@ class _Run:
                 verifications=list(self.ctx.verifications),
             ),
         )
-        await self._record_stage(
-            RunState.RENDERING, iteration, started, output={"status": status.value}
-        )
+        output: dict[str, Any] = {"status": status.value}
+        if self.checked is None:  # CRL-213: a report run's sources, never a check's
+            output[COVERAGE] = [c.model_dump(mode="json") for c in self._coverage(rec.report)]
+        await self._record_stage(RunState.RENDERING, iteration, started, output=output)
         rec.status = status
         rec.state = RunState.COMPLETED
+
+    def _coverage(self, report: Report) -> list[SourceCoverage]:
+        """CRL-213: each source's passages the report cites, read in full without being cited,
+        and read in full by no model, from what the run's models answered on; with a ranking,
+        the uncited ones by its scores."""
+        ranking = self.ctx.ranking
+        return source_coverage(
+            self.record.sources,  # every unit, the hidden ones included
+            cited={ref for claim in report.claims for ref in claim.evidence},
+            read=self.ctx.read_refs,
+            digested=self.ctx.digests.keys(),
+            scores=None if ranking is None else ranking.scores,
+            method="ranker" if ranking is None else ranking.method,
+        )
 
     async def _probe(self, draft: ReportBody, iteration: int) -> None:
         """CRL-146: the likelihood probe of the delivered draft's key judgments, recorded as the

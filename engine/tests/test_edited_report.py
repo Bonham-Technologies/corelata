@@ -155,6 +155,8 @@ async def test_an_unedited_report_carries_every_claim_and_calls_no_model(
     assert rec.state is RunState.COMPLETED and rec.kind is RunKind.CHECK
     assert rec.derived_from_run_id == "d1"
     assert [s.stage for s in rec.stages] == ["ingesting", "structuring", "rendering"]
+    assert rec.stages[-1].output == {"status": rec.status.value}  # no coverage (CRL-213)
+    assert "coverage" in next(s for s in delivered.stages if s.stage == "rendering").output
     assert rec.llm_calls == [] and fake_backend.requests == []
     assert rec.report.claims == delivered.report.claims
     edits = rec.report.metadata.edits

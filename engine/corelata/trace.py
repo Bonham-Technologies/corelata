@@ -27,6 +27,7 @@ from corelata.schema import (
     Verdict,
     reliability_tier,
 )
+from corelata.schema.coverage import CoverageCounts, coverage_counts
 from corelata.schema.probe import LikelihoodProbe, probe_of
 from corelata.schema.ranking import RankingSummary, ranking_of
 from corelata.stages.audit import open_findings
@@ -118,6 +119,10 @@ class TraceSummary(BaseModel):
     # CRL-171: the ranker's model and the units the gate and the writer read in full by its
     # scores (the Process tab shows them); left out when the run had no ranker
     ranking: RankingSummary | None = Field(None, exclude_if=lambda r: r is None)
+    # CRL-213: per source, how many passages the report cites, how many a model read in full
+    # without citing them, how many no model read in full (the Sources tab shows them); left out
+    # when the run recorded none (a check, a run that delivered no report, older runs)
+    coverage: list[CoverageCounts] | None = Field(None, exclude_if=lambda c: c is None)
 
 
 class EvidenceUnit(BaseModel):
@@ -290,6 +295,7 @@ def summarize(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -
         prior_reports=record.prior_reports,
         likelihood_probe=probe_of(record.stages),
         ranking=ranking_of(record.stages),
+        coverage=coverage_counts(record.stages),
     )
 
 
@@ -399,6 +405,25 @@ def ranking_lines(ranking: RankingSummary) -> list[str]:
     return out
 
 
+def coverage_line(c: CoverageCounts) -> str:
+    """CRL-213: one source's coverage, as `corelata trace` prints it."""
+    line = (
+        f"  {c.source_id}: {c.cited} of {c.passages} passages cited; "
+        f"{c.read} read in full, not cited; "
+        f"{c.not_read_summarised + c.not_read_withheld} not read in full"
+    )
+    why = []
+    if c.not_read_summarised:
+        why.append(f"{c.not_read_summarised} known only from its source's summary")
+    if c.not_read_withheld:
+        why.append(f"{c.not_read_withheld} left out for length")
+    line += f" ({', '.join(why)})" if why else ""
+    line += f"; {c.hidden} hidden" if c.hidden else ""
+    if c.suspect_uncited:
+        line += f"; {c.suspect_uncited} read as instructions to an AI, not cited"
+    return line
+
+
 def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
     """`degradations` are the delivered report's (`metadata.degradations`); the summary model
     does not carry them, so the schemas stay as they are."""
@@ -451,6 +476,9 @@ def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
             )
     if s.ranking is not None:
         out += ranking_lines(s.ranking)
+    if s.coverage is not None:
+        out.append("coverage (passages the report cites, and those read in full or not):")
+        out += [coverage_line(c) for c in s.coverage]
     if s.likelihood_probe is not None:
         out += probe_lines(s.likelihood_probe)
     if s.open_findings:

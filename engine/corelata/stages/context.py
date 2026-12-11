@@ -106,6 +106,10 @@ class StageContext:
     # digested sources the writer's last request read in full beside their digests.
     gate_ranked: list[RankedUnit] = field(default_factory=list)
     writer_ranked: list[RankedUnit] = field(default_factory=list)
+    # CRL-213: every unit whose full text went to a model that answered: the gate, the writer,
+    # the auditor and the verifier add a request's units only once its call returns, so a request
+    # a model refused (a context overflow, then a smaller re-cut) reads nothing.
+    read_refs: set[str] = field(default_factory=set)
 
     def source(self, source_id: str) -> Source:
         return next(s for s in self.sources if s.id == source_id)

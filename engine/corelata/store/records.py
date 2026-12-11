@@ -2,10 +2,11 @@
 from stored rows). `load_record` rebuilds the `RunRecord` that `corelata run` would have
 written; `save_outcome` stores what a finished (or cancelled, or failed) run produced."""
 
+import asyncio
 import uuid
 from collections.abc import Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import Text, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from corelata.llm.agent import CallLog
@@ -22,10 +23,11 @@ from corelata.schema import (
     Source,
     SourceKind,
 )
+from corelata.schema.coverage import SourceCoverage
 from corelata.schema.source import lowest_tier
 from corelata.stages.structure import REPORT_ID
 from corelata.store import runs
-from corelata.store.models import Run, RunSource, SourceRow, SourceUnitRow
+from corelata.store.models import Run, RunSource, SourceRow, SourceUnitRow, StageResultRow
 from corelata.trace import UnitCount
 
 
@@ -91,6 +93,31 @@ async def unit_counts(s: AsyncSession, run_id: uuid.UUID) -> dict[str, UnitCount
         )
         for i, (count, found, n_hidden, n_suspect) in enumerate(rows, start=1)
     }
+
+
+# CRL-213: one source's entry of the `rendering` stage output's `coverage`, picked in the database
+_ONE_SOURCE = literal_column("'$.coverage[*] ? (@.source_id == $sid)'::jsonpath")
+
+
+async def source_coverage(
+    s: AsyncSession, run_id: uuid.UUID, source_id: str
+) -> SourceCoverage | None:
+    """One source's coverage (CRL-213), selected from the run's `rendering` stage output by a
+    JSON path so the other sources' lists are never read; None when the run recorded none, or
+    none for that source."""
+    found = await s.scalar(
+        select(
+            func.jsonb_path_query_first(
+                StageResultRow.output, _ONE_SOURCE, func.jsonb_build_object("sid", source_id)
+            ).cast(Text)  # parsed off the event loop: a source of 50,000 units lists ~3 MB
+        )
+        .where(StageResultRow.run_id == run_id, StageResultRow.stage == RunState.RENDERING.value)
+        .order_by(StageResultRow.ordinal.desc())
+        .limit(1)
+    )
+    if found is None:
+        return None
+    return await asyncio.to_thread(SourceCoverage.model_validate_json, found)
 
 
 async def load_report(s: AsyncSession, run_id: uuid.UUID) -> tuple[RunState, Report | None]:

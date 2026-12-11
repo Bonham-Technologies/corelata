@@ -34,6 +34,7 @@ from corelata.stages.structure import REPORT_ID, report_sentences
 from corelata.standards.loader import BUILTIN_PACKS_DIR, load_pack
 from corelata.testing.fake_openai import FakeOpenAIServer
 from corelata.testing.sources import text_source
+from corelata.trace import summarize
 from tests.conftest import BASE_CONFIG
 from tests.stages.conftest import PORT
 from tests.stages.test_structure import SAMPLE, UNSOURCED, report
@@ -405,3 +406,12 @@ def test_corelata_check_reports_a_failed_check(tmp_path, capsys):
         )
     assert code == 1
     assert "failed: structuring: empty.md has no sentences to check" in capsys.readouterr().out
+
+
+async def test_a_check_records_no_source_coverage(check):
+    """CRL-213: coverage is a report run's; a check's rendering output is as it was."""
+    rec = await check()
+    assert next(s for s in rec.stages if s.stage == "rendering").output == {
+        "status": rec.status.value
+    }
+    assert "coverage" not in summarize(rec).model_dump()

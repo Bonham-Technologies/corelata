@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { client, exportUrl, reportUrl, unwrap, unwrapText } from "./client";
-import type { ClaimProvenance, Finding, ReportJson, RunTrace } from "./types";
+import type { ClaimProvenance, Finding, ReportJson, RunTrace, SourcePassages } from "./types";
 
 export const reportKeys = {
   html: (runId: string) => ["runs", runId, "report", "html"] as const,
@@ -8,6 +8,8 @@ export const reportKeys = {
   trace: (runId: string) => ["runs", runId, "trace"] as const,
   findings: (runId: string) => ["runs", runId, "findings"] as const,
   claim: (runId: string, claimId: string) => ["runs", runId, "claims", claimId] as const,
+  passages: (runId: string, sourceId: string, which: PassageList) =>
+    ["runs", runId, "sources", sourceId, "passages", which] as const,
 };
 
 // Every query passes TanStack Query's `signal`, so leaving the page cancels what it was still
@@ -80,6 +82,39 @@ export function useClaim(runId: string, claimId: string | null) {
         }),
       ),
     enabled: claimId !== null,
+    staleTime: Infinity,
+  });
+}
+
+/** CRL-213: which of a source's uncited passages: read in full by a model, or by none. */
+export type PassageList = "read" | "not_read";
+
+export const PASSAGE_PAGE = 50;
+
+/** A source's passages the report does not cite, `PASSAGE_PAGE` at a time in the order the run's
+ * coverage lists them, each with its text. Fetched only once `enabled` (the list is shown). */
+export function useSourcePassages(
+  runId: string,
+  sourceId: string,
+  which: PassageList,
+  enabled = true,
+) {
+  return useInfiniteQuery({
+    queryKey: reportKeys.passages(runId, sourceId, which),
+    queryFn: ({ pageParam, signal }) =>
+      unwrap<SourcePassages>(
+        client.GET("/api/runs/{run_id}/sources/{source_id}/passages", {
+          params: {
+            path: { run_id: runId, source_id: sourceId },
+            query: { which, offset: pageParam, limit: PASSAGE_PAGE },
+          },
+          signal,
+        }),
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (last: SourcePassages) =>
+      last.offset + PASSAGE_PAGE < last.total ? last.offset + PASSAGE_PAGE : undefined,
+    enabled,
     staleTime: Infinity,
   });
 }

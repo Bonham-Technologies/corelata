@@ -453,6 +453,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/sources/{source_id}/passages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Source Passages
+         * @description One page of a source's passages the report does not cite (spec §10.3 Sources tab,
+         *     CRL-213): `read` those a model read in full, `not_read` those no model read in full, in the
+         *     order the run's coverage lists them (by score with a ranker), each with its text. 404 for an
+         *     unknown run or source, and for a run that recorded no coverage (a check, a run that delivered
+         *     no report, a run from before CRL-213).
+         */
+        get: operations["get_source_passages_api_runs__run_id__sources__source_id__passages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/trace": {
         parameters: {
             query?: never;
@@ -650,6 +674,58 @@ export interface components {
             level: "error" | "warning";
             /** Message */
             message: string;
+        };
+        /**
+         * CoverageCounts
+         * @description What the trace summary, `corelata trace` and the Sources tab show of a source's coverage.
+         */
+        CoverageCounts: {
+            /**
+             * Cited
+             * @description Passages a claim of the delivered report cites
+             */
+            cited: number;
+            /**
+             * Hidden
+             * @description Passages the document hides from its reader (CRL-137)
+             */
+            hidden: number;
+            /**
+             * Not Read Summarised
+             * @description Passages no model read in full, known to the writer only from the source's summary
+             */
+            not_read_summarised: number;
+            /**
+             * Not Read Withheld
+             * @description Passages no model read in full, left out by the writer's token budget
+             */
+            not_read_withheld: number;
+            /**
+             * Ordered By
+             * @description How the uncited passages are listed: by the ranker's score, by the lexical weighting's score (the ranker failed), or in document order (no ranker)
+             * @enum {string}
+             */
+            ordered_by: "ranker" | "lexical" | "document";
+            /**
+             * Passages
+             * @description The passages counted: every unit but the hidden ones and the uncited ones that read as instructions (`cited + read + not_read_summarised + not_read_withheld`)
+             */
+            passages: number;
+            /**
+             * Read
+             * @description Passages a model read in full that no claim cites
+             */
+            read: number;
+            /**
+             * Source Id
+             * @description The source, `src1`, `src2`, …
+             */
+            source_id: string;
+            /**
+             * Suspect Uncited
+             * @description Passages that read as instructions to an AI (CRL-137) that no claim cites; counted, never listed
+             */
+            suspect_uncited: number;
         };
         /** CreateDiscovery */
         CreateDiscovery: {
@@ -1035,6 +1111,37 @@ export interface components {
             issues: components["schemas"]["ConfigIssue"][];
             /** Ok */
             ok: boolean;
+        };
+        /**
+         * PassageView
+         * @description A passage of a source's coverage list with its text, as the Sources tab opens it.
+         */
+        PassageView: {
+            /**
+             * Locator
+             * @description Where it is in its source
+             */
+            locator: string;
+            /**
+             * Ref
+             * @description The passage, `<source_id>/<unit_id>`
+             */
+            ref: string;
+            /**
+             * Score
+             * @description Its score; absent when the run had no ranker
+             */
+            score?: number | null;
+            /**
+             * Text
+             * @description Its text, as ingested
+             */
+            text: string;
+            /**
+             * Why
+             * @description Why no model read it in full; on `not_read` only
+             */
+            why?: ("summarised" | "withheld") | null;
         };
         /** PriorJudgment */
         PriorJudgment: {
@@ -1641,6 +1748,34 @@ export interface components {
             text: string;
         };
         /**
+         * SourcePassages
+         * @description `GET /api/runs/{run_id}/sources/{source_id}/passages`: one page of a source's uncited
+         *     passages, in the order the coverage lists them.
+         */
+        SourcePassages: {
+            /** Items */
+            items: components["schemas"]["PassageView"][];
+            /** Offset */
+            offset: number;
+            /**
+             * Ordered By
+             * @enum {string}
+             */
+            ordered_by: "ranker" | "lexical" | "document";
+            /** Source Id */
+            source_id: string;
+            /**
+             * Total
+             * @description How many passages the whole list holds
+             */
+            total: number;
+            /**
+             * Which
+             * @enum {string}
+             */
+            which: "read" | "not_read";
+        };
+        /**
          * SourceStatement
          * @description What the analyst states about a source for its entry in the report (CRL-138). A stated
          *     value replaces whatever the writer or conveyor gives that field; a blank one is not stated
@@ -1844,6 +1979,8 @@ export interface components {
         };
         /** TraceSummary */
         TraceSummary: {
+            /** Coverage */
+            coverage?: components["schemas"]["CoverageCounts"][] | null;
             /** Error */
             error: string | null;
             /** Findings */
@@ -3713,6 +3850,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewResult"];
+                };
+            };
+            /** @description missing trusted header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description conflicts with the current data */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description upload too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the database or job queue is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_source_passages_api_runs__run_id__sources__source_id__passages_get: {
+        parameters: {
+            query?: {
+                which?: "read" | "not_read";
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourcePassages"];
                 };
             };
             /** @description missing trusted header */
