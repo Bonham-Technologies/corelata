@@ -700,10 +700,11 @@ in each claim with evidence and looks for each in the claim's quotes (a quoted v
 where its unit gives it too) and the full text of each cited unit it does not quote. A month the
 evidence names without its year matches when the year appears in the cited sources or their
 date; a hedge ("about", "more than") allows rounding or one side. Ordinals, section, table and
-clause numbers, unit refs, claim and rule ids, times, number words and numbers after a label word
-("source 2", "ICD 203") are not read. Every value found nowhere is recorded per claim in the
-delivered report's `metadata.figures` (`unmatched_values`) and shown on the review screen's
-Claims tab; a check run records the same. By default it is a flag for the reviewer. A profile's
+clause numbers, unit refs, claim and rule ids and times are not read; in a claim, neither are
+number words nor a number after a label word ("source 2", "ICD 203"), while the evidence is read
+with both, so "Six trains" in a unit matches a claim's "6 trains". Every value found nowhere is
+recorded per claim in the delivered report's `metadata.figures` (`unmatched_values`) and shown on
+the review screen's Claims tab; a check run records the same. By default it is a flag for the reviewer. A profile's
 `figure_check: fail` (absent from the pack's dump and hash while `flag`) fails `icd203.tc.8`, as
 an engine check routed to the writer, for each claim with such a value (`engine check: figure not
 in cited evidence: 14,800 (c3)`), on a degraded audit too; the loop sends the draft back as for

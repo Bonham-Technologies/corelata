@@ -18,8 +18,10 @@ year of the evidence is never such a value ("about 2,000" is not "In 2024").
 
 Not read, so never flagged: a number touching a letter, "_" or "/" (src2/u14, c3, icd203, 1st),
 part of a dotted chain or a time (3.2.1, tc.8, 14:00), cut by a comma (a truncated "14,8"), after a
-hyphen that follows a letter (COVID-19), or after a label word (section 3, No. 5, ICD 203, Table
-2, source 2). Number words are read only in the evidence: "two sources agree" is no figure.
+hyphen that follows a letter (COVID-19), or, in a claim, after a label word (section 3, No. 5, ICD
+203, Table 2; "source 2" and "report 3" only for a plain number of two digits at most, since
+"reports 14,800" is a figure). The evidence is read without the label rule, and number words are
+read only there: "two sources agree" is no figure in a claim, "Six trains" is one in evidence.
 
 Soft values never fail a rule and are worded more gently on the Claims tab: every unmatched value
 of a `judgment` claim, and `derived` values, a number the claim works out from two of its
@@ -75,18 +77,26 @@ _MAGNITUDE = re.compile(r"\s+(?P<word>thousand|million|billion|trillion)\b", re.
 _SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
 _SUFFIX = {"k": (1e3,), "m": (1.0, 1e6), "mn": (1e6,), "bn": (1e9,)}
 _WORD = re.compile(r"[^\W\d_]+|§")
+# Words that number what follows them in a claim ("section 3", "ICD 203"): the number is a label,
+# not a figure. Singular only: "sections 3 and 4" is rare, and plurals are reporting verbs too
+# ("the operator reports 14,800").
 _LABEL_WORDS = (
-    "§ annex app appendix art article articles ch chap chapter chapters claim claims"
-    " clause fig figs figure figures hypothesis icd item items judgment level line no nos"
-    " number option p page pages para paragraph paragraphs paras phase pp report reports"
-    " resolution rule rules sec section sections source sources step table tables tier"
-    " unit version vol volume"
+    "§ annex app appendix art article ch chap chapter clause fig hypothesis icd item judgment"
+    " no nos option p page para paragraph phase pp resolution rule sec section step table"
+    " tier version vol volume"
 )
 _LABELS = frozenset(_LABEL_WORDS.split())
+# Also verbs ("they claim 300", "the operator reports ..."): a label only before a plain number
+# of at most two digits ("source 2", "report 3", "claim 4", "figure 5").
+_SHORT_LABELS = frozenset(["claim", "figure", "report", "source"])
+# How far back a number's label, hedge or hyphen is looked for (keeps a parse linear).
+_LOOKBACK = 60
 _APPROX_WORDS = "about around roughly approximately approx nearly almost some circa c estimated"
 _APPROX = frozenset(_APPROX_WORDS.split())
-_AT_LEAST = ("more than", "over", "at least", "above", "upwards of", "in excess of")
-_AT_MOST = ("less than", "fewer than", "under", "up to", "at most", "below")
+_AT_LEAST = tuple(
+    f" {p}" for p in ("more than", "over", "at least", "above", "upwards of", "in excess of")
+)
+_AT_MOST = tuple(f" {p}" for p in ("less than", "fewer than", "under", "up to", "at most", "below"))
 _NUMBER_WORDS = (
     "zero one two three four five six seven eight nine ten eleven twelve thirteen"
     " fourteen fifteen sixteen seventeen eighteen nineteen twenty"
@@ -119,8 +129,8 @@ class Value:
     date: tuple[int | None, int | None, int | None] = (None, None, None)  # year, month, day
 
 
-def _previous_words(text: str, start: int, n: int = 3) -> list[str]:
-    return [w.casefold() for w in _WORD.findall(text[max(0, start - 40) : start])][-n:]
+def _previous_words(head: str, n: int = 3) -> list[str]:
+    return [w.casefold() for w in _WORD.findall(head)][-n:]
 
 
 def _dates(text: str) -> tuple[list[tuple[int, Value]], str]:
@@ -149,17 +159,25 @@ def _significant(digits: str, decimals: str) -> int:
     return max(1, len(whole))
 
 
-def _numbers(blanked: str) -> list[tuple[int, Value]]:
+def _labelled(words: list[str], head: str, digits: str, plain: bool) -> bool:
+    """The number is a label's ("section 3", "source 2"), not a figure."""
+    touching = head.rstrip(" .")[-1:]
+    if not words or not (touching.isalpha() or touching == "§"):
+        return False
+    if words[-1] in _LABELS:
+        return True
+    return words[-1] in _SHORT_LABELS and plain and len(digits) <= 2
+
+
+def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
     found: list[tuple[int, Value]] = []
     for m in _NUMBER.finditer(blanked):
         start, end = m.span()
-        before = blanked[:start].rstrip()
+        head = blanked[max(0, start - _LOOKBACK) : start]
+        before = head.rstrip()
         if before[-1:] in "-–" and before[-2:-1].isalpha():  # COVID-19, F-16
             continue
-        words = _previous_words(blanked, start)
-        touching = blanked[:start].rstrip(" .")[-1:]
-        if words and words[-1] in _LABELS and (touching.isalpha() or touching == "§"):
-            continue
+        words = _previous_words(head)
         digits, dec, suffix = (
             m.group("int").replace(",", ""),
             m.group("dec") or "",
@@ -176,10 +194,12 @@ def _numbers(blanked: str) -> list[tuple[int, Value]]:
             written += mag.group()
         elif pct := _PERCENT.match(blanked, end):
             written += pct.group()
-        lead = " ".join(words[-2:])
+        plain = written == m.group() and "," not in digits and not dec and not suffix
+        if labels and _labelled(words, head, digits, plain):
+            continue
+        lead = " " + " ".join(words[-2:])  # whole words: "turnover 5,000" is not "over 5,000"
         side = 1 if lead.endswith(_AT_LEAST) else -1 if lead.endswith(_AT_MOST) else 0
         rounded = rounded or bool(words and words[-1] in _APPROX)
-        plain = written == m.group() and "," not in digits and not dec and not suffix
         year = plain and len(digits) == 4 and 1900 <= int(digits) <= 2100
         found.append(
             (
@@ -197,10 +217,11 @@ def _numbers(blanked: str) -> list[tuple[int, Value]]:
     return found
 
 
-def claim_values(text: str) -> list[Value]:
-    """The figures a claim states, in order (module docstring)."""
+def claim_values(text: str, *, labels: bool = True) -> list[Value]:
+    """The figures a claim states, in order (module docstring). `labels=False` (the evidence)
+    reads a number after a label word too: an extra evidence value can only clear a flag."""
     dates, blanked = _dates(text)
-    return [v for _, v in sorted(dates + _numbers(blanked), key=lambda p: p[0])]
+    return [v for _, v in sorted(dates + _numbers(blanked, labels), key=lambda p: p[0])]
 
 
 @dataclass
@@ -219,7 +240,7 @@ class _Evidence:
         return self.counted + self.words
 
     def add(self, text: str) -> None:
-        values = claim_values(text)
+        values = claim_values(text, labels=False)
         for v in values:
             self.numbers += v.numbers
             if v.kind == "number":

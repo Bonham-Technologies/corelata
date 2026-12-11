@@ -227,3 +227,51 @@ def test_derived_values_allow_a_hedge_and_a_zero_operand():
 def test_a_quote_from_a_unit_the_run_does_not_hold_lends_nothing():
     claim = _fact("c1", "41 trains", "src2/u2", quotes=[("src9/u1", "41 trains")])
     assert _unmatched(claim) == {"c1": ["41"]}
+
+
+@pytest.mark.parametrize(
+    ("claim", "evidence", "unmatched"),
+    [
+        # a reporting verb before a figure: read in the claim, and in the evidence
+        (
+            "The operator reports 14,800 containers.",
+            "The terminal log counts 2,950 containers.",
+            {"c1": ["14,800"]},
+        ),
+        (
+            "The terminal handled 14,800 containers.",
+            "The operator reports 14,800 containers handled.",
+            {},
+        ),
+        ("Casualties were 3,000.", "The ministry claims 3,000 casualties.", {}),
+        ("The ministry claims 300 casualties.", "It counted 250 casualties.", {"c1": ["300"]}),
+        ("Figures show 40 percent more.", "Traffic rose 30 percent.", {"c1": ["40 percent"]}),
+        # a label in the evidence is read as a number too, which only clears flags
+        ("The plan has 3 phases.", "See phase 3 of the plan.", {}),
+        # whole words: "turnover 5,000" is no "over 5,000"
+        ("A turnover 5,000 strong.", "A turnover of 6,000.", {"c1": ["5,000"]}),
+    ],
+)
+def test_reporting_verbs_are_no_labels_and_evidence_is_read_whole(claim, evidence, unmatched):
+    src = text_source("src1", evidence)
+    assert _unmatched(_fact("c1", claim, "src1/u1"), sources=[src]) == unmatched
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["as sources 2 and 3 say", "in reports 12-14", "rules 4 and 5", "sections 3 and 4"],
+)
+def test_a_plural_word_before_a_number_is_no_label(text):
+    # plurals are reporting verbs too ("reports 14,800"), so their numbers are read; a claim
+    # citing "sources 2 and 3" gets a reviewer's note at worst, never a missed figure
+    assert _values(text) != []
+
+
+def test_a_long_unit_of_numbers_parses_in_linear_time():
+    import time
+
+    # a 1.1 MB unit: about a second; reading back from each number's start took ten
+    text = " ".join(f"{n:,}" for n in range(1000, 160000))
+    started = time.perf_counter()
+    assert len(claim_values(text, labels=False)) == 159000
+    assert time.perf_counter() - started < 5
