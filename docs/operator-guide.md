@@ -49,9 +49,41 @@ corelata-<version>/
 ## 3. Install
 
 Each version is published as a GitHub release of the `Bonham-Technologies/corelata` repository
-(`corelata-<version>-linux-amd64.tar`, its `.sha256`, the manifest, and a `SHA256SUMS` that
-covers the tar and the manifest); your vendor hands you these files, since the air-gapped host
-cannot fetch them.
+with five files; your vendor hands you these, since the air-gapped host cannot fetch them:
+
+| File | What it is for |
+| --- | --- |
+| `corelata-<version>-linux-amd64.tar` | the bundle: everything you install (section 1) |
+| `corelata-<version>-linux-amd64.tar.sha256` | the tar's SHA-256, to check the copy you carried in |
+| `corelata-<version>-manifest.json` | the bundle's manifest, readable without unpacking the tar: version, commit, image ids, packs |
+| `corelata-<version>.spdx.json` | a software bill of materials (SPDX) for the repository's dependencies at the release |
+| `SHA256SUMS` | the release's checksums: one line for each of the four files above |
+
+The release's `SHA256SUMS` is not the bundle's own `SHA256SUMS` inside the tar (section 1): the
+release's covers the five downloads, the bundle's covers every file you unpack, and
+`./install.sh` checks only the bundle's.
+
+**Before you carry the files in**, on a machine with internet access and the GitHub CLI, check
+that GitHub Actions built each file from this repository. Every release asset has a signed build
+provenance attestation:
+
+```sh
+sha256sum -c SHA256SUMS
+gh attestation verify corelata-<version>-linux-amd64.tar --repo Bonham-Technologies/corelata
+```
+
+Run the `gh attestation verify` line for each file you want to check. Inside the air gap you can
+still check the checksums (`sha256sum -c SHA256SUMS`, or the tar's `.sha256` in step 1), but they
+only prove the copy matches what you carried in. To check the attestation itself offline, save it
+and GitHub's trusted root on the connected machine and carry them in with the release:
+
+```sh
+gh attestation download corelata-<version>-linux-amd64.tar --repo Bonham-Technologies/corelata
+gh attestation trusted-root > trusted_root.jsonl
+# inside the air gap; the bundle is the .jsonl file the download wrote, named by the tar's digest
+gh attestation verify corelata-<version>-linux-amd64.tar --repo Bonham-Technologies/corelata \
+  --bundle sha256:<digest>.jsonl --custom-trusted-root trusted_root.jsonl
+```
 
 1. Check the copy, then unpack it:
 
