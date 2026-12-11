@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from corelata import __version__
+from corelata import __version__, exports
 from corelata.cli import _load_run, main, render_outputs
+from corelata.exports import render_report
 from corelata.render.docx import RenderError
 from corelata.render.outline import DEGRADATION_TITLE
 from corelata.standards.loader import BUILTIN_PACKS_DIR
@@ -604,6 +605,19 @@ def test_report_renders_only_the_requested_format(run_dir, tmp_path, capsys):
     }
     with pytest.raises(ValueError, match="unknown report format 'rtf'"):
         render_outputs(record, pack, with_claim_ids=False, formats=("rtf",))
+
+
+def test_render_report_is_one_report_file_without_the_trace(run_dir, rejected_dir, monkeypatch):
+    """CRL-187: the same bytes `render_outputs` gives `report.<fmt>`, no trace built."""
+    record, pack = _load_run(run_dir)
+    full = render_outputs(record, pack, with_claim_ids=False, formats=("md",))["report.md"]
+    monkeypatch.setattr(exports, "_trace_files", lambda r: pytest.fail("trace built"))
+    assert render_report(record, pack, "md", with_claim_ids=False) == full
+    with pytest.raises(ValueError, match="unknown report format 'rtf'"):
+        render_report(record, pack, "rtf", with_claim_ids=False)
+    rejected, rejected_pack = _load_run(rejected_dir)
+    with pytest.raises(ValueError, match="no report"):
+        render_report(rejected, rejected_pack, "md", with_claim_ids=False)
 
 
 def test_the_html_export_declares_the_profiles_language(run_dir):
