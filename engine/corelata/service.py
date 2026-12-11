@@ -1238,26 +1238,24 @@ async def source_passages(
     limit: int,
 ) -> SourcePassages:
     """One page of a source's uncited passages (CRL-213) in the order its coverage lists them,
-    each with its text: the coverage entry of that source alone, then the page's units alone
-    (CRL-124). NotFoundError for an unknown run, and for a run or source with no coverage (a
-    check, a run that delivered no report, a run from before CRL-213)."""
+    each with its text: the page's slice of that source's list alone, cut in the database, then
+    the page's units alone (CRL-124). NotFoundError for an unknown run, and for a run or source
+    with no coverage (a check, a run that delivered no report, a run from before CRL-213)."""
     async with db.session() as s:
         await runs.require_run(s, run_id)
-        coverage = await records.source_coverage(s, run_id, source_id)
-        if coverage is None:
+        page = await records.coverage_page(s, run_id, source_id, which, offset=offset, limit=limit)
+        if page is None:
             raise runs.NotFoundError(f"run {run_id} has no passage coverage for source {source_id}")
-        listed = coverage.read if which == "read" else coverage.not_read
-        page = listed[offset : offset + limit]
         units: dict[str, tuple[str, str]] = {}
-        if page:
-            for source in await records.load_sources(s, run_id, refs=[p.ref for p in page]):
+        if page.items:
+            for source in await records.load_sources(s, run_id, refs=[p.ref for p in page.items]):
                 units |= {f"{source.id}/{u.id}": (u.locator, u.text) for u in source.units}
     return SourcePassages(
         source_id=source_id,
         which=which,
-        total=len(listed),
+        total=page.total,
         offset=offset,
-        ordered_by=coverage.ordered_by,
+        ordered_by=page.ordered_by,
         items=[
             PassageView(
                 ref=p.ref,
@@ -1266,7 +1264,7 @@ async def source_passages(
                 score=p.score,
                 why=getattr(p, "why", None),
             )
-            for p in page
+            for p in page.items
             if p.ref in units
         ],
     )

@@ -131,8 +131,13 @@ async def test_a_page_reads_that_sources_coverage_and_the_pages_units_alone(api)
     assert len(unit_reads) == 1, unit_reads
     bound = {v for v in _values(unit_reads[0][1]) if isinstance(v, str)}
     assert {"u1", "u2", "u3"} <= bound and "u4" not in bound
-    stage_reads = [st for st, _ in seen if re.search(r"\bFROM stage_result\b", st)]
-    assert len(stage_reads) == 1 and "jsonb_path_query_first" in stage_reads[0]
+    stage_reads = [(st, p) for st, p in seen if re.search(r"\bFROM stage_result\b", st)]
+    assert len(stage_reads) == 1, stage_reads
+    [(statement, parameters)] = stage_reads
+    # the page is cut in the database, from bound values alone: nothing formatted into the SQL
+    assert "jsonb_path_query_first" in statement and "jsonb_path_query_array" in statement
+    assert "src2" not in statement and "not_read" not in statement
+    assert {"src2", "not_read", 0, 2} <= set(_values(parameters))
 
 
 async def test_bad_paging_values_are_refused(api):
@@ -180,8 +185,8 @@ async def test_a_check_run_has_no_coverage(api):
 
 
 async def test_a_page_of_a_50000_passage_list_leaves_the_loop_free(api):
-    """A source at `ingest.max_units_per_source` lists ~3 MB of coverage: a page selects that
-    source's entry in the database and parses it off the event loop."""
+    """A source at `ingest.max_units_per_source` lists ~3 MB of coverage: a page selects its
+    slice of that source's list in the database, so Python validates 50 entries, not 50,000."""
     run_id = await _run(api)
     rows = [
         {"ref": f"src2/u{i}", "score": round(1 / i, 6), "why": "summarised"}

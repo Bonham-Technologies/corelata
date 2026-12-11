@@ -2,11 +2,13 @@
 from stored rows). `load_record` rebuilds the `RunRecord` that `corelata run` would have
 written; `save_outcome` stores what a finished (or cancelled, or failed) run produced."""
 
-import asyncio
 import uuid
 from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Literal
 
-from sqlalchemy import Text, func, literal_column, select
+from pydantic import TypeAdapter
+from sqlalchemy import Integer, Text, bindparam, func, literal_column, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from corelata.llm.agent import CallLog
@@ -23,7 +25,7 @@ from corelata.schema import (
     Source,
     SourceKind,
 )
-from corelata.schema.coverage import SourceCoverage
+from corelata.schema.coverage import CoveredPassage, Ordering, UnreadPassage
 from corelata.schema.source import lowest_tier
 from corelata.stages.structure import REPORT_ID
 from corelata.store import runs
@@ -95,29 +97,67 @@ async def unit_counts(s: AsyncSession, run_id: uuid.UUID) -> dict[str, UnitCount
     }
 
 
-# CRL-213: one source's entry of the `rendering` stage output's `coverage`, picked in the database
+# CRL-213: one source's entry of the `rendering` stage output's `coverage`, and a page of one of
+# its lists, picked in the database: Python never sees the rest of a list that can run to
+# `ingest.max_units_per_source` entries (~3 MB), so a page validates at most a page of entries
 _ONE_SOURCE = literal_column("'$.coverage[*] ? (@.source_id == $sid)'::jsonpath")
+_SLICE = literal_column("'$[$from to $to]'::jsonpath")
+_COVERED = TypeAdapter(list[CoveredPassage])
+_UNREAD = TypeAdapter(list[UnreadPassage])
 
 
-async def source_coverage(
-    s: AsyncSession, run_id: uuid.UUID, source_id: str
-) -> SourceCoverage | None:
-    """One source's coverage (CRL-213), selected from the run's `rendering` stage output by a
-    JSON path so the other sources' lists are never read; None when the run recorded none, or
-    none for that source."""
-    found = await s.scalar(
+@dataclass(frozen=True)
+class CoveragePage:
+    ordered_by: Ordering
+    total: int  # the whole list's length
+    items: list[CoveredPassage] | list[UnreadPassage]
+
+
+async def coverage_page(
+    s: AsyncSession,
+    run_id: uuid.UUID,
+    source_id: str,
+    which: Literal["read", "not_read"],
+    *,
+    offset: int,
+    limit: int,
+) -> CoveragePage | None:
+    """A page of one source's `read` or `not_read` list (CRL-213), with the list's length, from
+    the run's latest `rendering` stage output; None when the run recorded no coverage, or none for
+    that source. The source, the list and the page's bounds are bound parameters; a page past the
+    end is empty."""
+    entry = (
         select(
             func.jsonb_path_query_first(
                 StageResultRow.output, _ONE_SOURCE, func.jsonb_build_object("sid", source_id)
-            ).cast(Text)  # parsed off the event loop: a source of 50,000 units lists ~3 MB
+            ).label("entry")
         )
         .where(StageResultRow.run_id == run_id, StageResultRow.stage == RunState.RENDERING.value)
         .order_by(StageResultRow.ordinal.desc())
         .limit(1)
+        .subquery()
     )
-    if found is None:
+    listed = entry.c.entry.op("->")(bindparam("which", which, type_=Text))
+    bounds = func.jsonb_build_object(
+        "from",
+        bindparam("first", offset, type_=Integer),
+        "to",
+        bindparam("last", offset + limit - 1, type_=Integer),
+    )
+    row = (
+        await s.execute(
+            select(
+                entry.c.entry.op("->>")(bindparam("key", "ordered_by", type_=Text)),
+                func.jsonb_array_length(listed),
+                func.jsonb_path_query_array(listed, _SLICE, bounds).cast(Text),
+            )
+        )
+    ).one_or_none()
+    if row is None or row[0] is None:
         return None
-    return await asyncio.to_thread(SourceCoverage.model_validate_json, found)
+    ordered_by, total, page = row
+    adapter = _UNREAD if which == "not_read" else _COVERED
+    return CoveragePage(ordered_by=ordered_by, total=total, items=adapter.validate_json(page))
 
 
 async def load_report(s: AsyncSession, run_id: uuid.UUID) -> tuple[RunState, Report | None]:
