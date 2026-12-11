@@ -194,14 +194,18 @@ def apply_engine_checks(
             # a figure the evidence does not give is never hidden behind the auditor's text.
             ids = set(f.claim_ids) | set(bad_quotes) | set(bad_support) | set(bad_figures)
             added = [*bad_quotes.values(), *bad_support.values(), *bad_figures.values()]
-            problems = "; ".join(p for found in added for p in found)
+            # a check of an edited report (CRL-168) runs these checks twice, on the analyst's
+            # sentences and then on the whole report: a problem already named is not named again
+            problems = "; ".join(p for found in added for p in found if p not in f.evidence)
+            evidence = f.evidence
+            if problems:
+                evidence = (
+                    f"{evidence}; {ENGINE_CHECK}{problems}"
+                    if evidence
+                    else f"{ENGINE_CHECK}{problems}"
+                )
             f = f.model_copy(
-                update={
-                    "evidence": f"{f.evidence}; {ENGINE_CHECK}{problems}"
-                    if f.evidence
-                    else f"{ENGINE_CHECK}{problems}",
-                    "claim_ids": [cid for cid in order if cid in ids],
-                }
+                update={"evidence": evidence, "claim_ids": [cid for cid in order if cid in ids]}
             )
         out.append(f)
     return out

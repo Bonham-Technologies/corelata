@@ -115,6 +115,9 @@ def test_figures_join_the_verifiers_problems_and_an_auditors_failure(pack):
         f"c2 overstates; {ENGINE_CHECK}figure not in cited evidence: 55 percent (c1)"
     )
     assert kept.claim_ids == ["c1", "c2"] and kept.recommendation == ""
+    # run again over its own output (an edited report's second pass), nothing is added twice
+    [again] = apply_engine_checks(DRIFT, [kept], pack, figures=figures)
+    assert again.evidence == kept.evidence
 
 
 def test_with_tc8_disabled_or_minor_a_figure_neither_crashes_nor_loops(make_ctx, pack):
@@ -234,3 +237,9 @@ async def test_a_check_of_an_edited_report_runs_the_same_figure_check(
     [figure] = rec.report.metadata.figures
     assert figure.unmatched_values == ["55 percent"]
     assert "icd203.tc.8@0" in rec.report.metadata.open_findings
+    # checked on the analyst's sentences and again on the whole report, it is named once
+    [tc8] = [f for f in rec.findings if f.rule_id == "icd203.tc.8"]
+    assert (
+        tc8.evidence
+        == f"{ENGINE_CHECK}figure not in cited evidence: 55 percent ({figure.claim_id})"
+    )
