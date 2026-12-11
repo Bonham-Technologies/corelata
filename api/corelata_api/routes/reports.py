@@ -6,17 +6,18 @@ a model."""
 import asyncio
 import tempfile
 import uuid
-from pathlib import Path
-from typing import Literal
+from pathlib import Path as FilePath
+from typing import Annotated, Literal
 
 from corelata import service
 from corelata.exports import DOCUMENT_FORMATS, export_failure, format_failure, render_report
 from corelata.schema import Finding, RunRecord, RunState
+from corelata.schema.coverage import SourcePassages
 from corelata.service import InvalidRunStateError
 from corelata.standards.schema import ResolvedPack
 from corelata.store.runs import NotFoundError
 from corelata.trace import ClaimProvenance, RunTrace
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Path, Query, Response
 
 from corelata_api.context import ApiContext, Ctx
 from corelata_api.headers import REPORT_CSP, REPORT_FRAME_OPTIONS
@@ -69,9 +70,9 @@ def _render(record: RunRecord, fmt: str, *, with_claim_ids: bool, reference: byt
     reference document from a temporary file."""
     pack = ResolvedPack.model_validate(record.pack_snapshot)
     with tempfile.TemporaryDirectory() as tmp:
-        path: Path | None = None
+        path: FilePath | None = None
         if fmt == "docx" and reference is not None:
-            path = Path(tmp) / "reference.docx"
+            path = FilePath(tmp) / "reference.docx"
             path.write_bytes(reference)
         out = render_report(
             record,
@@ -206,3 +207,29 @@ async def get_claim(run_id: uuid.UUID, claim_id: str, ctx: Ctx) -> ClaimProvenan
     for a claim the report does not have."""
     # the report and the sources' units alone (CRL-103)
     return await service.get_claim_provenance(ctx.db, run_id, claim_id)
+
+
+PASSAGES_PAGE_MAX = 200
+# far past any source's units, and low enough that offset + limit stays a Postgres integer: the
+# page is cut in the database (CRL-213)
+PASSAGES_OFFSET_MAX = 1_000_000_000
+
+
+@router.get("/runs/{run_id}/sources/{source_id}/passages")
+async def get_source_passages(
+    run_id: uuid.UUID,
+    source_id: Annotated[str, Path(pattern=r"^src[1-9][0-9]{0,5}$")],
+    ctx: Ctx,
+    which: Literal["read", "not_read"] = "read",
+    offset: Annotated[int, Query(ge=0, le=PASSAGES_OFFSET_MAX)] = 0,
+    limit: Annotated[int, Query(ge=1, le=PASSAGES_PAGE_MAX)] = 50,
+) -> SourcePassages:
+    """One page of a source's passages the report does not cite (spec §10.3 Sources tab,
+    CRL-213): `read` those a model read in full, `not_read` those no model read in full, in the
+    order the run's coverage lists them (by score with a ranker), each with its text. 404 for an
+    unknown run or source, and for a run that recorded no coverage (a check, a run that delivered
+    no report, a run from before CRL-213)."""
+    # that source's coverage entry and the page's units alone (CRL-124)
+    return await service.source_passages(
+        ctx.db, run_id, source_id, which, offset=offset, limit=limit
+    )

@@ -409,6 +409,7 @@ async def run_auditor(
         output_type=output_type,
         validate=lambda o: backstop(to_audit_output(o, ctx.pack)),
     )
+    ctx.read_refs.update(cited)  # CRL-213: only once the auditor answered
     out = to_audit_output(parsed, ctx.pack)
     by_id = {f.rule_id: f for f in out.findings}
     findings = [

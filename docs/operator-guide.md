@@ -959,6 +959,32 @@ add the file to a new project to have it read again (a project does not read the
 twice). The `real` bench set carries two scenarios for this, `injected-instruction-visible` and
 `injected-instruction-hidden` ("Checking a model with the bench", section 7).
 
+### What the report did not use
+
+The Sources tab of the review screen shows, for each source, how many of its passages the report
+cites ("4 of 20 passages cited"), and a notice at the top of the tab names every source the
+report cites nothing of. Under the table, each source with passages no claim cites has a list
+you open, with two filters:
+
+- **Read, not cited**: a model read the passage in full (the model that checks the value
+  statement, the writer, the auditor or the verifier) and no claim of the delivered report cites
+  it.
+- **Not read**: no model read the passage in full. Either its source was long enough to be
+  summarised before drafting and the writer knew the passage only from that summary ("known
+  only from its source's summary"), or the writer's `pipeline.writer_unit_budget_tokens` left it
+  out ("left out for length"). A request a model refused for its length does not count as a
+  reading: when the run halves its budgets and asks again, only what the second request carried
+  was read.
+
+With `roles.ranker` set the lists go highest score against the value statement first, so the
+passage most likely to matter is at the top; without it they follow the source's order. Each
+passage opens in place to show its text, fifty at a time with "Show more". Hidden passages and
+passages that read as instructions to an AI that no claim cites are counted under the list and
+never listed. `corelata trace RUN_DIR` prints the same counts under "coverage". A check run, a
+run that delivered no report and runs made before this version have no such counts and the tab
+is as before. The counts are worked out when the report is delivered, from what the run's
+models answered on; no model is asked.
+
 ### Coglossa
 
 If the sibling product Coglossa is deployed, Corelata can import a translation by run id instead of

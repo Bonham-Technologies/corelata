@@ -9,6 +9,7 @@ import type {
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
 import { plural } from "../../lib/words";
+import { coverageText, UncitedPassages, UncitedSources } from "./SourceCoverage";
 
 /** What the Notes column says about a source: a Coglossa export's reliability tier (CRL-96),
  * whether it was summarised before drafting, and whether it was read from a scan (CRL-95). */
@@ -103,8 +104,16 @@ export function SourcesTab({ runId }: { runId: string }) {
   const summary = trace.data!.summary;
   const entries = new Map((report.data?.sources ?? []).map((e) => [e.source_id, e]));
   const basis = report.data?.metadata.marking;
+  // CRL-213: absent for a check, a run that delivered no report, and runs before it
+  const coverage = new Map((summary.coverage ?? []).map((c) => [c.source_id, c]));
+  const uncited = (summary.coverage ?? []).some(
+    (c) => c.read + c.not_read_summarised + c.not_read_withheld > 0,
+  );
   return (
     <div className="sources-tab">
+      {summary.coverage ? (
+        <UncitedSources coverage={summary.coverage} sources={summary.sources} />
+      ) : null}
       <p className="muted">
         Standards pack {summary.pack_name} ({summary.pack_hash.slice(0, 12)})
         {summary.profile ? `, team profile ${summary.profile}` : ""}
@@ -123,6 +132,7 @@ export function SourcesTab({ runId }: { runId: string }) {
             <th>Kind</th>
             <th>SHA-256</th>
             <th>Units</th>
+            {coverage.size ? <th>Cited</th> : null}
             <th>Notes</th>
             <th>Source reference</th>
           </tr>
@@ -144,6 +154,9 @@ export function SourcesTab({ runId }: { runId: string }) {
               <td>
                 {s.units} unit{s.units === 1 ? "" : "s"}
               </td>
+              {coverage.size ? (
+                <td>{coverage.has(s.id) ? coverageText(coverage.get(s.id)!) : ""}</td>
+              ) : null}
               <td>
                 {notes(s)}
                 {flags(s).map((flag) => (
@@ -187,6 +200,16 @@ export function SourcesTab({ runId }: { runId: string }) {
           ))}
         </tbody>
       </table>
+      {uncited ? (
+        <section aria-label="Passages not cited" className="coverage-sources">
+          <h3>Passages the report does not cite</h3>
+          {summary.sources.map((s) =>
+            coverage.has(s.id) ? (
+              <UncitedPassages key={s.id} runId={runId} source={s} counts={coverage.get(s.id)!} />
+            ) : null,
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }

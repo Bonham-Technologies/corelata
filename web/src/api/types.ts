@@ -191,3 +191,7 @@ export type ClaimVerification = {
   prompt_version: number;
   model: string;
 };
+/** CRL-213: a source's passage coverage, and one page of its uncited passages. */
+export type CoverageCounts = S["CoverageCounts"];
+export type SourcePassages = S["SourcePassages"];
+export type PassageView = S["PassageView"];

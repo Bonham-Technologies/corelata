@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Any, BinaryIO, Protocol
+from typing import Any, BinaryIO, Literal, Protocol
 
 from pydantic import ValidationError
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -52,6 +52,7 @@ from corelata.schema import (
     SourceStatement,
     Usage,
 )
+from corelata.schema.coverage import PassageView, SourcePassages
 from corelata.schema.review import accept_blockers, disputed_findings, marks_view
 from corelata.stages.marking import missing_marking_errors
 from corelata.stages.stated import statement_errors
@@ -1225,6 +1226,48 @@ async def get_run_trace(db: Database, run_id: uuid.UUID) -> RunTrace:
         record = await records.load_record(s, run_id, with_io=False, with_units=False)
         units = await records.unit_counts(s, run_id)
     return await asyncio.to_thread(run_trace, record, units)
+
+
+async def source_passages(
+    db: Database,
+    run_id: uuid.UUID,
+    source_id: str,
+    which: Literal["read", "not_read"],
+    *,
+    offset: int,
+    limit: int,
+) -> SourcePassages:
+    """One page of a source's uncited passages (CRL-213) in the order its coverage lists them,
+    each with its text: the page's slice of that source's list alone, cut in the database, then
+    the page's units alone (CRL-124). NotFoundError for an unknown run, and for a run or source
+    with no coverage (a check, a run that delivered no report, a run from before CRL-213)."""
+    async with db.session() as s:
+        await runs.require_run(s, run_id)
+        page = await records.coverage_page(s, run_id, source_id, which, offset=offset, limit=limit)
+        if page is None:
+            raise runs.NotFoundError(f"run {run_id} has no passage coverage for source {source_id}")
+        units: dict[str, tuple[str, str]] = {}
+        if page.items:
+            for source in await records.load_sources(s, run_id, refs=[p.ref for p in page.items]):
+                units |= {f"{source.id}/{u.id}": (u.locator, u.text) for u in source.units}
+    return SourcePassages(
+        source_id=source_id,
+        which=which,
+        total=page.total,
+        offset=offset,
+        ordered_by=page.ordered_by,
+        items=[
+            PassageView(
+                ref=p.ref,
+                locator=units[p.ref][0],
+                text=units[p.ref][1],
+                score=p.score,
+                why=getattr(p, "why", None),
+            )
+            for p in page.items
+            if p.ref in units
+        ],
+    )
 
 
 async def get_claim_provenance(db: Database, run_id: uuid.UUID, claim_id: str) -> ClaimProvenance:

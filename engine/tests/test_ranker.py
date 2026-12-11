@@ -108,7 +108,15 @@ def _digest(text: str) -> str:
 
 def _fingerprint(cfg, record: RunRecord, backend: FakeBackend) -> tuple[str, str, str]:
     requests = json.dumps([r.model_dump(mode="json") for r in backend.requests], sort_keys=True)
-    trace = record.model_copy(update={"corelata_version": "-"}).model_dump_json()
+    # CRL-213 added the `rendering` stage output's `coverage` key to every report run; set it
+    # aside, as `corelata_version` is, so the pin still proves that nothing else changed
+    stages = [
+        s.model_copy(update={"output": {k: v for k, v in s.output.items() if k != "coverage"}})
+        if s.stage == "rendering" and s.output
+        else s
+        for s in record.stages
+    ]
+    trace = record.model_copy(update={"corelata_version": "-", "stages": stages}).model_dump_json()
     return config_hash(cfg), _digest(requests), _digest(trace)
 
 

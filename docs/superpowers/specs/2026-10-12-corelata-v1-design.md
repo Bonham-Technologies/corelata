@@ -862,6 +862,17 @@ child_state}`), computed by three statements for the whole list. `RunSummary` ca
 `review_decision` and `review_child_state` from the stored decision. `SystemInfo` carries
 `logout_url`. No new route.
 
+CRL-213 amendment (source coverage): `TraceSummary.coverage` (on `GET /runs/{id}/trace`) lists, per
+source of a report run that delivered a report, the counts of its passages the report cites, those
+a model read in full that no claim cites, those no model read in full (known only from the
+source's summary, or left out for length), and its hidden and uncited-suspect passages; it is
+absent for a check, a run that delivered no report and runs before CRL-213. A new route,
+`GET /runs/{id}/sources/{source_id}/passages?which=read|not_read&offset=&limit=` (limit 1 to 200,
+default 50; `source_id` `src<n>`), answers one page of that source's uncited passages with their
+text, in the coverage's order. A run or source with no recorded coverage is a 404, not a 409: the
+route names a list that does not exist, whatever the run's state. The engine computes the
+coverage at delivery with no model call (`docs/trace-format.md`, "Source coverage").
+
 ### §10.2 CLI
 
 `corelata ingest`, `discover`, `run`, `report`, `trace`, `review`, `pack validate|show|diff`, `profile extract`, `doctor`, `fake-openai`, `migrate`, `worker`. `corelata run` can execute in-process without Postgres for M1 (results written to a directory), and against the database from M3. With `--project NAME` (M3) `run` and `discover` ingest their inputs into the project and queue the work; `ingest`, `status`, `cancel`, `review`, `export`, `migrate`, `worker` and `doctor` complete the queued surface. `sources`, `delete-source` and `delete-project` (CRL-125) let an operator remove a source added by mistake, or a project; the web app and the API have no delete.
@@ -957,6 +968,14 @@ CRL-97 amendment: the Process tab lists the earlier accepted reports the run was
 read or "left out: over the token budget"). The Standards tab groups a rule the pack marks
 advisory with the checked rules once any of its verdicts is pass or fail, as `icd203.tc.7` is
 when checked against earlier reports.
+
+CRL-213 amendment: the Sources tab adds a "Cited" column ("N of M passages cited", M leaving out
+the hidden passages and the uncited ones that read as instructions to an AI) and, at the top, a
+notice naming every source the report cites no passage of (a source with no such passage at all
+is named too, and says so). Under the table each source with uncited passages has a closed
+disclosure; opening it loads the first page of its "Read, not cited" or "Not read" list (a
+filter), ordered by the ranker's score when the run had one, with "Show more" for the next page;
+each passage opens in place. The tab is unchanged for a run with no coverage.
 
 M18 amendments (CRL-41): the web app is on Coglossa's design system, specified in
 `docs/superpowers/specs/2026-10-20-corelata-design-system-and-hosted-demo.md` §2 to §9 and the

@@ -382,6 +382,40 @@ the last completed gating and drafting stages' `ranked_units`. A run without a r
 run and a discovery have no `ranking` stage, no `ranked_units` key and no `ranking` in the
 summary; their units are chosen by lexical overlap exactly as before.
 
+## Source coverage
+
+A report run that delivered a report (CRL-213) records, in its `rendering` stage's `output`
+beside `status`, `coverage`: one entry per source, in source order, computed at delivery with no
+model call.
+
+| Key | Meaning |
+|---|---|
+| `source_id` | the source |
+| `cited` | the refs of its units any claim of the delivered report cites, in document order |
+| `read` | `[{ref, score}]`: units a model read in full that no claim cites |
+| `not_read` | `[{ref, score, why}]`: units no model read in full; `why` is `summarised` (the source was digested and the writer knew the unit only from its digest) or `withheld` (the writer's `pipeline.writer_unit_budget_tokens` left it out) |
+| `hidden` | units with `meta.hidden` (CRL-137), counted, never listed |
+| `suspect_uncited` | units with `meta.suspect` that no claim cites, counted, never listed (a cited suspect unit is in `cited`) |
+| `ordered_by` | `ranker` or `lexical` (the run's `ranking` method): `read` and `not_read` go highest `score` first, document order breaking a tie, `score` rounded to six decimals; `document`: no ranker, document order, no `score` key |
+
+Each unit is in exactly one place, in this precedence: hidden, cited, suspect and not cited, read,
+not read. "Read" means read in full by the gate, the writer (any iteration), the auditor or the
+verifier, and only from a request the model answered: a request refused for its length (the
+halving ladder, spec §7.5) or that failed reads nothing, so a unit only it carried is `not_read`.
+The digester is not counted as reading: a digested source's units are `summarised` unless one of
+those roles read them in full (the gate reads a source digested only for the writer's budget; the
+writer reads the units the ranker chose; the auditor and the verifier read the units a draft
+cites). A unit cited by an earlier draft only is `read`. The likelihood probe (CRL-146) sends only
+units the delivered claims cite, so it never changes a place.
+
+The trace summary's `coverage` (`corelata trace`, the review screen's Sources tab) holds the counts
+per source: `passages` (cited + read + not read, so M in "N of M passages cited" leaves out hidden
+and uncited suspect units), `cited`, `read`, `not_read_summarised`, `not_read_withheld`, `hidden`,
+`suspect_uncited` and `ordered_by`; `GET /api/runs/{id}/sources/{source_id}/passages` serves the
+lists a page at a time with each unit's text. A check (its `rendering` output is still only
+`{status}`), a run that delivered no report and every trace before CRL-213 have no `coverage` key
+and no `coverage` in the summary.
+
 ## Invariants (spec §8.4)
 
 1. Every claim in a report delivered `clean` has at least one evidence unit ref.

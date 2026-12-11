@@ -302,6 +302,9 @@ async def run_writer(
     reviewer = iteration == 0 and bool(ctx.reviewer_findings)
     if reviewer:
         findings = [*ctx.reviewer_findings, *findings]
+    # once: it leaves the budget's cut on ctx.withheld_refs and the ranked units on
+    # ctx.writer_ranked
+    units = writer_units(ctx)
     parsed = await ctx.runner.run(
         role="writer",
         model_key=ctx.model_key("writer"),
@@ -327,7 +330,7 @@ async def run_writer(
             "rules": [r.model_dump() for r in ctx.pack.rules_for("writer")],
             "lexicon": ctx.pack.lexicon.model_view(),
             "digests": ctx.digest_payload(),
-            "units": ctx.unit_payload(writer_units(ctx)),
+            "units": ctx.unit_payload(units),
             "gate_evidence": list(ctx.gate_evidence),
             "sources": ctx.source_payload(),
             **prior_reports_payload(ctx),
@@ -341,6 +344,7 @@ async def run_writer(
         schema=report_schema(ctx),
         validate=check,
     )
+    ctx.read_refs.update(units)  # CRL-213: only once the writer answered
     return keep_stated(ctx, shape_reply(ctx, parsed))
 
 

@@ -9,6 +9,74 @@
       "title": "Confidence",
       "type": "string"
     },
+    "CoverageCounts": {
+      "description": "What the trace summary, `corelata trace` and the Sources tab show of a source's coverage.",
+      "properties": {
+        "cited": {
+          "description": "Passages a claim of the delivered report cites",
+          "title": "Cited",
+          "type": "integer"
+        },
+        "hidden": {
+          "description": "Passages the document hides from its reader (CRL-137)",
+          "title": "Hidden",
+          "type": "integer"
+        },
+        "not_read_summarised": {
+          "description": "Passages no model read in full, known to the writer only from the source's summary",
+          "title": "Not Read Summarised",
+          "type": "integer"
+        },
+        "not_read_withheld": {
+          "description": "Passages no model read in full, left out by the writer's token budget",
+          "title": "Not Read Withheld",
+          "type": "integer"
+        },
+        "ordered_by": {
+          "description": "How the uncited passages are listed: by the ranker's score, by the lexical weighting's score (the ranker failed), or in document order (no ranker)",
+          "enum": [
+            "ranker",
+            "lexical",
+            "document"
+          ],
+          "title": "Ordered By",
+          "type": "string"
+        },
+        "passages": {
+          "description": "The passages counted: every unit but the hidden ones and the uncited ones that read as instructions (`cited + read + not_read_summarised + not_read_withheld`)",
+          "title": "Passages",
+          "type": "integer"
+        },
+        "read": {
+          "description": "Passages a model read in full that no claim cites",
+          "title": "Read",
+          "type": "integer"
+        },
+        "source_id": {
+          "description": "The source, `src1`, `src2`, …",
+          "title": "Source Id",
+          "type": "string"
+        },
+        "suspect_uncited": {
+          "description": "Passages that read as instructions to an AI (CRL-137) that no claim cites; counted, never listed",
+          "title": "Suspect Uncited",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_id",
+        "passages",
+        "cited",
+        "read",
+        "not_read_summarised",
+        "not_read_withheld",
+        "hidden",
+        "suspect_uncited",
+        "ordered_by"
+      ],
+      "title": "CoverageCounts",
+      "type": "object"
+    },
     "Finding": {
       "properties": {
         "cited_units": {
@@ -656,6 +724,21 @@
     }
   },
   "properties": {
+    "coverage": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/CoverageCounts"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Coverage"
+    },
     "error": {
       "anyOf": [
         {
