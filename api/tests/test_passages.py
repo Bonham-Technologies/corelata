@@ -145,6 +145,8 @@ async def test_bad_paging_values_are_refused(api):
     for params in (
         {"which": "cited"},
         {"offset": -1},
+        {"offset": 1_000_000_001},
+        {"offset": 2**31},
         {"limit": 0},
         {"limit": 201},
         {"limit": "many"},
@@ -155,6 +157,11 @@ async def test_bad_paging_values_are_refused(api):
         response = await api.client.get(_passages(run_id, source_id))
         assert response.status_code == 422, source_id
     assert (await api.client.get(_passages(run_id, "src1"), params={"limit": 200})).is_success
+    # the largest offset still binds as a Postgres integer and reads as a page past the end
+    far = await api.client.get(
+        _passages(run_id, "src1"), params={"offset": 1_000_000_000, "limit": 200}
+    )
+    assert far.is_success and far.json()["items"] == []
 
 
 async def test_a_run_or_source_without_coverage_is_not_found(api):

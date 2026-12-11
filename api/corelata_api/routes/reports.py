@@ -210,6 +210,9 @@ async def get_claim(run_id: uuid.UUID, claim_id: str, ctx: Ctx) -> ClaimProvenan
 
 
 PASSAGES_PAGE_MAX = 200
+# far past any source's units, and low enough that offset + limit stays a Postgres integer: the
+# page is cut in the database (CRL-213)
+PASSAGES_OFFSET_MAX = 1_000_000_000
 
 
 @router.get("/runs/{run_id}/sources/{source_id}/passages")
@@ -218,7 +221,7 @@ async def get_source_passages(
     source_id: Annotated[str, Path(pattern=r"^src[1-9][0-9]{0,5}$")],
     ctx: Ctx,
     which: Literal["read", "not_read"] = "read",
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Annotated[int, Query(ge=0, le=PASSAGES_OFFSET_MAX)] = 0,
     limit: Annotated[int, Query(ge=1, le=PASSAGES_PAGE_MAX)] = 50,
 ) -> SourcePassages:
     """One page of a source's passages the report does not cite (spec §10.3 Sources tab,
