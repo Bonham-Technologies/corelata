@@ -154,6 +154,29 @@ def render_outputs(
     return out
 
 
+def render_report(
+    record: RunRecord,
+    pack: ResolvedPack,
+    fmt: str,
+    *,
+    with_claim_ids: bool,
+    document_claim_ids: bool = False,
+    docx_reference: Path | None = None,
+) -> str | bytes:
+    """One report format of a record that has a report, with no trace, gate or findings files
+    built beside it (CRL-187): the same bytes `render_outputs` gives `report.<fmt>`."""
+    if record.report is None:
+        raise ValueError("the run has no report")
+    return _report_file(
+        fmt,
+        record,
+        pack,
+        with_claim_ids=with_claim_ids,
+        document_claim_ids=document_claim_ids,
+        docx_reference=docx_reference,
+    )
+
+
 def dump_json(data: object) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
