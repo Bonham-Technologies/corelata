@@ -816,6 +816,14 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * FigureCheckMode
+         * @description CRL-212: what the engine does with a figure or date a claim states that its cited
+         *     evidence does not give (`corelata.figures`). `flag` (the default) records it for the
+         *     reviewer; `fail` also fails icd203.tc.8, which sends the draft back to the writer.
+         * @enum {string}
+         */
+        FigureCheckMode: "flag" | "fail";
         /** Finding */
         Finding: {
             /** Cited Units */
@@ -1253,6 +1261,7 @@ export interface components {
          * @description What a run snapshots (spec §6.6). Rules are sorted by id so the hash is stable.
          */
         ResolvedPack: {
+            figure_check?: components["schemas"]["FigureCheckMode"];
             format: components["schemas"]["ProfileFormat"];
             lexicon: components["schemas"]["Lexicon"];
             /** Name */

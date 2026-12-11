@@ -159,7 +159,21 @@ export type ReportJson = {
     edits?: ReportEdits;
     /** The verifier's verdicts on the delivered claims (CRL-145); absent without a verifier. */
     verifications?: ClaimVerification[];
+    /** Claims stating figures their cited evidence does not give (CRL-212); absent when none
+     * does, and in every report from before the check. */
+    figures?: FigureCheck[];
   };
+};
+
+/** CRL-212: one claim's figures and dates its cited evidence does not give, as the delivered
+ * report's `metadata.figures` carries them (the engine's `FigureCheck`). `derived_values` are
+ * those of `unmatched_values` the claim works out from its evidence; a `judgment` claim's are
+ * all estimates. Both are worded softly and fail no rule. */
+export type FigureCheck = {
+  claim_id: string;
+  unmatched_values: string[];
+  derived_values?: string[];
+  judgment?: boolean;
 };
 
 /** CRL-145: whether a claim's cited passages support it, as the verifier judged. */

@@ -693,6 +693,26 @@ before) dumps, hashes and runs as before. The base pack, version 1.2.0, fills th
 203 table: row 2 as alternates ("remote" only in phrases such as "remote chance"), common
 off-table words ("possibly", "perhaps", "certainly", ...) and "high/moderate/low confidence".
 
+CRL-212 amendment (figures and dates in claims): the engine reads the numbers (with percent
+and magnitude words: "14,800", "14.8 thousand" and "14.8k" are one value, "11 percent" and
+"11%" another), dates ("2 May 2026", "May 2, 2026", "2026-05-02"; "July 2026" a month) and years
+in each claim with evidence and looks for each in the claim's quotes (a quoted value counts only
+where its unit gives it too) and the full text of each cited unit it does not quote. A month the
+evidence names without its year matches when the year appears in the cited sources or their
+date; a hedge ("about", "more than") allows rounding or one side. Ordinals, section, table and
+clause numbers, unit refs, claim and rule ids, times, number words and numbers after a label word
+("source 2", "ICD 203") are not read. Every value found nowhere is recorded per claim in the
+delivered report's `metadata.figures` (`unmatched_values`) and shown on the review screen's
+Claims tab; a check run records the same. By default it is a flag for the reviewer. A profile's
+`figure_check: fail` (absent from the pack's dump and hash while `flag`) fails `icd203.tc.8`, as
+an engine check routed to the writer, for each claim with such a value (`engine check: figure not
+in cited evidence: 14,800 (c3)`), on a degraded audit too; the loop sends the draft back as for
+any engine finding, within `pipeline.max_iterations`. Soft values never fail a rule: every value
+of a `judgment` claim, and `derived_values`, a number the claim works out from two of its
+evidence's figures (sum, difference, ratio as a percent, percent change) at the precision it
+writes, when the claim names the arithmetic ("fewer", "rose", "total", "percent", ...). The
+writer and auditor are sent nothing new, so their requests are unchanged.
+
 CRL-146 amendment (likelihood probe, advisory): `pipeline.likelihood_probe.samples` (default 0,
 off; at most 10, typically 3) re-estimates each key judgment's likelihood term after the last
 audit of a report run, before rendering: `samples` independent calls to the auditor's model

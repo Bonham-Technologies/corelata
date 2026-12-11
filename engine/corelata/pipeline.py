@@ -519,6 +519,7 @@ class _Run:
                         iteration,
                         self.ctx.quote_check(),
                         verifier_problems(self.ctx.verifications),
+                        self.ctx.figure_problems(draft),
                     )
                     findings = merge_engine_findings(findings, engine)
                     rec.findings.extend(engine)
@@ -658,6 +659,7 @@ class _Run:
                 marking=marking,
                 edits=edits,
                 verifications=list(self.ctx.verifications),
+                figures=self.ctx.figure_checks(draft),
             ),
         )
         await self._record_stage(
@@ -738,7 +740,13 @@ class _Run:
                 findings = outcome.findings
             except (*AGENT_FAILURES, StageError) as e:
                 degradations.append(self._degradation(AUDIT_INCOMPLETE, RunState.AUDITING, 0, e))
-                findings = engine_only_findings(draft, self.ctx.pack, 0, self.ctx.quote_check())
+                findings = engine_only_findings(
+                    draft,
+                    self.ctx.pack,
+                    0,
+                    self.ctx.quote_check(),
+                    figures=self.ctx.figure_problems(draft),
+                )
             rec.findings.extend(findings)
             await self._deliver(draft, findings, degradations, 0)
         except RunCancelled:
@@ -808,9 +816,14 @@ class _Run:
             merged = merge_findings(self.ctx.pack, audited, delivered.findings, carried)
             # the engine's own checks run on the whole report (spec §8.4 invariant 1); a rule
             # neither audit has a finding for still gets the engine's failure (R-M11-6)
-            findings = apply_engine_checks(draft, merged, self.ctx.pack, self.ctx.quote_check())
+            figures = self.ctx.figure_problems(draft)
+            findings = apply_engine_checks(
+                draft, merged, self.ctx.pack, self.ctx.quote_check(), figures=figures
+            )
             have = {f.rule_id for f in findings}
-            engine = engine_only_findings(draft, self.ctx.pack, 0, self.ctx.quote_check())
+            engine = engine_only_findings(
+                draft, self.ctx.pack, 0, self.ctx.quote_check(), figures=figures
+            )
             findings += [f for f in engine if f.rule_id not in have]
             rec.findings.extend(findings)
             rec.review_marks = list(derived.review_marks)

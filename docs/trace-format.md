@@ -328,6 +328,27 @@ row with the error, and `metadata.degradations` gets `verification incomplete af
 <error>`. A run without a verifier has no `verifying` stage, no verifier entry in
 `prompt_versions` and no `verifications` key.
 
+## Figures in claims
+
+The engine checks every figure and date of each claim against its evidence (CRL-212,
+`corelata.figures`, `docs/operator-guide.md`). The delivered report's `metadata.figures` lists
+each claim that states one its evidence does not give, in claim order:
+
+| Key | Meaning |
+|---|---|
+| `claim_id` | the claim |
+| `unmatched_values` | every figure or date found nowhere in the claim's evidence, as the claim writes it, in order |
+| `derived_values` | those of `unmatched_values` the claim works out from two figures of its evidence (worded softly; never a failure) |
+| `judgment` | the claim is a `judgment`: all its values are estimates (worded softly; never a failure) |
+
+A check run (CRL-94, CRL-168) records the same. The key is absent when no claim has such a
+figure, as in every report made before the check. With the profile's `figure_check: fail` (in the
+pack snapshot, absent while `flag`) each claim with a value that is neither soft nor derived fails
+`icd203.tc.8` as an engine check routed to the writer, with `figure not in cited evidence:
+14,800 (c3)` among its problems and the claim in `claim_ids`; when the auditor already failed the
+rule the problem is appended to its evidence, as quote and verifier problems are. It fails on a
+degraded audit too.
+
 ## Ranking
 
 With `roles.ranker` set (CRL-171), a report run has a `ranking` stage between `ingesting` and

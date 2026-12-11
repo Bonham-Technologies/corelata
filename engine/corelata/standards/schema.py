@@ -268,6 +268,19 @@ class LexiconAdditions(_Strict):
     source_descriptors: list[str] = Field(default_factory=list)
 
 
+class FigureCheckMode(StrEnum):
+    """CRL-212: what the engine does with a figure or date a claim states that its cited
+    evidence does not give (`corelata.figures`). `flag` (the default) records it for the
+    reviewer; `fail` also fails icd203.tc.8, which sends the draft back to the writer."""
+
+    FLAG = "flag"
+    FAIL = "fail"
+
+
+def _flag(mode: "FigureCheckMode") -> bool:
+    return mode is FigureCheckMode.FLAG
+
+
 class Profile(_Strict):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9\-]*$")
     extends: str
@@ -278,6 +291,7 @@ class Profile(_Strict):
     format: ProfileFormat = Field(default_factory=ProfileFormat)
     lexicon: LexiconAdditions = Field(default_factory=LexiconAdditions)
     review: ProfileReview = Field(default_factory=ProfileReview)
+    figure_check: FigureCheckMode = FigureCheckMode.FLAG
 
 
 class ResolvedPack(BaseModel):
@@ -294,6 +308,11 @@ class ResolvedPack(BaseModel):
     # CRL-139: left out of every dump while every setting is off, so a pack without them
     # snapshots and hashes as before.
     review: ProfileReview = Field(default_factory=ProfileReview, exclude_if=_no_review_rules)
+    # CRL-212: left out of every dump while `flag`, so a pack without it snapshots and hashes as
+    # before (a factory, so the published schema has it optional, as the dump leaves it out)
+    figure_check: FigureCheckMode = Field(
+        default_factory=lambda: FigureCheckMode.FLAG, exclude_if=_flag
+    )
     # Where the profile's reference document lives on this machine. Excluded from every dump so
     # the snapshot and pack_hash stay identical across installs (spec §6.6); None when rebuilt
     # from a snapshot. Set by the loader, read by the DOCX renderer; not in the published schema.

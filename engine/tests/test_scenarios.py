@@ -32,6 +32,7 @@ def test_fixture_directory_has_the_expected_set():
         "clean-single-source",
         "clean-two-sources",
         "conflict-named-in-source-summary",
+        "figure-unmatched-flagged",
         "gate-rejected",
         "long-source-digested",
         "many-sources-writer-budget",

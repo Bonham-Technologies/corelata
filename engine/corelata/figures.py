@@ -1,0 +1,360 @@
+"""The engine's check of the figures and dates in a claim against its cited evidence (CRL-212).
+
+A claim can quote the right passage and still state a figure the passage does not give ("14,800
+containers" over a log that says 2,950). For each claim with evidence the engine reads the
+numbers (with their percent and magnitude words), dates and years in its text and looks for each
+in its evidence: the claim's quotes (a quoted value counts only if its unit says it too, since a
+fuzzy quote match tolerates a changed figure) and the full text of each cited unit the claim does
+not quote. A value found nowhere is `unmatched`.
+
+Reading. "14,800", "14.8 thousand" and "14.8k" are 14800; "500m" is 500 or 500 million (both are
+tried); "11 percent", "11 per cent" and "11%" are 11. "2 May 2026", "May 2, 2026" and
+"2026-05-02" are one date, "July 2026" a month, a bare 1900-2100 integer a year. In the evidence
+the number words zero to twenty count too ("Six trains"), and a month named without its year
+("July") matches the claim's month when the year appears anywhere in the cited sources or their
+date. A hedge ("about 15,000") or a magnitude word lets the evidence round to the claim's
+significant figures; "more than"/"over" and "less than"/"under" take any value on that side.
+
+Not read, so never flagged: a number touching a letter, "_" or "/" (src2/u14, c3, icd203, 1st),
+part of a dotted chain or a time (3.2.1, tc.8, 14:00), cut by a comma (a truncated "14,8"), after a
+hyphen that follows a letter (COVID-19), or after a label word (section 3, No. 5, ICD 203, Table
+2, source 2). Number words are read only in the evidence: "two sources agree" is no figure.
+
+Soft values never fail a rule and are worded more gently on the Claims tab: every unmatched value
+of a `judgment` claim, and `derived` values, a number the claim works out from two of its
+evidence's numbers (sum, difference, ratio as a percent, percent change) at the precision it
+writes, when the claim says so with a word such as "fewer", "rose", "total" or "percent"."""
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from itertools import permutations
+
+from corelata.ingest.units import UnitIndex
+from corelata.schema import Claim, ClaimKind, FigureCheck, ReportBody, Source
+
+_MONTHS = {
+    name: n
+    for n, names in enumerate(
+        (
+            ("January", "Jan"),
+            ("February", "Feb"),
+            ("March", "Mar"),
+            ("April", "Apr"),
+            ("May",),
+            ("June", "Jun"),
+            ("July", "Jul"),
+            ("August", "Aug"),
+            ("September", "Sep", "Sept"),
+            ("October", "Oct"),
+            ("November", "Nov"),
+            ("December", "Dec"),
+        ),
+        start=1,
+    )
+    for name in names
+}
+# Capitalised only, so the verb "may" is no month.
+_MONTH = rf"(?P<month>{'|'.join(sorted(_MONTHS, key=len, reverse=True))})\.?"
+_YEAR = r"(?P<year>(?:19|20)\d\d|2100)"
+_DAY = r"(?P<day>[0-3]?\d)(?:st|nd|rd|th)?"
+_DATES = [
+    re.compile(r"(?<![\w/.\-])(?P<year>\d{4})-(?P<m>\d{2})-(?P<day>\d{2})(?![\w/]|[.,]\d)"),
+    re.compile(rf"(?<![\w/.\-]){_DAY}\s+{_MONTH}(?:,?\s+{_YEAR})?(?![\w/])"),
+    re.compile(rf"(?<![\w/]){_MONTH}\s+{_DAY}(?:,?\s+{_YEAR})?(?![\w/]|[.,]\d)"),
+    re.compile(rf"(?<![\w/]){_MONTH}\s+{_YEAR}(?![\w/]|[.,]\d)"),
+]
+_MONTH_NAME = re.compile(rf"(?<![\w/]){_MONTH}(?!\w)")
+_NUMBER = re.compile(
+    r"(?<![\w/.:§,])(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?P<dec>\d+))?"
+    r"(?P<suffix>[kK]|[mM][nN]?|[bB][nN])?(?![\w/]|[.,:]\d)"
+)
+_PERCENT = re.compile(r"\s*(?:%|percent\b|per\s+cent\b)", re.IGNORECASE)
+_MAGNITUDE = re.compile(r"\s+(?P<word>thousand|million|billion|trillion)\b", re.IGNORECASE)
+_SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
+_SUFFIX = {"k": (1e3,), "m": (1.0, 1e6), "mn": (1e6,), "bn": (1e9,)}
+_WORD = re.compile(r"[^\W\d_]+|§")
+_LABEL_WORDS = (
+    "§ annex app appendix art article articles ch chap chapter chapters claim claims"
+    " clause fig figs figure figures hypothesis icd item items judgment level line no nos"
+    " number option p page pages para paragraph paragraphs paras phase pp report reports"
+    " resolution rule rules sec section sections source sources step table tables tier"
+    " unit version vol volume"
+)
+_LABELS = frozenset(_LABEL_WORDS.split())
+_APPROX_WORDS = "about around roughly approximately approx nearly almost some circa c estimated"
+_APPROX = frozenset(_APPROX_WORDS.split())
+_AT_LEAST = ("more than", "over", "at least", "above", "upwards of", "in excess of")
+_AT_MOST = ("less than", "fewer than", "under", "up to", "at most", "below")
+_NUMBER_WORDS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen"
+    " fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+)
+_WORDS = {w: n for n, w in enumerate(_NUMBER_WORDS.split())}
+_NUMBER_WORD = re.compile(rf"\b(?:{'|'.join(_WORDS)})\b", re.IGNORECASE)
+_CUE_WORDS = (
+    "fewer more less rose rise rises risen rising fell fall falls fallen falling drop"
+    " drops dropped increase increased increases decrease decreased decreases decline"
+    " declined declines grew grow grows growth gain gained lost loss up down total totals"
+    " totalled totaled combined together sum share difference gap change changed compared"
+    " higher lower percent cent net ratio average"
+)
+_CUES = frozenset(_CUE_WORDS.split())
+_ANY_YEAR = re.compile(r"(?<!\d)((?:19|20)\d\d|2100)(?!\d)")
+# Above this many numbers in a claim's evidence the engine looks for no derived value.
+DERIVED_LIMIT = 40
+
+
+@dataclass(frozen=True)
+class Value:
+    """One figure as written: a number (its possible readings), a year or a date."""
+
+    text: str
+    kind: str  # "number", "year" or "date"
+    numbers: tuple[float, ...] = ()
+    decimals: int = 0
+    sig: int | None = None  # rounding to this many significant figures is allowed
+    side: int = 0  # 1: "more than" (any larger value), -1: "less than" (any smaller one)
+    date: tuple[int | None, int | None, int | None] = (None, None, None)  # year, month, day
+
+
+def _previous_words(text: str, start: int, n: int = 3) -> list[str]:
+    return [w.casefold() for w in _WORD.findall(text[max(0, start - 40) : start])][-n:]
+
+
+def _dates(text: str) -> tuple[list[tuple[int, Value]], str]:
+    """The dates in `text` with where each starts, and the text with them blanked out."""
+    found: list[tuple[int, Value]] = []
+    chars = list(text)
+    for pattern in _DATES:
+        for m in pattern.finditer("".join(chars)):
+            groups = m.groupdict()
+            month = int(groups["m"]) if groups.get("m") else _MONTHS[groups["month"]]
+            day = int(groups["day"]) if groups.get("day") else None
+            year = int(groups["year"]) if groups.get("year") else None
+            if not 1 <= month <= 12 or (day is not None and not 1 <= day <= 31):
+                continue
+            found.append(
+                (m.start(), Value(m.group().strip().rstrip("."), "date", date=(year, month, day)))
+            )
+            chars[m.start() : m.end()] = " " * (m.end() - m.start())
+    return found, "".join(chars)
+
+
+def _significant(digits: str, decimals: str) -> int:
+    whole = (digits + decimals).lstrip("0")
+    if not decimals:
+        whole = whole.rstrip("0")
+    return max(1, len(whole))
+
+
+def _numbers(blanked: str) -> list[tuple[int, Value]]:
+    found: list[tuple[int, Value]] = []
+    for m in _NUMBER.finditer(blanked):
+        start, end = m.span()
+        before = blanked[:start].rstrip()
+        if before[-1:] in "-–" and before[-2:-1].isalpha():  # COVID-19, F-16
+            continue
+        words = _previous_words(blanked, start)
+        touching = blanked[:start].rstrip(" .")[-1:]
+        if words and words[-1] in _LABELS and (touching.isalpha() or touching == "§"):
+            continue
+        digits, dec, suffix = (
+            m.group("int").replace(",", ""),
+            m.group("dec") or "",
+            m.group("suffix"),
+        )
+        value = float(f"{digits}.{dec}" if dec else digits)
+        scales: tuple[float, ...] = (1.0,)
+        rounded = False
+        written = m.group()
+        if suffix:
+            scales, rounded = _SUFFIX[suffix.casefold()], True
+        elif mag := _MAGNITUDE.match(blanked, end):
+            scales, rounded = (_SCALE[mag.group("word").casefold()],), True
+            written += mag.group()
+        elif pct := _PERCENT.match(blanked, end):
+            written += pct.group()
+        lead = " ".join(words[-2:])
+        side = 1 if lead.endswith(_AT_LEAST) else -1 if lead.endswith(_AT_MOST) else 0
+        rounded = rounded or bool(words and words[-1] in _APPROX)
+        plain = written == m.group() and "," not in digits and not dec and not suffix
+        year = plain and len(digits) == 4 and 1900 <= int(digits) <= 2100
+        found.append(
+            (
+                start,
+                Value(
+                    text=written.strip(),
+                    kind="year" if year else "number",
+                    numbers=tuple(value * s for s in scales),
+                    decimals=len(dec),
+                    sig=_significant(digits, dec) if rounded else None,
+                    side=side,
+                ),
+            )
+        )
+    return found
+
+
+def claim_values(text: str) -> list[Value]:
+    """The figures a claim states, in order (module docstring)."""
+    dates, blanked = _dates(text)
+    return [v for _, v in sorted(dates + _numbers(blanked), key=lambda p: p[0])]
+
+
+@dataclass
+class _Evidence:
+    numbers: list[float]  # every reading of every number, year and number word
+    counted: list[float]  # numbers proper: the operands of a derived value
+    dates: list[tuple[int | None, int | None, int | None]]
+    months: set[int]  # months the evidence names, with or without a year
+    years: set[int]  # years of the evidence and of the cited sources as a whole
+
+    def add(self, text: str) -> None:
+        values = claim_values(text)
+        for v in values:
+            self.numbers += v.numbers
+            if v.kind == "number":
+                self.counted += v.numbers
+            if v.kind == "year":
+                self.years.add(int(v.numbers[0]))
+            if v.kind == "date":
+                self.dates.append(v.date)
+                if v.date[0] is not None:
+                    self.years.add(v.date[0])
+        self.numbers += [float(_WORDS[w.group().casefold()]) for w in _NUMBER_WORD.finditer(text)]
+        self.months |= {_MONTHS[m.group("month")] for m in _MONTH_NAME.finditer(text)}
+
+
+def _same(a: float, b: float) -> bool:
+    return abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
+
+
+def _round_sig(x: float, sig: int) -> float:
+    if x == 0:
+        return 0.0
+    return float(f"{x:.{sig - 1}e}")
+
+
+def _number_found(v: Value, numbers: Iterable[float]) -> bool:
+    for e in numbers:
+        for c in v.numbers:
+            if _same(c, e) or (v.side > 0 and e >= c) or (v.side < 0 and e <= c):
+                return True
+            if v.sig is not None and _same(_round_sig(e, v.sig), _round_sig(c, v.sig)):
+                return True
+    return False
+
+
+def _found(v: Value, ev: _Evidence) -> bool:
+    if v.kind == "number":
+        return _number_found(v, ev.numbers)
+    if v.kind == "year":
+        return _number_found(v, ev.numbers) or int(v.numbers[0]) in ev.years
+    year, month, day = v.date
+    for y, m, d in ev.dates:
+        same_day = m == month and (day is None or d == day)
+        if same_day and (year is None or y == year or (y is None and year in ev.years)):
+            return True
+    if day is None:
+        return month in ev.months and year in ev.years
+    # "6 July trains" reads as a date; the evidence may say "Six ... July trains"
+    return (
+        year is None
+        and month in ev.months
+        and _number_found(Value("", "number", (day,)), ev.numbers)
+    )
+
+
+def _derived(v: Value, ev: _Evidence, cued: bool) -> bool:
+    """`v` is worked out from two of the evidence's numbers at the precision it is written."""
+    if v.kind != "number" or not cued or len(ev.counted) > DERIVED_LIMIT:
+        return False
+    for a, b in permutations(dict.fromkeys(ev.counted), 2):
+        results = [a + b, abs(a - b)]
+        if b:
+            results += [a / b * 100, abs(a - b) / b * 100]
+        for x in results:
+            for c in v.numbers:
+                if _same(round(x, v.decimals), c):
+                    return True
+                if v.sig is not None and _same(_round_sig(x, v.sig), _round_sig(c, v.sig)):
+                    return True
+    return False
+
+
+def _context_years(sources: Iterable[Source]) -> set[int]:
+    years: set[int] = set()
+    for s in sources:
+        texts = [u.text for u in s.units]
+        texts += [str(s.provenance.get("date") or ""), s.stated.date_of_information]
+        for t in texts:
+            years |= {int(y) for y in _ANY_YEAR.findall(t)}
+    return years
+
+
+def _evidence(claim: Claim, index: UnitIndex) -> _Evidence | None:
+    refs = [r for r in dict.fromkeys(claim.evidence) if index.has(r)]
+    if not refs:
+        return None
+    ev = _Evidence([], [], [], set(), _context_years(index.get(r)[0] for r in refs))
+    quoted = {q.ref for q in claim.quotes if index.has(q.ref)}
+    for q in claim.quotes:
+        if q.ref not in quoted:
+            continue
+        unit = _Evidence([], [], [], set(), set())
+        unit.add(index.text(q.ref))
+        mine = _Evidence([], [], [], set(), set())
+        mine.add(q.text)
+        # a quoted figure counts only where its unit gives it too (a fuzzy quote may change it)
+        ev.numbers += [n for n in mine.numbers if any(_same(n, u) for u in unit.numbers)]
+        ev.counted += [n for n in mine.counted if any(_same(n, u) for u in unit.counted)]
+        ev.dates += [d for d in mine.dates if d in unit.dates]
+        ev.months |= mine.months & unit.months
+        ev.years |= mine.years & unit.years
+    for ref in refs:
+        if ref not in quoted:
+            ev.add(index.text(ref))
+    return ev
+
+
+def check_claim(claim: Claim, index: UnitIndex) -> FigureCheck | None:
+    """The claim's unmatched figures; None when it has none or no evidence the run holds."""
+    ev = _evidence(claim, index)
+    if ev is None:
+        return None
+    words = {w.casefold() for w in _WORD.findall(claim.text)}
+    cued = bool(words & _CUES) or "%" in claim.text
+    unmatched: list[str] = []
+    derived: list[str] = []
+    for v in claim_values(claim.text):
+        if v.text in unmatched or _found(v, ev):
+            continue
+        unmatched.append(v.text)
+        if _derived(v, ev, cued):
+            derived.append(v.text)
+    if not unmatched:
+        return None
+    return FigureCheck(
+        claim_id=claim.id,
+        unmatched_values=unmatched,
+        derived_values=derived,
+        judgment=claim.kind is ClaimKind.JUDGMENT,
+    )
+
+
+def figure_checks(draft: ReportBody, index: UnitIndex) -> list[FigureCheck]:
+    """Every claim's unmatched figures, in claim order; claims with none are left out."""
+    return [c for c in (check_claim(claim, index) for claim in draft.claims) if c is not None]
+
+
+def figure_problems(checks: list[FigureCheck]) -> dict[str, list[str]]:
+    """With the profile's `figure_check: fail`, the engine's `icd203.tc.8` evidence for each
+    claim with a figure that is neither soft nor derived: "figure not in cited evidence: 14,800
+    (c3)"."""
+    out: dict[str, list[str]] = {}
+    for c in checks:
+        hard = [v for v in c.unmatched_values if v not in c.derived_values]
+        if hard and not c.judgment:
+            out[c.claim_id] = [f"figure not in cited evidence: {', '.join(hard)} ({c.claim_id})"]
+    return out

@@ -1,0 +1,226 @@
+"""CRL-212: the engine checks every figure and date in a claim against its cited evidence."""
+
+import pytest
+
+from corelata.bench import REAL_SCENARIOS_DIR
+from corelata.figures import check_claim, claim_values, figure_checks, figure_problems
+from corelata.ingest.units import UnitIndex
+from corelata.quotes import quote_found
+from corelata.scenarios import load_scenario, scenario_sources
+from corelata.schema import Claim, ReportBody, Source
+from corelata.testing.sources import text_source
+
+RAIL = scenario_sources(load_scenario(REAL_SCENARIOS_DIR / "conflicting-rail-figures.yaml"))
+
+
+def _draft(*claims: dict) -> ReportBody:
+    return ReportBody.model_validate(
+        {
+            "title": "t",
+            "handling_marking": "UNCLASSIFIED",
+            "key_judgments": [],
+            "scope_note": "s",
+            "sources": [],
+            "analysis": [],
+            "alternatives": [],
+            "gaps_and_indicators": [],
+            "claims": list(claims),
+        }
+    )
+
+
+def _fact(cid: str, text: str, *evidence: str, kind: str = "fact", quotes=()) -> dict:
+    return {
+        "id": cid,
+        "text": text,
+        "kind": kind,
+        "evidence": list(evidence),
+        "likelihood_term": "likely" if kind == "judgment" else None,
+        "quotes": [{"ref": r, "text": t} for r, t in quotes],
+    }
+
+
+def _unmatched(*claims: dict, sources=RAIL) -> dict[str, list[str]]:
+    checks = figure_checks(_draft(*claims), UnitIndex.from_sources(sources))
+    return {c.claim_id: c.unmatched_values for c in checks}
+
+
+def test_conflicting_rail_figures_flags_the_operator_total_over_the_terminal_log():
+    # the bench scenario's conflict: the operator's 14,800 containers is not the terminal's count
+    claim = "The terminal received 14,800 containers from Tarvos in July."
+    assert _unmatched(_fact("c1", claim, "src2/u1")) == {"c1": ["14,800"]}
+    assert _unmatched(_fact("c1", claim.replace("July", "the period"), "src1/u1")) == {}
+    assert _unmatched(_fact("c2", "Road arrivals from Tarvos rose 11% in July.", "src2/u2")) == {}
+    assert _unmatched(_fact("c3", "6 July trains were cancelled.", "src2/u2")) == {}
+
+
+def _values(text: str) -> list[str]:
+    return [v.text for v in claim_values(text)]
+
+
+@pytest.mark.parametrize(
+    ("claim", "evidence"),
+    [
+        ("14,800 containers", "It carried 14.8 thousand containers."),
+        ("14.8 thousand containers", "It carried 14,800 containers."),
+        ("14.8k containers", "It carried 14,800 containers."),
+        ("a $500m loan", "a loan of 500 million dollars"),
+        ("a 500m runway", "a runway of 500 metres"),
+        ("2.5bn euros", "2,500,000,000 euros"),
+        ("rose 11 percent", "rose 11%"),
+        ("rose 11%", "rose 11 per cent"),
+        ("rose 11 per cent", "rose 11 percent"),
+        ("on 2 May 2026", "began on May 2, 2026"),
+        ("on May 2, 2026", "began 2026-05-02"),
+        ("on 2026-05-02", "began on 2 May 2026"),
+        ("on 2 May", "began on 2 May 2026"),
+        ("on 2 May 2026", "In 2026 it began on 2 May."),
+        ("in July 2026", "summary dated 14 July 2026"),
+        ("in 2026", "summary dated 14 July 2026"),
+        ("in 2026", "the 2026 figures"),
+        ("about 15,000 containers", "14,800 containers"),
+        ("more than 14,000 containers", "14,800 containers"),
+        ("fewer than 15,000 containers", "14,800 containers"),
+        ("6 trains were cancelled", "Six trains were cancelled."),
+        ("weekly trains rose from 9 to 16", "trains rose from 9-16 a week"),
+        ("2,950 containers", "Rail arrivals: 2,950."),
+    ],
+)
+def test_a_figure_written_another_way_is_found(claim, evidence):
+    src = text_source("src1", evidence)
+    assert _unmatched(_fact("c1", claim, "src1/u1"), sources=[src]) == {}
+
+
+@pytest.mark.parametrize(
+    ("claim", "evidence"),
+    [
+        ("14,800 containers", "It carried 14,700 containers."),
+        ("about 15,000 containers", "It carried 13,800 containers."),
+        ("more than 15,000 containers", "14,800 containers"),
+        ("less than 14,000 containers", "14,800 containers"),
+        ("rose 12 percent", "rose 11%"),
+        ("on 3 May 2026", "began on 2 May 2026"),
+        ("in June 2026", "summary dated 14 July 2026"),
+        ("in 2025", "summary dated 14 July 2026"),
+        ("about 10 trains", "0 trains"),
+        ("on 6 July", "trains ran in July"),
+    ],
+)
+def test_a_different_figure_is_not_found(claim, evidence):
+    src = text_source("src1", evidence)
+    assert list(_unmatched(_fact("c1", claim, "src1/u1"), sources=[src])) == ["c1"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "as src2/u14 and c3 say",
+        "under icd203.tc.8 and ICD 203",
+        "section 3.2, paragraph 5, No. 5, Table 2, § 4 and §7",
+        "the 1st and 2nd trains of the 21st century",
+        "at 14:00",
+        "COVID-19 and the F-16",
+        "source 2, report 3, phase 1, option 2, hypothesis 1, judgment 2",
+        "One alternative is that two sources agree",
+        "a truncated 14,8",
+        "clause 3.2.1",
+    ],
+)
+def test_ordinals_section_numbers_and_ids_are_not_figures(text):
+    assert _values(text) == []
+
+
+def test_values_are_read_in_order_as_written():
+    text = "From 9-16 trains, 2,950 containers. Up 11 per cent in July 2026, from 2 May."
+    assert _values(text) == ["9", "16", "2,950", "11 per cent", "July 2026", "2 May"]
+
+
+def test_a_month_without_its_year_takes_the_year_of_its_source():
+    # src2/u2 says "July" and "Six"; its year is in src2/u1
+    claim = "Six trains were cancelled in July 2026; 6 July trains in all."
+    assert _unmatched(_fact("c1", claim, "src2/u2")) == {}
+    dated = Source.model_validate(
+        text_source("src1", "The July figures.").model_dump()
+        | {"provenance": {"date": "2026-08-10"}}
+    )
+    assert _unmatched(_fact("c1", "in July 2026", "src1/u1"), sources=[dated]) == {}
+    assert _unmatched(_fact("c1", "in July 2025", "src1/u1"), sources=[dated]) == {
+        "c1": ["July 2025"]
+    }
+
+
+def test_a_quoted_claim_reads_its_quotes_and_the_units_it_does_not_quote():
+    quotes = [("src2/u1", "41 trains and 2,950 containers in July")]
+    # 3,300 is in the quoted unit but outside the quote
+    claim = _fact("c1", "41 trains, 2,950 containers; June had 3,300.", "src2/u1", quotes=quotes)
+    assert _unmatched(claim) == {"c1": ["3,300"]}
+    # a second cited unit with no quote is read in full
+    claim = _fact("c1", "2,950 containers; 11 percent more road arrivals.", "src2/u1", "src2/u2")
+    claim["quotes"] = [{"ref": "src2/u1", "text": quotes[0][1]}]
+    assert _unmatched(claim) == {}
+
+
+def test_a_fuzzy_quote_does_not_lend_its_changed_figure():
+    # at quote_match_threshold 0.8 this quote would pass; its 14,800 is still not in the unit
+    quotes = [("src2/u1", "Rail arrivals from Tarvos: 41 trains and 14,800 containers in July")]
+    claim = _fact("c1", "41 trains carried 14,800 containers.", "src2/u1", quotes=quotes)
+    assert quote_found(quotes[0][1], RAIL[1].units[0].text, 0.8)
+    assert _unmatched(claim) == {"c1": ["14,800"]}
+
+
+def test_judgments_and_derived_figures_are_soft():
+    index = UnitIndex.from_sources(RAIL)
+    claims = [
+        _fact("c1", "July had 350 fewer containers than June, a fall of 10.6 percent.", "src2/u1"),
+        _fact("c2", "It is likely that volumes reach 20,000 in 2027.", "src2/u1", kind="judgment"),
+        _fact("c3", "July had 350 containers.", "src2/u1"),  # no cue: not derived
+        _fact("c4", "Total of 6,250 containers in 2026 over two months.", "src2/u1"),
+    ]
+    checks = {c.claim_id: c for c in figure_checks(_draft(*claims), index)}
+    assert checks["c1"].unmatched_values == checks["c1"].derived_values == ["350", "10.6 percent"]
+    assert checks["c2"].judgment and checks["c2"].unmatched_values == ["20,000", "2027"]
+    assert checks["c3"].derived_values == []
+    assert checks["c4"].derived_values == ["6,250"]
+    assert figure_problems(list(checks.values())) == {
+        "c3": ["figure not in cited evidence: 350 (c3)"]
+    }
+
+
+def test_years_are_no_operands_and_a_long_unit_is_not_searched_for_derived_values():
+    src = text_source("src1", "Between 2020 and 2026 it rose.")
+    assert _unmatched(_fact("c1", "It rose by 6 in total.", "src1/u1"), sources=[src]) == {
+        "c1": ["6"]
+    }
+    many = text_source("src1", " ".join(f"{n * 7} units" for n in range(1, 50)))
+    check = check_claim(
+        Claim.model_validate(_fact("c1", "a total of 3 units", "src1/u1")),
+        UnitIndex.from_sources([many]),
+    )
+    assert check is not None and check.derived_values == []
+
+
+def test_a_claim_without_evidence_the_run_holds_is_not_checked():
+    assert _unmatched(_fact("c1", "14,800 containers", "src9/u1"), _fact("c2", "2,950")) == {}
+
+
+def test_a_year_and_a_number_match_either_way():
+    src = text_source("src1", "It had 2026 wagons in the year 2,000.")
+    assert (
+        _unmatched(_fact("c1", "In 2026 there were 2000 wagons.", "src1/u1"), sources=[src]) == {}
+    )
+
+
+def test_an_impossible_date_is_read_as_numbers():
+    assert _values("on 2026-13-40") == ["2026", "13", "40"]
+
+
+def test_derived_values_allow_a_hedge_and_a_zero_operand():
+    src = text_source("src1", "It had 0 spare, 3,300 in June and 2,950 in July.")
+    claim = _fact("c1", "About 400 fewer in July.", "src1/u1")
+    [check] = figure_checks(_draft(claim), UnitIndex.from_sources([src]))
+    assert check.derived_values == ["400"]
+
+
+def test_a_quote_from_a_unit_the_run_does_not_hold_lends_nothing():
+    claim = _fact("c1", "41 trains", "src2/u2", quotes=[("src9/u1", "41 trains")])
+    assert _unmatched(claim) == {"c1": ["41"]}

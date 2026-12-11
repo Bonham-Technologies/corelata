@@ -781,6 +781,15 @@
         "title": "EvidenceUnit",
         "type": "object"
       },
+      "FigureCheckMode": {
+        "description": "CRL-212: what the engine does with a figure or date a claim states that its cited\nevidence does not give (`corelata.figures`). `flag` (the default) records it for the\nreviewer; `fail` also fails icd203.tc.8, which sends the draft back to the writer.",
+        "enum": [
+          "flag",
+          "fail"
+        ],
+        "title": "FigureCheckMode",
+        "type": "string"
+      },
       "Finding": {
         "properties": {
           "cited_units": {
@@ -1673,6 +1682,9 @@
       "ResolvedPack": {
         "description": "What a run snapshots (spec §6.6). Rules are sorted by id so the hash is stable.",
         "properties": {
+          "figure_check": {
+            "$ref": "#/components/schemas/FigureCheckMode"
+          },
           "format": {
             "$ref": "#/components/schemas/ProfileFormat"
           },
