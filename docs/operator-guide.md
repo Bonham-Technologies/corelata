@@ -1663,7 +1663,10 @@ delivered one, sentence by sentence:
   are listed as removed: which of them a sentence stood for cannot be told.
 
 A rewritten sentence counts as edited when it is still close to the delivered one it replaces;
-otherwise it counts as added. The findings are the delivered audit's, with the new claims'
+otherwise it counts as added. Corelata compares at most 2,000 pairs of rewritten and removed
+sentences (`PAIR_BUDGET` in `corelata/stages/edits.py`, about a second of work; a long pair counts
+as several), nearest in the report first, so in a very heavily edited report a rewrite past that is
+counted as added. A cancel stops the comparison at once. The findings are the delivered audit's, with the new claims'
 findings in their place and the engine's own checks run on the whole edited report. The
 delivered report's key judgments, scope note, alternatives and gaps are read as delivered; only
 the claims and the analysis follow the edit. With the profile's `format.production_statement`,
