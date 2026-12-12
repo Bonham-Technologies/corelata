@@ -1461,6 +1461,15 @@ def test_a_long_pair_counts_as_many_pairs(monkeypatch):
     assert align(report, delivered, PACK, []).edited == {2}
 
 
+def test_a_pair_its_lengths_rule_out_counts_as_one():
+    """A pair `real_quick_ratio` rules out is never compared, so it costs one pair, however long:
+    a long gone sentence does not spend the budget the sentences near it need."""
+    budget = edits_module._Budget(2, None)
+    assert budget.similarity("a" * 3000, "b" * 130) == 0.0 and budget.left == 1
+    long = "the port grew " * 30
+    assert budget.similarity(long, long) is None and budget.left == 0
+
+
 def test_a_stopped_alignment_ends_at_its_next_pair():
     """CRL-223: the pipeline sets `stop` when the run is cancelled; the alignment, in its thread,
     raises rather than finish."""

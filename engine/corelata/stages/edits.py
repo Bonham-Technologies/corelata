@@ -317,7 +317,11 @@ class _Budget:
         is set."""
         if self.stop is not None and self.stop.is_set():
             raise AlignmentCancelled
-        cost = max(1, len(a) * len(b) // PAIR_CHARS**2)
+        la, lb = len(a.casefold()), len(b.casefold())
+        # `real_quick_ratio`, as `_similarity` reads it: a pair its lengths alone rule out costs
+        # one, whatever its lengths, since it is never compared
+        compared = 2.0 * min(la, lb) / (la + lb) >= SIMILAR if la + lb else True
+        cost = max(1, la * lb // PAIR_CHARS**2) if compared else 1
         if cost > self.left:
             self.left = 0
             return None
