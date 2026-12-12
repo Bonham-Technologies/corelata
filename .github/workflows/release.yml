@@ -1,10 +1,11 @@
 name: release
 # A tag v<version> publishes the offline bundle (spec §12) as a GitHub release: the tar, its
-# .sha256, the manifest, the repository SBOM and SHA256SUMS over all of them, each with a build
-# provenance attestation (CRL-153, CRL-163; bonham-ops checklist SC-2, SC-3, SC-4). The notes end
-# with the version's CHANGELOG.md section. The tag must name the package version and a commit on
-# main (deploy/check-release-tag.sh) whose latest ci-status run passed (CRL-191), and the bundle
-# must pass the air-gap install test on the runner before anything is published.
+# .sha256, the manifest, an SBOM of the tagged commit's lockfiles (CRL-189) and SHA256SUMS over
+# all of them, each with a build provenance attestation (CRL-153, CRL-163; bonham-ops checklist
+# SC-2, SC-3, SC-4). The notes end with the version's CHANGELOG.md section. The tag must name the
+# package version and a commit on main (deploy/check-release-tag.sh) whose latest ci-status run
+# passed (CRL-191), and the bundle must pass the air-gap install test on the runner before
+# anything is published.
 #
 # Two jobs (CRL-115): `build` gates the tag, tests and builds with a read-only token, and hands
 # the files to `publish`, the only job that can write, which runs none of the repository's code.
@@ -53,11 +54,42 @@ jobs:
         run: |
           deploy/bundle.sh --keep-stage
           deploy/tests/check-bundle.sh "dist/corelata-${GITHUB_REF_NAME#v}-linux-amd64.tar"
+      # The release SBOM describes the tagged commit, not main (CRL-189): syft reads api/uv.lock and
+      # web/pnpm-lock.yaml as checked out here. It lists every locked package, development and test
+      # tools included; the bundle's sbom/*.cdx.json cover the images. The download is pinned by
+      # version and checked against its published SHA-256 before it runs.
+      - name: SBOM of the tagged commit's lockfiles
+        env:
+          SYFT_VERSION: 1.57.2
+          SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          src="$RUNNER_TEMP/sbom-src"
+          mkdir -p "$src/api" "$src/web" "$RUNNER_TEMP/syft"
+          cp api/pyproject.toml api/uv.lock "$src/api/"
+          cp web/package.json web/pnpm-lock.yaml "$src/web/"
+          (
+            cd "$RUNNER_TEMP/syft"
+            asset=syft_${SYFT_VERSION}_linux_amd64.tar.gz
+            curl -fsSL --retry 3 -o "$asset" "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/$asset"
+            echo "$SYFT_SHA256  $asset" | sha256sum -c
+            tar -xzf "$asset" syft
+          )
+          "$RUNNER_TEMP/syft/syft" scan "dir:$src" --source-name corelata --source-version "$v" \
+            -o "spdx-json=dist/corelata-$v.spdx.json"
+          for purl in "pkg:pypi/fastapi@" "pkg:npm/react@"; do
+            jq -e --arg p "$purl" '[.packages[].externalRefs[]?.referenceLocator | select(startswith($p))] | length > 0' \
+              "dist/corelata-$v.spdx.json" >/dev/null \
+              || { echo "::error::the SBOM has no $purl package"; exit 1; }
+          done
       - name: release notes and the manifest beside the tar
         run: |
           v=${GITHUB_REF_NAME#v}
           cp "dist/corelata-$v/manifest.json" "dist/corelata-$v-manifest.json"
-          (cd dist && sha256sum "corelata-$v-linux-amd64.tar" "corelata-$v-manifest.json" >SHA256SUMS)
+          # SHA256SUMS covers every published asset (CRL-163)
+          (cd dist && sha256sum "corelata-$v-linux-amd64.tar" "corelata-$v-linux-amd64.tar.sha256" \
+            "corelata-$v-manifest.json" "corelata-$v.spdx.json" >SHA256SUMS)
           {
             echo "Corelata $v, the offline bundle for linux/amd64 (spec §12)."
             echo
@@ -73,6 +105,8 @@ jobs:
             echo
             echo "Built from $(git rev-parse --short HEAD); manifest, SBOM and build provenance attached."
             echo
+            echo "\`corelata-$v.spdx.json\` lists every package locked in api/uv.lock and web/pnpm-lock.yaml at the tagged commit, including development, test and build tools and optional extras the image does not install. It does not list the container images' OS packages; the bundle's sbom/app.cdx.json and sbom/postgres.cdx.json do."
+            echo
             echo "## Changes"
             awk -v v="$v" '
               /^## / { if (on) exit; h = $0; sub(/^## \[?/, "", h); sub(/[] ].*$/, "", h)
@@ -85,7 +119,7 @@ jobs:
           v=${GITHUB_REF_NAME#v}
           mkdir release
           mv "dist/corelata-$v-linux-amd64.tar" "dist/corelata-$v-linux-amd64.tar.sha256" \
-            "dist/corelata-$v-manifest.json" dist/SHA256SUMS dist/notes.md release/
+            "dist/corelata-$v-manifest.json" "dist/corelata-$v.spdx.json" dist/SHA256SUMS dist/notes.md release/
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: release
@@ -98,13 +132,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write # create the release; read the dependency graph's SBOM
+      contents: write # create the release
       actions: read # download the build job's files
       id-token: write # sign the provenance attestations (CRL-153)
       attestations: write # store them
     steps:
       # No checkout: this job runs no code from the repository, only gh and the attest action.
-      - name: verify and add the SBOM
+      - name: verify the build job's files
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -113,11 +147,6 @@ jobs:
           gh run download "$GITHUB_RUN_ID" --name release --dir release
           # the files arrived as the build job wrote them (gh does not check the artifact digest)
           (cd release && sha256sum -c "corelata-$v-linux-amd64.tar.sha256" && sha256sum -c SHA256SUMS)
-          # The dependency graph describes the default branch, which the tag gate put this tag on.
-          gh api "repos/$GH_REPO/dependency-graph/sbom" --jq .sbom >"release/corelata-$v.spdx.json"
-          # SHA256SUMS covers every published asset (CRL-163)
-          (cd release && sha256sum "corelata-$v-linux-amd64.tar" "corelata-$v-linux-amd64.tar.sha256" \
-            "corelata-$v-manifest.json" "corelata-$v.spdx.json" >SHA256SUMS)
       - uses: actions/attest-build-provenance@v4.2.2
         with:
           subject-path: |

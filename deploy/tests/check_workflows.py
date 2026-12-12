@@ -9,6 +9,10 @@
   and the `build` job runs the tag gate `deploy/check-release-tag.sh` (CRL-115) and checks the
   tagged commit's ci-status (CRL-163): the latest `ci-status` run from the GitHub Actions app,
   so a later failed re-run or another app's check of that name cannot pass it (CRL-191).
+- The release SBOM describes the tagged commit (CRL-189): the build job makes it from the
+  checkout's lockfiles with a syft release pinned by version and sha256, checks it lists packages
+  that ship, and puts it in its SHA256SUMS; nothing reads the dependency graph, which describes
+  the default branch, and the notes say what the SBOM covers.
 - Every Postgres service image in ci.yml is bundle.sh's digest-pinned POSTGRES_IMAGE (CRL-115).
 - Every `playwright install --with-deps` retries once after refreshing the apt index, so a mirror
   caught mid-sync (a 404 on a package the index still lists) does not fail the job (CRL-144).
@@ -37,6 +41,9 @@ CI_STATUS_PICK = (
     '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.id) | last'
     ' | (.conclusion // .status // "missing")'
 )
+# What the release notes say the SBOM covers (CRL-189); docs/operator-guide.md section 3 says it too.
+SBOM_COVERS = "lists every package locked in api/uv.lock and web/pnpm-lock.yaml at the tagged commit"
+SBOM_PURLS = ("pkg:pypi/fastapi@", "pkg:npm/react@")
 PDF_JOBS = ("engine", "api", "e2e")
 PDF_PACKAGES = ("libpango-1.0-0", "libpangoft2-1.0-0", "libharfbuzz-subset0")
 FORK_GUARD = "!github.event.pull_request.head.repo.fork"
@@ -140,6 +147,48 @@ def check_release(lines: list[str]) -> list[str]:
     gate = re.sub(r"\\\n\s*", " ", "\n".join(build))
     if not re.search(r'\[ "\$ci" = success \]\s*\|\|\s*\{[^}]*exit 1; \}', gate):
         errors.append("release.yml: the ci-status gate does not require success (CRL-191)")
+    errors += check_release_sbom(lines, found)
+    return errors
+
+
+def check_release_sbom(lines: list[str], found: dict[str, list[str]]) -> list[str]:
+    errors = []
+    if any("dependency-graph/sbom" in line for line in lines):
+        errors.append("release.yml: reads the dependency graph's SBOM, which describes main (CRL-189)")
+    build = [re.sub(r"(^|\s)#.*", "", line) for line in found.get("build", [])]
+    text = "\n".join(build)
+    if not re.search(r"^\s+SYFT_VERSION:\s*\d+\.\d+\.\d+\s*$", text, re.M):
+        errors.append("release.yml: the build job does not pin SYFT_VERSION (CRL-189)")
+    if not re.search(r"^\s+SYFT_SHA256:\s*[0-9a-f]{64}\s*$", text, re.M):
+        errors.append("release.yml: the build job does not pin syft's SYFT_SHA256 (CRL-189)")
+    check = re.search(r'echo "\$SYFT_SHA256  \$asset" \| sha256sum -c\s*$', text, re.M)
+    untar = re.search(r'tar -xzf "\$asset"', text)
+    scan = re.search(r'syft"? scan "dir:\$src"', text)
+    if not (check and untar and scan and check.start() < untar.start() < scan.start()):
+        errors.append("release.yml: syft is not checked against SYFT_SHA256 before it runs (CRL-189)")
+    if not re.search(r'^\s+asset=syft_\$\{SYFT_VERSION\}_linux_amd64\.tar\.gz\s*$', text, re.M):
+        errors.append("release.yml: the checked syft asset is not syft_<version>_linux_amd64 (CRL-189)")
+    if not re.search(r'-o "spdx-json=dist/corelata-\$v\.spdx\.json"', text):
+        errors.append("release.yml: the build job does not write dist/corelata-$v.spdx.json (CRL-189)")
+    for purl in SBOM_PURLS:
+        if purl not in text:
+            errors.append(f"release.yml: the build job does not check the SBOM lists {purl} (CRL-189)")
+    # a command continued with a trailing backslash counts as one line
+    commands = re.sub(r"\\\n\s*", " ", text).splitlines()
+    sums = [line for line in commands if ">SHA256SUMS" in line and "dist" in line]
+    if not any('"corelata-$v.spdx.json"' in line for line in sums):
+        errors.append("release.yml: the build job's SHA256SUMS does not cover the SBOM (CRL-189)")
+    publish = [re.sub(r"(^|\s)#.*", "", line) for line in found.get("publish", [])]
+    if not any(re.search(r"sha256sum -c SHA256SUMS\b", line) for line in publish):
+        errors.append("release.yml: publish does not verify the build job's SHA256SUMS (CRL-189)")
+    if any("syft" in line for line in found.get("publish", [])):
+        errors.append("release.yml: the publish job runs syft; only the build job may (CRL-189)")
+    if not any(SBOM_COVERS in line for line in build):
+        errors.append("release.yml: the release notes do not say what the SBOM covers (CRL-189)")
+    if SBOM_COVERS.replace("api/uv.lock", "`api/uv.lock`").replace(
+        "web/pnpm-lock.yaml", "`web/pnpm-lock.yaml`"
+    ) not in " ".join(guide_section(3).split()):
+        errors.append("docs/operator-guide.md: section 3 does not say what the SBOM covers (CRL-189)")
     return errors
 
 
