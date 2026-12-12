@@ -50,6 +50,7 @@ def test_version(capsys, monkeypatch):
     assert f"corelata {__version__} (build 9.9.9)" in capsys.readouterr().out
 
 
+@pytest.mark.pdf
 def test_run_clean(config_path, inputs, tmp_path, capsys):
     out = tmp_path / "out"
     code = main(
@@ -277,6 +278,7 @@ def test_run_out_pointing_at_a_file_is_usage_error_before_any_model_call(
     assert fake_server.requests == []
 
 
+@pytest.mark.pdf
 def test_rerun_into_same_out_leaves_no_stale_files(config_path, inputs, tmp_path):
     out = tmp_path / "out"
     base = ["run", *inputs, "--config", str(config_path), "--out", str(out)]
@@ -356,6 +358,7 @@ def rejected_dir(config_path, inputs, tmp_path) -> Path:
     return out
 
 
+@pytest.mark.pdf
 def test_run_claim_ids_apply_to_md_and_html_but_never_docx_or_pdf(config_path, inputs, tmp_path):
     out = tmp_path / "out"
     args = [
@@ -393,6 +396,7 @@ def _pdf_text(data: bytes) -> str:
         pdf.close()
 
 
+@pytest.mark.pdf
 def test_report_reproduces_the_run_outputs(run_dir, capsys, tmp_path):
     assert main(["report", str(run_dir), "--format", "md"]) == 0
     assert capsys.readouterr().out == (run_dir / "report.md").read_text()
@@ -518,6 +522,7 @@ def test_report_survives_a_tampered_snapshot_and_unwritable_out(run_dir, capsys,
     assert "pack_snapshot" in capsys.readouterr().err
 
 
+@pytest.mark.pdf
 @pytest.mark.parametrize("error", [RenderError("boom"), RuntimeError("boom")])
 def test_run_docx_export_failure_keeps_the_trace_and_other_exports(
     config_path, inputs, tmp_path, capsys, monkeypatch, error
@@ -584,6 +589,7 @@ def test_run_pdf_export_failure_keeps_the_exit_code(
     assert not {"report.docx", "report.pdf"} & {p.name for p in out.iterdir()}
 
 
+@pytest.mark.pdf
 def test_report_renders_only_the_requested_format(run_dir, tmp_path, capsys):
     bad = tmp_path / "bad.docx"
     bad.write_text("nope")

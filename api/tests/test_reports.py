@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Iterator
 
 import httpx
+import pytest
 import yaml
 from corelata import exports, service
 from corelata.exports import OUTPUT_FILES
@@ -56,6 +57,7 @@ async def _export_rows(api, run_id: str) -> dict[str, str]:
         return {r.name: r.sha256 for r in await runs.list_exports(s, uuid.UUID(run_id))}
 
 
+@pytest.mark.pdf
 async def test_stored_report_bytes_match_the_export_row(api):
     run = await _completed(api)
     rows = await _export_rows(api, run["run_id"])
@@ -181,6 +183,7 @@ async def test_a_failed_pdf_is_409_and_never_blocks_the_docx(api):
     assert docx.status_code == 409 and docx.json()["detail"] == "DOCX export failed: bad reference"
 
 
+@pytest.mark.pdf
 async def test_a_run_from_before_the_pdf_export_renders_its_pdf_once(api, monkeypatch):
     run = await _completed(api)
     run_id = uuid.UUID(run["run_id"])
@@ -365,6 +368,7 @@ async def test_re_render_failures(api, monkeypatch):
     assert html.status_code == 500 and html.json() == {"detail": "internal error"}
 
 
+@pytest.mark.pdf
 async def test_stored_report_does_not_load_the_record(api, monkeypatch):
     run = await _completed(api)
 
