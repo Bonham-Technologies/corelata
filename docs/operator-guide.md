@@ -138,7 +138,9 @@ gh attestation verify corelata-<version>-linux-amd64.tar --repo Bonham-Technolog
    to fix. A model whose first reply to a probe is not the requested JSON gets one repair turn,
    as every call in a run does: if the repaired reply works, the line is a warning
    ("json_object output works after one repair turn") and the model can be used, at the price of
-   a second request on some calls.
+   a second request on some calls. Each chat model's last line, `model <key> context window`,
+   checks that the server really has the window you configured (section 5, "Model servers",
+   context windows).
    Add `--no-probe` to skip the test completions.
 
 5. Open `http://<host>:8080` in a browser. To publish the port on this host's loopback address
@@ -269,6 +271,43 @@ backends:
   `corelata doctor` builds the backends a run builds, so its probes stream when the backend
   does. Check that your server accepts streamed requests with `stream_options` before you turn
   it on (`corelata doctor` reports a refused request).
+- Context windows (CRL-211). Corelata sizes every request to the model's `context_window`
+  ("Models and roles"), and nothing in a run checks that against the server. A server whose
+  real window is smaller either refuses the longer requests (vLLM, OpenRouter: the run reports
+  the overflow and sends less) or cuts the prompt without an error, and then the gate, the
+  writer and the auditor read only part of the sources. Ollama is the common case: its window
+  defaults by the GPU's memory (4k tokens under 24 GiB, 32k from 24 to 48 GiB, 256k above), its
+  OpenAI-compatible API cannot change it, and it cuts a longer prompt instead of refusing it.
+  Set the window on the server: for Ollama `OLLAMA_CONTEXT_LENGTH=32768` in its environment, or
+  `PARAMETER num_ctx 32768` in a Modelfile you build with `ollama create` and name under
+  `models`; for a llama.cpp server `-c 32768`; for vLLM `--max-model-len 32768`. Or lower
+  `context_window` to what the server has. `corelata doctor` checks it on a
+  `model <key> context window` line, after that model's other lines:
+  - A server that lists the window on `/models` (vLLM and SGLang `max_model_len`, OpenRouter
+    `context_length`) is compared and not probed, since such a server refuses a longer prompt:
+    "configured N, server reports M; not probed" passes when M is at least N and warns, with the
+    fix, when it is smaller. Nothing is sent, and the line appears under `--no-probe` too.
+  - A server that lists none (Ollama, llama.cpp, LM Studio, OpenAI directly, Azure) gets, with
+    probing on and once the model answered its test completion, one prompt near the configured
+    window: common one-token words filling 88 percent of it, less the reply's room (the model's
+    `max_output_tokens`, at most 1024, sent as the probe's own `max_tokens`), with a fresh
+    marker at its start, its middle and its end, and the model is asked to copy all three back.
+    All three back passes, with the words sent and the server's prompt token count. A marker
+    missing while the server counted fewer prompt tokens than 95 percent of the words sent, or
+    gave no count, fails, naming the model and each missing marker, with the fixes above. A
+    marker missing while the server counted about the whole prompt is a warning: the model may
+    not have followed the instruction, or the server may have counted the prompt before cutting
+    it. A refused overflow ("maximum context length", llama.cpp's "exceeds the available context
+    size") fails. A timeout, a reply cut at the probe's `max_tokens` or any other refusal (a
+    proxy's request size limit, for one) is a warning that the window was not checked.
+  - The probe costs one prompt of nearly the whole window per chat model on every probing run:
+    `corelata doctor`, `install.sh` and Settings' "Run a full check". On a paid host that lists
+    no window (OpenAI directly, Azure) each of those is paid for. Two keys that send the same
+    model id with the same window share one probe.
+  - OpenRouter's "middle-out" transform drops the middle of a prompt too long for the endpoint
+    it routes to, without an error, and is on by default for endpoints with a small window. The
+    doctor reads OpenRouter's `context_length` and does not probe it, so keep `context_window` at
+    or under the window of every endpoint the model can be routed to.
 
 ### Models and roles
 
@@ -291,6 +330,8 @@ roles:
 - The key under `models` (`strong`) is what roles refer to. `name` is the model id exactly as the
   server lists it; it defaults to the key.
 - `context_window` is the model's window in tokens (at least 2048); Corelata splits sources to fit.
+  It must not be larger than the window the server really gives the model ("Model servers",
+  context windows): `corelata doctor` checks it.
 - `structured_output` is `json_schema` (the server enforces the schema: vLLM, Ollama, TGI),
   `json_object` (the server guarantees JSON, the schema is described in the prompt) or `none`
   (plain text; Corelata extracts the JSON). Use the strongest the server supports.
@@ -1817,6 +1858,7 @@ with the state before the upgrade and starts the old version.
 | --- | --- |
 | `migrate` did not complete | The configuration or the database is wrong. `docker compose logs migrate` names the problem; fix `config/corelata.yaml` and run the command from "Applying changes". |
 | `doctor` fails on a backend or a model | The URL (ends in `/v1`; reachable from a container), the model id (the fix suggests up to five ids the server serves with the same prefix; the whole list is `curl <base_url>/models` from a host that can reach the server; the image has no curl) or `api_key_env` (the variable must be in `.env`; recreate the services). "json_schema request failed: … invalid_json_schema" means the server rejects the schema a run sends: set that model's `structured_output` to `json_object`. A `model <key> auditor schema` line failing with "json_schema request failed" under a passing `model <key>` line means the server accepts the gate's small schema but not the auditor's larger one (one required property per rule): set that model's `structured_output` to `json_object`. "the AuditByRule reply was cut …" is the same as the GateVerdict case (an AuditByRule needs about 60 tokens per rule plus any reasoning): raise `max_output_tokens`, or, when the message says the server's default output limit cut it, set `max_output_tokens` above that default. A request that timed out or overflowed the context is not a schema problem: follow the fix the line prints. The auditor line is absent under `--no-probe` and after a failed test completion. "the GateVerdict reply was cut at max_tokens=N" means the `max_output_tokens` you set for that model cut the reply (a GateVerdict needs about 150 tokens plus any reasoning the model emits first): raise it or unset it. A `json_object` model that answers with JSON that is not a GateVerdict should be set to `structured_output: none`, or replaced by a model that follows a JSON schema. A line that says "works after one repair turn" is a warning, not a failure: the model's first reply was not the requested JSON and its repaired one was; runs work, with a second request on such calls. "did not return the requested JSON …, even after one repair turn" means the repaired reply was wrong too: follow that line's fix. |
+| `doctor`'s `model <key> context window` line fails: "did not see the start marker …" | The server's real window is smaller than that model's `context_window`, and it cuts a longer prompt without an error, so runs would read only part of the sources. Raise the server's window to the configured one (Ollama `OLLAMA_CONTEXT_LENGTH` or a Modelfile's `PARAMETER num_ctx`, llama.cpp `-c`, vLLM `--max-model-len`) or lower `context_window` to the server's (section 5, "Model servers", context windows), then run doctor again. "overflowed the server's context" is the same mismatch on a server that refuses instead. A warning "the reply lacks … though the server counted … about all of it" is a model that did not copy the markers back, or a server that counts the prompt before it cuts it: check both. "server reports M" under a larger configured window: lower `context_window` to M or raise the server's. "window not checked" is a warning: follow its fix and run doctor again. |
 | `run ./install.sh first` | `.env` is missing, so there is no database password. Run `./install.sh`, or on an upgrade copy the old `.env`. |
 | Port 8080 is taken | Set `CORELATA_HTTP_PORT=8081` (or another) in `.env` and recreate `api`. `CORELATA_HTTP_BIND=127.0.0.1` in the same file publishes the port on the loopback address only (behind a reverse proxy or an SSH tunnel). |
 | Permission errors on `config/` | The containers run as uid 10001: `chmod -R a+rX config`. |

@@ -256,6 +256,11 @@ def test_fake_openai_command_binds_and_stops(monkeypatch):
     monkeypatch.setattr(FakeOpenAIServer, "serve_forever", lambda self: seen.append(self))
     assert main(["fake-openai", "--port", "0", "--reasoning", "think"]) == 0
     assert seen[0]._server.reasoning == "think"  # CRL-140
+    assert seen[0]._server.truncate_at is None and seen[0]._server.reported_window is None
+    argv = ["fake-openai", "--port", "0", "--truncate-at", "4096", "--max-model-len", "8192"]
+    assert main(argv) == 0
+    assert seen[1]._server.truncate_at == 4096  # CRL-211
+    assert seen[1]._server.reported_window == 8192
 
 
 def test_run_out_pointing_at_a_file_is_usage_error_before_any_model_call(

@@ -6,7 +6,9 @@ import asyncio
 import contextlib
 import os
 import re
+import secrets
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +44,7 @@ from corelata.llm.types import (
     ChatResponse,
     ContextOverflowError,
     OutputTruncatedError,
+    PermanentBackendError,
     TransientBackendError,
 )
 from corelata.pipeline import load_run_pack
@@ -58,6 +61,7 @@ from corelata.schema import (
 )
 from corelata.stages.audit import auditor_payload
 from corelata.stages.audit_schema import audit_output_type, to_audit_output
+from corelata.stages.context import estimate_tokens
 from corelata.stages.rank import score_batch
 from corelata.stages.verify import verifier_payload
 from corelata.standards.loader import PACK_NAME_MAX_LENGTH, PACK_NAME_PATTERN, PackError, list_packs
@@ -216,6 +220,59 @@ RANKER_PROBE_DOCUMENTS = [
     PROBE_PAYLOAD["units"][0]["text"],
     "The city council approved a new cycle lane along the harbour front.",
 ]
+
+# CRL-211: the context-window probe. A server whose real window is smaller than a model's
+# `context_window` and that cuts the prompt instead of refusing it (Ollama past its window) leaves
+# the gate, writer and auditor reading part of the sources with nothing said. A model whose
+# server reports no window gets one prompt near its configured window, three fresh markers at
+# its start, middle and end, and is asked for all three back.
+WINDOW_SYSTEM = (
+    "You copy three codes from a long input and ignore everything else in it.\n"
+    "Return INPUT_JSON.start, INPUT_JSON.middle and INPUT_JSON.end exactly as given, as one JSON "
+    "object."
+)
+WINDOW_MARKERS = ("start", "middle", "end")
+# words one token each in the common BPE tokenizers, so a prompt of N words is about N tokens
+WINDOW_FILLER = (
+    *("the", "of", "and", "to", "in", "is", "that", "it", "was", "for"),
+    *("on", "are", "with", "as", "be", "at", "by", "this", "from", "or"),
+)
+WINDOW_FILL = 0.88  # the share of the window, less the reply's room, the prompt fills
+WINDOW_REPLY_ROOM = 1024  # the most tokens the probe gives the reply (its own max_tokens)
+WINDOW_READ = 0.95  # a prompt token count of at least this share of the words sent: read whole
+
+
+class WindowEcho(BaseModel):
+    """The window probe's reply: the three markers, copied. Not a run's type, so not in
+    `schema/` (CRL-211)."""
+
+    start: str
+    middle: str
+    end: str
+
+
+def window_markers() -> dict[str, str]:
+    """Fresh markers each run, so no server answers the probe from a cache (CRL-211)."""
+    return {name: f"{name.upper()}-{secrets.token_hex(4).upper()}" for name in WINDOW_MARKERS}
+
+
+def window_payload(markers: dict[str, str], words: int) -> dict[str, Any]:
+    """The probe's input: the markers around two halves of `words` filler words. `render_input`
+    keeps the key order, so the start marker opens the prompt and the end marker closes it."""
+    half = words // 2
+    return {
+        "task": "window",
+        "start": markers["start"],
+        "filler_a": _filler(half),
+        "middle": markers["middle"],
+        "filler_b": _filler(words - half),
+        "end": markers["end"],
+    }
+
+
+def _filler(words: int) -> str:
+    return " ".join(WINDOW_FILLER[i % len(WINDOW_FILLER)] for i in range(words))
+
 
 PING_OK = "test completion succeeded"
 ERROR_CHARS = 200  # a server's error text in a check message is cut to this
@@ -539,6 +596,8 @@ async def _backend(
     noun = "model" if len(served) == 1 else "models"
     summary = "; ".join([f"serves {len(served)} {noun}", *state])
     checks = [_check(label, CheckStatus.PASS, summary)]
+    # CRL-211: one window probe per served id and window, whichever keys share them
+    windows: dict[tuple[str, int], _WindowProbe] = {}
     for key, model in cfg.models.items():
         if model.backend != name:
             continue
@@ -565,6 +624,15 @@ async def _backend(
                     verify, lambda v=verify, k=key, m=model: _verifier_schema(cfg, v, k, m, backend)
                 )
             )
+        # CRL-211: the model's context window, last of its lines
+        if model.kind is ModelKind.CHAT and _served(model.name or key, served):
+            window = f"model {key} context window"
+            try:
+                line = await _window(window, key, model, backend, probe and pinged, windows)
+            except Exception as e:  # noqa: BLE001
+                line = _crashed(window, e)
+            if line is not None:
+                checks.append(line)
     return checks
 
 
@@ -875,6 +943,194 @@ async def _verifier_schema(
         needs="a ClaimSupport needs about 80 tokens plus any reasoning the model emits first",
     )
     return check
+
+
+def _reported_window(backend: Backend, model_id: str) -> int | None:
+    """The window the server reported for the model on /models (CRL-211), looked up as `_served`
+    finds it; None for a server that reports none, or a backend kind that keeps none."""
+    windows = getattr(backend, "reported_windows", None)
+    if not isinstance(windows, dict):
+        return None
+    for name in (model_id, f"{model_id}:latest"):
+        window = windows.get(name)
+        if isinstance(window, int) and not isinstance(window, bool):
+            return window
+    return None
+
+
+@dataclass(frozen=True)
+class _WindowProbe:
+    """What the window probe sent and got back (CRL-211): the filler words it sent, the reply's
+    room (its max_tokens), and the markers missing from the reply with the server's prompt token
+    count, or the error the request failed with."""
+
+    words: int
+    room: int
+    missing: tuple[str, ...] = ()
+    counted: int | None = None
+    error: BackendError | None = None
+
+
+def _window_fix(key: str, model: ModelConfig) -> str:
+    return (
+        f"raise the server's context window to models.{key}.context_window "
+        f"({model.context_window}): Ollama OLLAMA_CONTEXT_LENGTH or a Modelfile's PARAMETER "
+        "num_ctx, llama.cpp -c, vLLM --max-model-len; or lower "
+        f"models.{key}.context_window to the server's window"
+    )
+
+
+async def _window(
+    label: str,
+    key: str,
+    model: ModelConfig,
+    backend: Backend,
+    probing: bool,
+    probes: dict[tuple[str, int], _WindowProbe],
+) -> DoctorCheck | None:
+    """CRL-211: the `model <key> context window` line. A window the server reports is compared
+    with the configured one and nothing is sent: such a server refuses a longer prompt rather
+    than cut it. With none reported, and probing on for a model that answered its test
+    completion, the marker probe, sent once per served id and window. Otherwise no line."""
+    model_id = model.name or key
+    configured = model.context_window
+    reported = _reported_window(backend, model_id)
+    if reported is not None and reported >= configured:
+        message = f"configured {configured}, server reports {reported}; not probed"
+        return _check(label, CheckStatus.PASS, message)
+    if reported is not None:
+        return _check(
+            label,
+            CheckStatus.WARN,
+            f"configured {configured}, server reports {reported}; not probed: the server refuses "
+            f"or cuts a prompt over {reported} tokens",
+            f"lower models.{key}.context_window to {reported}, or raise the server's context "
+            "length (vLLM --max-model-len)",
+        )
+    if not probing:
+        return None
+    seen = (model_id, configured)
+    if seen not in probes:
+        probes[seen] = await _window_probe(key, model, backend)
+    return _window_check(label, key, model, probes[seen])
+
+
+async def _window_probe(key: str, model: ModelConfig, backend: Backend) -> _WindowProbe:
+    """One request as a run sends it (the stages' builder, the model's mode and request_extra),
+    no repair turn, and its own max_tokens: the reply's room, at most WINDOW_REPLY_ROOM, so the
+    prompt and the reply fit the window on a server that counts max_tokens against it (a
+    departure from R-M12-3, R-CRL211-1). The prompt fills WINDOW_FILL of what is left, less the
+    system prompt and the JSON around the filler at the model's bytes_per_token."""
+    room = min(model.max_output_tokens or WINDOW_REPLY_ROOM, WINDOW_REPLY_ROOM)
+    markers = window_markers()
+    schema = WindowEcho.model_json_schema()
+    skeleton = request_messages(WINDOW_SYSTEM, window_payload(markers, 0), model, schema)
+    overhead = estimate_tokens("".join(m.content for m in skeleton), model.bytes_per_token)
+    words = max(0, int(WINDOW_FILL * (model.context_window - room)) - overhead)
+    messages = request_messages(WINDOW_SYSTEM, window_payload(markers, words), model, schema)
+    request = build_request(key, model, WindowEcho, schema, messages, max_tokens=room)
+    try:
+        reply = await backend.chat(request)
+    except BackendError as e:
+        return _WindowProbe(words, room, error=e)
+    missing = tuple(name for name in WINDOW_MARKERS if markers[name] not in reply.content)
+    return _WindowProbe(words, room, missing, reply.tokens_in)
+
+
+def _markers(names: tuple[str, ...]) -> str:
+    """`the start marker`, `the start and end markers`, `the start, middle and end markers`."""
+    if len(names) == 1:
+        return f"the {names[0]} marker"
+    return f"the {', '.join(names[:-1])} and {names[-1]} markers"
+
+
+def _window_check(label: str, key: str, model: ModelConfig, probe: _WindowProbe) -> DoctorCheck:
+    configured = model.context_window
+    sent = f"a prompt of {probe.words} words"
+    if probe.error is not None:
+        return _window_error(label, key, model, probe, probe.error)
+    if not probe.missing:
+        counted = (
+            f"; the server counted {probe.counted} prompt tokens"
+            if probe.counted is not None
+            else ""
+        )
+        return _check(
+            label,
+            CheckStatus.PASS,
+            f"configured {configured}: all three markers came back from {sent}{counted}",
+        )
+    if probe.counted is not None and probe.counted >= WINDOW_READ * probe.words:
+        return _check(
+            label,
+            CheckStatus.WARN,
+            f"the reply lacks {_markers(probe.missing)} of {sent}, though the server counted "
+            f"{probe.counted} prompt tokens, about all of it: the model may have ignored the "
+            "instruction, or the server may have cut the prompt after counting it",
+            f"check that the server's window is at least models.{key}.context_window "
+            f"({configured}): Ollama OLLAMA_CONTEXT_LENGTH or a Modelfile's PARAMETER num_ctx, "
+            "llama.cpp -c, vLLM --max-model-len; and that the model follows instructions",
+        )
+    counted = (
+        f"the server counted {probe.counted} prompt tokens: it cut the prompt"
+        if probe.counted is not None
+        else "the server reported no token count: it likely cut the prompt"
+    )
+    return _check(
+        label,
+        CheckStatus.FAIL,
+        f"'{model.name or key}' did not see {_markers(probe.missing)} of {sent}, under the "
+        f"configured {configured} tokens; {counted} to a smaller window",
+        _window_fix(key, model),
+    )
+
+
+def _window_error(
+    label: str, key: str, model: ModelConfig, probe: _WindowProbe, error: BackendError
+) -> DoctorCheck:
+    """A failed probe. An overflow is a failure: the server refused a prompt the configured window
+    holds. Anything else leaves the window unchecked, a warning, since doctor's exit code gates
+    the install, the hosted deploy and the air-gap test."""
+    text = _cut(str(error))
+    overflow = isinstance(error, ContextOverflowError) or (
+        # newer llama.cpp: "the request exceeds the available context size"
+        isinstance(error, PermanentBackendError)
+        and not isinstance(error, OutputTruncatedError)
+        and "context size" in str(error).lower()
+    )
+    if overflow:
+        return _check(
+            label,
+            CheckStatus.FAIL,
+            f"a prompt of {probe.words} words, under the configured {model.context_window} "
+            f"tokens, overflowed the server's context: {text}",
+            _window_fix(key, model),
+        )
+    if isinstance(error, OutputTruncatedError):
+        fix = (
+            f"raise models.{key}.max_output_tokens: the reply needs about 60 tokens plus any "
+            "reasoning the model emits first"
+            if model.max_output_tokens is not None
+            else "the reply needs about 60 tokens; a model that reasons before it answers can "
+            "spend them all: check the server logs"
+        )
+        return _check(
+            label,
+            CheckStatus.WARN,
+            f"window not checked: the reply was cut at max_tokens={probe.room}",
+            fix,
+        )
+    if isinstance(error, TransientBackendError):
+        fix = (
+            "check the server logs; on a timeout raise backends."
+            f"{model.backend}.timeout_s: the probe's prompt is near the configured window"
+        )
+    else:
+        fix = (
+            "check the server logs: the server or a proxy in front of it refused a prompt near "
+            "the configured window (a request body size limit, for one)"
+        )
+    return _check(label, CheckStatus.WARN, f"window not checked: {text}", fix)
 
 
 async def _database(cfg: CorelataConfig) -> DoctorCheck:

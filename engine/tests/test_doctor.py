@@ -84,6 +84,7 @@ async def test_a_healthy_installation(tmp_path, server, monkeypatch, pg_url):
         "backend local",
         "model fake-model",
         "model fake-model auditor schema",
+        "model fake-model context window",
         "database",
         "storage",
     ):
@@ -742,6 +743,9 @@ async def test_a_probe_cut_at_max_tokens_says_to_raise_the_limit(tmp_path, serve
     audit = checks["model fake-model auditor schema"]
     assert audit.status is CheckStatus.FAIL
     assert audit.message == "the AuditByRule reply was cut at max_tokens=1"
+    window = checks["model fake-model context window"]  # CRL-211: its reply room is the cap
+    assert window.status is CheckStatus.WARN
+    assert window.message == "window not checked: the reply was cut at max_tokens=1"
     assert audit.fix == (
         "raise models.fake-model.max_output_tokens or unset it: an AuditByRule needs about 60 "
         "tokens per rule (17 here) plus any reasoning the model emits first"
@@ -755,7 +759,7 @@ async def test_the_probe_sends_no_cap_when_the_model_has_none(tmp_path, server, 
         _config(tmp_path, server.base_url), backends_factory=lambda cfg: {"local": backend}
     )
     assert _by_name(report)["model fake-model"].status is CheckStatus.PASS
-    ping, gate, audit = backend.requests
+    ping, gate, audit, window = backend.requests
     assert gate.schema_name == "GateVerdict" and gate.max_tokens is None
     assert audit.schema_name == "AuditByRule" and audit.max_tokens is None
 
@@ -893,8 +897,9 @@ async def test_the_auditor_probe_sends_the_by_rule_schema_a_run_sends(
     monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
     report = await run_doctor(_config(tmp_path, server.base_url))
     assert _by_name(report)["model fake-model auditor schema"].status is CheckStatus.PASS
-    ping, gate, audit = server.requests
+    ping, gate, audit, window = server.requests  # CRL-211: the window probe comes last
     assert gate["response_format"]["json_schema"]["name"] == "GateVerdict"
+    assert window["response_format"]["json_schema"]["name"] == "WindowEcho"
     pack = load_pack("icd203-base")
     refs = [u["ref"] for u in AUDIT_PROBE_UNITS]
     want = audit_output_type(pack, refs, AUDIT_PROBE_CLAIMS).model_json_schema()
@@ -922,7 +927,7 @@ async def test_with_evidence_quotes_the_auditor_probe_sends_quotes_a_run_sends(
     path = _config(tmp_path, server.base_url, pipeline={"evidence_quotes": "required"})
     report = await run_doctor(path)
     assert _by_name(report)["model fake-model auditor schema"].status is CheckStatus.PASS
-    audit = server.requests[-1]
+    audit = server.requests[-2]  # the window probe (CRL-211) comes after it
     draft, units = audit_probe_input(True)
     assert all(len(c.quotes) == 1 for c in draft.claims)
     assert [u["quotes"] for u in units] == [
@@ -958,11 +963,18 @@ async def test_only_the_auditors_model_gets_the_auditor_probe(tmp_path, server, 
     backend = FakeBackend(models=("a", "b"))
     report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
     names = [c.name for c in report.checks if c.name.startswith("model ")]
-    assert names == ["model a", "model b", "model b auditor schema"]
+    assert names == [
+        "model a",
+        "model a context window",
+        "model b",
+        "model b auditor schema",
+        "model b context window",
+    ]
     assert [r.schema_name for r in backend.requests if r.model == "b"] == [
         "Ping",
         "GateVerdict",
         "AuditByRule",
+        "WindowEcho",
     ]
 
 
@@ -983,7 +995,8 @@ async def test_a_none_model_gets_the_auditor_probe_with_the_schema_in_the_prompt
     audit = checks["model fake-model auditor schema"]
     assert audit.status is CheckStatus.PASS
     assert audit.message == "none output works (AuditByRule, 17 rules)"
-    ping, probe = backend.requests
+    ping, probe, window = backend.requests
+    assert window.schema_name == "WindowEcho"
     assert probe.schema_name == "AuditByRule" and probe.structured_output is StructuredOutput.NONE
     assert "matches this JSON Schema" in probe.messages[0].content
     assert '"AuditFindings"' in probe.messages[0].content
@@ -1098,7 +1111,7 @@ class RepairOnce(FakeBackend):
         self.first, self.repaired = first, repaired
 
     async def chat(self, request):
-        if request.schema_name == "Ping":
+        if request.schema_name in ("Ping", "WindowEcho"):
             return await super().chat(request)
         self.requests.append(request)
         if not any(m.role == "assistant" for m in request.messages):
@@ -1139,7 +1152,14 @@ async def test_a_model_that_needs_one_repair_turn_warns_and_doctor_still_passes(
     assert audit.status is CheckStatus.WARN
     assert audit.message == "json_object output works after one repair turn (AuditByRule, 17 rules)"
     sent = [r.schema_name for r in backend.requests]
-    assert sent == ["Ping", "GateVerdict", "GateVerdict", "AuditByRule", "AuditByRule"]
+    assert sent == [
+        "Ping",
+        "GateVerdict",
+        "GateVerdict",
+        "AuditByRule",
+        "AuditByRule",
+        "WindowEcho",
+    ]
 
 
 async def test_the_probes_repair_turn_is_the_one_a_run_sends(tmp_path, monkeypatch):
@@ -1247,7 +1267,7 @@ async def test_the_fake_server_can_play_a_model_that_needs_a_repair_turn(tmp_pat
         assert checks["model fake-model auditor schema"].status is CheckStatus.WARN
         firsts = [r for r in srv.requests if len(r["messages"]) == 2]
         repairs = [r for r in srv.requests if len(r["messages"]) == 4]
-        assert len(firsts) == 3 and len(repairs) == 2  # the ping needs no repair
+        assert len(firsts) == 4 and len(repairs) == 2  # nor do the ping and the window probe
 
 
 # M19: the hosted demo's storage (spec §12.1)
@@ -1508,6 +1528,7 @@ async def test_without_a_verifier_no_verifier_probe_is_sent(tmp_path, server, mo
     assert [r["response_format"]["json_schema"]["name"] for r in server.requests[1:]] == [
         "GateVerdict",
         "AuditByRule",
+        "WindowEcho",
     ]
 
 
@@ -1524,7 +1545,7 @@ async def test_the_verifier_probe_sends_the_schema_a_run_sends(tmp_path, server,
     assert line.message == "json_schema output works (ClaimSupport)"
     names = [c.name for c in report.checks]
     assert names.index("model fake-model verifier schema") == names.index("model fake-model") + 2
-    verify = server.requests[-1]
+    verify = server.requests[-2]  # the window probe (CRL-211) comes after it
     assert verify["response_format"]["json_schema"]["name"] == "ClaimSupport"
     assert verify["response_format"]["json_schema"]["schema"] == strict_json_schema(
         ClaimSupport.model_json_schema()
@@ -1570,11 +1591,19 @@ async def test_only_the_verifiers_model_gets_the_verifier_probe(tmp_path, monkey
     backend = FakeBackend(models=("a", "b"))
     report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
     names = [c.name for c in report.checks if c.name.startswith("model ")]
-    assert names == ["model a", "model a verifier schema", "model b", "model b auditor schema"]
+    assert names == [
+        "model a",
+        "model a verifier schema",
+        "model a context window",
+        "model b",
+        "model b auditor schema",
+        "model b context window",
+    ]
     assert [r.schema_name for r in backend.requests if r.model == "a"] == [
         "Ping",
         "GateVerdict",
         "ClaimSupport",
+        "WindowEcho",
     ]
     sent = parse_input([m.model_dump() for m in backend.requests[2].messages])
     assert sent == verify_probe_payload(True)
@@ -1593,3 +1622,356 @@ async def test_a_reply_that_is_not_a_verdict_fails_the_verifier_probe(tmp_path, 
     assert line.status is CheckStatus.FAIL
     assert "not a ClaimSupport" in line.message
     assert line.fix == "set models.fake-model.structured_output to json_object or none"
+
+
+# ---------------------------------------------------------------- the context window (CRL-211)
+
+
+def _window_config(tmp_path, url, window=8192, **model):
+    cfg = {"backend": "local", "context_window": window, **model}
+    return _config(tmp_path, url, models={"fake-model": cfg})
+
+
+def _task(body) -> str:
+    return parse_input(body["messages"])["task"]
+
+
+def _window_requests(server):
+    return [r for r in server.requests if _task(r) == "window"]
+
+
+def _words(payload) -> int:
+    return len(payload["filler_a"].split()) + len(payload["filler_b"].split())
+
+
+WINDOW_FIXES = (
+    "OLLAMA_CONTEXT_LENGTH",
+    "PARAMETER num_ctx",
+    "llama.cpp -c",
+    "vLLM --max-model-len",
+    "lower models.fake-model.context_window",
+)
+
+
+async def test_a_server_that_cuts_the_prompt_silently_fails_the_window_line(tmp_path, monkeypatch):
+    """CRL-211 criterion 1: Ollama past its window keeps the prompt's tail and says nothing; the
+    markers at the start of an 8192-token prompt never reach a model with 4096."""
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    with FakeOpenAIServer(truncate_at=4096) as srv:
+        report = await run_doctor(_window_config(tmp_path, srv.base_url))
+        [sent] = _window_requests(srv)
+    check = _by_name(report)["model fake-model context window"]
+    assert check.status is CheckStatus.FAIL and not report.ok
+    payload = parse_input(sent["messages"])
+    words = _words(payload)
+    assert check.message == (
+        f"'fake-model' did not see the start marker of a prompt of {words} words, under the "
+        "configured 8192 tokens; the server counted 4096 prompt tokens: it cut the prompt to a "
+        "smaller window"
+    )
+    for fix in WINDOW_FIXES:
+        assert fix in check.fix, fix
+    names = [c.name for c in report.checks]
+    assert names.index("model fake-model context window") == names.index("model fake-model") + 2
+
+
+async def test_a_healthy_server_passes_with_a_prompt_near_the_configured_window(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    with FakeOpenAIServer() as srv:
+        report = await run_doctor(_window_config(tmp_path, srv.base_url))
+        [sent] = _window_requests(srv)
+    assert report.ok
+    check = _by_name(report)["model fake-model context window"]
+    payload = parse_input(sent["messages"])
+    assert list(payload) == ["task", "start", "filler_a", "middle", "filler_b", "end"]
+    words = _words(payload)
+    counted = sum(len(m["content"].split()) for m in sent["messages"])  # the fake counts words
+    assert check.status is CheckStatus.PASS
+    assert check.message == (
+        f"configured 8192: all three markers came back from a prompt of {words} words; the "
+        f"server counted {counted} prompt tokens"
+    )
+    assert sent["max_tokens"] == 1024  # the reply's room, never the model's cap
+    assert words > 0.7 * 8192 and words + 1024 < 8192 and counted >= 0.95 * words
+    assert sent["response_format"]["json_schema"]["name"] == "WindowEcho"
+
+
+async def test_the_reply_room_follows_a_smaller_cap(tmp_path, monkeypatch):
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    with FakeOpenAIServer() as srv:
+        await run_doctor(_window_config(tmp_path, srv.base_url, max_output_tokens=512))
+        [sent] = _window_requests(srv)
+    assert sent["max_tokens"] == 512
+
+
+class CountsMaxTokens(FakeBackend):
+    """A server that counts the request's max_tokens against its window, as llama-cpp-python, TGI
+    and LiteLLM do: the prompt's words plus max_tokens over 32768 overflow."""
+
+    window = 32768
+
+    async def chat(self, request):
+        words = sum(len(m.content.split()) for m in request.messages)
+        if words + (request.max_tokens or 0) > self.window:
+            raise ContextOverflowError("local: HTTP 400: maximum context length is 32768")
+        return await super().chat(request)
+
+
+async def test_a_large_output_cap_does_not_overflow_a_server_that_counts_it(tmp_path):
+    """Plan check 2 #1: 32768 configured, max_output_tokens 8192; the probe's own max_tokens keeps
+    prompt and reply inside the window."""
+    backend = CountsMaxTokens()
+    path = _window_config(tmp_path, "http://unused.test/v1", 32768, max_output_tokens=8192)
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    check = _by_name(report)["model fake-model context window"]
+    assert check.status is CheckStatus.PASS, check
+    [window] = [r for r in backend.requests if r.schema_name == "WindowEcho"]
+    assert window.max_tokens == 1024
+
+
+async def test_a_reported_window_at_least_the_configured_one_is_not_probed(tmp_path, monkeypatch):
+    """Criterion 2: vLLM and SGLang list `max_model_len`; such a server errors past it."""
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    with FakeOpenAIServer(reported_window=8192) as srv:
+        report = await run_doctor(_window_config(tmp_path, srv.base_url, 4096))
+        assert _window_requests(srv) == []
+    check = _by_name(report)["model fake-model context window"]
+    assert check.status is CheckStatus.PASS
+    assert check.message == "configured 4096, server reports 8192; not probed"
+    assert report.ok
+
+
+@pytest.mark.parametrize("probe", [True, False])
+async def test_a_reported_window_smaller_than_the_configured_one_warns(
+    tmp_path, monkeypatch, probe
+):
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    with FakeOpenAIServer(reported_window=2048) as srv:
+        report = await run_doctor(_window_config(tmp_path, srv.base_url, 4096), probe=probe)
+        assert _window_requests(srv) == []
+    check = _by_name(report)["model fake-model context window"]
+    assert check.status is CheckStatus.WARN and report.ok
+    assert check.message == (
+        "configured 4096, server reports 2048; not probed: the server refuses or cuts a prompt "
+        "over 2048 tokens"
+    )
+    assert check.fix == (
+        "lower models.fake-model.context_window to 2048, or raise the server's context length "
+        "(vLLM --max-model-len)"
+    )
+
+
+async def test_without_probing_or_a_reported_window_there_is_no_window_line(tmp_path, server):
+    report = await run_doctor(_window_config(tmp_path, server.base_url), probe=False)
+    assert "model fake-model context window" not in _by_name(report)
+    assert server.requests == []
+
+
+def _window_stub(content: str | BaseException, tokens: int | None = None):
+    class Stub(FakeBackend):
+        async def chat(self, request):
+            if request.schema_name != "WindowEcho":
+                return await super().chat(request)
+            self.requests.append(request)
+            if isinstance(content, BaseException):
+                raise content
+            payload = parse_input([m.model_dump() for m in request.messages])
+            text = content.format(**payload)
+            return ChatResponse(content=text, tokens_in=tokens)
+
+    return Stub()
+
+
+async def _window_line(tmp_path, backend, **model):
+    path = _window_config(tmp_path, "http://unused.test/v1", **model)
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    return report, _by_name(report)["model fake-model context window"]
+
+
+async def test_a_full_count_without_the_markers_is_an_ambiguous_warning(tmp_path, monkeypatch):
+    """Plan check 2 #4 and 3 #4: the server counted about the whole prompt, so it may have read
+    it and the model not answered; doctor cannot tell, and does not fail."""
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    backend = _window_stub('{{"start": "", "middle": "", "end": ""}}', tokens=7000)
+    report, check = await _window_line(tmp_path, backend)
+    assert check.status is CheckStatus.WARN and report.ok
+    words = _words(parse_input([m.model_dump() for m in backend.requests[-1].messages]))
+    assert check.message == (
+        f"the reply lacks the start, middle and end markers of a prompt of {words} words, though "
+        "the server counted 7000 prompt tokens, about all of it: the model may have ignored the "
+        "instruction, or the server may have cut the prompt after counting it"
+    )
+    assert "OLLAMA_CONTEXT_LENGTH" in check.fix and "follows instructions" in check.fix
+
+
+async def test_a_count_just_under_the_prompt_is_still_a_failure(tmp_path):
+    """Plan check 3 #4: an unread prompt costs at least its words, so 0.9 of them is a cut."""
+    backend = _window_stub('{{"start": "", "middle": "{middle}", "end": "{end}"}}', tokens=None)
+    _, probe = await _window_line(tmp_path, backend)
+    words = _words(parse_input([m.model_dump() for m in backend.requests[-1].messages]))
+    backend = _window_stub(
+        '{{"start": "", "middle": "{middle}", "end": "{end}"}}', tokens=int(0.9 * words)
+    )
+    _, check = await _window_line(tmp_path, backend)
+    assert probe.status is check.status is CheckStatus.FAIL
+    assert probe.message.endswith(
+        "the server reported no token count: it likely cut the prompt to a smaller window"
+    )
+
+
+async def test_a_missing_middle_with_a_low_count_fails_naming_the_middle(tmp_path):
+    """OpenRouter's middle-out transform drops the middle of a prompt too long for its endpoint."""
+    backend = _window_stub('{{"start": "{start}", "middle": "", "end": "{end}"}}', tokens=1200)
+    report, check = await _window_line(tmp_path, backend)
+    assert check.status is CheckStatus.FAIL and not report.ok
+    assert check.message.startswith("'fake-model' did not see the middle marker of a prompt of ")
+    assert "start" not in check.message
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "message", "fix"),
+    [
+        (
+            ContextOverflowError("local: HTTP 400: maximum context length is 4096"),
+            CheckStatus.FAIL,
+            "overflowed the server's context: local: HTTP 400: maximum context length is 4096",
+            "OLLAMA_CONTEXT_LENGTH",
+        ),
+        (  # newer llama.cpp words its overflow this way, which the backend does not classify
+            PermanentBackendError(
+                "local: HTTP 400: the request exceeds the available context size, try increasing it"
+            ),
+            CheckStatus.FAIL,
+            "overflowed the server's context: local: HTTP 400: the request exceeds the available "
+            "context size, try increasing it",
+            "llama.cpp -c",
+        ),
+        (
+            TransientBackendError("local: timeout calling chat/completions"),
+            CheckStatus.WARN,
+            "window not checked: local: timeout calling chat/completions",
+            "raise backends.local.timeout_s",
+        ),
+        (  # plan check 3 #3: a proxy's body limit, TGI's wording: unknown, so not a failure
+            PermanentBackendError("local: HTTP 413: Request Entity Too Large"),
+            CheckStatus.WARN,
+            "window not checked: local: HTTP 413: Request Entity Too Large",
+            "body size",
+        ),
+        (
+            OutputTruncatedError("local: output truncated (finish_reason=length)"),
+            CheckStatus.WARN,
+            "window not checked: the reply was cut at max_tokens=1024",
+            "reasons",
+        ),
+    ],
+)
+async def test_a_failed_window_probe_says_whether_the_window_was_checked(
+    tmp_path, error, status, message, fix
+):
+    _, check = await _window_line(tmp_path, _window_stub(error))
+    assert check.status is status
+    assert message in check.message
+    assert fix in check.fix
+
+
+async def test_the_markers_are_fresh_each_run(tmp_path, monkeypatch):
+    """Plan check 3 #5: a server that caches an identical prompt reports a low count for it."""
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    with FakeOpenAIServer() as srv:
+        path = _window_config(tmp_path, srv.base_url)
+        await run_doctor(path)
+        await run_doctor(path)
+        first, second = (parse_input(r["messages"]) for r in _window_requests(srv))
+    for name in ("start", "middle", "end"):
+        assert first[name] != second[name]
+    assert len({first["start"], first["middle"], first["end"]}) == 3
+
+
+async def test_one_served_model_and_window_is_probed_once(tmp_path, monkeypatch):
+    """Plan check 3 #8: two keys that send the same id with the same window share one probe."""
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    models = {
+        "drafting": {"backend": "local", "name": "shared-id", "context_window": 8192},
+        "checking": {"backend": "local", "name": "shared-id", "context_window": 8192},
+    }
+    roles = {r: {"model": "drafting"} for r in ("gate", "writer", "conveyor")}
+    path = _config(
+        tmp_path,
+        "http://unused.test/v1",
+        models=models,
+        roles={**roles, "auditor": {"model": "checking"}},
+    )
+    backend = FakeBackend(models=("shared-id",))
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    checks = _by_name(report)
+    assert checks["model drafting context window"].status is CheckStatus.PASS
+    assert checks["model checking context window"].status is CheckStatus.PASS
+    assert [r.schema_name for r in backend.requests].count("WindowEcho") == 1
+
+
+async def test_a_ranker_model_gets_no_window_line(tmp_path, monkeypatch):
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    models = {
+        "fake-model": {"backend": "local", "context_window": 4096},
+        "rank": {"backend": "local", "context_window": 4096, "kind": "rerank"},
+    }
+    path = _config(
+        tmp_path,
+        "http://unused.test/v1",
+        models=models,
+        roles={**{r: {"model": "fake-model"} for r in ROLES}, "ranker": {"model": "rank"}},
+    )
+    backend = FakeBackend(models=("fake-model", "rank"), reported_windows={"rank": 2048})
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    assert "model rank context window" not in _by_name(report)
+    assert "model fake-model context window" in _by_name(report)
+
+
+async def test_a_reported_window_is_found_under_latest(tmp_path):
+    path = _config(
+        tmp_path,
+        "http://unused.test/v1",
+        models={"m": {"backend": "local", "name": "phi4-mini", "context_window": 4096}},
+        roles={r: {"model": "m"} for r in ROLES},
+    )
+    served = FakeBackend(models=("phi4-mini:latest",), reported_windows={"phi4-mini:latest": 4096})
+    report = await run_doctor(path, probe=False, backends_factory=lambda cfg: {"local": served})
+    check = _by_name(report)["model m context window"]
+    assert check.message == "configured 4096, server reports 4096; not probed"
+
+
+async def test_a_backend_without_reported_windows_or_with_a_bad_one_is_probed(tmp_path):
+    """A plugin backend kind keeps no `reported_windows`; a value that is not a whole number is
+    no window either. Both get the marker probe."""
+    plugin = FakeBackend()
+    del plugin.reported_windows
+    flag = FakeBackend(reported_windows={"fake-model": True})
+    for backend in (plugin, flag):
+        _, check = await _window_line(tmp_path, backend)
+        assert check.status is CheckStatus.PASS
+        assert check.message.startswith("configured 8192: all three markers came back")
+        assert [r.schema_name for r in backend.requests].count("WindowEcho") == 1
+
+
+async def test_all_markers_back_without_a_count_passes(tmp_path):
+    backend = _window_stub('{{"start": "{start}", "middle": "{middle}", "end": "{end}"}}')
+    _, check = await _window_line(tmp_path, backend)
+    words = _words(parse_input([m.model_dump() for m in backend.requests[-1].messages]))
+    assert check.status is CheckStatus.PASS
+    assert check.message == (
+        f"configured 8192: all three markers came back from a prompt of {words} words"
+    )
+
+
+async def test_a_window_probe_that_crashes_fails_only_its_line(tmp_path, monkeypatch):
+    async def boom(*_a, **_k):
+        raise RuntimeError("kaput")
+
+    monkeypatch.setattr("corelata.doctor._window_probe", boom)
+    report, check = await _window_line(tmp_path, FakeBackend())
+    assert check.status is CheckStatus.FAIL
+    assert check.message == "internal error: RuntimeError: kaput"
+    assert _by_name(report)["model fake-model"].status is CheckStatus.PASS

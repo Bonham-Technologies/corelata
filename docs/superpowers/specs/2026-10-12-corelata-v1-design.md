@@ -902,6 +902,16 @@ request itself FAILs with `<mode> request failed on the repair turn: <error>`; u
 context overflow or transient, its fix is `check the model id and server logs`, since the schema
 was accepted on the first turn (R-M15-21).
 
+CRL-211 amendment: each served chat model gets a last line, `model <key> context window`. A
+window the server lists on `/models` (`max_model_len`, `context_length`) is compared with
+`context_window` and nothing is sent: PASS when it is at least the configured one, WARN when
+smaller. With none listed, and the model's test completion answered, one prompt near the
+configured window carries fresh start, middle and end markers and asks for them back, through
+the stages' request builder with its own `max_tokens` (R-CRL211-1, `docs/m12-followups.md`); a
+missing marker with a low or absent prompt token count FAILs with the fix per server, one with
+about the whole prompt counted WARNs, an overflow FAILs, and any other error WARNs that the
+window was not checked. A run does not yet compare the counts it gets back (CRL-239).
+
 ### §10.3 Web
 
 Three screens:

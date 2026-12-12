@@ -14,6 +14,7 @@ from corelata.testing.synthetic import (
     synthetic_embeddings,
     synthetic_rerank,
     synthetic_response,
+    synthetic_window,
 )
 
 # CRL-171: the ranker's endpoints, as vLLM (`/v1/embeddings`, `/rerank`, `/v1/rerank`,
@@ -36,6 +37,8 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     models: list[str]
     context_window: int | None
+    truncate_at: int | None
+    reported_window: int | None
     requests: list[dict[str, Any]]
     keep_requests: bool
     delay_s: float
@@ -57,7 +60,10 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path.rstrip("/").endswith("/models"):
-            data = [{"id": m, "object": "model"} for m in self.server.models]
+            data: list[dict[str, Any]] = [{"id": m, "object": "model"} for m in self.server.models]
+            if self.server.reported_window is not None:  # CRL-211: as vLLM lists it
+                for entry in data:
+                    entry["max_model_len"] = self.server.reported_window
             self._send(200, {"object": "list", "data": data})
         else:
             self._send(404, {"error": {"message": f"no route {self.path}"}})
@@ -96,14 +102,21 @@ class _Handler(BaseHTTPRequestHandler):
                 {"error": {"message": f"This model's maximum context length is {window} tokens"}},
             )
             return
+        counted = None  # the prompt's token count, for the window probe only (CRL-211)
         try:
             payload = parse_input(body["messages"])
-            content = json.dumps(synthetic_response(payload), ensure_ascii=False)
+            if payload.get("task") == "window":
+                texts = [m.get("content") or "" for m in body["messages"]]
+                echo, counted = synthetic_window(texts, payload, self.server.truncate_at)
+            else:
+                echo = synthetic_response(payload)
+            content = json.dumps(echo, ensure_ascii=False)
         except (ValueError, KeyError) as e:
             self._send(400, {"error": {"message": str(e)}})
             return
         first_turn = not any(m.get("role") == "assistant" for m in body["messages"])
-        if self.server.needs_repair and first_turn and payload.get("task") != "ping":
+        task = payload.get("task")
+        if self.server.needs_repair and first_turn and task not in ("ping", "window"):
             # R-M15-5 rehearsal: a model whose first reply never parses and whose repaired one
             # does; `{}` lacks a required field of every structured output
             content = "{}"
@@ -115,6 +128,8 @@ class _Handler(BaseHTTPRequestHandler):
         if mode == "think":
             content = f"<think>\n{FAKE_REASONING}\n</think>\n\n{content}"
         completion = chat_completion(content, finish_reason=reason)
+        if counted is not None:
+            completion["usage"]["prompt_tokens"] = counted
         if mode in ("reasoning", "reasoning_content"):
             completion["choices"][0]["message"][mode] = FAKE_REASONING
         if body.get("stream") is True:
@@ -205,10 +220,16 @@ class FakeOpenAIServer:
         reasoning: ReasoningMode | None = None,
         chunk_delay_s: float = 0.0,
         chunk_chars: int = CHUNK_CHARS,
+        truncate_at: int | None = None,
+        reported_window: int | None = None,
     ) -> None:
         self._server = _Server((host, port), _Handler)
         self._server.models = list(models)
         self._server.context_window = context_window
+        # CRL-211: cut the window probe's prompt to its last `truncate_at` words without an
+        # error (Ollama past its window), and list `max_model_len` (vLLM's reported window)
+        self._server.truncate_at = truncate_at
+        self._server.reported_window = reported_window
         self._server.requests = []
         self._server.keep_requests = keep_requests
         self._server.delay_s = delay_s
