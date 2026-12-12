@@ -120,6 +120,7 @@ def _run_id(out: str) -> str:
     return re.search(r"run (\S+) queued", out).group(1)
 
 
+@pytest.mark.pdf
 def test_queued_run_lifecycle(setup, capsys, tmp_path):
     config, doc = setup
     args = ["--config", str(config)]

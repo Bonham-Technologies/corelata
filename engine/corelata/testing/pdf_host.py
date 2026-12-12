@@ -1,0 +1,54 @@
+"""A pytest plugin for the tests that render PDFs (CRL-224).
+
+The PDF export loads WeasyPrint's system libraries (Pango and HarfBuzz's font subsetter) on the
+first render. A test that renders a PDF carries the `pdf` marker. On a contributor's machine
+without the libraries those tests skip, with one reason naming what is missing; under CI the run
+stops before any test with that reason, so the export is never left untested. CONTRIBUTING.md
+lists the packages. Both test suites load this plugin from their conftest.py."""
+
+import os
+from collections.abc import Sequence
+
+import pytest
+
+from corelata.render import pdf
+from corelata.render.docx import RenderError
+
+MARKER = "pdf"
+INSTALL = (
+    "install them as CONTRIBUTING.md says (apt: libpango-1.0-0 libpangoft2-1.0-0 "
+    "libharfbuzz-subset0; macOS: brew install pango harfbuzz)"
+)
+
+
+def pdf_libraries_problem() -> str | None:
+    """Why this host can't render a PDF, or None when it can."""
+    try:
+        pdf._weasy()
+    except RenderError as e:
+        return str(e)
+    return None
+
+
+def in_ci() -> bool:
+    """GitHub Actions and most CI services set CI=true."""
+    return os.environ.get("CI", "").strip().lower() not in ("", "0", "false", "no")
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", f"{MARKER}: the test renders a PDF (CRL-224)")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: Sequence[pytest.Item]) -> None:
+    """Skip the `pdf` tests on a host without the libraries; under CI, stop the run instead."""
+    marked = [item for item in items if item.get_closest_marker(MARKER)]
+    if not marked:
+        return
+    problem = pdf_libraries_problem()
+    if problem is None:
+        return
+    reason = f"{problem}; {INSTALL}"
+    if in_ci():
+        pytest.exit(f"CI must run the PDF tests: {reason}", returncode=pytest.ExitCode.TESTS_FAILED)
+    for item in marked:
+        item.add_marker(pytest.mark.skip(reason=reason))
