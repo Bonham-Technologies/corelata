@@ -4,6 +4,7 @@ records who wrote each sentence."""
 import json
 import random
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -1409,15 +1410,33 @@ def _long_report(sentences: list[str]) -> DeliveredRun:
     return DeliveredRun("d", report)
 
 
-def test_a_thousand_rewritten_sentences_align_in_seconds():
+def test_a_thousand_rewritten_sentences_align_in_seconds(monkeypatch):
     """CRL-223: 1,000 new sentences against 1,000 that are gone took ~11 minutes, comparing each
-    with each. The comparing stops at `PAIR_BUDGET`; these are no rewrites, so all are added."""
+    with each. The comparing stops at `PAIR_BUDGET`; these are no rewrites, so all are added.
+    The bound is counted (comparisons) as well as timed, and timed without the coverage tracer,
+    which slows difflib about twofold: the 5 s is the product's time, not the tracer's."""
     delivered = _long_report(_random_sentences(1000, 1))
     new = _random_sentences(1000, 2)
     report = _report(*HEAD, *(" ".join(new[i : i + 10]) for i in range(0, 1000, 10)))
-    started = time.perf_counter()
-    a = align(report, delivered, PACK, [])
-    assert time.perf_counter() - started < 5
+    compared = 0
+    similarity = edits_module._similarity
+
+    def counted(a: str, b: str) -> float:
+        nonlocal compared
+        compared += 1
+        return similarity(a, b)
+
+    monkeypatch.setattr(edits_module, "_similarity", counted)
+    tracer = sys.gettrace()
+    sys.settrace(None)
+    try:
+        started = time.perf_counter()
+        a = align(report, delivered, PACK, [])
+        elapsed = time.perf_counter() - started
+    finally:
+        sys.settrace(tracer)
+    assert compared <= edits_module.PAIR_BUDGET
+    assert elapsed < 5
     assert [a.sentences[i].text for i in a.new] == new
     assert a.edited == set() and a.parents == {} and len(a.removed) == 100
     derived = derive(a, _structured(len(a.to_check)))

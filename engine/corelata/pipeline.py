@@ -879,7 +879,10 @@ class _Run:
                     raise RunCancelled
         finally:
             stop.set()
-            task.cancel()
+            if task.done() and not task.cancelled():
+                task.exception()  # retrieved, so a failure left behind by a cancel is not logged
+            else:
+                task.cancel()
 
     def _check_budgets(self) -> None:
         """Everything the writer may receive in full must leave room in its window (spec §7.4,
