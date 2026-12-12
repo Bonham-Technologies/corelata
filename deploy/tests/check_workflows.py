@@ -132,7 +132,9 @@ def check_release(lines: list[str]) -> list[str]:
         errors.append("release.yml: the ci-status gate does not take the newest Actions run (CRL-191)")
     if any('index("success")' in line for line in build):
         errors.append("release.yml: the ci-status gate passes on any past success (CRL-191)")
-    if not any(re.search(r'\[ "\$ci" = success \]', line) for line in build):
+    # the test and its failure branch, a command continued with a trailing backslash joined
+    gate = re.sub(r"\\\n\s*", " ", "\n".join(build))
+    if not re.search(r'\[ "\$ci" = success \]\s*\|\|\s*\{[^}]*exit 1; \}', gate):
         errors.append("release.yml: the ci-status gate does not require success (CRL-191)")
     return errors
 
