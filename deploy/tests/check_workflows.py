@@ -7,7 +7,8 @@
 - Every job has a `timeout-minutes`, so a hung job cannot hold a runner for six hours (CRL-115).
 - release.yml reads only by default; the `publish` job alone may write, it checks out nothing,
   and the `build` job runs the tag gate `deploy/check-release-tag.sh` (CRL-115) and checks the
-  tagged commit's ci-status (CRL-163).
+  tagged commit's ci-status (CRL-163): the latest `ci-status` run from the GitHub Actions app,
+  so a later failed re-run or another app's check of that name cannot pass it (CRL-191).
 - Every Postgres service image in ci.yml is bundle.sh's digest-pinned POSTGRES_IMAGE (CRL-115).
 - Every `playwright install --with-deps` retries once after refreshing the apt index, so a mirror
   caught mid-sync (a 404 on a package the index still lists) does not fail the job (CRL-144).
@@ -30,6 +31,12 @@ BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
 MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
 GUIDE = Path(__file__).resolve().parents[2] / "docs" / "operator-guide.md"
 VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
+# The release gate's query and its pick of the newest GitHub Actions ci-status run (CRL-191).
+CI_STATUS_QUERY = "check-runs?check_name=ci-status&app_id=15368&filter=all&per_page=100"
+CI_STATUS_PICK = (
+    '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.id) | last'
+    ' | (.conclusion // .status // "missing")'
+)
 PDF_JOBS = ("engine", "api", "e2e")
 PDF_PACKAGES = ("libpango-1.0-0", "libpangoft2-1.0-0", "libharfbuzz-subset0")
 FORK_GUARD = "!github.event.pull_request.head.repo.fork"
@@ -120,8 +127,19 @@ def check_release(lines: list[str]) -> list[str]:
         errors.append("release.yml: no publish job")
     if not any("deploy/check-release-tag.sh" in line for line in found.get("build", [])):
         errors.append("release.yml: the build job does not run deploy/check-release-tag.sh")
-    if not any("check_name=ci-status" in line for line in found.get("build", [])):
+    build = [re.sub(r"(^|\s)#.*", "", line) for line in found.get("build", [])]
+    if not any("check_name=ci-status" in line for line in build):
         errors.append("release.yml: the build job does not gate the tag on ci-status (CRL-163)")
+    if not any(CI_STATUS_QUERY in line for line in build):
+        errors.append(f"release.yml: the ci-status gate does not query {CI_STATUS_QUERY} (CRL-191)")
+    if not any(CI_STATUS_PICK in line for line in build):
+        errors.append("release.yml: the ci-status gate does not take the newest Actions run (CRL-191)")
+    if any('index("success")' in line for line in build):
+        errors.append("release.yml: the ci-status gate passes on any past success (CRL-191)")
+    # the test and its failure branch, a command continued with a trailing backslash joined
+    gate = re.sub(r"\\\n\s*", " ", "\n".join(build))
+    if not re.search(r'\[ "\$ci" = success \]\s*\|\|\s*\{[^}]*exit 1; \}', gate):
+        errors.append("release.yml: the ci-status gate does not require success (CRL-191)")
     return errors
 
 
