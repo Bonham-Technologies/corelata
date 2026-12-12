@@ -596,8 +596,8 @@ async def _backend(
     noun = "model" if len(served) == 1 else "models"
     summary = "; ".join([f"serves {len(served)} {noun}", *state])
     checks = [_check(label, CheckStatus.PASS, summary)]
-    # CRL-211: one window probe per served id and window, whichever keys share them
-    windows: dict[tuple[str, int], _WindowProbe] = {}
+    # CRL-211: one window probe per served id, window and reply room, whichever keys share them
+    windows: dict[tuple[str, int, int], _WindowProbe] = {}
     for key, model in cfg.models.items():
         if model.backend != name:
             continue
@@ -986,7 +986,7 @@ async def _window(
     model: ModelConfig,
     backend: Backend,
     probing: bool,
-    probes: dict[tuple[str, int], _WindowProbe],
+    probes: dict[tuple[str, int, int], _WindowProbe],
 ) -> DoctorCheck | None:
     """CRL-211: the `model <key> context window` line. A window the server reports is compared
     with the configured one and nothing is sent: such a server refuses a longer prompt rather
@@ -1009,10 +1009,15 @@ async def _window(
         )
     if not probing:
         return None
-    seen = (model_id, configured)
+    seen = (model_id, configured, _reply_room(model))
     if seen not in probes:
         probes[seen] = await _window_probe(key, model, backend)
     return _window_check(label, key, model, probes[seen])
+
+
+def _reply_room(model: ModelConfig) -> int:
+    """The window probe's max_tokens: the model's cap, at most WINDOW_REPLY_ROOM."""
+    return min(model.max_output_tokens or WINDOW_REPLY_ROOM, WINDOW_REPLY_ROOM)
 
 
 async def _window_probe(key: str, model: ModelConfig, backend: Backend) -> _WindowProbe:
@@ -1021,7 +1026,7 @@ async def _window_probe(key: str, model: ModelConfig, backend: Backend) -> _Wind
     prompt and the reply fit the window on a server that counts max_tokens against it (a
     departure from R-M12-3, R-CRL211-1). The prompt fills WINDOW_FILL of what is left, less the
     system prompt and the JSON around the filler at the model's bytes_per_token."""
-    room = min(model.max_output_tokens or WINDOW_REPLY_ROOM, WINDOW_REPLY_ROOM)
+    room = _reply_room(model)
     markers = window_markers()
     schema = WindowEcho.model_json_schema()
     skeleton = request_messages(WINDOW_SYSTEM, window_payload(markers, 0), model, schema)
@@ -1107,12 +1112,14 @@ def _window_error(
             _window_fix(key, model),
         )
     if isinstance(error, OutputTruncatedError):
+        # a cap under the probe's ceiling is the operator's to raise; at the ceiling it is not
         fix = (
             f"raise models.{key}.max_output_tokens: the reply needs about 60 tokens plus any "
             "reasoning the model emits first"
-            if model.max_output_tokens is not None
-            else "the reply needs about 60 tokens; a model that reasons before it answers can "
-            "spend them all: check the server logs"
+            if probe.room < WINDOW_REPLY_ROOM
+            else f"the reply needs about 60 tokens and the probe allows {WINDOW_REPLY_ROOM} "
+            "whatever max_output_tokens says; a model that reasons before it answers can spend "
+            "them all: check the server logs"
         )
         return _check(
             label,

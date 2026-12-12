@@ -290,7 +290,8 @@ backends:
   - A server that lists none (Ollama, llama.cpp, LM Studio, OpenAI directly, Azure) gets, with
     probing on and once the model answered its test completion, one prompt near the configured
     window: common one-token words filling 88 percent of it, less the reply's room (the model's
-    `max_output_tokens`, at most 1024, sent as the probe's own `max_tokens`), with a fresh
+    `max_output_tokens`, at most 1024 and 1024 when unset, sent as the probe's own
+    `max_tokens`), with a fresh
     marker at its start, its middle and its end, and the model is asked to copy all three back.
     All three back passes, with the words sent and the server's prompt token count. A marker
     missing while the server counted fewer prompt tokens than 95 percent of the words sent, or
@@ -299,11 +300,13 @@ backends:
     not have followed the instruction, or the server may have counted the prompt before cutting
     it. A refused overflow ("maximum context length", llama.cpp's "exceeds the available context
     size") fails. A timeout, a reply cut at the probe's `max_tokens` or any other refusal (a
-    proxy's request size limit, for one) is a warning that the window was not checked.
+    proxy's request size limit, for one) is a warning that the window was not checked. A model
+    that reasons before it answers can spend the 1024 tokens before it copies the markers: that
+    is the "reply was cut" warning, and the window stays unchecked.
   - The probe costs one prompt of nearly the whole window per chat model on every probing run:
-    `corelata doctor`, `install.sh` and Settings' "Run a full check". On a paid host that lists
-    no window (OpenAI directly, Azure) each of those is paid for. Two keys that send the same
-    model id with the same window share one probe.
+    `corelata doctor` without `--no-probe` and Settings' "Run a full check". On a paid host that
+    lists no window (OpenAI directly, Azure) each of those is paid for. Two keys that send the
+    same model id with the same window and reply room share one probe.
   - OpenRouter's "middle-out" transform drops the middle of a prompt too long for the endpoint
     it routes to, without an error, and is on by default for endpoints with a small window. The
     doctor reads OpenRouter's `context_length` and does not probe it, so keep `context_window` at

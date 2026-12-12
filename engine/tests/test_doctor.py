@@ -1877,6 +1877,21 @@ async def test_a_failed_window_probe_says_whether_the_window_was_checked(
     assert fix in check.fix
 
 
+@pytest.mark.parametrize(("cap", "raise_it"), [(512, True), (4096, False)])
+async def test_a_cut_window_reply_says_to_raise_the_cap_only_when_that_helps(
+    tmp_path, cap, raise_it
+):
+    """The probe's room is the model's cap, at most 1024: raising a cap at or past 1024 does not
+    give the probe's reply more room, so the fix does not ask for it."""
+    error = OutputTruncatedError("local: output truncated (finish_reason=length)")
+    _, check = await _window_line(tmp_path, _window_stub(error), max_output_tokens=cap)
+    assert check.status is CheckStatus.WARN
+    assert check.message == f"window not checked: the reply was cut at max_tokens={min(cap, 1024)}"
+    assert ("raise models.fake-model.max_output_tokens" in check.fix) is raise_it
+    if not raise_it:
+        assert "the probe allows 1024 whatever max_output_tokens says" in check.fix
+
+
 async def test_the_markers_are_fresh_each_run(tmp_path, monkeypatch):
     """Plan check 3 #5: a server that caches an identical prompt reports a low count for it."""
     monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
@@ -1910,6 +1925,32 @@ async def test_one_served_model_and_window_is_probed_once(tmp_path, monkeypatch)
     assert checks["model drafting context window"].status is CheckStatus.PASS
     assert checks["model checking context window"].status is CheckStatus.PASS
     assert [r.schema_name for r in backend.requests].count("WindowEcho") == 1
+
+
+async def test_keys_with_different_reply_rooms_are_probed_apart(tmp_path, monkeypatch):
+    """The same id and window under two caps sends two probes, each with its own max_tokens, so
+    each key's line reports what was sent for it."""
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    models = {
+        "drafting": {"backend": "local", "name": "shared-id", "context_window": 8192},
+        "checking": {
+            "backend": "local",
+            "name": "shared-id",
+            "context_window": 8192,
+            "max_output_tokens": 512,
+        },
+    }
+    roles = {r: {"model": "drafting"} for r in ("gate", "writer", "conveyor")}
+    path = _config(
+        tmp_path,
+        "http://unused.test/v1",
+        models=models,
+        roles={**roles, "auditor": {"model": "checking"}},
+    )
+    backend = FakeBackend(models=("shared-id",))
+    await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    windows = [r.max_tokens for r in backend.requests if r.schema_name == "WindowEcho"]
+    assert sorted(windows) == [512, 1024]
 
 
 async def test_a_ranker_model_gets_no_window_line(tmp_path, monkeypatch):
