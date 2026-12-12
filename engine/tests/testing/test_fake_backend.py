@@ -51,3 +51,23 @@ async def test_aclose_marks_closed():
 def test_synthetic_unknown_task():
     with pytest.raises(ValueError, match="unknown task 'nope'"):
         synthetic_response({"task": "nope"})
+
+
+async def test_the_fake_backend_can_cut_the_window_probe_and_report_windows():
+    """CRL-211: the fake server's window handling, in process."""
+    payload = {
+        "task": "window",
+        "start": "S-1",
+        "filler_a": "the " * 50,
+        "middle": "M-2",
+        "filler_b": "of " * 50,
+        "end": "E-3",
+    }
+    backend = FakeBackend(truncate_at=40, reported_windows={"fake-model": 4096})
+    assert backend.reported_windows == {"fake-model": 4096}
+    reply = await backend.chat(_req(payload))
+    assert json.loads(reply.content) == {"start": "", "middle": "", "end": "E-3"}
+    assert reply.tokens_in == 40
+    whole = await FakeBackend().chat(_req(payload))
+    assert json.loads(whole.content) == {"start": "S-1", "middle": "M-2", "end": "E-3"}
+    assert whole.tokens_in > 100 and FakeBackend().reported_windows == {}

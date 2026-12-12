@@ -50,7 +50,11 @@ embedding is a bag of those stems hashed into EMBEDDING_DIMENSIONS, a rerank sco
 two of them. A query that says RANKFAIL is refused.
 
 The likelihood probe (CRL-146) answers "likely" when the lexicon has it (the synthetic writer's
-term), else the middle term; a test scripts other answers to spread them."""
+term), else the middle term; a test scripts other answers to spread them.
+
+The window probe (CRL-211) gets its three markers back. `synthetic_window` is the fakes' answer to
+it: a server that counts a prompt's tokens in words and, with `truncate_at`, keeps only its last
+`truncate_at` words, without an error, as Ollama does past its window."""
 
 import math
 import re
@@ -451,6 +455,28 @@ def _ok(p: Payload) -> Payload:
     return {"ok": True}
 
 
+WINDOW_MARKERS = ("start", "middle", "end")
+
+
+def _window(p: Payload) -> Payload:
+    return {name: p[name] for name in WINDOW_MARKERS}
+
+
+def synthetic_window(
+    texts: list[str], payload: Payload, truncate_at: int | None
+) -> tuple[Payload, int]:
+    """CRL-211: the window probe's reply and its prompt token count from a server that counts in
+    words (`texts`: the request's messages). Past `truncate_at` words it reads the last
+    `truncate_at` only: a marker cut off comes back empty, and the count is what it read."""
+    words = " ".join(texts).split()
+    if truncate_at is None or len(words) <= truncate_at:
+        return _window(payload), len(words)
+    kept = " ".join(words[-truncate_at:])
+    return {name: payload[name] if payload[name] in kept else "" for name in WINDOW_MARKERS}, (
+        truncate_at
+    )
+
+
 def _profiler(p: Payload) -> Payload:
     reports = p.get("reports", [])
     units = [u for r in reports for u in r.get("units", [])]
@@ -496,6 +522,7 @@ _HANDLERS: dict[str, Callable[[Payload], Payload]] = {
     "profiler": _profiler,
     "likelihood_probe": _likelihood_probe,
     "ping": _ok,
+    "window": _window,
 }
 
 

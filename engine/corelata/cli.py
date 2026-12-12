@@ -247,6 +247,19 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help=f"characters of text per streamed chunk (default {CHUNK_CHARS})",
     )
+    fake.add_argument(
+        "--truncate-at",
+        type=int,
+        metavar="TOKENS",
+        help="cut doctor's window probe to its last TOKENS words without an error, as Ollama "
+        "cuts a prompt longer than its window (CRL-211); other requests are answered as usual",
+    )
+    fake.add_argument(
+        "--max-model-len",
+        type=int,
+        metavar="N",
+        help="report a context window of N tokens on /models, as vLLM does (max_model_len)",
+    )
     bench = sub.add_parser(
         "bench", help="play the scenario set against the configured models and report agreement"
     )
@@ -941,6 +954,8 @@ def _fake_openai(args: argparse.Namespace) -> int:
         reasoning=args.reasoning,
         chunk_delay_s=args.chunk_delay,
         chunk_chars=args.chunk_chars,
+        truncate_at=args.truncate_at,
+        reported_window=args.max_model_len,
     )
     print(f"fake OpenAI-compatible server at {server.base_url} (Ctrl+C to stop)", flush=True)
     try:

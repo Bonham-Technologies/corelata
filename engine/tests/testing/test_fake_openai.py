@@ -70,6 +70,50 @@ async def test_context_window_ping_probe_and_length_finish():
         await backend.aclose()
 
 
+def _window(words: int) -> str:
+    return render_input(
+        {
+            "task": "window",
+            "start": "START-A1",
+            "filler_a": "the " * words,
+            "middle": "MIDDLE-B2",
+            "filler_b": "of " * words,
+            "end": "END-C3",
+        }
+    )
+
+
+async def test_the_fake_server_can_cut_the_window_probe_silently_and_report_a_window():
+    """CRL-211: `truncate_at` keeps the prompt's last words, as Ollama does past its window, and
+    counts what it kept; `reported_window` is listed as vLLM lists `max_model_len`."""
+    with FakeOpenAIServer(truncate_at=50, reported_window=4096) as server:
+        async with httpx.AsyncClient() as client:
+            models = (await client.get(server.base_url + "/models")).json()["data"]
+        assert models == [{"id": "fake-model", "object": "model", "max_model_len": 4096}]
+        backend = OpenAICompatBackend("fake", server.base_url)
+        cut = await backend.chat(_req(_window(100)))
+        assert json.loads(cut.content) == {"start": "", "middle": "", "end": "END-C3"}
+        assert cut.tokens_in == 50
+        whole = await backend.chat(_req(_window(10)))
+        assert json.loads(whole.content) == {
+            "start": "START-A1",
+            "middle": "MIDDLE-B2",
+            "end": "END-C3",
+        }
+        assert whole.tokens_in == len(_window(10).split())  # the fake counts words
+        ping = await backend.chat(_req(render_input(PING)))  # other tasks: as before
+        assert json.loads(ping.content) == {"ok": True} and ping.tokens_in == 10
+        await backend.aclose()
+
+
+async def test_the_window_probe_needs_no_repair_turn_on_the_fake():
+    with FakeOpenAIServer(needs_repair=True) as server:
+        backend = OpenAICompatBackend("fake", server.base_url)
+        reply = await backend.chat(_req(_window(5)))
+        assert json.loads(reply.content)["start"] == "START-A1"
+        await backend.aclose()
+
+
 def _post(url: str) -> None:
     httpx.post(
         f"{url}/chat/completions",

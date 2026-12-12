@@ -30,6 +30,15 @@
   or unsetting `max_output_tokens` only when the user's own cap cut the reply; a model served as
   `<name>:latest` counts as found; a `json_object` model whose probe reply does not parse is told
   to try `none`.
+- **R-CRL211-1** (CRL-211, a departure from R-M12-3 and R-M12-9): the doctor's context-window
+  probe (`model <key> context window`) is the one probe that does not send the model's own
+  output cap. It sends `max_tokens` = the reply's room, `min(max_output_tokens or 1024, 1024)`,
+  through `build_request`'s override, and fills the prompt to 0.88 of the window less that room,
+  so prompt and reply fit on servers that count `max_tokens` against the window (llama-cpp-python,
+  TGI, LiteLLM); with the model's own cap (8192 under a 32768 window) the probe would overflow
+  there while every run fits. It has no repair turn and its own outcome mapping: an overflow
+  (or llama.cpp's "context size" wording) FAILs, every other backend error WARNs "window not
+  checked". A server that lists its window on `/models` is compared, never probed.
 - **R-M12-10**: when the delivered iteration's audit degraded, `rules_must_pass` and a closed
   `rules_may_fail` are not scored against an earlier iteration; `compare` adds
   `rules: no audit of the delivered draft (iteration <n> degraded)`, `rules_agree` is `False`

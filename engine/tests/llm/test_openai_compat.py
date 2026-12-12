@@ -206,6 +206,25 @@ async def test_list_models():
     assert await _backend(handler).list_models() == ["a", "b"]
 
 
+async def test_list_models_keeps_the_windows_servers_report():
+    """CRL-211: vLLM and SGLang list `max_model_len`, OpenRouter `context_length`; anything that
+    is not a whole number is ignored, and llama.cpp's `n_ctx_train` (the model's training length,
+    not the server's window) is never read."""
+    data = [
+        {"id": "vllm", "max_model_len": 32768},
+        {"id": "openrouter", "context_length": 128000},
+        {"id": "flag", "max_model_len": True},
+        {"id": "text", "context_length": "8192"},
+        {"id": "zero", "max_model_len": 0},
+        {"id": "llamacpp", "meta": {"n_ctx_train": 131072}},
+        {"id": "plain"},
+    ]
+    backend = _backend(lambda r: httpx.Response(200, json={"data": data}))
+    assert backend.reported_windows == {}  # until the models are listed
+    assert await backend.list_models() == [m["id"] for m in data]
+    assert backend.reported_windows == {"vllm": 32768, "openrouter": 128000}
+
+
 async def test_list_models_malformed_and_errors():
     with pytest.raises(PermanentBackendError):
         await _backend(lambda r: httpx.Response(200, json={"nope": 1})).list_models()
