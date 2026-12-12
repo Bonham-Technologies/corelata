@@ -3,8 +3,8 @@ name: release
 # .sha256, the manifest, the repository SBOM and SHA256SUMS over all of them, each with a build
 # provenance attestation (CRL-153, CRL-163; bonham-ops checklist SC-2, SC-3, SC-4). The notes end
 # with the version's CHANGELOG.md section. The tag must name the package version and a commit on
-# main (deploy/check-release-tag.sh) whose ci-status passed, and the bundle must pass the air-gap
-# install test on the runner before anything is published.
+# main (deploy/check-release-tag.sh) whose latest ci-status run passed (CRL-191), and the bundle
+# must pass the air-gap install test on the runner before anything is published.
 #
 # Two jobs (CRL-115): `build` gates the tag, tests and builds with a read-only token, and hands
 # the files to `publish`, the only job that can write, which runs none of the repository's code.
@@ -31,14 +31,16 @@ jobs:
           persist-credentials: false
       - name: the tag names the package version and is on main
         run: deploy/check-release-tag.sh "$GITHUB_REF_NAME" origin/main
-      # A release is only ever cut from code the full test suite ran on (CRL-163). Tagged before
-      # main's CI finished: re-run this workflow once it passes.
-      - name: the tagged commit's ci-status passed
+      # A release is only ever cut from code the full test suite ran on (CRL-163). Only the newest
+      # ci-status run from GitHub Actions counts, so a later failed or unfinished re-run, or
+      # another app's check of that name, cannot pass the gate (CRL-191). Tagged before main's CI
+      # finished: re-run this workflow once it passes.
+      - name: the tagged commit's latest ci-status passed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ci=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-status" \
-            --jq '[.check_runs[].conclusion] | if index("success") then "success" else (first // "missing") end')
+          ci=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=ci-status&app_id=15368&filter=all&per_page=100" \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.id) | last | (.conclusion // .status // "missing")')
           [ "$ci" = success ] \
             || { echo "::error::ci-status on $GITHUB_SHA is $ci; re-run this workflow once main's CI passes"; exit 1; }
       - name: free disk space for the images and the bundle
