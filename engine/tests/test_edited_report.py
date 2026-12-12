@@ -2,14 +2,19 @@
 records who wrote each sentence."""
 
 import json
+import random
 import shutil
+import sys
 import tempfile
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import yaml
 
+from corelata import pipeline
 from corelata.cli import main
 from corelata.exports import render_outputs
 from corelata.ingest.units import make_source
@@ -47,8 +52,10 @@ from corelata.schema import (
     SourceUnit,
     Verdict,
 )
+from corelata.stages import edits as edits_module
 from corelata.stages.edits import (
     CARRIED_ONLY_REMOVED,
+    AlignmentCancelled,
     DeliveredRun,
     align,
     derive,
@@ -566,6 +573,56 @@ async def test_a_cancel_cancels_the_check(edited_check):
 
     _, rec = await edited_check(observer=Cancel())
     assert rec.state is RunState.CANCELLED
+
+
+async def test_a_cancel_during_the_alignment_ends_the_check_without_waiting_for_it(
+    edited_check, monkeypatch
+):
+    """CRL-223: the alignment runs in a thread, which a cancel cannot kill. The check asks the
+    observer while it runs, whatever the backend, ends as soon as a cancel comes, and the thread
+    stops at its next pair. Unstopped, this alignment would take 200 × 50 ms = 10 s."""
+    compared: list[float] = []
+    exited = threading.Event()
+
+    def slow(a: str, b: str) -> float:
+        compared.append(time.monotonic())
+        time.sleep(0.05)
+        return 0.0
+
+    def watched(*args, **kwargs):
+        try:
+            return align(*args, **kwargs)
+        finally:
+            exited.set()
+
+    monkeypatch.setattr(edits_module, "_similarity", slow)
+    monkeypatch.setattr(edits_module, "PAIR_BUDGET", 10**9, raising=False)
+    monkeypatch.setattr(pipeline, "align", watched)
+    asked: list[float] = []
+
+    class CancelLater:
+        async def state_changed(self, record):
+            return None
+
+        async def stage_recorded(self, record, result):
+            return None
+
+        async def cancel_requested(self):
+            asked.append(time.monotonic())
+            return len(asked) > 2  # not before ingesting, nor at the first poll: at the second
+
+    added = " ".join(f"Burgas berth {n} handled grain in week {n}." for n in range(200))
+    _, rec = await edited_check(
+        edit("states: Capacity expansion was financed by a state bank.", f"states: {added}"),
+        observer=CancelLater(),
+    )
+    returned = time.monotonic()
+    assert rec.state is RunState.CANCELLED
+    assert [s.stage for s in rec.stages] == ["ingesting"]
+    assert len(asked) == 3  # polled while the alignment ran, not after it
+    assert compared and returned - compared[0] < 3  # it did not wait for the 10 s alignment
+    assert exited.wait(1)  # and the thread stopped soon after
+    assert len(compared) < 100
 
 
 async def test_run_report_refuses_a_delivered_run(make_config, fake_backend):
@@ -1316,6 +1373,131 @@ def test_a_claim_written_word_for_word_is_found_across_sentences():
         _report("# Port", "The port grew. Its bank paid."), DeliveredRun("d", report), PACK, []
     )
     assert a.claim_at == ["c1", "c1"] and a.carried == ["c1", "c3"]
+
+
+def _random_sentences(count: int, seed: int) -> list[str]:
+    """`count` sentences of 22 words each, none another seed's."""
+    rng = random.Random(seed)
+
+    def word() -> str:
+        return "".join(rng.choice("bdfgklmnprstv") + rng.choice("aeiou") for _ in range(3))
+
+    return [f"{seed} {' '.join(word() for _ in range(21))}." for _ in range(count)]
+
+
+def _long_report(sentences: list[str]) -> DeliveredRun:
+    """A delivered report whose analysis is `sentences`, ten to a paragraph, each paragraph
+    listing a paraphrased claim of its own."""
+    texts = [" ".join(sentences[i : i + 10]) for i in range(0, len(sentences), 10)]
+    report = _paraphrased().model_copy(
+        update={
+            "analysis": [
+                Section(
+                    heading="Port",
+                    paragraphs=[
+                        Paragraph(text=t, claim_ids=[f"c{n}"]) for n, t in enumerate(texts)
+                    ],
+                )
+            ],
+            "claims": [
+                Claim(id=f"c{n}", text=f"Claim {n} holds.", kind=F) for n in range(len(texts))
+            ],
+            "key_judgments": [
+                KeyJudgment(text="Varna grows.", confidence="moderate", claim_ids=["c0"])
+            ],
+        }
+    )
+    return DeliveredRun("d", report)
+
+
+def test_a_thousand_rewritten_sentences_align_in_seconds(monkeypatch):
+    """CRL-223: 1,000 new sentences against 1,000 that are gone took ~11 minutes, comparing each
+    with each. The comparing stops at `PAIR_BUDGET`; these are no rewrites, so all are added.
+    The bound is counted (comparisons) as well as timed, and timed without the coverage tracer,
+    which slows difflib about twofold: the 5 s is the product's time, not the tracer's."""
+    delivered = _long_report(_random_sentences(1000, 1))
+    new = _random_sentences(1000, 2)
+    report = _report(*HEAD, *(" ".join(new[i : i + 10]) for i in range(0, 1000, 10)))
+    compared = 0
+    similarity = edits_module._similarity
+
+    def counted(a: str, b: str) -> float:
+        nonlocal compared
+        compared += 1
+        return similarity(a, b)
+
+    monkeypatch.setattr(edits_module, "_similarity", counted)
+    tracer = sys.gettrace()
+    sys.settrace(None)
+    try:
+        started = time.perf_counter()
+        a = align(report, delivered, PACK, [])
+        elapsed = time.perf_counter() - started
+    finally:
+        sys.settrace(tracer)
+    assert compared <= edits_module.PAIR_BUDGET
+    assert elapsed < 5
+    assert [a.sentences[i].text for i in a.new] == new
+    assert a.edited == set() and a.parents == {} and len(a.removed) == 100
+    derived = derive(a, _structured(len(a.to_check)))
+    assert derived.edits.added == 1000 and derived.edits.edited == 0
+
+
+def _two_rewrites() -> tuple:
+    """Two delivered paragraphs, each with a sentence the analyst reworded in place."""
+    report = _report(*HEAD, "The port grew. Its bank paid in full.", "Traffic rose by a whole lot.")
+    return report, DeliveredRun("d", _paraphrased())
+
+
+@pytest.mark.parametrize(("budget", "edited"), [(4, [3, 4]), (2, [3, 4]), (1, [3]), (0, [])])
+def test_past_the_pair_budget_a_rewrite_is_added(monkeypatch, budget, edited):
+    """CRL-223: pairs are compared nearest first (each new sentence with the gone sentence where
+    it stands in the delivered order), and only `PAIR_BUDGET` of them; a sentence no compared pair
+    matched is the analyst's addition, and nothing fails."""
+    monkeypatch.setattr(edits_module, "PAIR_BUDGET", budget)
+    report, delivered = _two_rewrites()
+    a = align(report, delivered, PACK, [])
+    assert a.new == [3, 4] and sorted(a.edited) == edited
+    derived = derive(a, _structured(len(a.to_check)))
+    origins = {s.text: s.origin.value for s in derived.edits.sentences}
+    assert [origins[a.sentences[i].text] for i in a.new] == [
+        "analyst_edited" if i in edited else "analyst_added" for i in a.new
+    ]
+    _accounted(a, derived)
+
+
+def test_a_long_pair_counts_as_many_pairs(monkeypatch):
+    """Comparing costs about the product of the two lengths: a pair longer than `PAIR_CHARS`
+    squared counts as that many pairs."""
+    tail = " and then some more words about the port of Varna" * 8
+    delivered = _one_paragraph(f"The port grew{tail}.", ("c1", "Capacity expanded."))
+    report = _report(*HEAD, f"The port grew a lot{tail}.")
+    cost = len(f"the port grew a lot{tail}.") * len(f"the port grew{tail}.") // 150**2
+    assert cost > 1
+    monkeypatch.setattr(edits_module, "PAIR_BUDGET", cost - 1)
+    assert align(report, delivered, PACK, []).edited == set()
+    monkeypatch.setattr(edits_module, "PAIR_BUDGET", cost)
+    assert align(report, delivered, PACK, []).edited == {2}
+
+
+def test_a_pair_its_lengths_rule_out_counts_as_one():
+    """A pair `real_quick_ratio` rules out is never compared, so it costs one pair, however long:
+    a long gone sentence does not spend the budget the sentences near it need."""
+    budget = edits_module._Budget(2, None)
+    assert budget.similarity("a" * 3000, "b" * 130) == 0.0 and budget.left == 1
+    long = "the port grew " * 30
+    assert budget.similarity(long, long) is None and budget.left == 0
+
+
+def test_a_stopped_alignment_ends_at_its_next_pair():
+    """CRL-223: the pipeline sets `stop` when the run is cancelled; the alignment, in its thread,
+    raises rather than finish."""
+    report, delivered = _two_rewrites()
+    stop = threading.Event()
+    assert align(report, delivered, PACK, [], stop=stop).edited == {3, 4}
+    stop.set()
+    with pytest.raises(AlignmentCancelled):
+        align(report, delivered, PACK, [], stop=stop)
 
 
 def test_new_claim_ids_skip_the_delivered_ones():
