@@ -56,7 +56,7 @@ with five files; your vendor hands you these, since the air-gapped host cannot f
 | `corelata-<version>-linux-amd64.tar` | the bundle: everything you install (section 1) |
 | `corelata-<version>-linux-amd64.tar.sha256` | the tar's SHA-256, to check the copy you carried in |
 | `corelata-<version>-manifest.json` | the bundle's manifest, readable without unpacking the tar: version, commit, image ids, packs |
-| `corelata-<version>.spdx.json` | a software bill of materials (SPDX) that lists every package locked in `api/uv.lock` and `web/pnpm-lock.yaml` at the tagged commit, including development, test and build tools and optional extras the image does not install; the bundle's `sbom/app.cdx.json` and `sbom/postgres.cdx.json` (section 1) list the images' contents |
+| `corelata-<version>.spdx.json` | a software bill of materials (SPDX) that lists every package locked in `api/uv.lock` and `web/pnpm-lock.yaml` at the tagged commit, including development, test and build tools and optional extras the image does not install. It does not list the images' OS packages: the bundle's `sbom/app.cdx.json` and `sbom/postgres.cdx.json` (section 1) list the images' contents |
 | `SHA256SUMS` | the release's checksums: one line for each of the four files above |
 
 The release's `SHA256SUMS` is not the bundle's own `SHA256SUMS` inside the tar (section 1): the

@@ -1,11 +1,11 @@
 name: release
 # A tag v<version> publishes the offline bundle (spec §12) as a GitHub release: the tar, its
-# .sha256, the manifest, an SBOM of the tagged commit's lockfiles (CRL-189) and SHA256SUMS over all
-# of them, each with a build provenance attestation (CRL-153, CRL-163; bonham-ops checklist SC-2,
-# SC-3, SC-4). The notes end
-# with the version's CHANGELOG.md section. The tag must name the package version and a commit on
-# main (deploy/check-release-tag.sh) whose latest ci-status run passed (CRL-191), and the bundle
-# must pass the air-gap install test on the runner before anything is published.
+# .sha256, the manifest, an SBOM of the tagged commit's lockfiles (CRL-189) and SHA256SUMS over
+# all of them, each with a build provenance attestation (CRL-153, CRL-163; bonham-ops checklist
+# SC-2, SC-3, SC-4). The notes end with the version's CHANGELOG.md section. The tag must name the
+# package version and a commit on main (deploy/check-release-tag.sh) whose latest ci-status run
+# passed (CRL-191), and the bundle must pass the air-gap install test on the runner before
+# anything is published.
 #
 # Two jobs (CRL-115): `build` gates the tag, tests and builds with a read-only token, and hands
 # the files to `publish`, the only job that can write, which runs none of the repository's code.

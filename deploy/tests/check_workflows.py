@@ -157,9 +157,10 @@ def check_release_sbom(lines: list[str], found: dict[str, list[str]]) -> list[st
         errors.append("release.yml: the build job does not pin SYFT_VERSION (CRL-189)")
     if not re.search(r"^\s+SYFT_SHA256:\s*[0-9a-f]{64}\s*$", text, re.M):
         errors.append("release.yml: the build job does not pin syft's SYFT_SHA256 (CRL-189)")
-    check = re.search(r'echo "\$SYFT_SHA256  \$asset" \| sha256sum -c', text)
-    scan = re.search(r'syft"? scan ', text)
-    if not check or not scan or check.start() > scan.start():
+    check = re.search(r'echo "\$SYFT_SHA256  \$asset" \| sha256sum -c\s*$', text, re.M)
+    untar = re.search(r'tar -xzf "\$asset"', text)
+    scan = re.search(r'syft"? scan "dir:\$src"', text)
+    if not (check and untar and scan and check.start() < untar.start() < scan.start()):
         errors.append("release.yml: syft is not checked against SYFT_SHA256 before it runs (CRL-189)")
     if not re.search(r'^\s+asset=syft_\$\{SYFT_VERSION\}_linux_amd64\.tar\.gz\s*$', text, re.M):
         errors.append("release.yml: the checked syft asset is not syft_<version>_linux_amd64 (CRL-189)")
@@ -173,6 +174,9 @@ def check_release_sbom(lines: list[str], found: dict[str, list[str]]) -> list[st
     sums = [line for line in commands if ">SHA256SUMS" in line and "dist" in line]
     if not any('"corelata-$v.spdx.json"' in line for line in sums):
         errors.append("release.yml: the build job's SHA256SUMS does not cover the SBOM (CRL-189)")
+    publish = [re.sub(r"(^|\s)#.*", "", line) for line in found.get("publish", [])]
+    if not any(re.search(r"sha256sum -c SHA256SUMS\b", line) for line in publish):
+        errors.append("release.yml: publish does not verify the build job's SHA256SUMS (CRL-189)")
     if any("syft" in line for line in found.get("publish", [])):
         errors.append("release.yml: the publish job runs syft; only the build job may (CRL-189)")
     if not any(SBOM_COVERS in line for line in build):
