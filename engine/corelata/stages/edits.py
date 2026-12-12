@@ -38,11 +38,19 @@ assumptions of the claims it carries over (CRL-147) and the hypotheses matrix fo
 (CRL-149), and reads its analysis from the edited report: every paragraph, under its heading.
 The sections the renders add (cited passages, incomplete stages, open findings, how the report
 was produced) are Corelata's own text, written as lists, and their list items are not read; any
-other paragraph under their headings is the analyst's."""
+other paragraph under their headings is the analyst's.
+
+Pairing the analyst's sentences with the delivered sentences that are gone compares each with
+each, so it is bounded (CRL-223): pairs are compared nearest first, and only `PAIR_BUDGET` of
+them; past it, a sentence no compared pair matched is `analyst_added`. A caller that no longer
+wants the result (a cancelled run) sets `align`'s `stop`, and the alignment ends at its next
+pair."""
 
 import difflib
 import re
+import threading
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from corelata.ingest.units import model_view
@@ -81,6 +89,19 @@ from corelata.standards.schema import ASSUMPTIONS, INDICATORS, ResolvedPack
 # How alike (difflib's ratio, case set aside) a new sentence and a delivered sentence that is
 # gone must be for the new one to count as the analyst's rewrite of it.
 SIMILAR = 0.6
+# CRL-223: the most comparing one alignment does. A comparison (`_similarity`) costs about the
+# product of the two sentences' lengths: ~0.5 ms for two sentences of 22 words (~130
+# characters), 1,000 new sentences against 1,000 gone was ~11 minutes. So at most PAIR_BUDGET
+# pairs are compared (~1 s of CPU), a pair whose lengths' product is more than PAIR_CHARS squared
+# counting as that many pairs, and a pair left out for its lengths alone (`real_quick_ratio`)
+# counting as one, so the loop itself is bounded too. Nothing cheaper rules a pair out in
+# advance: a filter on shared words or character n-grams is no bound on difflib's ratio
+# ("aXbXcXd" and "aYbYcYd" share no two characters in a row and score 0.57; a typo in every
+# word leaves no word shared), and the bound on shared characters (`quick_ratio`) passes ~86%
+# of unrelated English sentences. Past the budget, a sentence not yet paired is `analyst_added`
+# (`_nearest_first` says which pairs come first); `_sentences` draws on the same budget.
+PAIR_BUDGET = 2_000
+PAIR_CHARS = 150
 # The sections every render adds after the report's own: never the analyst's text to check.
 GENERATED = frozenset({QUOTES_TITLE, DEGRADATION_TITLE, APPENDIX_TITLE, PRODUCTION_TITLE})
 # The template's own sections in every pack; the analysis is read from every other heading.
@@ -213,13 +234,14 @@ def _delivered(
     return out
 
 
-def _sentences(text: str, delivered: _Delivered) -> list[str]:
+def _sentences(text: str, delivered: _Delivered, budget: "_Budget") -> list[str]:
     """The sentences of a paragraph the analyst changed. A sentence as a render wrote it is that
     delivered sentence. Word keeps a paragraph's reference numbers (a superscript, read back as
     digits) after whatever the analyst typed before them, so digits after the paragraph's last
     stop are set aside only when they are the reference numbers of the delivered paragraph this
     one is an edit of: one with those numbers that shares a sentence with it or whose last
-    sentence reads like its last. Any other digits ("rose by 4.1") are the analyst's text."""
+    sentence reads like its last. Any other digits ("rose by 4.1") are the analyst's text, and so
+    are they once the pair budget is spent (`PAIR_BUDGET`): the sentence is then checked again."""
     raw = split_sentences(text)
     parts = [delivered.sentences.get(s, s) for s in raw]
     # only the last sentence can end in them: no sentence ends at a stop with digits glued to it
@@ -229,7 +251,10 @@ def _sentences(text: str, delivered: _Delivered) -> list[str]:
     body, tail, others = m.group(1), m.group(2), set(parts[:-1])
     if any(
         b.refs == tail
-        and (others & set(b.sentences) or _similarity(body, b.sentences[-1]) >= SIMILAR)
+        and (
+            others & set(b.sentences)
+            or (budget.similarity(body, b.sentences[-1]) or 0.0) >= SIMILAR
+        )
         for b in delivered.blocks
         if b.sentences
     ):
@@ -237,7 +262,9 @@ def _sentences(text: str, delivered: _Delivered) -> list[str]:
     return parts
 
 
-def _read(report: Source, markings: list[str], delivered: _Delivered) -> list[_Sentence]:
+def _read(
+    report: Source, markings: list[str], delivered: _Delivered, budget: "_Budget"
+) -> list[_Sentence]:
     """The edited report's sentences in order: every visible unit's but headings, a line that is
     only a handling marking, the HTML render's footer line, and the list items of the sections
     the renders add (`GENERATED`).
@@ -262,7 +289,7 @@ def _read(report: Source, markings: list[str], delivered: _Delivered) -> list[_S
         if text in delivered.lines:  # a paragraph left as delivered
             parts = split_sentences(delivered.lines[text])
         else:
-            parts = _sentences(text, delivered)
+            parts = _sentences(text, delivered, budget)
         out += [_Sentence(p, i, heading) for p in parts if p]
     return out
 
@@ -270,6 +297,47 @@ def _read(report: Source, markings: list[str], delivered: _Delivered) -> list[_S
 def _similarity(a: str, b: str) -> float:
     matcher = difflib.SequenceMatcher(None, a.casefold(), b.casefold(), autojunk=False)
     return matcher.ratio() if matcher.real_quick_ratio() >= SIMILAR else 0.0
+
+
+class AlignmentCancelled(Exception):
+    """`align`'s caller set its `stop`: the result is not wanted (a cancelled run)."""
+
+
+@dataclass
+class _Budget:
+    """What one alignment has left of `PAIR_BUDGET`, in pairs of up to `PAIR_CHARS` characters,
+    and its caller's stop signal."""
+
+    left: int
+    stop: threading.Event | None
+
+    def similarity(self, a: str, b: str) -> float | None:
+        """`_similarity(a, b)` while the budget lasts; None, the pair not compared, once a pair
+        does not fit in what is left, and from then on. Raises `AlignmentCancelled` once `stop`
+        is set."""
+        if self.stop is not None and self.stop.is_set():
+            raise AlignmentCancelled
+        cost = max(1, len(a) * len(b) // PAIR_CHARS**2)
+        if cost > self.left:
+            self.left = 0
+            return None
+        self.left -= cost
+        return _similarity(a, b)
+
+
+def _nearest_first(rows: int, cols: int) -> Iterator[tuple[int, int]]:
+    """Every (row, column) pair once, the ones nearest the diagonal first: row r's own column is
+    where its share of the rows falls among the columns, and each row's columns come in turn
+    outward from it. With the new sentences as rows and the gone ones as columns, both in their
+    report's order, a rewrite that stays where its sentence was is compared before any other
+    pair, so the budget goes to the likeliest pairs and to every new sentence alike."""
+    own = [r * cols // rows for r in range(rows)]
+    for d in range(cols):
+        for r in range(rows):
+            if own[r] + d < cols:
+                yield r, own[r] + d
+            if d and own[r] - d >= 0:
+                yield r, own[r] - d
 
 
 def _place(
@@ -305,10 +373,17 @@ def _place(
                 block_of[i] = b
 
     counted = {u: Counter(keys[i] for i in at) for u, at in units.items()}
+    # a sentence -> the units that have it: only those can share a sentence with a block, so
+    # blocks and units are not compared each with each (CRL-223)
+    holding: dict[str, list[int]] = {}
+    for u, count in counted.items():
+        for key in count:
+            holding.setdefault(key, []).append(u)
     alike = []
     for b, block in enumerate(blocks):
         wanted = Counter(block.sentences)
-        for u, at in units.items():
+        for u in dict.fromkeys(u for key in wanted for u in holding.get(key, ())):
+            at = units[u]
             shared = sum((wanted & counted[u]).values())
             if shared and template[at[0]] == (block.role != "para"):
                 alike.append((wanted != counted[u], -shared, b, u))
@@ -368,14 +443,21 @@ class Alignment:
 
 
 def align(
-    report: Source, delivered: DeliveredRun, pack: ResolvedPack, sources: list[Source]
+    report: Source,
+    delivered: DeliveredRun,
+    pack: ResolvedPack,
+    sources: list[Source],
+    *,
+    stop: threading.Event | None = None,
 ) -> Alignment:
     """Align the edited `report` with the delivered report, rendered with `pack` and the run's
-    `sources` as the analyst received it. Pure: no model is called."""
+    `sources` as the analyst received it. Pure: no model is called. Comparing sentences is bounded
+    by `PAIR_BUDGET`; once `stop` is set, the next comparison raises `AlignmentCancelled`."""
     [report] = model_view([report])
     headings = template_headings(pack)
     shown = _delivered(delivered.report, pack, sources, headings)
-    sentences = _read(report, pack.lexicon.handling_markings, shown)
+    budget = _Budget(PAIR_BUDGET, stop)
+    sentences = _read(report, pack.lexicon.handling_markings, shown, budget)
     keys = [s.text for s in sentences]
     pool = {s for b in shown.blocks for s in b.sentences} | shown.other
     claims = delivered.report.claims
@@ -430,16 +512,25 @@ def align(
         if c.id not in verbatim and not any(b in broken for b in listing[c.id]):
             carried_set.add(c.id)
     carried = [c.id for c in claims if c.id in carried_set]
-    scored = sorted(
-        (-score, n, k)
-        for n in new
-        for k, (s, _) in enumerate(missing)
-        if (score := _similarity(keys[n], s)) >= SIMILAR
-    )
+    # Each new sentence with each gone one, nearest first in the delivered order, while the budget
+    # lasts. Within it every pair is compared, so the pairing is the full comparison's.
+    place = {id(b): i for i, b in enumerate(shown.blocks)}
+    gone = sorted(range(len(missing)), key=lambda k: (place[id(missing[k][1])], k))
+    scored: list[tuple[float, int, int]] = []
+    for r, c in _nearest_first(len(new), len(gone)):
+        n, k = new[r], gone[c]
+        score = budget.similarity(keys[n], missing[k][0])
+        if score is None:
+            break
+        if score >= SIMILAR:
+            scored.append((-score, n, k))
+    scored.sort()
     paired: dict[int, int] = {}
+    taken_gone: set[int] = set()
     for _, n, k in scored:
-        if n not in paired and k not in paired.values():
+        if n not in paired and k not in taken_gone:
             paired[n] = k
+            taken_gone.add(k)
 
     # The delivered claims that are not carried, and the text they stood on: a claim written word
     # for word stood on its sentences; a paraphrased one on the analysis paragraphs that list it.
