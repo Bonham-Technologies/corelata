@@ -23,6 +23,8 @@ from corelata.render.pdf import missing_glyphs, render_pdf
 from corelata.schema import Paragraph, Section
 from tests.render.fixtures import PACK, SOURCES, make_finding, make_report
 
+pytestmark = pytest.mark.pdf  # every test here renders a PDF (CRL-224)
+
 XMP = {
     "pdfaid": "http://www.aiim.org/pdfa/ns/id/",
     "pdfuaid": "http://www.aiim.org/pdfua/ns/id/",

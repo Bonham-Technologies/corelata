@@ -13,6 +13,8 @@
   caught mid-sync (a 404 on a package the index still lists) does not fail the job (CRL-144).
 - The engine job runs `make pdf-validate`, and the Makefile's veraPDF image is pinned by digest,
   so the PDF/A-2a and PDF/UA-1 check always runs the same validator (CRL-172).
+- Every ci.yml job that renders PDFs in its tests (engine, api, e2e) installs Pango and HarfBuzz's
+  font subsetter, since under CI the PDF tests fail rather than skip without them (CRL-224).
 - The operator guide's section 3 names exactly the assets release.yml publishes, so an operator
   checking a download before carrying it into an air gap knows every file (CRL-188).
 
@@ -28,6 +30,8 @@ BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
 MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
 GUIDE = Path(__file__).resolve().parents[2] / "docs" / "operator-guide.md"
 VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
+PDF_JOBS = ("engine", "api", "e2e")
+PDF_PACKAGES = ("libpango-1.0-0", "libpangoft2-1.0-0", "libharfbuzz-subset0")
 FORK_GUARD = "!github.event.pull_request.head.repo.fork"
 # The install, then once more after a pause and a fresh apt index if it failed.
 PLAYWRIGHT_RETRY = (
@@ -151,6 +155,7 @@ def check(name: str) -> list[str]:
         errors += check_release_docs(lines)
     if name == "ci.yml":
         errors += check_pdf_validation(lines)
+        errors += check_pdf_libraries(lines)
     return errors
 
 
@@ -161,6 +166,21 @@ def check_pdf_validation(lines: list[str]) -> list[str]:
         errors.append("ci.yml: the engine job does not run `make -C .. pdf-validate` (CRL-172)")
     if not re.search(VERAPDF_PIN, MAKEFILE.read_text(), re.M):
         errors.append("Makefile: VERAPDF_IMAGE is not verapdf/cli pinned by its sha256 digest")
+    return errors
+
+
+def check_pdf_libraries(lines: list[str]) -> list[str]:
+    errors = []
+    found = jobs(lines)
+    for job in PDF_JOBS:
+        installs = [
+            line
+            for line in found.get(job, [])
+            if "apt-get install" in re.sub(r"(^|\s)#.*", "", line)
+        ]
+        for package in PDF_PACKAGES:
+            if not any(re.search(rf"(?<!\S){re.escape(package)}(?!\S)", line) for line in installs):
+                errors.append(f"ci.yml: job {job} does not apt-get install {package} (CRL-224)")
     return errors
 
 

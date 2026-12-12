@@ -60,6 +60,7 @@ def sent(fake_backend) -> list[dict]:
     return [r.model_dump() for r in fake_backend.requests]
 
 
+@pytest.mark.pdf
 async def test_one_accepted_report_reaches_the_writer_and_the_auditor_checks_tc7(
     run, fake_backend, make_config
 ):
