@@ -88,3 +88,12 @@ def test_a_run_without_pdf_tests_never_checks_the_libraries(
     pytester.makepyfile("def test_plain():\n    pass\n")
     monkeypatch.setenv("CI", "true")
     pytester.runpytest_inprocess().assert_outcomes(passed=1)
+
+
+@pytest.mark.usefixtures("no_subsetter")
+@pytest.mark.parametrize("deselect", [["-m", "not pdf"], ["-k", "nothing"]])
+def test_under_ci_a_run_that_deselects_the_pdf_tests_still_runs(
+    suite: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, deselect: list[str]
+) -> None:
+    monkeypatch.setenv("CI", "true")
+    suite.runpytest_inprocess(*deselect).assert_outcomes(passed=1, deselected=1)

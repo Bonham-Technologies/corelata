@@ -9,12 +9,13 @@ layout, gates and conventions in more detail; the design is in
 Python 3.12 with [uv](https://docs.astral.sh/uv/), Node 22 with pnpm 10, Docker (for the dev
 Postgres and the deploy checks), and the system libraries the PDF export loads: Pango and
 HarfBuzz's font subsetter. Without them the tests that render a PDF (marked
-`@pytest.mark.pdf`) skip with a line naming what is missing, and the coverage gate will then
-fail a full `make test`; in CI (`CI=true`) the run stops before any test instead.
+`@pytest.mark.pdf`) skip with a line naming what is missing; in CI (`CI=true`) the run stops
+before any test instead.
 
 ```bash
 sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0   # Debian, Ubuntu
 brew install pango harfbuzz                                                      # macOS
+export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib                             # Apple Silicon
 ```
 
 ```bash
