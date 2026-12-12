@@ -234,6 +234,7 @@ def test_names_reads_as_a_list():
     ]
 
 
+@pytest.mark.pdf
 def test_renders_are_unchanged_byte_for_byte_with_the_setting_off():
     """Criterion 4: off by default, and off renders exactly what a render without the setting
     renders; the pack's dump and hash are unchanged too."""
@@ -253,6 +254,7 @@ def test_renders_are_unchanged_byte_for_byte_with_the_setting_off():
     assert PRODUCTION_TITLE not in str(after["report.md"])
 
 
+@pytest.mark.pdf
 def test_md_html_and_docx_end_with_the_section_when_the_profile_asks():
     record = _record(review_marks=[_mark("c1", "checked", 0, "ana")])
     out = render_outputs(record, ON, with_claim_ids=False)

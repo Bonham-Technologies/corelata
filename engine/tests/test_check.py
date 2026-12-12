@@ -273,6 +273,7 @@ def config_path(tmp_path, fake_server) -> Path:
     return path
 
 
+@pytest.mark.pdf
 def test_corelata_check_on_the_examples_writes_one_finding_per_rule(config_path, tmp_path, capsys):
     """Acceptance 1: `corelata check` on docs/examples/ and its sample report writes trace.json
     with one finding per rule, the claims being the report's sentences."""
