@@ -52,6 +52,7 @@ async def _exports(svc, run_id) -> dict[str, bytes]:
     return {r.name: svc.storage.get(r.storage_key) for r in rows}
 
 
+@pytest.mark.pdf
 async def test_a_queued_run_completes_and_its_exports_are_reproducible(services):
     run_id = await submit(services)
     assert await drain(services) == 1
@@ -290,6 +291,7 @@ async def test_the_worker_times_runs_by_the_database(services, monkeypatch):
         assert run_id == cancelled or on_db_clock(progress.started_at, now)
 
 
+@pytest.mark.pdf
 async def test_the_exports_render_off_the_event_loop(services, monkeypatch):
     """CRL-118: the renders (the DOCX among them) run in a worker thread, from the record already
     loaded, so a slow render does not stall the other runs this worker executes."""
@@ -352,6 +354,7 @@ def _house_pack(tmp_path):
     return {"packs_dir": str(tmp_path / "packs"), "default_pack": "house"}
 
 
+@pytest.mark.pdf
 async def test_the_run_renders_with_the_stored_reference_even_after_it_changed(
     db, fake_backend, tmp_path
 ):
@@ -367,6 +370,7 @@ async def test_the_run_renders_with_the_stored_reference_even_after_it_changed(
     assert rendered.sections[0].page_width == Document().sections[0].page_width
 
 
+@pytest.mark.pdf
 async def test_a_broken_reference_document_fails_only_the_docx_export(db, fake_backend, tmp_path):
     svc = make_services(db, fake_backend, tmp_path, standards=_house_pack(tmp_path))
     run_id = await submit(svc, profile="east")
