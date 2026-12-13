@@ -60,6 +60,10 @@ on any of these:
 - a page without `lang`, `<title>`, a meta description, a canonical URL on https://corelata.tech/
   or exactly one `<h1>` (the verbatim export `sample/files/report.html` needs only `lang`, a
   title and a canonical tag, the one line added to the copy);
+- a home page whose search copy would be cut or miss what buyers search for: a `<title>` of 60
+  characters or more, or without "Corelata" and "ICD 203"; a meta description outside 150 to 160
+  characters, or without "ICD 203" and "air-gapped"; or a first sentence under the `<h1>` without
+  "ICD 203";
 - a request that leaves the site, a Content-Security-Policy violation, a console error or an
   HTTP error;
 - an axe violation (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) or sideways scrolling, on every
