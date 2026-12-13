@@ -143,8 +143,8 @@ function checkSearchCopy() {
   const html = readFileSync(join(ROOT, "index.html"), "utf-8");
   const text = (s) =>
     (s ?? "")
-      .replace(/<[^>]+>/g, "")
-      .replace(/[<>]/g, "")
+      .split(/<[^>]*>/)
+      .join("")
       .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi, "x")
       .replace(/\s+/g, " ")
       .trim();
