@@ -68,6 +68,9 @@ on any of these:
   HTTP error;
 - an axe violation (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) or sideways scrolling, on every
   page at 1280 px and at 360 px;
+- a home page whose list of source formats ("Sources can be documents (...)") is not the set the
+  engine's ingestors read (`engine/corelata/ingest/registry.py`, each named by its first
+  extension);
 - a home page without exactly one `application/ld+json` block that parses and holds an
   `Organization` (name, `url` https://bonham.tech/, an https `logo`) and a `SoftwareApplication`
   (name, `url` https://corelata.tech/, description, category, operating system, the Apache-2.0

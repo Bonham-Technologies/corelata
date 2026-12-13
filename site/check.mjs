@@ -250,6 +250,65 @@ function checkJsonLd() {
   log(`ok   JSON-LD: ${org.name}; ${app.name}`);
 }
 
+// The home page's list of source formats matches the formats the engine reads (CRL-190): every
+// ingestor that available_ingestors() in engine/corelata/ingest/registry.py returns, named by its
+// first extension. A new ingestor needs a word on the site, which is the point.
+const INGEST = join(HERE, "..", "engine", "corelata", "ingest");
+const FORMAT_NAMES = { ".md": "Markdown" };
+
+function checkFormats() {
+  const where = "index.html";
+  const registry = readFileSync(join(INGEST, "registry.py"), "utf-8");
+  const list = registry.match(
+    /def available_ingestors\([\s\S]*?ingestors: list\[Ingestor\] = \[([^\]]*)\]/,
+  );
+  const classes = [...(list?.[1] ?? "").matchAll(/(\w+Ingestor)\(/g)].map((m) => m[1]);
+  if (classes.length === 0) {
+    fail("check.mjs", "could not read the ingestor list in engine/corelata/ingest/registry.py");
+    return;
+  }
+  const sources = readdirSync(INGEST)
+    .filter((name) => name.endsWith(".py"))
+    .map((name) => readFileSync(join(INGEST, name), "utf-8"));
+  const formats = [];
+  for (const cls of classes) {
+    let extension;
+    for (const source of sources) {
+      const start = source.search(new RegExp(`^class ${cls}\\b`, "m"));
+      if (start < 0) continue;
+      const rest = source.slice(start);
+      const end = rest.slice(1).search(/^class /m);
+      const body = end < 0 ? rest : rest.slice(0, end + 1);
+      extension = body.match(/^\s+extensions = \(\s*"(\.[a-z0-9]+)"/m)?.[1];
+      break;
+    }
+    if (!extension) fail("check.mjs", `could not read the extensions of ${cls}`);
+    else formats.push(FORMAT_NAMES[extension] ?? extension.slice(1).toUpperCase());
+  }
+  const html = readFileSync(join(ROOT, "index.html"), "utf-8").replace(/\s+/g, " ");
+  const shown = html.match(/Sources can be documents \(([^)]*)\)/)?.[1];
+  if (!shown) {
+    fail(where, 'no "Sources can be documents (…)" list of formats');
+    return;
+  }
+  const named = shown.split(",").map((s) => s.trim());
+  if (new Set(named).size !== named.length)
+    fail(where, "the list of source formats repeats a format");
+  const missing = formats.filter((f) => !named.includes(f));
+  const extra = named.filter((f) => !formats.includes(f));
+  if (missing.length)
+    fail(
+      where,
+      `the list of source formats misses ${missing.join(", ")}: add them in site/public/index.html`,
+    );
+  if (extra.length)
+    fail(
+      where,
+      `the list of source formats names ${extra.join(", ")}, which the engine does not read`,
+    );
+  if (!missing.length && !extra.length) log(`ok   source formats: ${formats.join(", ")}`);
+}
+
 function serve() {
   const server = createServer((request, response) => {
     const { pathname } = new URL(request.url, "http://localhost");
@@ -421,6 +480,7 @@ async function checkNotFound(browser, base) {
   await page.close();
 }
 
+checkFormats();
 checkVercel();
 checkStatic();
 checkJsonLd();
