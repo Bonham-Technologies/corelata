@@ -60,6 +60,10 @@ on any of these:
 - a page without `lang`, `<title>`, a meta description, a canonical URL on https://corelata.tech/
   or exactly one `<h1>` (the verbatim export `sample/files/report.html` needs only `lang`, a
   title and a canonical tag, the one line added to the copy);
+- a home page whose search copy would be cut or miss what buyers search for: a `<title>` of 60
+  characters or more, or without "Corelata" and "ICD 203"; a meta description outside 150 to 160
+  characters, or without "ICD 203" and "air-gapped"; or a first sentence under the `<h1>` without
+  "ICD 203";
 - a request that leaves the site, a Content-Security-Policy violation, a console error or an
   HTTP error;
 - an axe violation (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) or sideways scrolling, on every
@@ -72,11 +76,16 @@ on any of these:
   (name, `url` https://corelata.tech/, description, category, operating system, the Apache-2.0
   `license` URL and the Organization as `publisher`; an `offers`, if present, needs a price and a
   currency);
-- anything that keeps the site out of search results: an `X-Robots-Tag` header in `vercel.json`,
-  a `robots.txt` that disallows `/`, or a `noindex` meta tag on any page but `404.html`;
-- a sitemap entry without a page, `robots.txt` without the sitemap, an `og.png` that is not
-  1200x630, `public/` over 6 MB, or a `vercel.json` without the security headers, a
-  `frame-ancestors 'none'` CSP on every page or the `ignoreCommand`.
+- anything that keeps the site out of search results: an `X-Robots-Tag` header in `vercel.json`
+  on any path outside `sample/files/`, a `robots.txt` that disallows `/`, or a `noindex` meta tag
+  on any page but `404.html`;
+- a file under `sample/files/` (a run's exports, copied verbatim) that `vercel.json` does not
+  send with `X-Robots-Tag: noindex`, so the exports never compete with the sample page in search;
+- a sitemap that is not one `<urlset>` of `<url><loc>` entries, an entry without a page or for a
+  `noindex` path, or a `<lastmod>` (there is no build step to keep one current);
+- `robots.txt` without the sitemap, an `og.png` that is not 1200x630, `public/` over 6 MB, or a
+  `vercel.json` without the security headers, a `frame-ancestors 'none'` CSP on every page or the
+  `ignoreCommand`.
 
 It uses `/opt/pw-browsers/chromium` when it exists (cloud sessions), otherwise `CHROMIUM_PATH` or
 Playwright's own browser. CI runs it as the `site` job on every pull request and every push to

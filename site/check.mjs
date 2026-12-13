@@ -79,6 +79,11 @@ const headerRules = vercel.headers.map((rule) => ({
   headers: rule.headers,
 }));
 
+// Everything under it is a run's export: not indexed, and not in the sitemap (CRL-198).
+const NOINDEX_DIR = "sample/files/";
+
+const isNoindex = (pathname) => /noindex/i.test(headersFor(pathname)["X-Robots-Tag"] ?? "");
+
 function headersFor(pathname) {
   const out = {};
   for (const rule of headerRules) {
@@ -89,6 +94,10 @@ function headersFor(pathname) {
 
 function checkVercel() {
   const where = "vercel.json";
+  // A run's exports, copied verbatim, would compete with the sample page in search (CRL-198).
+  for (const file of files.filter((f) => f.startsWith(NOINDEX_DIR))) {
+    if (!isNoindex("/" + file)) fail(where, `/${file}: no X-Robots-Tag: noindex`);
+  }
   if (vercel.outputDirectory !== "public") fail(where, "outputDirectory is not public");
   if (!/git diff --quiet HEAD\^ HEAD -- \./.test(vercel.ignoreCommand ?? ""))
     fail(where, "ignoreCommand does not skip deploys when site/ is unchanged");
@@ -101,7 +110,7 @@ function checkVercel() {
     if (/'unsafe-inline'|'unsafe-eval'/.test(csp)) fail(where, `${pathname}: unsafe CSP source`);
     if (!EXPORTS.has(page) && !/default-src 'self'/.test(csp))
       fail(where, `${pathname}: CSP default-src is not 'self'`);
-    if (h["X-Robots-Tag"])
+    if (!page.startsWith(NOINDEX_DIR) && h["X-Robots-Tag"])
       fail(where, `${pathname}: sends X-Robots-Tag, so it would not be indexed`);
     for (const key of [
       "Strict-Transport-Security",
@@ -116,12 +125,29 @@ function checkVercel() {
 
 function checkStatic() {
   const sitemap = readFileSync(join(ROOT, "sitemap.xml"), "utf-8");
+  // well formed: one urlset in the sitemaps namespace, each <url> holding exactly one <loc>
+  const body = sitemap.replace(/^<\?xml [^>]*\?>\s*/, "").trim();
+  const urlset = body.match(
+    /^<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">([\s\S]*)<\/urlset>$/,
+  );
+  if (!urlset) fail("sitemap.xml", "is not one <urlset> in the sitemaps 0.9 namespace");
+  else if (
+    urlset[1]
+      .replace(/<url>\s*<loc>(?:[^<&]|&(?:amp|lt|gt|quot|apos);)+<\/loc>\s*<\/url>/g, "")
+      .trim()
+  )
+    fail("sitemap.xml", "holds something other than <url><loc>…</loc></url> entries");
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   if (locs.length === 0) fail("sitemap.xml", "no <loc> entries");
   for (const loc of locs) {
     if (!loc.startsWith(ORIGIN + "/")) fail("sitemap.xml", `${loc} is not on ${ORIGIN}`);
     else if (!fileFor(new URL(loc).pathname)) fail("sitemap.xml", `${loc} has no page`);
+    else if (isNoindex(new URL(loc).pathname))
+      fail("sitemap.xml", `${loc} is noindex, so it does not belong in the sitemap`);
   }
+  // There is no build step to stamp a date, and a hand-kept one goes stale (CRL-198).
+  if (/<lastmod>/.test(sitemap))
+    fail("sitemap.xml", "has <lastmod>: nothing keeps it current, so leave it out");
   const robots = readFileSync(join(ROOT, "robots.txt"), "utf-8");
   if (!robots.includes(`Sitemap: ${ORIGIN}/sitemap.xml`)) fail("robots.txt", "no Sitemap line");
   if (/^\s*Disallow:\s*\/\s*$/im.test(robots)) fail("robots.txt", "disallows the whole site");
@@ -134,6 +160,33 @@ function checkStatic() {
   const total = files.reduce((sum, file) => sum + statSync(join(ROOT, file)).size, 0);
   log(`site/public: ${files.length} files, ${(total / 1024 / 1024).toFixed(2)} MB`);
   if (total > MAX_BYTES) fail("site/public", `is ${total} bytes, over ${MAX_BYTES}`);
+}
+
+// The home page's search copy (CRL-200): the title and description fit in a result without being
+// cut, and the title, description and the text right under the h1 name what buyers search for.
+function checkSearchCopy() {
+  const where = "index.html";
+  const html = readFileSync(join(ROOT, "index.html"), "utf-8");
+  const text = (s) =>
+    (s ?? "")
+      .split(/<[^>]*>/)
+      .join("")
+      .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi, "x")
+      .replace(/\s+/g, " ")
+      .trim();
+  const title = text(html.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
+  const description = text(html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1]);
+  const underH1 = text(html.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1]);
+  if (title.length >= 60) fail(where, `title is ${title.length} characters, not under 60`);
+  for (const term of ["Corelata", "ICD 203"])
+    if (!title.includes(term)) fail(where, `title does not name ${term}`);
+  if (description.length < 150 || description.length > 160)
+    fail(where, `meta description is ${description.length} characters, not 150 to 160`);
+  for (const term of ["ICD 203", "air-gapped"])
+    if (!description.includes(term)) fail(where, `meta description does not name ${term}`);
+  const firstSentence = underH1.split(/(?<=\.)\s/)[0];
+  if (!firstSentence.includes("ICD 203"))
+    fail(where, "the first sentence under the h1 does not name ICD 203");
 }
 
 // The home page's structured data (CRL-98): one JSON-LD block naming the publisher and the product.
@@ -431,6 +484,7 @@ checkFormats();
 checkVercel();
 checkStatic();
 checkJsonLd();
+checkSearchCopy();
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
 log(`serving site/public at ${base}`);
