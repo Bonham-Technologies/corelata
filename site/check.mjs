@@ -144,6 +144,7 @@ function checkSearchCopy() {
   const text = (s) =>
     (s ?? "")
       .replace(/<[^>]+>/g, "")
+      .replace(/[<>]/g, "")
       .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi, "x")
       .replace(/\s+/g, " ")
       .trim();
