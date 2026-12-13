@@ -136,6 +136,32 @@ function checkStatic() {
   if (total > MAX_BYTES) fail("site/public", `is ${total} bytes, over ${MAX_BYTES}`);
 }
 
+// The home page's search copy (CRL-200): the title and description fit in a result without being
+// cut, and the title, description and the text right under the h1 name what buyers search for.
+function checkSearchCopy() {
+  const where = "index.html";
+  const html = readFileSync(join(ROOT, "index.html"), "utf-8");
+  const text = (s) =>
+    (s ?? "")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi, "x")
+      .replace(/\s+/g, " ")
+      .trim();
+  const title = text(html.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
+  const description = text(html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1]);
+  const underH1 = text(html.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1]);
+  if (title.length >= 60) fail(where, `title is ${title.length} characters, not under 60`);
+  for (const term of ["Corelata", "ICD 203"])
+    if (!title.includes(term)) fail(where, `title does not name ${term}`);
+  if (description.length < 150 || description.length > 160)
+    fail(where, `meta description is ${description.length} characters, not 150 to 160`);
+  for (const term of ["ICD 203", "air-gapped"])
+    if (!description.includes(term)) fail(where, `meta description does not name ${term}`);
+  const firstSentence = underH1.split(/(?<=\.)\s/)[0];
+  if (!firstSentence.includes("ICD 203"))
+    fail(where, "the first sentence under the h1 does not name ICD 203");
+}
+
 // The home page's structured data (CRL-98): one JSON-LD block naming the publisher and the product.
 const ORG_URL = "https://bonham.tech/";
 const APACHE = "https://www.apache.org/licenses/LICENSE-2.0";
@@ -371,6 +397,7 @@ async function checkNotFound(browser, base) {
 checkVercel();
 checkStatic();
 checkJsonLd();
+checkSearchCopy();
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
 log(`serving site/public at ${base}`);
