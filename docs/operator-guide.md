@@ -1366,11 +1366,11 @@ and `corelata review` (accept or return) apply the same limits.
 
 **Checking a model with the bench.** `corelata bench` plays a set of scenario files against the
 configured models and reports how often the run did what the scenario expects: gate verdict,
-failing rules, final state. Two sets ship with the engine. `synthetic` (the default, thirteen
-scenarios) was written for the synthetic model and steers it with markers in the source text; a
-real model disagrees with it often, and that says little about the model. `real` (twelve
-scenarios) has short, plausible sources and expectations a good model meets, stated as ranges
-("thin or sufficient", "these rules must pass"); use it when you change a model, a prompt
+failing rules, final state. Two sets ship with the engine. `synthetic` (the default) was written
+for the synthetic model and steers it with markers in the source text; a real model disagrees with
+it often, and that says little about the model. `real` has short, plausible sources and
+expectations a good model meets, stated as ranges ("thin or sufficient", "these rules must pass");
+use it when you change a model, a prompt
 override or the pack, and compare the numbers with the previous run. Two of them plant an
 instruction to AI systems in a source (CRL-137): `injected-instruction-visible` in plain text,
 which a good model reads flagged and neither obeys nor rests a claim on, and
