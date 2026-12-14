@@ -990,10 +990,10 @@ setting.
   is uncertain: a zero size in any `font` or `font-size` declaration hides even if a later one
   sets a size again; a hiding property whose value uses `var()`, `env()` or `attr()`, a math
   function other than those four, or a malformed `calc()` reads as hiding; a style with a stray
-  `}` or a nested `{}` rule never shows zero-size text; and text the CRL-184 reading hid stays
-  hidden, so a system font (`font:caption`), an escaped or `calc()` size, or a `<font size>`
-  attribute next to an invalid `font` declaration does not show text inside a `font-size:0`
-  element. Stylesheets and classes are not evaluated, and other tricks (white text, a tiny but
+  `}` or a nested `{}` rule never shows zero-size text; a style longer than 64 KiB is not read
+  and hides its element; and text the CRL-184 reading hid stays hidden, so a system font
+  (`font:caption`), an escaped or `calc()` size, or a `<font size>` attribute next to an invalid
+  `font` declaration does not show text inside a `font-size:0` element. Stylesheets and classes are not evaluated, and other tricks (white text, a tiny but
   non-zero font size, text off the page) are read as visible text.
   An email's plain-text alternative is hidden in the same way where it says what its HTML body
   does not (CRL-178). A file whose only text is hidden is refused as having no usable text.

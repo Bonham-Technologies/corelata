@@ -14,9 +14,16 @@ from math import copysign, inf, isnan, nan
 from typing import NamedTuple
 
 _MAX_DEPTH = 32  # brackets nested in a math function before it reads as unknown
+# A style longer than this is not read and hides its element: no real style comes near it, and
+# reading one takes some hundred times its length in memory.
+MAX_STYLE = 64 * 1024
+_CACHED_STYLE = 1024  # a parsed style is cached only up to this length, so the cache stays small
 _MEDIUM_PX = 16.0  # `font-size: medium`, the initial size
 _NOMINAL_PX = 10.0  # a viewport or container unit, and the system fonts: some non-zero size
 _CONTAINING_PX = 100.0  # what a height percentage is of: some non-zero height
+# The largest font size kept: browsers clamp an infinite size to a finite one, and an infinite
+# one here would make `0em` beneath it NaN rather than zero.
+_MAX_PX = 1e9
 
 _WS = frozenset(" \t\n")
 _DIGITS = frozenset("0123456789")
@@ -60,6 +67,7 @@ class Style(NamedTuple):
     # A stray `}` or a nested rule: CSS parsers before and after CSS Nesting disagree on which
     # declarations follow it, so the style can hide text but not show it (CRL-210).
     ambiguous: bool
+    overlong: bool = False  # longer than `MAX_STYLE`, so not read: it hides its element
 
 
 def lower(text: str) -> str:
@@ -304,28 +312,45 @@ def _is(value: Value, kind: str) -> bool:
 
 
 def _declaration(name: str, value: list[Value]) -> Declaration:
-    while value and _is(value[0], "ws"):
-        value = value[1:]
-    while value and _is(value[-1], "ws"):
-        value = value[:-1]
+    # Indexes, not repeated slicing: comments between spaces leave a run of whitespace tokens,
+    # and trimming them one slice at a time would take time quadratic in the run.
+    start, end = 0, len(value)
+    while start < end and _is(value[start], "ws"):
+        start += 1
+    while end > start and _is(value[end - 1], "ws"):
+        end -= 1
     important = False
-    if value and _is(value[-1], "ident") and lower(value[-1].text) == "important":
-        bang = len(value) - 2
-        while bang >= 0 and _is(value[bang], "ws"):
+    if end > start and _is(value[end - 1], "ident") and lower(value[end - 1].text) == "important":
+        bang = end - 2
+        while bang >= start and _is(value[bang], "ws"):
             bang -= 1
-        if bang >= 0 and value[bang] == Token("delim", "!"):
+        if bang >= start and value[bang] == Token("delim", "!"):
             important = True
-            value = value[:bang]
-            while value and _is(value[-1], "ws"):
-                value = value[:-1]
-    return Declaration(name if name.startswith("--") else lower(name), tuple(value), important)
+            end = bang
+            while end > start and _is(value[end - 1], "ws"):
+                end -= 1
+    trimmed = tuple(value[start:end])
+    return Declaration(name if name.startswith("--") else lower(name), trimmed, important)
 
 
-@lru_cache(maxsize=512)
 def read_style(style: str) -> Style:
     """A style attribute's declarations in order, as CSS parses a list of declarations. What
     does not start with a name and a colon is skipped to the next `;`, or to just after a `{}`
-    block, where CSS Nesting resumes after a nested rule."""
+    block, where CSS Nesting resumes after a nested rule. One longer than `MAX_STYLE` is not
+    read."""
+    if len(style) > MAX_STYLE:
+        return Style((), ambiguous=True, overlong=True)
+    if len(style) <= _CACHED_STYLE:
+        return _read_cached(style)
+    return _read(style)
+
+
+@lru_cache(maxsize=512)
+def _read_cached(style: str) -> Style:
+    return _read(style)
+
+
+def _read(style: str) -> Style:
     values = _tree(tokenize(style))
     declarations: list[Declaration] = []
     ambiguous = any(_is(v, "}") for v in values)
@@ -713,7 +738,8 @@ def _font_shorthand(parts: list[Value], parent_px: float, root_px: float) -> flo
 
 def font_sizes(style: Style, parent_px: float, root_px: float) -> list[tuple[float, bool]]:
     """The size, in px, that each `font` and `font-size` declaration CSS keeps would give the
-    element, with its `!important`, in order. One that uses `var()` or the like is zero."""
+    element, with its `!important`, in order. One that uses `var()` or the like is zero; none is
+    more than `_MAX_PX`, so sizes measured in it stay finite."""
     sizes: list[tuple[float, bool]] = []
     for d in style.declarations:
         if d.name not in ("font", "font-size"):
@@ -732,7 +758,7 @@ def font_sizes(style: Style, parent_px: float, root_px: float) -> list[tuple[flo
             if size is None:
                 size = _font_size_value(parts[0], parent_px, root_px)
         if size is not None:
-            sizes.append((size, d.important))
+            sizes.append((min(size, _MAX_PX), d.important))
     return sizes
 
 
@@ -795,7 +821,10 @@ def _zero_opacity(parts: list[Value]) -> bool:
 def hides(style: Style, font_px: float, root_px: float) -> bool:
     """A declaration hides the element and everything in it: `display:none`,
     `visibility:hidden` or `collapse`, an opacity of zero or below, `mso-hide:all`, or a zero
-    height with an overflow that clips. A hiding property whose value uses `var()` hides."""
+    height with an overflow that clips. A hiding property whose value uses `var()` hides, and
+    so does a style too long to read."""
+    if style.overlong:
+        return True
     zero_height = clipped = False
     for d in style.declarations:
         parts = _parts(d.value)

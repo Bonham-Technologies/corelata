@@ -692,6 +692,31 @@ def test_hidden_text_inside_pre_follows_the_same_css_reading(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("size", ["calc(1px / 0)", "calc(infinity * 1px)", "1e400px"])
+def test_a_zero_height_under_an_infinite_font_size_is_still_zero(tmp_path, size):
+    """CRL-210: a browser clamps an infinite font size to a finite one, so `0em` beneath it is
+    zero, not NaN, and a zero height in it still clips."""
+    html = (
+        f"<body><p>Shown</p><div style='font-size:{size}'>"
+        "<div style='height:0em;overflow-y:hidden'>planted</div></div></body>"
+    )
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [
+        (P, "Shown", False),
+        (P, "planted", True),
+    ]
+
+
+def test_a_style_too_long_to_read_hides_its_element(tmp_path):
+    """CRL-210: an inline style longer than `MAX_STYLE` is not read, since reading it would take
+    some hundred times its length in memory; its element is hidden."""
+    long = "color:red;" * 7_000
+    html = f"<body><p>Shown</p><p style='{long}'>planted</p></body>"
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [
+        (P, "Shown", False),
+        (P, "planted", True),
+    ]
+
+
 _MJML = (
     "<!doctype html><html><head><title></title><style>#outlook a{padding:0}</style></head>"
     "<body style='word-spacing:normal;background-color:#F4F4F4'>"

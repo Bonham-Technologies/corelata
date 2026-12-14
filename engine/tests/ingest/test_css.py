@@ -115,9 +115,10 @@ def _size(style: str, parent: float = 16.0, root: float = 16.0) -> float | None:
         ("font-size:calc(2px * 3)", 6.0),
         ("font-size:calc(3 * 2px)", 6.0),
         ("font-size:calc(12px / 2)", 6.0),
-        ("font-size:calc(1px / 0)", float("inf")),
+        ("font-size:calc(1px / 0)", 1e9),
         ("font-size:calc(-1px / 0)", 0.0),
-        ("font-size:calc(1px * infinity)", float("inf")),
+        ("font-size:calc(1px * infinity)", 1e9),
+        ("font-size:1e400px", 1e9),
         ("font-size:calc(1px * pi)", 3.141592653589793),
         ("font-size:calc(1px * nan)", 0.0),
         ("font-size:calc((1px + 1px) * 2)", 4.0),
@@ -240,16 +241,35 @@ def test_hides(style, hidden):
         "height:0;" * 5_000 + "overflow:hidden",
         "--a:" + "var(" * 10_000,
         "a:" + "[" * 40_000,
+        "a:" + " /**/" * 60_000 + "x",
+        "a:x" + " /**/" * 60_000,
+        "a:x" + " /**/" * 60_000 + " ! /**/ important" + " /**/" * 60_000,
     ],
 )
 def test_a_hostile_style_is_read_in_linear_time(text):
     """CRL-210: the hand-written reader has no backtracking and no recursion over brackets. The
     runs are shorter than `test_no_pattern_backtracks_on_long_runs` uses, since the reader is
-    Python, not a regex engine; a quadratic reader would still take minutes on them."""
-    css.read_style.cache_clear()
+    Python, not a regex engine; a quadratic reader would still take minutes on them. Most are
+    longer than `MAX_STYLE`, which `read_style` does not read, so the reader is called directly."""
+    css._read_cached.cache_clear()
     started = time.perf_counter()
-    style = read_style(text)
+    style = css._read(text)
     font_sizes(style, 0.0, 16.0)
     font_sizes(style, 16.0, 16.0)
     hides(style, 16.0, 16.0)
     assert time.perf_counter() - started < 2
+
+
+def test_a_style_too_long_to_read_hides_its_element():
+    """CRL-210: reading a style takes some hundred times its length in memory, so one longer
+    than `MAX_STYLE` is not read, and it hides its element; a long one under it is read, and
+    only a short one is cached."""
+    style = read_style("a:b;" * (css.MAX_STYLE // 4) + "x")
+    assert style.overlong and hides(style, 16.0, 16.0)
+    assert font_sizes(style, 0.0, 16.0) == []
+    long = read_style("color:red;" * (css.MAX_STYLE // 10))
+    assert not long.overlong and not hides(long, 16.0, 16.0)
+    css._read_cached.cache_clear()
+    read_style("color:red;" * 200)
+    read_style("color:red")
+    assert css._read_cached.cache_info().currsize == 1
