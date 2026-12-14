@@ -604,6 +604,12 @@ def test_a_size_set_again_by_the_last_declaration_shows_the_text(tmp_path, child
         "@x{}display:none",
         "{}display:none",
         "--x:{a} display:none",
+        "height:0%;overflow:hidden",
+        "height:calc(0% + 0px);overflow:hidden",
+        "height:calc(50% * 0);overflow:auto",
+        "height:min(100%, 0px);overflow:hidden",
+        "font-size:calc(100vw - 999px)",
+        "font-size:1lh",
     ],
 )
 def test_css_spellings_of_a_hiding_style_are_hidden(tmp_path, style):
@@ -654,6 +660,13 @@ def test_css_spellings_of_a_hiding_style_are_hidden(tmp_path, style):
         "x:var(--d)",
         "display:none2",
         "font:13px a;color:red",
+        "height:calc(100% - 120px);overflow:auto",
+        "height:calc(100% - 99px);overflow:hidden",
+        "height:50%;overflow:hidden",
+        "max-height:max(0px, 100% - 40px);overflow-y:auto",
+        "height:3lh;overflow:hidden",
+        "height:calc(100vh - 64px);overflow:auto",
+        "font-size:calc(14px + 0.5vw)",
     ],
 )
 def test_non_hiding_css_spellings_stay_visible(tmp_path, style):

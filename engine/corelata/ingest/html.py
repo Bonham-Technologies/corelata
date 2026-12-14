@@ -178,10 +178,10 @@ def _is_noteref(el: Any) -> bool:
     return bool(_epub_types(el) & _NOTEREF_TYPES) or el.get("role") == "doc-noteref"
 
 
-def _is_hidden(el: Any, font_px: float, root_px: float) -> bool:
+def _is_hidden(el: Any, style: css.Style, font_px: float, root_px: float) -> bool:
     """The element hides its content from the page's reader (CRL-137): by an attribute, by its
-    style as CRL-184 read it, or by its style as CSS reads it (CRL-210), where a zero height in
-    `em` is the element's own font size, `font_px`."""
+    style as CRL-184 read it, or by its style as CSS reads it (CRL-210, `style`, read once by
+    the caller), where a zero height in `em` is the element's own font size, `font_px`."""
     if el.get("hidden") is not None:
         return True
     if (el.get("aria-hidden") or "").strip().casefold() == "true":
@@ -191,7 +191,7 @@ def _is_hidden(el: Any, font_px: float, root_px: float) -> bool:
         return True
     if _found(_ZERO_HEIGHT, styles) and _found(_OVERFLOW_HIDDEN, styles):
         return True
-    return bool(styles[0]) and css.hides(css.read_style(styles[0]), font_px, root_px)
+    return css.hides(style, font_px, root_px)
 
 
 def _blank(token: re.Match[str]) -> str:
@@ -233,7 +233,7 @@ def _zero_font_crl184(el: Any, inherited: bool) -> bool:
     return inherited
 
 
-def _font_px(el: Any, parent_px: float, root_px: float) -> float:
+def _font_px(el: Any, style: css.Style, parent_px: float, root_px: float) -> float:
     """The element's font size in px as CSS computes it from its inline style (CRL-210), or
     zero when its text is hidden by size. The last `font` or `font-size` declaration CSS keeps
     decides (the last `!important` one first), so a relative size under a zero one stays zero;
@@ -244,7 +244,6 @@ def _font_px(el: Any, parent_px: float, root_px: float) -> float:
     CRL-184's reading hides stays hidden."""
     if _zero_font_crl184(el, parent_px <= 0):
         return 0.0
-    style = css.read_style(el.get("style") or "")
     nominal = parent_px if parent_px > 0 else _MEDIUM_PX
     if any(px <= 0 for px, _ in css.font_sizes(style, nominal, root_px)):
         return 0.0
@@ -342,9 +341,10 @@ class _Collector:
         parts = [el.text or ""]
         for child in el:
             if isinstance(child.tag, str):
-                child_px = _font_px(child, px if px > 0 else _MEDIUM_PX, self._root_px)
+                style = css.read_style(child.get("style") or "")
+                child_px = _font_px(child, style, px if px > 0 else _MEDIUM_PX, self._root_px)
                 if not self._hiding and (
-                    _is_hidden(child, child_px, self._root_px) or child_px <= 0
+                    _is_hidden(child, style, child_px, self._root_px) or child_px <= 0
                 ):
                     self._pending.extend(self._hidden_items(child))
                 else:
@@ -356,10 +356,11 @@ class _Collector:
         tag = _tag(el)
         if tag is None or tag in _SKIP or _is_noteref(el):
             return  # the caller keeps the element's tail text
-        px = _font_px(el, self._px, self._root_px)
+        style = css.read_style(el.get("style") or "")
+        px = _font_px(el, style, self._px, self._root_px)
         if el.getparent() is None:
             self._root_px = px
-        if not self._hiding and _is_hidden(el, px, self._root_px):
+        if not self._hiding and _is_hidden(el, style, px, self._root_px):
             self._hide(el, tag)
             return
         if tag == "br":

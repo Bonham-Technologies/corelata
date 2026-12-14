@@ -12,6 +12,7 @@ from typing import Any
 import lxml.html
 import pytest
 
+from corelata.ingest.css import read_style
 from corelata.ingest.html import _MEDIUM_PX, _font_px, _is_hidden
 
 # --- CRL-184, frozen ---------------------------------------------------------------------------
@@ -232,10 +233,11 @@ def test_nothing_crl_184_hid_becomes_visible(tag):
     loosened = []
     for style in _corpus():
         el = _element(tag, style)
-        if _old_is_hidden(el) and not _is_hidden(el, _MEDIUM_PX, _MEDIUM_PX):
+        read = read_style(el.get("style") or "")
+        if _old_is_hidden(el) and not _is_hidden(el, read, _MEDIUM_PX, _MEDIUM_PX):
             loosened.append(("hidden", style))
         for inherited, parent_px in ((False, _MEDIUM_PX), (True, 0.0)):
-            if _old_zero_font(el, inherited) and _font_px(el, parent_px, _MEDIUM_PX) > 0:
+            if _old_zero_font(el, inherited) and _font_px(el, read, parent_px, _MEDIUM_PX) > 0:
                 loosened.append((f"zero font, inherited={inherited}", style))
     assert loosened == []
 
@@ -244,7 +246,7 @@ def test_the_corpus_covers_both_readings():
     """The corpus is not vacuous: CRL-184 hides some of it, and the CSS reading hides more."""
     corpus = _corpus()
     old = {s for s in corpus if _old_zero_font(_element("span", s), True)}
-    new = {s for s in corpus if _font_px(_element("span", s), 0.0, _MEDIUM_PX) <= 0}
+    new = {s for s in corpus if _font_px(_element("span", s), read_style(s), 0.0, _MEDIUM_PX) <= 0}
     assert len(corpus) > 5000
     assert 0 < len(old) < len(new) < len(corpus)
     assert "font-size:13px;font-size:1em" in new - old

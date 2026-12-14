@@ -5,8 +5,9 @@ expressions, so a hostile style is read in time linear in its length.
 
 A value whose result Corelata does not work out reads as zero, so the screen fails toward
 hidden: one that uses `var()`, `env()` or `attr()`, a math function other than `calc()`,
-`min()`, `max()` and `clamp()`, a `calc()` that is malformed or nested deeper than
-`_MAX_DEPTH`. A declaration CSS drops as invalid (an unknown unit, a negative size, a `font`
+`min()`, `max()` and `clamp()`, a `calc()` that is malformed, nested deeper than
+`_MAX_DEPTH` or longer than `_MAX_MATH`, or of the wrong type (`font-size:calc(13)`, which a
+browser drops). A declaration CSS drops as invalid (an unknown unit, a negative size, a `font`
 shorthand without a family) sets nothing, as in a browser."""
 
 from functools import lru_cache
@@ -14,13 +15,23 @@ from math import copysign, inf, isnan, nan
 from typing import NamedTuple
 
 _MAX_DEPTH = 32  # brackets nested in a math function before it reads as unknown
+# Component values in a math function before it reads as unknown: a real `calc()` has a handful,
+# and a long one is worked out once per sample of what the page does not say.
+_MAX_MATH = 256
 # A style longer than this is not read and hides its element: no real style comes near it, and
 # reading one takes some hundred times its length in memory.
 MAX_STYLE = 64 * 1024
 _CACHED_STYLE = 1024  # a parsed style is cached only up to this length, so the cache stays small
 _MEDIUM_PX = 16.0  # `font-size: medium`, the initial size
-_NOMINAL_PX = 10.0  # a viewport or container unit, and the system fonts: some non-zero size
-_CONTAINING_PX = 100.0  # what a height percentage is of: some non-zero height
+_NOMINAL_PX = 10.0  # the system fonts, and `1vw` where no viewport is sampled: some size
+# What the page does not say, sampled where a length uses it: what a height percentage is of
+# (the containing block's height, from none to very tall), how wide or tall the viewport is in
+# px per `1vw` (320px, 1000px and 3840px), and the line height as a multiple of the font size
+# (`line-height:0` or `normal`). A font size is the least it comes to over the samples, so the
+# screen fails toward hidden; a height is zero only when it is zero for every sample.
+_PERCENT_SAMPLES = (0.0, 1.0, 100.0, 1e4, 1e9)
+_VIEWPORT_SAMPLES = (3.2, 10.0, 38.4)
+_LINE_SAMPLES = (0.0, 1.2)
 # The largest font size kept: browsers clamp an infinite size to a finite one, and an infinite
 # one here would make `0em` beneath it NaN rather than zero.
 _MAX_PX = 1e9
@@ -421,8 +432,9 @@ _ABSOLUTE_UNITS = {
     "mm": 96 / 25.4,
     "q": 96 / 101.6,
 }
-_FONT_UNITS = {"em": 1.0, "ex": 0.5, "ch": 0.5, "cap": 0.7, "ic": 1.0, "lh": 1.2}
+_FONT_UNITS = {"em": 1.0, "ex": 0.5, "ch": 0.5, "cap": 0.7, "ic": 1.0}
 _ROOT_UNITS = {"r" + unit: factor for unit, factor in _FONT_UNITS.items()}
+_LINE_UNITS = frozenset({"lh", "rlh"})
 _VIEWPORT_UNITS = frozenset(
     prefix + unit
     for prefix in ("", "s", "l", "d")
@@ -456,11 +468,38 @@ def substitutes(value: tuple[Value, ...]) -> bool:
 
 class _Lengths(NamedTuple):
     """What a length is measured against: the font size its `em` means, the root's for `rem`,
-    and what a percentage is of."""
+    what a percentage is of, the px in `1vw`, and the line height as a multiple of the font
+    size, for `lh` and `rlh`."""
 
     font_px: float
     root_px: float
     percent_of: float
+    viewport_px: float = _NOMINAL_PX
+    line_ratio: float = 1.2
+
+
+def _bases(
+    value: Value, font_px: float, root_px: float, percents: tuple[float, ...]
+) -> list[_Lengths]:
+    """The bases to measure `value` against: one for each sample of what it uses and the page
+    does not say (`percents` for a percentage, the viewport, the line height)."""
+    percent = viewport = line = False
+    stack: list[tuple[Value, ...]] = [(value,)]
+    while stack:
+        for v in stack.pop():
+            if isinstance(v, Block):
+                stack.append(v.content)
+            elif v.kind == "percentage":
+                percent = True
+            elif v.kind == "dimension":
+                viewport = viewport or v.text in _VIEWPORT_UNITS
+                line = line or v.text in _LINE_UNITS
+    return [
+        _Lengths(font_px, root_px, p, w, r)
+        for p in (percents if percent else percents[:1])
+        for w in (_VIEWPORT_SAMPLES if viewport else (_NOMINAL_PX,))
+        for r in (_LINE_SAMPLES if line else (1.2,))
+    ]
 
 
 def _length(token: Token, base: _Lengths) -> float | None:
@@ -478,7 +517,9 @@ def _length(token: Token, base: _Lengths) -> float | None:
     if unit in _ROOT_UNITS:
         return token.number * _ROOT_UNITS[unit] * base.root_px
     if unit in _VIEWPORT_UNITS:
-        return token.number * _NOMINAL_PX
+        return token.number * base.viewport_px
+    if unit in _LINE_UNITS:
+        return token.number * base.line_ratio * (base.font_px if unit == "lh" else base.root_px)
     return None
 
 
@@ -584,6 +625,19 @@ def _math(block: Block, base: _Lengths | None, depth: int) -> Typed:
     return _sum(block.content, base, depth)
 
 
+def _too_long(block: Block) -> bool:
+    """The math function holds more than `_MAX_MATH` component values; it stops counting there."""
+    count = 0
+    stack = [block.content]
+    while stack:
+        content = stack.pop()
+        count += len(content)
+        if count > _MAX_MATH:
+            return True
+        stack.extend(v.content for v in content if isinstance(v, Block))
+    return False
+
+
 def _computed(part: Value, base: _Lengths | None, want_length: bool) -> float | None:
     """A single component's value: a length in px (`want_length`) or a number. A math function
     Corelata cannot work out is zero; a value CSS drops is None. A math result is clamped to
@@ -592,7 +646,7 @@ def _computed(part: Value, base: _Lengths | None, want_length: bool) -> float | 
         if part.kind != "function" or part.name not in _MATH:
             return None
         try:
-            if part.name not in _EVALUATED_MATH:
+            if part.name not in _EVALUATED_MATH or _too_long(part):
                 raise _Unknown
             is_length, value = _math(part, base, 0)
         except _Unknown:
@@ -643,10 +697,15 @@ _ANGLE_UNITS = frozenset({"deg", "grad", "rad", "turn"})
 
 def _font_size_value(part: Value, parent_px: float, root_px: float) -> float | None:
     """A `font-size` value in px, or None when CSS drops it. Every relative size (`em`, `%`,
-    `smaller`, `larger`, `math`) is a multiple of the parent's, so it is zero under a zero size."""
+    `smaller`, `larger`, `math`) is a multiple of the parent's, so it is zero under a zero size.
+    A size in viewport or line-height units is the least it comes to over their samples."""
     keyword = lower(part.text) if _is(part, "ident") else None
     if keyword is None:
-        return _computed(part, _Lengths(parent_px, root_px, parent_px), want_length=True)
+        sizes = [
+            _computed(part, base, want_length=True)
+            for base in _bases(part, parent_px, root_px, (parent_px,))
+        ]
+        return None if None in sizes else min(s for s in sizes if s is not None)
     if keyword in _ABSOLUTE_SIZES:
         return _ABSOLUTE_SIZES[keyword]
     return {"larger": parent_px * 1.2, "smaller": parent_px / 1.2, "math": parent_px}.get(keyword)
@@ -779,6 +838,9 @@ _OVERFLOWS = frozenset({"visible", "hidden", "clip", "scroll", "auto", "overlay"
 
 
 def _zero_height(d: Declaration, font_px: float, root_px: float) -> bool:
+    """A zero height, whatever the containing block's height, the viewport and the line height
+    are: a percentage of a block whose height is not set acts as `auto`, so `calc(100% - 120px)`
+    is not zero, but `0%` and `calc(0% + 0px)` are."""
     if substitutes(d.value):
         return True
     parts = _parts(d.value)
@@ -786,8 +848,11 @@ def _zero_height(d: Declaration, font_px: float, root_px: float) -> bool:
         return False
     if _keyword(parts) == "inherit":
         return True  # the parent's height, which may be zero
-    height = _computed(parts[0], _Lengths(font_px, root_px, _CONTAINING_PX), want_length=True)
-    return height is not None and height <= 0
+    heights = (
+        _computed(parts[0], base, want_length=True)
+        for base in _bases(parts[0], font_px, root_px, _PERCENT_SAMPLES)
+    )
+    return all(height is not None and height <= 0 for height in heights)
 
 
 def _clips(d: Declaration) -> bool:
