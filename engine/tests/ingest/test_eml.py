@@ -131,6 +131,25 @@ def test_a_zero_size_preheader_is_hidden(tmp_path):
     ]
 
 
+def test_css_evasions_of_a_zero_size_preheader_are_hidden(tmp_path):
+    """CRL-210: email shares HTML's reading of inline styles as CSS reads them."""
+    msg = _message()
+    msg.set_content(
+        '<div style="font-size:0"><span style="font-size:13px;font-size:1em">Planted one.</span>'
+        '<span style="x:(;font-size:13px;)">Planted two.</span></div>'
+        '<p style="font-siz\\65:0">Planted three.</p>'
+        "<p>Visible text.</p>",
+        subtype="html",
+    )
+    source = make_source("src1", _write(tmp_path, msg))
+    assert [(u.text, u.meta.get("hidden", False)) for u in source.units] == [
+        ("Varna arrivals", False),
+        ("Planted one.Planted two.", True),
+        ("Planted three.", True),
+        ("Visible text.", False),
+    ]
+
+
 def test_encoded_headers_are_decoded(tmp_path):
     msg = _message(From="Zoë Ångström <z@example.org>", Subject="Überblick")
     msg.set_content("Body.")

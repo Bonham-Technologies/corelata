@@ -976,10 +976,25 @@ setting.
   without the report resting on it. Inside a `font-size:0` element, text whose own element sets
   a size again in an absolute unit or keyword (`font-size:13px`, `1rem`, `medium`, the `font`
   shorthand as in `font:bold 12pt/1.4 serif`, or a `<font size>` attribute) is visible, since
-  mail layouts use that pair to close the gaps between columns; a relative size (`1.5em`, `150%`)
-  stays zero. A style is read as CSS reads it: a `/* comment */` is skipped, and a `/*` inside a
-  quoted string or `url(...)` starts none. Stylesheets and classes are not evaluated, and other
-  tricks (white text, a tiny but non-zero font size, text off the page) are read as visible text.
+  mail layouts use that pair to close the gaps between columns; a relative size (`1.5em`, `150%`,
+  `smaller`, `larger`, `inherit`) stays zero. A style is read as CSS reads it (CRL-210): a
+  `/* comment */` is skipped, and a `/*` inside a quoted string or `url(...)` starts none; a `;`
+  inside a string, `url()` or brackets ends no declaration; CSS escapes are decoded
+  (`font-siz\65:0` is `font-size:0`); the size is the one the element's last `font` or
+  `font-size` declaration sets, an `!important` one first, and a `font` shorthand CSS would drop
+  as invalid (`font:x 13px a`) sets nothing; `calc()`, `min()`, `max()` and `clamp()` are worked
+  out, so `font-size:calc(0px)` and `opacity:calc(0)` hide; `rem` follows the root element's
+  size; and a zero height hides with any overflow that clips, `overflow-y:hidden`,
+  `overflow:clip`, `auto` or `scroll` and the two-value forms included, a height in `em` being
+  measured in the element's own size. The screen fails toward hidden where a browser's reading
+  is uncertain: a zero size in any `font` or `font-size` declaration hides even if a later one
+  sets a size again; a hiding property whose value uses `var()`, `env()` or `attr()`, a math
+  function other than those four, or a malformed `calc()` reads as hiding; a style with a stray
+  `}` or a nested `{}` rule never shows zero-size text; and text the CRL-184 reading hid stays
+  hidden, so a system font (`font:caption`), an escaped or `calc()` size, or a `<font size>`
+  attribute next to an invalid `font` declaration does not show text inside a `font-size:0`
+  element. Stylesheets and classes are not evaluated, and other tricks (white text, a tiny but
+  non-zero font size, text off the page) are read as visible text.
   An email's plain-text alternative is hidden in the same way where it says what its HTML body
   does not (CRL-178). A file whose only text is hidden is refused as having no usable text.
 - **Visible text that reads as an instruction is flagged.** A passage that matches a short list

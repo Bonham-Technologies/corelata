@@ -1,0 +1,814 @@
+"""How CSS reads an inline `style` attribute, as far as the hidden-text screen needs it
+(CRL-210): the tokenizer of CSS Syntax Level 3, the declarations of a style attribute, and the
+font size, opacity, height and overflow they set. It is written by hand, without regular
+expressions, so a hostile style is read in time linear in its length.
+
+A value whose result Corelata does not work out reads as zero, so the screen fails toward
+hidden: one that uses `var()`, `env()` or `attr()`, a math function other than `calc()`,
+`min()`, `max()` and `clamp()`, a `calc()` that is malformed or nested deeper than
+`_MAX_DEPTH`. A declaration CSS drops as invalid (an unknown unit, a negative size, a `font`
+shorthand without a family) sets nothing, as in a browser."""
+
+from functools import lru_cache
+from math import copysign, inf, isnan, nan
+from typing import NamedTuple
+
+_MAX_DEPTH = 32  # brackets nested in a math function before it reads as unknown
+_MEDIUM_PX = 16.0  # `font-size: medium`, the initial size
+_NOMINAL_PX = 10.0  # a viewport or container unit, and the system fonts: some non-zero size
+_CONTAINING_PX = 100.0  # what a height percentage is of: some non-zero height
+
+_WS = frozenset(" \t\n")
+_DIGITS = frozenset("0123456789")
+_HEX = frozenset("0123456789abcdefABCDEF")
+_SIGNS = frozenset("+-")
+_QUOTES = frozenset("\"'")
+_ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+_PUNCTUATION = frozenset("():;,[]{}")
+_OPENERS = {"(": ")", "[": "]", "{": "}", "function": ")"}
+
+
+class Token(NamedTuple):
+    """`kind` is the CSS token type (`ident`, `function`, `at`, `hash`, `string`, `bad-string`,
+    `url`, `bad-url`, `number`, `percentage`, `dimension`, `ws`, `delim`, `cdo`, `cdc`) or the
+    punctuation itself; `text` is a name, a string's value, a delim or a dimension's unit."""
+
+    kind: str
+    text: str = ""
+    number: float = 0.0
+
+
+class Block(NamedTuple):
+    """A `(`, `[` or `{` block, or a function (`kind` "function", `name` lower-cased)."""
+
+    kind: str
+    name: str
+    content: tuple["Token | Block", ...]
+
+
+Value = Token | Block
+
+
+class Declaration(NamedTuple):
+    name: str  # escapes decoded, ASCII lower-cased unless a custom property (`--x`)
+    value: tuple[Value, ...]  # without the whitespace around it and without `!important`
+    important: bool
+
+
+class Style(NamedTuple):
+    declarations: tuple[Declaration, ...]
+    # A stray `}` or a nested rule: CSS parsers before and after CSS Nesting disagree on which
+    # declarations follow it, so the style can hide text but not show it (CRL-210).
+    ambiguous: bool
+
+
+def lower(text: str) -> str:
+    """CSS's ASCII case-insensitivity: `K` (the Kelvin sign) is not `k`."""
+    return text.translate(_ASCII_LOWER)
+
+
+# --- the tokenizer (CSS Syntax Level 3, section 4) -----------------------------------------
+
+
+def _name_start(c: str) -> bool:
+    return c == "_" or "a" <= c <= "z" or "A" <= c <= "Z" or c >= "\x80"
+
+
+def _name_char(c: str) -> bool:
+    return _name_start(c) or c in _DIGITS or c == "-"
+
+
+def _char(s: str, i: int) -> str:
+    return s[i] if i < len(s) else ""
+
+
+def _valid_escape(s: str, i: int) -> bool:
+    return _char(s, i) == "\\" and _char(s, i + 1) != "\n"
+
+
+def _starts_ident(s: str, i: int) -> bool:
+    c = _char(s, i)
+    if c == "-":
+        c2 = _char(s, i + 1)
+        return _name_start(c2) or c2 == "-" or _valid_escape(s, i + 1)
+    return _name_start(c) or _valid_escape(s, i)
+
+
+def _starts_number(s: str, i: int) -> bool:
+    c = _char(s, i)
+    if c in _SIGNS:
+        c, i = _char(s, i + 1), i + 1
+    if c == ".":
+        c = _char(s, i + 1)
+    return c in _DIGITS
+
+
+def _escape(s: str, i: int) -> tuple[str, int]:
+    """The code point an escape stands for, `i` just after its backslash."""
+    if i >= len(s):
+        return "�", i
+    if s[i] not in _HEX:
+        return s[i], i + 1
+    j = i
+    while j < len(s) and j - i < 6 and s[j] in _HEX:
+        j += 1
+    code = int(s[i:j], 16)
+    if j < len(s) and s[j] in _WS:
+        j += 1
+    if code == 0 or 0xD800 <= code <= 0xDFFF or code > 0x10FFFF:
+        return "�", j
+    return chr(code), j
+
+
+def _ident(s: str, i: int) -> tuple[str, int]:
+    parts: list[str] = []
+    while True:
+        c = _char(s, i)
+        if _name_char(c):
+            start = i
+            while i < len(s) and _name_char(s[i]):
+                i += 1
+            parts.append(s[start:i])
+        elif _valid_escape(s, i):
+            char, i = _escape(s, i + 1)
+            parts.append(char)
+        else:
+            return "".join(parts), i
+
+
+def _digits(s: str, i: int) -> int:
+    while i < len(s) and s[i] in _DIGITS:
+        i += 1
+    return i
+
+
+def _numeric(s: str, i: int) -> tuple[Token, int]:
+    start = i
+    if s[i] in _SIGNS:
+        i += 1
+    i = _digits(s, i)
+    if _char(s, i) == "." and _char(s, i + 1) in _DIGITS:
+        i = _digits(s, i + 1)
+    if _char(s, i) in ("e", "E"):
+        j = i + 1 + (_char(s, i + 1) in _SIGNS)
+        if _char(s, j) in _DIGITS:
+            i = _digits(s, j)
+    number = float(s[start:i])
+    if _starts_ident(s, i):
+        unit, i = _ident(s, i)
+        return Token("dimension", lower(unit), number), i
+    if _char(s, i) == "%":
+        return Token("percentage", "", number), i + 1
+    return Token("number", "", number), i
+
+
+def _string(s: str, i: int, quote: str) -> tuple[Token, int]:
+    parts: list[str] = []
+    while i < len(s):
+        c = s[i]
+        if c == quote:
+            return Token("string", "".join(parts)), i + 1
+        if c == "\n":
+            return Token("bad-string"), i  # the newline is read again, as whitespace
+        if c == "\\":
+            if _char(s, i + 1) == "\n":
+                i += 2  # a line continued
+            elif i + 1 < len(s):
+                char, i = _escape(s, i + 1)
+                parts.append(char)
+            else:
+                i += 1
+        else:
+            parts.append(c)
+            i += 1
+    return Token("string", "".join(parts)), i
+
+
+def _non_printable(c: str) -> bool:
+    return c <= "\x08" or c == "\x0b" or "\x0e" <= c <= "\x1f" or c == "\x7f"
+
+
+def _url(s: str, i: int) -> tuple[Token, int]:
+    parts: list[str] = []
+    while i < len(s) and s[i] in _WS:
+        i += 1
+    while i < len(s):
+        c = s[i]
+        if c == ")":
+            return Token("url", "".join(parts)), i + 1
+        if c in _WS:
+            while i < len(s) and s[i] in _WS:
+                i += 1
+            if i >= len(s) or s[i] == ")":
+                return Token("url", "".join(parts)), i + 1
+            break
+        if c in _QUOTES or c == "(" or _non_printable(c):
+            break
+        if c == "\\":
+            if not _valid_escape(s, i):
+                break
+            char, i = _escape(s, i + 1)
+            parts.append(char)
+        else:
+            parts.append(c)
+            i += 1
+    else:
+        return Token("url", "".join(parts)), i
+    while i < len(s) and s[i] != ")":  # the remnants of a bad url
+        i = _escape(s, i + 1)[1] if _valid_escape(s, i) else i + 1
+    return Token("bad-url"), i + 1
+
+
+def _ident_like(s: str, i: int) -> tuple[Token, int]:
+    name, i = _ident(s, i)
+    if _char(s, i) != "(":
+        return Token("ident", name), i
+    i += 1
+    if lower(name) != "url":
+        return Token("function", lower(name)), i
+    while _char(s, i) in _WS and _char(s, i + 1) in _WS:
+        i += 1
+    if _char(s, i) in _QUOTES or (_char(s, i) in _WS and _char(s, i + 1) in _QUOTES):
+        return Token("function", "url"), i
+    return _url(s, i)
+
+
+def tokenize(css: str) -> list[Token]:
+    """The tokens of `css`, comments dropped (CSS Syntax 4.3.1)."""
+    s = css.replace("\r\n", "\n").translate({0x0D: "\n", 0x0C: "\n", 0x00: "�"})
+    tokens: list[Token] = []
+    i = 0
+    while True:
+        while s.startswith("/*", i):
+            end = s.find("*/", i + 2)
+            i = len(s) if end < 0 else end + 2
+        if i >= len(s):
+            return tokens
+        c = s[i]
+        token: Token
+        if c in _WS:
+            start = i
+            while i < len(s) and s[i] in _WS:
+                i += 1
+            token = Token("ws", s[start:i])
+        elif c in _QUOTES:
+            token, i = _string(s, i + 1, c)
+        elif c in _PUNCTUATION:
+            token, i = Token(c), i + 1
+        elif c in _DIGITS or (c in "+-." and _starts_number(s, i)):
+            token, i = _numeric(s, i)
+        elif c == "-" and s.startswith("->", i + 1):
+            token, i = Token("cdc"), i + 3
+        elif c == "<" and s.startswith("!--", i + 1):
+            token, i = Token("cdo"), i + 4
+        elif _starts_ident(s, i):
+            token, i = _ident_like(s, i)
+        elif c == "#" and (_name_char(_char(s, i + 1)) or _valid_escape(s, i + 1)):
+            name, i = _ident(s, i + 1)
+            token = Token("hash", name)
+        elif c == "@" and _starts_ident(s, i + 1):
+            name, i = _ident(s, i + 1)
+            token = Token("at", name)
+        else:
+            token, i = Token("delim", c), i + 1
+        tokens.append(token)
+
+
+# --- the declarations of a style attribute -------------------------------------------------
+
+
+def _tree(tokens: list[Token]) -> list[Value]:
+    """The tokens as component values: a block runs to its own closing token, or to the end
+    when it has none, so a `;` inside brackets or a function ends no declaration."""
+    top: list[Value] = []
+    items = top
+    stack: list[tuple[str, str, str, list[Value], list[Value]]] = []
+    for token in tokens:
+        if token.kind in _OPENERS:
+            content: list[Value] = []
+            stack.append((_OPENERS[token.kind], token.kind, token.text, items, content))
+            items = content
+        elif stack and token.kind == stack[-1][0]:
+            _, kind, name, items, content = stack.pop()
+            items.append(Block(kind, name, tuple(content)))
+        else:
+            items.append(token)
+    while stack:
+        _, kind, name, items, content = stack.pop()
+        items.append(Block(kind, name, tuple(content)))
+    return top
+
+
+def _is(value: Value, kind: str) -> bool:
+    return isinstance(value, Token) and value.kind == kind
+
+
+def _declaration(name: str, value: list[Value]) -> Declaration:
+    while value and _is(value[0], "ws"):
+        value = value[1:]
+    while value and _is(value[-1], "ws"):
+        value = value[:-1]
+    important = False
+    if value and _is(value[-1], "ident") and lower(value[-1].text) == "important":
+        bang = len(value) - 2
+        while bang >= 0 and _is(value[bang], "ws"):
+            bang -= 1
+        if bang >= 0 and value[bang] == Token("delim", "!"):
+            important = True
+            value = value[:bang]
+            while value and _is(value[-1], "ws"):
+                value = value[:-1]
+    return Declaration(name if name.startswith("--") else lower(name), tuple(value), important)
+
+
+@lru_cache(maxsize=512)
+def read_style(style: str) -> Style:
+    """A style attribute's declarations in order, as CSS parses a list of declarations. What
+    does not start with a name and a colon is skipped to the next `;`, or to just after a `{}`
+    block, where CSS Nesting resumes after a nested rule."""
+    values = _tree(tokenize(style))
+    declarations: list[Declaration] = []
+    ambiguous = any(_is(v, "}") for v in values)
+    i = 0
+    while i < len(values):
+        if _is(values[i], "ws") or _is(values[i], ";"):
+            i += 1
+            continue
+        end = i
+        while end < len(values) and not _is(values[end], ";"):
+            if isinstance(values[end], Block) and values[end].kind == "{":
+                break
+            end += 1
+        chunk = values[i:end]
+        if end < len(values) and not _is(values[end], ";"):
+            ambiguous = True  # a nested rule, not a declaration
+        elif _is(chunk[0], "ident"):
+            colon = 1
+            while colon < len(chunk) and _is(chunk[colon], "ws"):
+                colon += 1
+            if colon < len(chunk) and _is(chunk[colon], ":"):
+                declarations.append(_declaration(chunk[0].text, chunk[colon + 1 :]))
+        i = end + 1
+    return Style(tuple(declarations), ambiguous)
+
+
+# --- values ----------------------------------------------------------------------------------
+
+_SUBSTITUTIONS = frozenset({"var", "env", "attr", "if", "inherit"})
+_EVALUATED_MATH = frozenset({"calc", "-webkit-calc", "-moz-calc", "min", "max", "clamp"})
+_OTHER_MATH = frozenset(
+    {
+        "round",
+        "mod",
+        "rem",
+        "abs",
+        "sign",
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "atan2",
+        "pow",
+        "sqrt",
+        "hypot",
+        "log",
+        "exp",
+        "calc-size",
+        "progress",
+        "media-progress",
+        "container-progress",
+        "random",
+        "sibling-index",
+        "sibling-count",
+    }
+)
+_MATH = _EVALUATED_MATH | _OTHER_MATH
+_CONSTANTS = {"e": 2.718281828459045, "pi": 3.141592653589793, "infinity": inf}
+_CONSTANTS |= {"-infinity": -inf, "nan": nan}
+_ABSOLUTE_UNITS = {
+    "px": 1.0,
+    "pt": 4 / 3,
+    "pc": 16.0,
+    "in": 96.0,
+    "cm": 96 / 2.54,
+    "mm": 96 / 25.4,
+    "q": 96 / 101.6,
+}
+_FONT_UNITS = {"em": 1.0, "ex": 0.5, "ch": 0.5, "cap": 0.7, "ic": 1.0, "lh": 1.2}
+_ROOT_UNITS = {"r" + unit: factor for unit, factor in _FONT_UNITS.items()}
+_VIEWPORT_UNITS = frozenset(
+    prefix + unit
+    for prefix in ("", "s", "l", "d")
+    for unit in ("vw", "vh", "vi", "vb", "vmin", "vmax")
+) | frozenset({"cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"})
+_CSS_WIDE = frozenset({"inherit", "initial", "unset", "revert", "revert-layer"})
+_NOT_FAMILIES = _CSS_WIDE | {"default"}
+
+
+def _parts(value: tuple[Value, ...]) -> list[Value]:
+    return [v for v in value if not _is(v, "ws")]
+
+
+def _keyword(parts: list[Value]) -> str | None:
+    if len(parts) == 1 and _is(parts[0], "ident"):
+        return lower(parts[0].text)
+    return None
+
+
+def substitutes(value: tuple[Value, ...]) -> bool:
+    """The value uses `var()`, `env()` or the like, which Corelata does not resolve."""
+    stack = [value]
+    while stack:
+        for v in stack.pop():
+            if isinstance(v, Block):
+                if v.kind == "function" and v.name in _SUBSTITUTIONS:
+                    return True
+                stack.append(v.content)
+    return False
+
+
+class _Lengths(NamedTuple):
+    """What a length is measured against: the font size its `em` means, the root's for `rem`,
+    and what a percentage is of."""
+
+    font_px: float
+    root_px: float
+    percent_of: float
+
+
+def _length(token: Token, base: _Lengths) -> float | None:
+    """A dimension, percentage or number token in px, or None when CSS reads no length in it
+    (a unit it does not know, an angle, a non-zero number without a unit)."""
+    if token.kind == "percentage":
+        return base.percent_of * token.number / 100
+    if token.kind == "number":
+        return 0.0 if token.number == 0 else None
+    unit = token.text
+    if unit in _ABSOLUTE_UNITS:
+        return token.number * _ABSOLUTE_UNITS[unit]
+    if unit in _FONT_UNITS:
+        return token.number * _FONT_UNITS[unit] * base.font_px
+    if unit in _ROOT_UNITS:
+        return token.number * _ROOT_UNITS[unit] * base.root_px
+    if unit in _VIEWPORT_UNITS:
+        return token.number * _NOMINAL_PX
+    return None
+
+
+class _Unknown(Exception):
+    """A math function whose result Corelata does not work out."""
+
+
+Typed = tuple[bool, float]  # (a length, not a number; its value)
+
+
+def _leaf(value: Value, base: _Lengths | None, depth: int) -> Typed:
+    if isinstance(value, Block):
+        if depth >= _MAX_DEPTH:
+            raise _Unknown
+        if value.kind == "(":
+            return _sum(value.content, base, depth + 1)
+        if value.kind == "function" and value.name in _EVALUATED_MATH:
+            return _math(value, base, depth + 1)
+        raise _Unknown
+    if value.kind == "number":
+        return False, value.number
+    if value.kind == "ident" and lower(value.text) in _CONSTANTS:
+        return False, _CONSTANTS[lower(value.text)]
+    if base is None:  # a number value: a percentage is a fraction
+        if value.kind == "percentage":
+            return False, value.number / 100
+        raise _Unknown
+    length = _length(value, base) if value.kind in ("dimension", "percentage") else None
+    if length is None:
+        raise _Unknown
+    return True, length
+
+
+def _divide(left: float, right: float) -> float:
+    if right != 0:
+        return left / right
+    if left == 0 or isnan(left):
+        return nan
+    return copysign(inf, left)
+
+
+def _product(items: list[Value], base: _Lengths | None, depth: int) -> Typed:
+    parts = _parts(tuple(items))
+    if not parts or len(parts) % 2 == 0:
+        raise _Unknown
+    is_length, result = _leaf(parts[0], base, depth)
+    for k in range(1, len(parts), 2):
+        op = parts[k]
+        other_length, other = _leaf(parts[k + 1], base, depth)
+        if op == Token("delim", "*") and not (is_length and other_length):
+            is_length, result = is_length or other_length, result * other
+        elif op == Token("delim", "/") and not other_length:
+            result = _divide(result, other)
+        else:
+            raise _Unknown
+    return is_length, result
+
+
+def _sum(items: tuple[Value, ...], base: _Lengths | None, depth: int) -> Typed:
+    """A `calc()` sum: `+` and `-` need whitespace on both sides, as CSS requires."""
+    terms: list[Typed] = []
+    signs = [1.0]
+    start = 0
+    for k, item in enumerate(items):
+        if item in (Token("delim", "+"), Token("delim", "-")):
+            before, after = items[k - 1 : k], items[k + 1 : k + 2]
+            if not (before and _is(before[0], "ws") and after and _is(after[0], "ws")):
+                raise _Unknown
+            terms.append(_product(list(items[start:k]), base, depth))
+            signs.append(1.0 if item.text == "+" else -1.0)
+            start = k + 1
+    terms.append(_product(list(items[start:]), base, depth))
+    if any(is_length != terms[0][0] for is_length, _ in terms):
+        raise _Unknown
+    return terms[0][0], sum(sign * v for sign, (_, v) in zip(signs, terms, strict=True))
+
+
+def _arguments(items: tuple[Value, ...]) -> list[tuple[Value, ...]]:
+    arguments: list[tuple[Value, ...]] = []
+    start = 0
+    for k, item in enumerate(items):
+        if _is(item, ","):
+            arguments.append(items[start:k])
+            start = k + 1
+    arguments.append(items[start:])
+    return arguments
+
+
+def _math(block: Block, base: _Lengths | None, depth: int) -> Typed:
+    if block.name in ("min", "max", "clamp"):
+        values = [_sum(argument, base, depth) for argument in _arguments(block.content)]
+        if any(is_length != values[0][0] for is_length, _ in values):
+            raise _Unknown
+        numbers = [v for _, v in values]
+        if any(isnan(v) for v in numbers):
+            return values[0][0], nan
+        if block.name == "clamp":
+            if len(numbers) != 3:
+                raise _Unknown
+            low, middle, high = numbers
+            return values[0][0], max(low, min(middle, high))
+        return values[0][0], (min if block.name == "min" else max)(numbers)
+    return _sum(block.content, base, depth)
+
+
+def _computed(part: Value, base: _Lengths | None, want_length: bool) -> float | None:
+    """A single component's value: a length in px (`want_length`) or a number. A math function
+    Corelata cannot work out is zero; a value CSS drops is None. A math result is clamped to
+    zero from below and NaN is zero, as CSS clamps a computed size or opacity."""
+    if isinstance(part, Block):
+        if part.kind != "function" or part.name not in _MATH:
+            return None
+        try:
+            if part.name not in _EVALUATED_MATH:
+                raise _Unknown
+            is_length, value = _math(part, base, 0)
+        except _Unknown:
+            return 0.0
+        if is_length != want_length or isnan(value):
+            return 0.0
+        return max(value, 0.0)
+    if base is None:
+        if part.kind == "number":
+            return part.number
+        if part.kind == "percentage":
+            return part.number / 100
+        return None
+    if part.kind not in ("dimension", "percentage", "number") or part.number < 0:
+        return None
+    return _length(part, base)
+
+
+# --- the properties the screen reads ---------------------------------------------------------
+
+_ABSOLUTE_SIZES = {
+    "xx-small": 9.0,
+    "x-small": 10.0,
+    "small": 13.0,
+    "medium": 16.0,
+    "large": 18.0,
+    "x-large": 24.0,
+    "xx-large": 32.0,
+    "xxx-large": 48.0,
+}
+_SYSTEM_FONTS = frozenset({"caption", "icon", "menu", "message-box", "small-caption", "status-bar"})
+_FONT_STYLES = frozenset({"italic", "oblique"})
+_FONT_WEIGHTS = frozenset({"bold", "bolder", "lighter"})
+_FONT_STRETCHES = frozenset(
+    {
+        "ultra-condensed",
+        "extra-condensed",
+        "condensed",
+        "semi-condensed",
+        "semi-expanded",
+        "expanded",
+        "extra-expanded",
+        "ultra-expanded",
+    }
+)
+_ANGLE_UNITS = frozenset({"deg", "grad", "rad", "turn"})
+
+
+def _font_size_value(part: Value, parent_px: float, root_px: float) -> float | None:
+    """A `font-size` value in px, or None when CSS drops it. Every relative size (`em`, `%`,
+    `smaller`, `larger`, `math`) is a multiple of the parent's, so it is zero under a zero size."""
+    keyword = lower(part.text) if _is(part, "ident") else None
+    if keyword is None:
+        return _computed(part, _Lengths(parent_px, root_px, parent_px), want_length=True)
+    if keyword in _ABSOLUTE_SIZES:
+        return _ABSOLUTE_SIZES[keyword]
+    return {"larger": parent_px * 1.2, "smaller": parent_px / 1.2, "math": parent_px}.get(keyword)
+
+
+def _global_font_size(keyword: str | None, parent_px: float) -> float | None:
+    """`initial` is `medium`; the others take the parent's size (`font-size` is inherited, and
+    `revert` falls back to a user agent style that is the parent's or a multiple of it)."""
+    if keyword == "initial":
+        return _MEDIUM_PX
+    return parent_px if keyword in _CSS_WIDE else None
+
+
+def _family(parts: list[Value]) -> bool:
+    """A `font-family` list: names (strings, or runs of identifiers that are not CSS-wide
+    keywords) and generic families, separated by commas."""
+    if not parts:
+        return False
+    name: list[Value] = []
+    for part in [*parts, Token(",")]:
+        if _is(part, ","):
+            if not name or (len(name) > 1 and any(_is(p, "string") for p in name)):
+                return False
+            name = []
+        elif _is(part, "string") or (_is(part, "ident") and lower(part.text) not in _NOT_FAMILIES):
+            name.append(part)
+        else:
+            return False
+    return True
+
+
+def _line_height(part: Value) -> bool:
+    if _is(part, "ident"):
+        return lower(part.text) == "normal"
+    if isinstance(part, Block):
+        return part.kind == "function" and part.name in _MATH
+    if part.kind == "number":
+        return part.number >= 0
+    return _computed(part, _Lengths(1.0, 1.0, 1.0), want_length=True) is not None
+
+
+def _font_shorthand(parts: list[Value], parent_px: float, root_px: float) -> float | None:
+    """The size a `font` shorthand sets, or None when CSS drops it: up to four style, variant,
+    weight and stretch words in any order, each kind once (`normal` stands for any), then a
+    size, an optional `/line-height`, and a family; or a system font or a CSS-wide keyword."""
+    keyword = _keyword(parts)
+    if keyword in _SYSTEM_FONTS:
+        return _NOMINAL_PX  # the platform's size, not zero
+    if keyword in _CSS_WIDE:
+        return _global_font_size(keyword, parent_px)
+    used: set[str] = set()
+    words = 0
+    i = 0
+    while i < len(parts) and words < 4:
+        part = parts[i]
+        word = lower(part.text) if _is(part, "ident") else None
+        kind = (
+            "style"
+            if word in _FONT_STYLES
+            else "variant"
+            if word == "small-caps"
+            else "weight"
+            if word in _FONT_WEIGHTS or (_is(part, "number") and 1 <= part.number <= 1000)
+            else "stretch"
+            if word in _FONT_STRETCHES
+            else "normal"
+            if word == "normal"
+            else None
+        )
+        if kind is None or kind in used:
+            break
+        if kind != "normal":
+            used.add(kind)
+        words += 1
+        i += 1
+        angle = parts[i] if i < len(parts) else None
+        if word == "oblique" and _is(angle, "dimension") and angle.text in _ANGLE_UNITS:
+            i += 1
+    if i >= len(parts) or _is(parts[i], "ident") and lower(parts[i].text) in _CSS_WIDE:
+        return None
+    size = _font_size_value(parts[i], parent_px, root_px)
+    i += 1
+    if i < len(parts) and parts[i] == Token("delim", "/"):
+        if i + 1 >= len(parts) or not _line_height(parts[i + 1]):
+            return None
+        i += 2
+    return size if _family(parts[i:]) else None
+
+
+def font_sizes(style: Style, parent_px: float, root_px: float) -> list[tuple[float, bool]]:
+    """The size, in px, that each `font` and `font-size` declaration CSS keeps would give the
+    element, with its `!important`, in order. One that uses `var()` or the like is zero."""
+    sizes: list[tuple[float, bool]] = []
+    for d in style.declarations:
+        if d.name not in ("font", "font-size"):
+            continue
+        parts = _parts(d.value)
+        size: float | None
+        if substitutes(d.value):
+            size = 0.0
+        elif d.name == "font":
+            size = _font_shorthand(parts, parent_px, root_px)
+        elif len(parts) != 1:
+            size = None
+        else:
+            keyword = _keyword(parts)
+            size = _global_font_size(keyword, parent_px)
+            if size is None:
+                size = _font_size_value(parts[0], parent_px, root_px)
+        if size is not None:
+            sizes.append((size, d.important))
+    return sizes
+
+
+def cascade(sizes: list[tuple[float, bool]]) -> float | None:
+    """The declaration that wins among one element's own: the last `!important` one, else the
+    last one."""
+    important = [size for size, is_important in sizes if is_important]
+    if important:
+        return important[-1]
+    return sizes[-1][0] if sizes else None
+
+
+_HEIGHTS = frozenset({"height", "max-height", "block-size", "max-block-size"})
+_Y_OVERFLOWS = frozenset({"overflow-y", "overflow-block"})
+_X_OVERFLOWS = frozenset({"overflow-x", "overflow-inline"})
+_OVERFLOW_PROPERTIES = _Y_OVERFLOWS | _X_OVERFLOWS | {"overflow"}
+_OVERFLOWS = frozenset({"visible", "hidden", "clip", "scroll", "auto", "overlay"})
+
+
+def _zero_height(d: Declaration, font_px: float, root_px: float) -> bool:
+    if substitutes(d.value):
+        return True
+    parts = _parts(d.value)
+    if len(parts) != 1:
+        return False
+    if _keyword(parts) == "inherit":
+        return True  # the parent's height, which may be zero
+    height = _computed(parts[0], _Lengths(font_px, root_px, _CONTAINING_PX), want_length=True)
+    return height is not None and height <= 0
+
+
+def _clips(d: Declaration) -> bool:
+    """The declaration clips its element's content vertically. One axis set to anything but
+    `visible` or `clip` turns the other's `visible` into `auto`, which clips too; `inherit` and
+    `revert` may clip."""
+    if substitutes(d.value):
+        return True
+    words = [lower(p.text) if _is(p, "ident") else "" for p in _parts(d.value)]
+    if len(words) == 1 and words[0] in ("inherit", "revert", "revert-layer"):
+        return True
+    if not words or len(words) > 2 or any(w not in _OVERFLOWS for w in words):
+        return False
+    if d.name == "overflow":
+        x, y = words[0], words[-1]
+    elif d.name in _Y_OVERFLOWS and len(words) == 1:
+        x, y = "visible", words[0]
+    elif len(words) == 1:
+        x, y = words[0], "visible"
+    else:
+        return False
+    return y != "visible" or x not in ("visible", "clip")
+
+
+def _zero_opacity(parts: list[Value]) -> bool:
+    """An opacity of zero or below, which CSS clamps to zero."""
+    opacity = _computed(parts[0], None, want_length=False) if len(parts) == 1 else None
+    return opacity is not None and opacity <= 0
+
+
+def hides(style: Style, font_px: float, root_px: float) -> bool:
+    """A declaration hides the element and everything in it: `display:none`,
+    `visibility:hidden` or `collapse`, an opacity of zero or below, `mso-hide:all`, or a zero
+    height with an overflow that clips. A hiding property whose value uses `var()` hides."""
+    zero_height = clipped = False
+    for d in style.declarations:
+        parts = _parts(d.value)
+        keyword = _keyword(parts)
+        unresolved = substitutes(d.value)
+        if d.name == "display" and (unresolved or keyword == "none"):
+            return True
+        if d.name == "visibility" and (unresolved or keyword in ("hidden", "collapse")):
+            return True
+        if d.name == "mso-hide" and (unresolved or keyword == "all"):
+            return True
+        if d.name == "opacity" and (unresolved or _zero_opacity(parts)):
+            return True
+        zero_height = zero_height or (d.name in _HEIGHTS and _zero_height(d, font_px, root_px))
+        clipped = clipped or (d.name in _OVERFLOW_PROPERTIES and _clips(d))
+    return zero_height and clipped
