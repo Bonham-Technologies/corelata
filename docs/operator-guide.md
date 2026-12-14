@@ -244,6 +244,13 @@ backends:
   server with more slots, use its `--parallel` value. A vLLM server or a hosted API takes the
   default or more. Lower it, too, when requests that used to finish now time out, or when the
   server answers 429 or 503.
+- A server that caches prompt prefixes (vLLM's prefix caching, llama.cpp's `cache_prompt`) reads
+  only the changed end of a revision's request: the built-in `writer/v10` and `auditor/v7` prompts
+  are the same at every iteration of a run, and their input puts what changes between a first
+  draft and a revision, or between two audit passes, after the rules, the lexicon and the sources
+  (CRL-206). With `structured_output` `json_object` or `none` the auditor's schema is in its prompt
+  and names the draft's claims and units, so its passes share less. A `prompts_dir` override of
+  the writer keeps the reuse only if its text does not use `{{ iteration }}`.
 - `stream: true` (CRL-148; default off) reads each reply as the server writes it, as server-sent
   events, instead of waiting for the whole of it. Turn it on for a server whose replies take long
   in total, such as a reasoning model's. The stored reply and the trace are the ones a whole
@@ -350,7 +357,7 @@ roles:
   only the verdicts the rule allows, only unit ids the draft cites. With `json_object` or `none`
   the same schema is in the prompt and Corelata checks the reply itself, so a small model needs
   its repair turn more often. If you override prompts (`prompts_dir`), an `auditor` override
-  must return `findings` as an object keyed by rule id, as the built-in `auditor/v6.j2` does; an
+  must return `findings` as an object keyed by rule id, as the built-in `auditor/v7.j2` does; an
   override that still returns a list fails every audit.
 - `max_output_tokens` is unset by default (the server decides); `temperature` defaults to 0.2.
 - `request_extra` (CRL-140) is a mapping of keys added to every request body for that model,

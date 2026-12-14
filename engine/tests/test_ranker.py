@@ -69,17 +69,20 @@ PIPELINE = {"digest_threshold_tokens": 500, "gate_unit_budget_tokens": 500}
 # CRL-171 code: its config_hash, the sha256 of every request and the sha256 of its trace
 # (`corelata_version` set aside), with evidence quotes off and required. Re-pinned from main at
 # bd08069, whose requests were the same and whose trace differed only in the writer (8 -> 9) and
-# conveyor (4 -> 5) prompt versions that CRL-149 bumped.
+# conveyor (4 -> 5) prompt versions that CRL-149 bumped. Re-pinned for CRL-206, whose writer
+# (9 -> 10) and auditor (6 -> 7) versions change those two roles' requests (the writer's prompt
+# text, the auditor's payload order) and the trace's prompt versions; config_hash and every other
+# request are unchanged.
 PINNED = {
     "off": (
         "ae2aeddabb9d6d24",
-        "06f129c75f4960869c665674282cf820daf4fde6ecbebe4ef459fbc196cc2e9a",
-        "68a7a254aa04e9b9c7cc6c7a745089f090ebd10bed5673d32e9da4c97afa9262",
+        "f2ebdc73df083e1e947bf44debd4636b39b16c07287879a37e61acec5ef592dd",
+        "18daeef8256bbd1606fae50f7913bb4f667e067e04320bc4a72f544884261b1f",
     ),
     "required": (
         "2bbc4479e681a7c5",
-        "0c0f9e0747024d459b5ae42c355c67f46b854121375d11e63c5f97a3a0e62013",
-        "753ec5d49663b0b02d2bc586232e0ddf4b64caec23e5c27749c566c80d132ed1",
+        "b85a0d7a4ae9f79eec4e2741b450b3e915ffbbd1a7d4e0603afa5aa1a1dea862",
+        "8f1f5f082a05b60e7be37e26f1e8189583c117aee0c997801848d1264e6f84db",
     ),
 }
 

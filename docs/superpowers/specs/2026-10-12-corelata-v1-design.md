@@ -586,6 +586,18 @@ no model request, schema enum or validator sees them; a unit whose text matches 
 heuristic (`ingest/injection.py`) carries `meta.suspect` and reaches the models with
 `"suspect": true`. A source with neither is the same object and its payloads are unchanged.
 
+CRL-206 amendment (cache-friendly prompt order, part B of CRL-170): a revision's requests begin
+with the same bytes as the first draft's, so a server that caches prompt prefixes (vLLM, llama.cpp
+`cache_prompt`) reuses the prompt, the pack's rules and lexicon and the sources. `writer/v10` is
+`writer/v9` with no iteration in its text: "Iteration N." leaves its first line, and the revision,
+reviewer and analyst-guidance paragraphs say which iteration they are for (`INPUT_JSON.iteration`,
+already the payload's last per-iteration key, after `prior_draft` and `findings`), so it renders
+the same at every iteration of a run; the stage passes `reviewer_findings` for the run, which every
+earlier version still reads at iteration 0 only. The auditor's payload lists `rules`, `lexicon`,
+`value_statement` and `prior_reports` before `draft` and `cited_units`, and `auditor/v7` is
+`auditor/v6` with its input sentences in that order. Every earlier version renders byte for byte
+as before (R-CRL206-1 to 3, `docs/crl-206-followups.md`).
+
 CRL-145 amendment (claim verification): `roles.verifier` (optional, unset by default) adds a
 role that reads one claim and the units it cites (with their quotes when `evidence_quotes` is on)
 and returns `ClaimSupport{verdict: supported | partly | not_supported, reason}`; it cannot edit.

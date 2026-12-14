@@ -321,7 +321,9 @@ async def run_writer(
             "indicators": ctx.pack.indicators,
             "hypotheses_matrix": ctx.pack.hypotheses_matrix,
             "prior_reports": bool(ctx.prior_reports),
-            "reviewer_findings": reviewer,
+            # CRL-206: the run's, not the iteration's, so the latest prompt is the same at every
+            # iteration; every earlier version shows the paragraph at iteration 0 only
+            "reviewer_findings": bool(ctx.reviewer_findings),
         },
         payload={
             "task": "writer",
