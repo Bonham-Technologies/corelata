@@ -6,4 +6,31 @@
   <url>
     <loc>https://corelata.tech/sample/</loc>
   </url>
+  <url>
+    <loc>https://corelata.tech/docs/</loc>
+  </url>
+  <url>
+    <loc>https://corelata.tech/docs/install/</loc>
+  </url>
+  <url>
+    <loc>https://corelata.tech/docs/air-gapped-install/</loc>
+  </url>
+  <url>
+    <loc>https://corelata.tech/docs/model-servers/</loc>
+  </url>
+  <url>
+    <loc>https://corelata.tech/docs/quickstart/</loc>
+  </url>
+  <url>
+    <loc>https://corelata.tech/docs/source-formats/</loc>
+  </url>
+  <url>
+    <loc>https://corelata.tech/docs/standards-packs/</loc>
+  </url>
+  <url>
+    <loc>https://corelata.tech/docs/troubleshooting/</loc>
+  </url>
+  <url>
+    <loc>https://corelata.tech/docs/faq/</loc>
+  </url>
 </urlset>

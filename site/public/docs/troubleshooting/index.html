@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Troubleshooting a Corelata installation</title>
+    <meta name="description" content="Symptoms and fixes for a Corelata install: failed migrations, doctor errors on a model or context window, ports, permissions, stuck runs and refused uploads." />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href="https://corelata.tech/docs/troubleshooting/" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Corelata" />
+    <meta property="og:url" content="https://corelata.tech/docs/troubleshooting/" />
+    <meta property="og:title" content="Troubleshooting a Corelata installation" />
+    <meta property="og:description" content="Symptoms and fixes for a Corelata install: failed migrations, doctor errors on a model or context window, ports, permissions, stuck runs and refused uploads." />
+    <meta property="og:image" content="https://corelata.tech/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Troubleshooting a Corelata installation" />
+    <meta name="twitter:description" content="Symptoms and fixes for a Corelata install: failed migrations, doctor errors on a model or context window, ports, permissions, stuck runs and refused uploads." />
+    <meta name="twitter:image" content="https://corelata.tech/og.png" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/assets/site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>CORELATA</b> <span>by Bonham Technologies</span></a>
+        <nav class="site-nav" aria-label="Main">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/sample/">Sample report</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/" aria-current="page">Docs</a></li>
+            <li><a href="/#licence">Licence</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="docs">
+      <div class="wrap">
+        <div class="docs-grid">
+          <article class="doc prose" aria-labelledby="docs-title">
+            <p class="eyebrow">Docs</p>
+            <h1 id="docs-title">Troubleshooting a Corelata install</h1>
+            <p class="lede">Symptoms and fixes for a Corelata install: failed migrations, doctor errors on a model or context window, ports, permissions, stuck runs and refused uploads.</p>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<div class="table" role="region" aria-label="Table 1: Symptom, Cause and fix" tabindex="0">
+<table>
+<thead><tr><th scope="col">Symptom</th><th scope="col">Cause and fix</th></tr></thead>
+<tbody>
+<tr><td><code>migrate</code> did not complete</td><td>The configuration or the database is wrong. <code>docker compose logs migrate</code> names the problem; fix <code>config/corelata.yaml</code> and run the command from "<a href="/docs/model-servers/#applying-changes">Applying changes</a>".</td></tr>
+<tr><td><code>doctor</code> fails on a backend or a model</td><td>The URL (ends in <code>/v1</code>; reachable from a container), the model id (the fix suggests up to five ids the server serves with the same prefix; the whole list is <code>curl &lt;base_url&gt;/models</code> from a host that can reach the server; the image has no curl) or <code>api_key_env</code> (the variable must be in <code>.env</code>; recreate the services). "json_schema request failed: … invalid_json_schema" means the server rejects the schema a run sends: set that model's <code>structured_output</code> to <code>json_object</code>. A <code>model &lt;key&gt; auditor schema</code> line failing with "json_schema request failed" under a passing <code>model &lt;key&gt;</code> line means the server accepts the gate's small schema but not the auditor's larger one (one required property per rule): set that model's <code>structured_output</code> to <code>json_object</code>. "the AuditByRule reply was cut …" is the same as the GateVerdict case (an AuditByRule needs about 60 tokens per rule plus any reasoning): raise <code>max_output_tokens</code>, or, when the message says the server's default output limit cut it, set <code>max_output_tokens</code> above that default. A request that timed out or overflowed the context is not a schema problem: follow the fix the line prints. The auditor line is absent under <code>--no-probe</code> and after a failed test completion. "the GateVerdict reply was cut at max_tokens=N" means the <code>max_output_tokens</code> you set for that model cut the reply (a GateVerdict needs about 150 tokens plus any reasoning the model emits first): raise it or unset it. A <code>json_object</code> model that answers with JSON that is not a GateVerdict should be set to <code>structured_output: none</code>, or replaced by a model that follows a JSON schema. A line that says "works after one repair turn" is a warning, not a failure: the model's first reply was not the requested JSON and its repaired one was; runs work, with a second request on such calls. "did not return the requested JSON …, even after one repair turn" means the repaired reply was wrong too: follow that line's fix.</td></tr>
+<tr><td><code>doctor</code>'s <code>model &lt;key&gt; context window</code> line fails: "did not see the start marker …"</td><td>The server's real window is smaller than that model's <code>context_window</code>, and it cuts a longer prompt without an error, so runs would read only part of the sources. Raise the server's window to the configured one (Ollama <code>OLLAMA_CONTEXT_LENGTH</code> or a Modelfile's <code>PARAMETER num_ctx</code>, llama.cpp <code>-c</code>, vLLM <code>--max-model-len</code>) or lower <code>context_window</code> to the server's (section 5, "<a href="/docs/model-servers/#model-servers">Model servers</a>", context windows), then run doctor again. "overflowed the server's context" is the same mismatch on a server that refuses instead. A warning "the reply lacks … though the server counted … about all of it" is a model that did not copy the markers back, or a server that counts the prompt before it cuts it: check both. "server reports M" under a larger configured window: lower <code>context_window</code> to M or raise the server's. "window not checked" is a warning: follow its fix and run doctor again.</td></tr>
+<tr><td><code>run ./install.sh first</code></td><td><code>.env</code> is missing, so there is no database password. Run <code>./install.sh</code>, or on an upgrade copy the old <code>.env</code>.</td></tr>
+<tr><td>Port 8080 is taken</td><td>Set <code>CORELATA_HTTP_PORT=8081</code> (or another) in <code>.env</code> and recreate <code>api</code>. <code>CORELATA_HTTP_BIND=127.0.0.1</code> in the same file publishes the port on the loopback address only (behind a reverse proxy or an SSH tunnel).</td></tr>
+<tr><td>Permission errors on <code>config/</code></td><td>The containers run as uid 10001: <code>chmod -R a+rX config</code>.</td></tr>
+<tr><td><code>install.sh</code> says the bundle is damaged</td><td>A file differs from <code>SHA256SUMS</code>. Copy the bundle again and check it with <code>sha256sum -c corelata-&lt;version&gt;-linux-amd64.tar.sha256</code>.</td></tr>
+<tr><td><code>password authentication failed</code> in <code>docker compose logs migrate</code></td><td>After an upgrade, <code>.env</code> was not copied, so <code>install.sh</code> wrote a new random password while the existing <code>corelata_pgdata</code> volume still holds the old one. Copy the old directory's <code>.env</code> into the new one, then run the command from "<a href="/docs/model-servers/#applying-changes">Applying changes</a>". Do not use <code>down -v</code>: it deletes the data.</td></tr>
+<tr><td>A run stays <code>created</code></td><td>The worker is down: <code>docker compose ps worker</code>, then <code>docker compose logs worker</code>.</td></tr>
+<tr><td>A run ended <code>failed</code> with "no queued job exists"</td><td>The queue was unavailable when the run was created; the worker's sweep closed it. Start the run again.</td></tr>
+<tr><td>The review says "The revised report couldn't be written: …" (or was stopped, or stopped at the value check)</td><td>The run a return created ended without a report, often because the model server was unreachable. Fix the cause the message names (<code>docker compose logs worker</code>), then use <strong>Return with note…</strong> again (the previous note is offered) or <strong>Accept</strong>.</td></tr>
+<tr><td>A return is refused with "was accepted; start a new run to change it"</td><td>The report was accepted, which is final. Start a new run on the same sources and statement; the accepted report stays as it was.</td></tr>
+<tr><td>The project page says "Discovery did not start within … and was stopped"</td><td>No worker started the discovery within <code>worker.discovery_start_deadline_s</code> (default 60 minutes). Either the worker was stopped (<code>docker compose ps worker</code>, <code>docker compose logs worker</code>), or the worker was busy with runs: discoveries share <code>worker.concurrency</code> with runs and are picked first, but wait while every slot holds a run. Start a new discovery; raise <code>worker.concurrency</code> or <code>worker.discovery_start_deadline_s</code> if long runs keep the worker busy (<a href="/docs/model-servers/#configuration">section 5</a>).</td></tr>
+<tr><td>The project page says "Discovery did not finish within … and was stopped"</td><td>The worker started the discovery, but it did not finish within <code>worker.discovery_deadline_s</code> (default 10 minutes): a slow model server took too long, or the worker died while running it (<code>docker compose logs worker</code>). Start a new discovery; raise <code>worker.discovery_deadline_s</code> for a slow server (<a href="/docs/model-servers/#configuration">section 5</a>).</td></tr>
+<tr><td>The project page says "Discovery has not finished after 10 minutes"</td><td>The server did not end the discovery by its limit. One possible cause is a database clock that differs from the API's (a separate database host); check both hosts' clocks. Reload the page to read it again, or start a new discovery.</td></tr>
+<tr><td>A report says "Stopping after the current step…" and does not move</td><td>Its worker died while running it, or the step is just long; cancelling again is harmless. A cancel ends the run at once when its worker's heartbeat is older than <code>worker.stalled_after_s</code> or its worker row was deleted: the screen then offers <strong>Stop now…</strong>, or run <code>docker compose exec api corelata cancel &lt;run-id&gt;</code> again. The run also ends on its own once a running worker requeues its job after <code>worker.stalled_after_s</code>; a second <code>corelata cancel</code> then answers that the run is already cancelled (section 7).</td></tr>
+<tr><td><code>migrate</code> or <code>doctor</code> says <code>base_url: … must not contain a query string</code></td><td>Write the server's address and path only (<code>http://models:8000/v1</code>) and put a key in the variable <code>api_key_env</code> names (<a href="/docs/model-servers/#configuration">section 5</a>). An unquoted <code>?</code> inside the shipped <code>{ base_url: …, … }</code> form is reported as invalid YAML at the <code>?</code> instead; the remedy is the same: remove the query.</td></tr>
+<tr><td>A run failed with "model server unreachable (…)"</td><td>The model server named in the parentheses refused the connection, is not listening, or its name does not resolve from the containers. Check it is up and reachable from a container (<code>docker compose exec api corelata doctor</code>: it probes <code>/models</code> and prints <code>backend &lt;name&gt;</code> as FAIL with <code>unreachable:</code> and the error). A TLS certificate the host does not trust also shows as <code>ConnectError</code> (for example <code>CERTIFICATE_VERIFY_FAILED</code>).</td></tr>
+<tr><td><code>restore.sh</code> stops with "could not list the database's schemas"</td><td>Read the lines under <code>psql said:</code> (a refused connection, a database that does not accept connections); start the database (<code>docker compose up -d --wait postgres</code>) or fix what psql names, then run the restore again.</td></tr>
+<tr><td>A report is <code>findings_open</code> and lists "Stages incomplete at delivery" (the review's banner says "Delivered without a full check" and names the step)</td><td>The auditor or the conveyor could not produce valid output after its repair turn and one retry, so the report was delivered without it. "audit incomplete" means the rules were not checked on the delivered draft (any findings listed are the previous audit's, plus the engine's own unsourced-claim checks on the delivered draft); "conveyance skipped" means the writer's draft was delivered unedited. The writing page shows the failed step and its error. Usually the model is too small for that role: give the role a stronger model, or set <code>structured_output: json_schema</code> if the server supports it, then return the report for a rerun.</td></tr>
+<tr><td><code>doctor</code> or a run cannot reach a model server on the host (<code>host.docker.internal</code>)</td><td>The server listens on 127.0.0.1 only (Ollama's default), which a container cannot reach, or the host firewall blocks the Docker subnet. Make the server listen on 0.0.0.0 or on the Docker bridge address (for Ollama, <code>OLLAMA_HOST=0.0.0.0</code>), or allow the Docker subnet through the firewall.</td></tr>
+<tr><td>An upload is refused with "needs OCR (needs_ocr)"</td><td>The PDF has scanned pages (pictures with no text layer). Set <code>ingest.ocr: auto</code> (section 5, "<a href="/docs/source-formats/#scanned-pdfs">Scanned PDFs</a>"). If it already is, the message says Tesseract is missing or names the language it could not load: run <code>corelata doctor</code> and follow its <code>ocr</code> line.</td></tr>
+<tr><td>A profile is refused as a draft</td><td>It has <code>draft: true</code>. Review it and remove the flag.</td></tr>
+<tr><td><code>export error: PDF export failed: the PDF's fonts (Latin, Greek and Cyrillic) have no glyph for U+…</code></td><td>The report has characters the PDF's fonts cannot draw (section 7, "The PDF"). Download the Word, HTML or Markdown file instead; nothing else about the run is affected.</td></tr>
+<tr><td><code>export error: PDF export failed: the PDF export needs WeasyPrint and the Pango libraries …</code> or <code>… HarfBuzz's font subsetter …</code></td><td>The image is not the one the bundle shipped, or was rebuilt without the Pango and HarfBuzz packages <code>deploy/docker/app.Dockerfile</code> installs. Load the bundle's image again.</td></tr>
+<tr><td>The web app shows "could not be reached"</td><td>The API is down or restarting: <code>docker compose ps api</code>, <code>docker compose logs api</code>. Behind a proxy, check the proxy too.</td></tr>
+<tr><td>401 "missing X-Remote-User"</td><td><code>auth.mode</code> is <code>trusted_header</code> and the request did not come through the proxy, or the header name differs.</td></tr>
+<tr><td>A report says the process writing it stopped responding</td><td>Its worker died. Any running worker re-queues it within about a minute of <code>worker.stalled_after_s</code>; if the message stays, no worker is running: <code>docker compose ps worker</code>. <strong>Stop now…</strong> or <code>corelata cancel &lt;run-id&gt;</code> ends it at once.</td></tr>
+<tr><td>Clicking a claim does not highlight it in the report, or the report shows without its layout; the console shows "Refused to execute inline script" or "Refused to apply inline style"</td><td>A proxy <code>Content-Security-Policy</code> whose <code>script-src</code> or <code>style-src</code> lacks <code>'unsafe-inline'</code>, or lists a nonce or hash, reaches the report frame. Start from the sample policy in section 6, "Content-Security-Policy": the end-to-end tests run behind it.</td></tr>
+</tbody>
+</table>
+</div>
+<div class="note">
+<p>These pages are the user sections of the Corelata operator guide. The whole guide, <code>operator-guide.md</code>, ships in every release bundle, so it is on the host even where this site cannot be reached; a section named here without a link is in it. The guide's source is in the <a href="https://github.com/Bonham-Technologies/corelata">Corelata repository</a>.</p>
+</div>
+          </article>
+          <nav class="docs-nav" aria-labelledby="docs-nav-title">
+            <p class="label" id="docs-nav-title">Docs</p>
+            <ul>
+              <li><a href="/docs/">Overview</a></li>
+              <li><a href="/docs/install/">Install</a></li>
+              <li><a href="/docs/air-gapped-install/">Air-gapped install</a></li>
+              <li><a href="/docs/model-servers/">Model servers</a></li>
+              <li><a href="/docs/quickstart/">Quickstart</a></li>
+              <li><a href="/docs/source-formats/">Source formats</a></li>
+              <li><a href="/docs/standards-packs/">Standards packs</a></li>
+              <li><a href="/docs/troubleshooting/" aria-current="page">Troubleshooting</a></li>
+              <li><a href="/docs/faq/">FAQ</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+    </main>
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>© 2026 <a href="https://bonham.tech/">Bonham Technologies, LLC</a></p>
+        <p><a href="/">corelata.tech</a> · <a href="/docs/">Docs</a></p>
+      </div>
+    </footer>
+  </body>
+</html>

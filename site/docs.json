@@ -1,0 +1,91 @@
+{
+  "guide": "docs/operator-guide.md",
+  "index": {
+    "label": "Overview",
+    "h1": "Corelata docs",
+    "title": "Corelata docs: install and run it air-gapped",
+    "description": "How to install Corelata on one air-gapped Linux host, connect your own model servers, write a first ICD 203 assessment and tune the standards it is held to.",
+    "sections": ["## 1. What Corelata is"]
+  },
+  "pages": [
+    {
+      "slug": "install",
+      "label": "Install",
+      "h1": "Install Corelata",
+      "title": "Install Corelata: requirements and verified setup",
+      "description": "What the host needs, the five release files, how to check their checksums and signed build provenance, and the five steps that install and check Corelata.",
+      "sections": [
+        "## 2. Requirements",
+        { "heading": "## 3. Install", "subsections": false },
+        "### Verify the release",
+        "### Install the bundle"
+      ]
+    },
+    {
+      "slug": "air-gapped-install",
+      "label": "Air-gapped install",
+      "h1": "Air-gapped install, upgrades and backups",
+      "title": "Air-gapped install, upgrades and backups | Corelata",
+      "description": "Carry Corelata's release across the air gap and verify it offline, then back it up, restore it on a new host and upgrade it without any internet access.",
+      "sections": [
+        "### Carry it across the air gap",
+        "## 8. Backups",
+        "## 9. Restore",
+        "## 10. Upgrades"
+      ]
+    },
+    {
+      "slug": "model-servers",
+      "label": "Model servers",
+      "h1": "Connect your own model servers",
+      "title": "Connect your own model servers | Corelata",
+      "description": "Point Corelata at your own OpenAI-compatible servers (vLLM, Ollama, TGI, llama.cpp, LM Studio), set context windows and structured output, and assign each role.",
+      "sections": [
+        { "heading": "## 5. Configuration", "subsections": false },
+        "### Model servers",
+        "### Models and roles",
+        "### Applying changes"
+      ]
+    },
+    {
+      "slug": "quickstart",
+      "label": "Quickstart",
+      "h1": "Quickstart: try it, then write a first report",
+      "title": "Quickstart: your first Corelata assessment",
+      "description": "Start the Corelata demo with its synthetic model and no model server, queue a run from the shell, then write, review and accept a first report in the web app.",
+      "sections": ["## 4. Try it first (demo)", "### Your first report"]
+    },
+    {
+      "slug": "source-formats",
+      "label": "Source formats",
+      "h1": "Source formats",
+      "title": "Supported source formats and OCR | Corelata",
+      "description": "The source files Corelata reads offline (DOCX, PDF, text, HTML, JSON, CSV, XLSX, PPTX, EML), scanned PDFs read by OCR, and how planted instructions are handled.",
+      "sections": ["### Source formats", "### Scanned PDFs", "### Instructions in sources"]
+    },
+    {
+      "slug": "standards-packs",
+      "label": "Standards packs",
+      "h1": "Standards packs and team profiles",
+      "title": "ICD 203 standards packs and profiles | Corelata",
+      "description": "How a Corelata standards pack holds the ICD 203 and ICD 206 rules a report is audited against, and how a team profile adds, disables or tightens those rules.",
+      "sections": ["### Standards packs"]
+    },
+    {
+      "slug": "troubleshooting",
+      "label": "Troubleshooting",
+      "h1": "Troubleshooting a Corelata install",
+      "title": "Troubleshooting a Corelata installation",
+      "description": "Symptoms and fixes for a Corelata install: failed migrations, doctor errors on a model or context window, ports, permissions, stuck runs and refused uploads.",
+      "sections": ["## 11. Troubleshooting"]
+    },
+    {
+      "slug": "faq",
+      "label": "FAQ",
+      "h1": "Common questions about Corelata",
+      "title": "Corelata FAQ: offline use, models, formats, standards",
+      "description": "Short answers on running Corelata offline: internet access, supported model servers, the demo, checking a release, source formats, standards packs and upgrades.",
+      "sections": ["## 14. Common questions"]
+    }
+  ]
+}

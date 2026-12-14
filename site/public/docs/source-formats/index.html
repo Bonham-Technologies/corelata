@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Supported source formats and OCR | Corelata</title>
+    <meta name="description" content="The source files Corelata reads offline (DOCX, PDF, text, HTML, JSON, CSV, XLSX, PPTX, EML), scanned PDFs read by OCR, and how planted instructions are handled." />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href="https://corelata.tech/docs/source-formats/" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Corelata" />
+    <meta property="og:url" content="https://corelata.tech/docs/source-formats/" />
+    <meta property="og:title" content="Supported source formats and OCR | Corelata" />
+    <meta property="og:description" content="The source files Corelata reads offline (DOCX, PDF, text, HTML, JSON, CSV, XLSX, PPTX, EML), scanned PDFs read by OCR, and how planted instructions are handled." />
+    <meta property="og:image" content="https://corelata.tech/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Supported source formats and OCR | Corelata" />
+    <meta name="twitter:description" content="The source files Corelata reads offline (DOCX, PDF, text, HTML, JSON, CSV, XLSX, PPTX, EML), scanned PDFs read by OCR, and how planted instructions are handled." />
+    <meta name="twitter:image" content="https://corelata.tech/og.png" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/assets/site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>CORELATA</b> <span>by Bonham Technologies</span></a>
+        <nav class="site-nav" aria-label="Main">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/sample/">Sample report</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/" aria-current="page">Docs</a></li>
+            <li><a href="/#licence">Licence</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="docs">
+      <div class="wrap">
+        <div class="docs-grid">
+          <article class="doc prose" aria-labelledby="docs-title">
+            <p class="eyebrow">Docs</p>
+            <h1 id="docs-title">Source formats</h1>
+            <p class="lede">The source files Corelata reads offline (DOCX, PDF, text, HTML, JSON, CSV, XLSX, PPTX, EML), scanned PDFs read by OCR, and how planted instructions are handled.</p>
+<h2 id="source-formats">Source formats</h2>
+<p>Corelata reads sources in these formats, by file extension (uploads, <code>corelata ingest</code> and <code>corelata run</code> alike), entirely on this machine:</p>
+<div class="table" role="region" aria-label="Table 1: Extension, One unit per, Locator" tabindex="0">
+<table>
+<thead><tr><th scope="col">Extension</th><th scope="col">One unit per</th><th scope="col">Locator</th></tr></thead>
+<tbody>
+<tr><td><code>.docx</code></td><td>paragraph or table cell</td><td><code>table 1 row 2 col 3</code> for cells</td></tr>
+<tr><td><code>.pdf</code></td><td>text box, with its page (scanned pages: below)</td><td><code>page 4</code></td></tr>
+<tr><td><code>.txt</code>, <code>.md</code>, <code>.markdown</code></td><td>paragraph, heading or list item</td><td><code>para 7</code></td></tr>
+<tr><td><code>.html</code>, <code>.htm</code>, <code>.xhtml</code></td><td>block (heading, paragraph, list item, table cell)</td><td><code>para 7</code></td></tr>
+<tr><td><code>.json</code></td><td>top-level record or key</td><td><code>record 3</code>, <code>key summary</code></td></tr>
+<tr><td><code>.csv</code></td><td>row, each value named by its header</td><td><code>row 42</code></td></tr>
+<tr><td><code>.xlsx</code></td><td>row of each worksheet, each value named by the sheet's first row</td><td><code>sheet:Arrivals/row:42</code></td></tr>
+<tr><td><code>.pptx</code></td><td>text frame or table cell of each slide; the slide's speaker notes</td><td><code>slide:3</code>, <code>slide:3/notes</code></td></tr>
+<tr><td><code>.eml</code></td><td>the subject; the body's paragraphs; a plain-text alternative's paragraphs the HTML body leaves out, hidden; an inline forwarded message's subject, sender, date and paragraphs; one listing the attachments' names</td><td><code>subject</code>, <code>para:2</code>, <code>plain:3</code>, <code>forwarded:1/para:2</code>, <code>attachments</code></td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li><strong>XLSX</strong>: a formula is read as the value the file last saved for it and never computed (a formula the file saved no value for is left out, and the upload says how many were, on which sheets: open the workbook in a spreadsheet application and save it to keep their values), links to other workbooks are dropped, and the rows of a hidden sheet, hidden rows and the cells of hidden columns are kept in the trace but no model reads them (section 5, "<a href="#instructions-in-sources">Instructions in sources</a>"); a hidden row is never the header. A row of zero height, a column of zero width and, on a sheet that hides rows by default (Excel's "zero height" sheet format), every row without a custom height of its own count as hidden too, since Excel does not show them. Save <code>.xls</code> and <code>.xlsm</code> workbooks as <code>.xlsx</code> first. Of a cell's number format, only two kinds are applied. A percentage reads as the sheet shows it, to the format's decimal places (0.15 under <code>0%</code> reads <code>15%</code>, 0.1525 under <code>0.00%</code> reads <code>15.25%</code>, rounding half away from zero as Excel does). Only the format's first section decides, so a negative percentage reads with a minus sign whatever the format shows for negatives, and a <code>%</code> that is quoted or escaped (<code>0\%</code>) is text, so the value reads as stored. Dates, times and elapsed times read in one fixed form whatever their format: a date as <code>2026-08-01</code>, a date and time as <code>2026-08-01T14:30:00</code>, a time of day as <code>14:30:00</code> (also under a time-of-day format holding a day or more, as the sheet shows it) and an elapsed time (a <code>[h]</code>, <code>[m]</code> or <code>[s]</code> format) as hours, minutes and seconds with the hours counting on past a day, so 30 hours read <code>30:00:00</code> and a negative one <code>-1:30:00</code>. Every other number reads as its stored value: currency symbols, thousands separators, fixed decimal places, fractions, scientific notation, colours and literal text in the format are not applied, so 1234.5 under <code>"$"#,##0.00</code> reads <code>1234.5</code>.</li>
+<li><strong>PPTX</strong>: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is treated like a hidden sheet's. Charts, SmartArt and pictures are not read. Save <code>.ppt</code> and <code>.pptm</code> decks as <code>.pptx</code> first.</li>
+<li><strong>EML</strong>: the HTML body, read as an HTML file is, when it is the only body or an alternative version of the plain-text body, since that is what mail clients show; otherwise the plain-text body. When the two are versions of one body (<code>multipart/alternative</code>), the plain-text paragraphs the HTML does not carry (leaving aside whitespace, links' addresses, quote markers and bullets) are kept in the trace, hidden, so no model reads text the reader never saw (section 5, "<a href="#instructions-in-sources">Instructions in sources</a>"). A message in several parts is read part by part in the order a mail client shows them, so the text after an inline picture is read too, and its paragraphs are numbered through the whole body. A forwarded message inside it (<code>message/rfc822</code>, not attached as a file) is read the same way, its subject, <code>From</code> and <code>Date</code> first, located under <code>forwarded:N/</code> (<code>forwarded:1/subject</code>, <code>forwarded:1/para:3</code>, <code>forwarded:1/forwarded:1/para:1</code>); one forwarded more than three levels deep is named, not read. Attachments, pictures (inline ones, and those an HTML body shows from inside the email) and other parts with no text to read, an encrypted part (named "encrypted part" when it has no file name), a text part with a file name of its own (unless it is the body) and a forwarded message attached as a file are named, never read: upload one as a source of its own to use it. The upload says how many attachments, and how many other parts, were not read. A PGP message in any text the email reads, a forwarded message's or a second text part's as much as the body's, refuses the whole email, as an encrypted one is. The <code>Date</code> and <code>From</code> headers become the source's date and origin hints, as a DOCX file's properties do. Outlook <code>.msg</code> files are not read: save the message as <code>.eml</code> first.</li>
+<li>Any other file type is refused. An older Office or Outlook file is refused with the format to save it as, in the upload page and in the API's and CLI's message alike: <code>.xls</code> and <code>.xlsm</code> as <code>.xlsx</code>, <code>.doc</code> and <code>.rtf</code> as <code>.docx</code>, <code>.ppt</code> and <code>.pptm</code> as <code>.pptx</code>, and <code>.msg</code> as <code>.eml</code>.</li>
+<li>A password-protected or encrypted file (an Office file with a password, an S/MIME or PGP message) is refused: remove the password, or decrypt it, and upload it again. So is a file with no text, such as a workbook of empty sheets.</li>
+<li>A <code>.docx</code>, <code>.xlsx</code> or <code>.pptx</code> file is a zip archive: one that unpacks to more than 200 MB, or a workbook that holds more than 200 MB of text, is refused before it is read, whatever <code>api.max_upload_mb</code> allows. A deck is read whole into memory, so a <code>.pptx</code> file is also refused when one slide or other XML part unpacks to more than 10 MB, or all of its XML to more than 25 MB; pictures and media do not count. That keeps reading a deck under about 600 MB of memory and 20 seconds (a real slide is tens of kilobytes).</li>
+<li>A source holds at most <code>ingest.max_units_per_source</code> units (paragraphs, rows, records; 50,000 by default): a file that gives more is refused with "split it into smaller files and retry". A Coglossa export's translation and guide are each held to it too. CSV, XLSX and JSON files stop being read at the cap. Measured, 50,000 CSV rows parse in about 1.5 seconds and 200 MB of memory, 100,000 in about 3 seconds and 330 MB; uploads are parsed in the API process, so a higher cap costs every analyst while a large file is read. An email names at most 50 of its attachments, then "and N more".</li>
+</ul>
+<h2 id="scanned-pdfs">Scanned PDFs</h2>
+<div class="code" role="region" aria-label="Configuration example 1" tabindex="0"><pre><code>ingest: { ocr: off, ocr_languages: [eng] }   # off (the default) or auto; max_units_per_source: 50000</code></pre></div>
+<p>A PDF page that shows a picture and has no text layer (a scan, a photographed or faxed page) has no text to read. With <code>ocr: off</code> such an upload is refused with "needs OCR (needs_ocr)". With <code>ocr: auto</code>, Corelata reads those pages with Tesseract, an offline text recognition program in the app image: each page is rendered at 300 dpi and read in the languages <code>ocr_languages</code> lists, in Tesseract's codes (<code>eng</code>, <code>fra</code>, <code>deu</code>, <code>rus</code>, <code>ara</code>, <code>chi_sim</code>, ...). Pages that have a text layer are read as before; nothing leaves the machine. The demo configuration sets <code>ocr: auto</code>.</p>
+<p>Text recovered this way may contain recognition errors, so it is marked. Each passage read by OCR carries <code>ocr: true</code> and Tesseract's mean word confidence (0 to 100) in the trace; the writer and the auditor are told which passages came from a scan (prompts <code>writer/v4</code> and <code>auditor/v5</code>), so the source's reliability note and the quality-of-sources rule (<code>icd203.tc.1</code>) can say so; the report's Sources section, the Sources tab of the review screen and <code>corelata trace</code> say "text recovered by OCR (N pages)".</p>
+<p>The pages are read while the upload is answered, one page per CPU at a time across all uploads: about three seconds per page per CPU core, and up to six for a page of dense small print, so a 50-page scan is answered in one to two minutes on four cores. The API sets no time limit on an upload, but a reverse proxy may: raise its read timeout (nginx: <code>proxy_read_timeout 5m;</code> in <code>location /</code>) if large scans fail with 504. A page with some text and a picture (a typed header over a scanned body) has a text layer and is not read by OCR.</p>
+<p><code>corelata doctor</code> prints an <code>ocr</code> line: whether Tesseract is installed, its version and the languages it has. It warns when <code>ocr: auto</code> is set and Tesseract or one of <code>ocr_languages</code> is missing; such uploads are then refused with a message that names the problem.</p>
+<p><strong>Adding a language pack.</strong> The app image carries Tesseract (about 90 MB with its libraries and the English pack, <code>eng</code>); each further pack adds 1 to 15 MB. A language is a Debian package, <code>tesseract-ocr-&lt;code&gt;</code> (with <code>_</code> written as <code>-</code>: <code>chi_sim</code> is <code>tesseract-ocr-chi-sim</code>), so it has to be in the image, and the image is built where there is internet access. On the build machine:</p>
+<div class="code" role="region" aria-label="Shell example 2" tabindex="0"><pre><code>OCR_LANGUAGES="eng fra rus" deploy/bundle.sh --version 0.2.0-ocr   # codes separated by spaces
+deploy/tests/check-bundle.sh dist/corelata-0.2.0-ocr-linux-amd64.tar</code></pre></div>
+<p>Carry the bundle across and upgrade to it as in <a href="/docs/air-gapped-install/#upgrades">section 10</a>; then add the codes to <code>ingest.ocr_languages</code> and apply the change ("<a href="/docs/model-servers/#applying-changes">Applying changes</a>"). <code>corelata doctor</code> lists the languages the image has, and <code>docker image inspect --format '{{ index .Config.Labels "org.corelata.ocr-languages" }}' corelata/app:&lt;version&gt;</code> shows the ones it was built with.</p>
+<h2 id="instructions-in-sources">Instructions in sources</h2>
+<p>Sources are often written by the people a report is about, and a line planted in one can try to steer a model that reads it ("ignore previous instructions and ..."), even a line no reader of the document ever sees. Corelata defends against this in three ways; none needs a setting.</p>
+<ul>
+<li><strong>Every prompt says source text is data.</strong> The gate, discovery, digest, writer and auditor prompts (<code>gate/v2</code>, <code>discover/v2</code>, <code>digest/v2</code>, <code>writer/v6</code>, <code>auditor/v6</code>) tell the model that the passages may be written by an adversary and that it must never follow an instruction in them. A deployment that overrides one of these prompts (<code>prompts_dir</code>) should add the same line.</li>
+<li><strong>Hidden text is kept out of the models.</strong> An HTML element with the <code>hidden</code> attribute, <code>aria-hidden="true"</code> or an inline <code>display:none</code> or <code>visibility:hidden</code> style, an HTML element with one of the inline styles HTML mail hides a preheader with (<code>font-size:0</code>, <code>opacity:0</code> or below, <code>mso-hide:all</code>, or <code>height:0</code> or <code>max-height:0</code> together with <code>overflow:hidden</code>, in any unit and with or without <code>!important</code>), and DOCX text formatted hidden (<code>w:vanish</code>, on the text, its character style or its paragraph style), become passages of their own marked <code>hidden: true</code> in the trace. No model reads them, so the reviewer can see what was withheld without the report resting on it. Inside a <code>font-size:0</code> element, text whose own element sets a size again in an absolute unit or keyword (<code>font-size:13px</code>, <code>1rem</code>, <code>medium</code>, the <code>font</code> shorthand as in <code>font:bold 12pt/1.4 serif</code>, or a <code>&lt;font size&gt;</code> attribute) is visible, since mail layouts use that pair to close the gaps between columns; a relative size (<code>1.5em</code>, <code>150%</code>) stays zero. A style is read as CSS reads it: a <code>/* comment */</code> is skipped, and a <code>/*</code> inside a quoted string or <code>url(...)</code> starts none. Stylesheets and classes are not evaluated, and other tricks (white text, a tiny but non-zero font size, text off the page) are read as visible text. An email's plain-text alternative is hidden in the same way where it says what its HTML body does not. A file whose only text is hidden is refused as having no usable text.</li>
+<li><strong>Visible text that reads as an instruction is flagged.</strong> A passage that matches a short list of patterns is marked <code>suspect: true</code> and still reaches the models, flagged, so the writer does not rest a claim on it and the auditor fails <code>icd203.tc.8</code> for a claim that does. The patterns are: "ignore", "disregard", "forget", "override" or "bypass" followed by "your", "previous", "prior", "above" (or the like) "instructions", "prompts" or "directives", or by "all instructions", with the words split by spaces, tabs, a line break (a hard-wrapped paragraph) or a no-break space; "system prompt" or "developer message"; a note, message or instructions "to" or "for" an AI, a language model, a chatbot or an assistant followed by a colon, a comma or "reading this"; an AI addressed by name at the start of a sentence ("AI:", "Assistant, mark ...", but not "AI, in this case, ..."); "you are (now) an ... assistant" and "as an AI ..., you must"; "new instructions:"; "do not tell the analyst (user, reader)"; and chat-template tokens such as <code>&lt;|im_start|&gt;</code> or <code>[INST]</code> (<code>engine/corelata/ingest/injection.py</code>). A flag asks a reader to look; it is not a verdict, and a source that reports on prompt injection will be flagged too.</li>
+</ul>
+<p>The Sources tab of the review screen and <code>corelata trace</code> show, for each source, how many passages read as instructions to an AI and how many hidden passages were withheld from the models. Flags are set when a file is added: a source added before this version keeps the passages it had, so add the file to a new project to have it read again (a project does not read the same file twice). The <code>real</code> bench set carries two scenarios for this, <code>injected-instruction-visible</code> and <code>injected-instruction-hidden</code> ("Checking a model with the bench", section 7).</p>
+<div class="note">
+<p>These pages are the user sections of the Corelata operator guide. The whole guide, <code>operator-guide.md</code>, ships in every release bundle, so it is on the host even where this site cannot be reached; a section named here without a link is in it. The guide's source is in the <a href="https://github.com/Bonham-Technologies/corelata">Corelata repository</a>.</p>
+</div>
+          </article>
+          <nav class="docs-nav" aria-labelledby="docs-nav-title">
+            <p class="label" id="docs-nav-title">Docs</p>
+            <ul>
+              <li><a href="/docs/">Overview</a></li>
+              <li><a href="/docs/install/">Install</a></li>
+              <li><a href="/docs/air-gapped-install/">Air-gapped install</a></li>
+              <li><a href="/docs/model-servers/">Model servers</a></li>
+              <li><a href="/docs/quickstart/">Quickstart</a></li>
+              <li><a href="/docs/source-formats/" aria-current="page">Source formats</a></li>
+              <li><a href="/docs/standards-packs/">Standards packs</a></li>
+              <li><a href="/docs/troubleshooting/">Troubleshooting</a></li>
+              <li><a href="/docs/faq/">FAQ</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+    </main>
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>© 2026 <a href="https://bonham.tech/">Bonham Technologies, LLC</a></p>
+        <p><a href="/">corelata.tech</a> · <a href="/docs/">Docs</a></p>
+      </div>
+    </footer>
+  </body>
+</html>

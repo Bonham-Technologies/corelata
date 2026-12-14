@@ -1,2 +1,4 @@
 # Product exports copied verbatim from a run: never reformat them.
 public/sample/files/
+# Generated from docs/operator-guide.md by tools/build-docs.mjs; check.mjs compares them byte for byte.
+public/docs/

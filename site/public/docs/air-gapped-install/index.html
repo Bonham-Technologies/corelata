@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Air-gapped install, upgrades and backups | Corelata</title>
+    <meta name="description" content="Carry Corelata's release across the air gap and verify it offline, then back it up, restore it on a new host and upgrade it without any internet access." />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href="https://corelata.tech/docs/air-gapped-install/" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Corelata" />
+    <meta property="og:url" content="https://corelata.tech/docs/air-gapped-install/" />
+    <meta property="og:title" content="Air-gapped install, upgrades and backups | Corelata" />
+    <meta property="og:description" content="Carry Corelata's release across the air gap and verify it offline, then back it up, restore it on a new host and upgrade it without any internet access." />
+    <meta property="og:image" content="https://corelata.tech/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Air-gapped install, upgrades and backups | Corelata" />
+    <meta name="twitter:description" content="Carry Corelata's release across the air gap and verify it offline, then back it up, restore it on a new host and upgrade it without any internet access." />
+    <meta name="twitter:image" content="https://corelata.tech/og.png" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/assets/site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>CORELATA</b> <span>by Bonham Technologies</span></a>
+        <nav class="site-nav" aria-label="Main">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/sample/">Sample report</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/" aria-current="page">Docs</a></li>
+            <li><a href="/#licence">Licence</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="docs">
+      <div class="wrap">
+        <div class="docs-grid">
+          <article class="doc prose" aria-labelledby="docs-title">
+            <p class="eyebrow">Docs</p>
+            <h1 id="docs-title">Air-gapped install, upgrades and backups</h1>
+            <p class="lede">Carry Corelata's release across the air gap and verify it offline, then back it up, restore it on a new host and upgrade it without any internet access.</p>
+<h2 id="carry-it-across-the-air-gap">Carry it across the air gap</h2>
+<p>Inside the air gap you can still check the checksums (<code>sha256sum -c SHA256SUMS</code>, or the tar's <code>.sha256</code> in step 1), but they only prove the copy matches what you carried in. To check the attestation itself offline, save it and GitHub's trusted root on the connected machine and carry them in with the release (the machine inside the air gap needs the GitHub CLI too):</p>
+<div class="code" role="region" aria-label="Shell example 1" tabindex="0"><pre><code>gh attestation download corelata-&lt;version&gt;-linux-amd64.tar --repo Bonham-Technologies/corelata
+gh attestation trusted-root &gt; trusted_root.jsonl
+# inside the air gap; the bundle is the .jsonl file the download wrote, named by the tar's digest
+gh attestation verify corelata-&lt;version&gt;-linux-amd64.tar --repo Bonham-Technologies/corelata \
+  --bundle sha256:&lt;digest&gt;.jsonl --custom-trusted-root trusted_root.jsonl</code></pre></div>
+<h2 id="backups">Backups</h2>
+<div class="code" role="region" aria-label="Shell example 2" tabindex="0"><pre><code>./backup.sh [DIR]</code></pre></div>
+<p>Run it from the bundle directory while Corelata is running. It writes two files into <code>DIR</code> (default <code>./backups</code>) with the same timestamp:</p>
+<ul>
+<li><code>corelata-db-&lt;stamp&gt;.dump</code>, the database (a <code>pg_dump</code> custom-format dump);</li>
+<li><code>corelata-files-&lt;stamp&gt;.tar.gz</code>, the files volume.</li>
+</ul>
+<p>Together they hold everything Corelata stores. They contain your sources and reports, so the script makes them readable only by you; keep them private. A backup is only complete when both files are there: the script keeps neither if one fails.</p>
+<p>A crontab entry (one line), at 02:00 every day, keeping 14 days:</p>
+<div class="code" role="region" aria-label="Example 3" tabindex="0"><pre><code>0 2 * * * cd /opt/corelata &amp;&amp; ./backup.sh /srv/backups/corelata &amp;&amp; find /srv/backups/corelata \( -name 'corelata-db-*.dump' -o -name 'corelata-files-*.tar.gz' \) -mtime +14 -delete</code></pre></div>
+<p>An upgrade unpacks a new directory, and the cron entry keeps pointing at the old one. Update the path in the crontab at each upgrade, or point a stable symlink at the current release directory (for example <code>ln -sfn /opt/corelata-1.0.1 /opt/corelata</code>, which the cron line above assumes) and move the link as the last step of an upgrade.</p>
+<p>The files backup streams the volume through a one-shot container, which is slow for very large volumes (many gigabytes); run it off-hours.</p>
+<p><strong>What a backup does not hold:</strong> <code>config/corelata.yaml</code>, <code>config/packs/</code> and <code>.env</code>. They are yours and small; keep a copy beside the backups (<code>cp -R config .env /srv/backups/corelata/</code>) and update it whenever you change them. Copy the backups off the host as well.</p>
+<p>A backup does not hold the bundle tarball either. A restore on a new host needs the bundle of the version that made the backup (or a newer one), and an air-gapped site cannot download it again: keep the <code>corelata-&lt;version&gt;-linux-amd64.tar</code> and its <code>.sha256</code> with the backups.</p>
+<h2 id="restore">Restore</h2>
+<div class="code" role="region" aria-label="Shell example 4" tabindex="0"><pre><code>./restore.sh corelata-db-&lt;stamp&gt;.dump corelata-files-&lt;stamp&gt;.tar.gz</code></pre></div>
+<p>The database dump comes first, then the files archive. The script asks you to type <code>restore</code> to confirm, which needs an interactive terminal; from cron or any automation it stops with "this needs a terminal to confirm; add --yes", so pass <code>--yes</code> there. It stops <code>api</code> and <code>worker</code>, replaces <strong>all</strong> current data with the backup's (the database in a single transaction, so a bad dump leaves the current data in place; the files volume only after the database restore succeeded) and starts the stack again. Ctrl-C or a TERM leaves no temporary file and restarts whatever the script had stopped, but it can arrive between the two steps: the database may then be replaced while the files volume is not, or is only partly refilled. The script says so ("restore.sh: interrupted after stopping Corelata; the database may be restored but not the files. Run ./restore.sh again with the same two files."). Run <code>./restore.sh</code> again with the same two files until it finishes.</p>
+<p>restore.sh works on the <code>public</code> schema only, which is where everything Corelata and its job queue create lives. If the database holds other schemas (an extension you added, a reporting schema), the script refuses before stopping anything and names them; move or drop them first.</p>
+<p>If the script cannot list the database's schemas it stops before changing anything and prints psql's own message under <code>psql said:</code> (for example a refused connection or a database that does not accept connections).</p>
+<p><strong>On a new host:</strong></p>
+<ol>
+<li>Unpack the same bundle or a newer one, and run <code>./install.sh</code>.</li>
+<li>Copy <code>config/corelata.yaml</code>, <code>config/packs/</code> and <code>.env</code> over the freshly created ones (a <code>.env</code> with the demo's <code>COMPOSE_FILE</code> line, <a href="/docs/quickstart/#try-it-first-demo">section 4</a>, restores the demo stack).</li>
+<li><code>docker compose up -d --wait</code></li>
+<li><code>./restore.sh --yes corelata-db-&lt;stamp&gt;.dump corelata-files-&lt;stamp&gt;.tar.gz</code></li>
+<li><code>docker compose exec api corelata doctor</code></li>
+</ol>
+<p>A newer bundle brings the schema forward by itself: <code>migrate</code> runs when the stack restarts. A lost <code>.env</code> is not a problem: the dump holds no database roles or passwords, so the <code>.env</code> that <code>install.sh</code> creates works with a restored database (add back any model-server keys). Without your <code>config/corelata.yaml</code> you configure again from the example.</p>
+<h2 id="upgrades">Upgrades</h2>
+<ol>
+<li>In the old directory, take a backup outside the bundle directories, which an upgrade leaves behind: <code>./backup.sh /srv/backups/corelata</code> (any directory outside the bundle directories works; create it first and make it writable for you, for example <code>sudo install -d -o "$(id -un)" -m 700 /srv/backups/corelata</code>). Keep the old bundle's <code>corelata-&lt;version&gt;-linux-amd64.tar</code> and <code>.sha256</code> too: going back needs both.</li>
+<li>Check and unpack the new bundle beside the old one (<a href="/docs/install/#install">section 3</a>, step 1).</li>
+<li>Copy <code>config/corelata.yaml</code>, <code>config/packs/</code> and <code>.env</code> from the old directory to the new one.</li>
+<li>In the old directory: <code>docker compose down</code> (the data volumes stay).</li>
+<li>In the new directory: <code>./install.sh</code>, then <code>docker compose up -d --wait</code>, then <code>docker compose exec api corelata doctor</code>.</li>
+<li>If a crontab entry runs <code>backup.sh</code>, point it at the new directory (or move the symlink it uses; <a href="#backups">section 8</a>).</li>
+<li>Once the new version works, remove the old image: <code>docker image ls corelata/app</code> lists them, <code>docker image rm corelata/app:&lt;old version&gt;</code> removes one. <code>postgres:16-alpine</code> is one tag: a newer bundle may load a newer image under it, which leaves the old one untagged (<code>&lt;none&gt;</code> in <code>docker image ls</code>): find its IMAGE ID there and remove it with <code>docker image rm &lt;IMAGE ID&gt;</code>.</li>
+</ol>
+<p><code>migrate</code> upgrades the database schema before <code>api</code> and <code>worker</code> start, so the new version never sees an old schema. Your packs are untouched: the new version uses what is in <code>config/packs/</code>.</p>
+<p><strong>From 0.1.3.</strong> Migration 0005 runs inside <code>migrate</code> and changes no schema. It deletes <code>return</code> events whose rerun was never linked (a return interrupted under 0.1.3) and rewrites every reviewed run's stored decision to include the rerun's outcome and the reviewer's note. A report whose only rerun failed, was cancelled or was gate-rejected, which 0.1.3 treated as spent, can now be returned again or accepted. A restore of a 0.1.3 backup into 0.1.4 runs the migration too (the final <code>docker compose up -d --wait</code> restarts <code>migrate</code>).</p>
+<p><strong>From 0.1.4.</strong> Reports accepted before the upgrade can no longer be returned: start a new run to change one.</p>
+<p><strong>From 0.1.5.</strong> Migration 0006 runs inside <code>migrate</code>, before <code>api</code> and <code>worker</code> start, and adds one index to the run table (<code>ix_run_project_created</code>, a plain <code>CREATE INDEX</code>: it makes the run list faster and changes no data). A restore of a 0.1.5 backup into 0.1.6 runs it too. A backend <code>base_url</code> with a query string or a fragment, which never worked, now stops <code>migrate</code> with the reason (<code>docker compose logs migrate</code>): remove the query and put any key in the variable <code>api_key_env</code> names (<a href="/docs/model-servers/#configuration">section 5</a>). Discoveries still queued <code>worker.discovery_start_deadline_s</code> (default 60 minutes) after they were created, or still running <code>worker.discovery_deadline_s</code> (default 10 minutes) after the worker started them, are failed when they are next read, or by the worker's next sweep. Both settings are optional; the example configuration lists them.</p>
+<p><strong>From 0.1.8.</strong> A backend <code>base_url</code> without <code>http://</code> or <code>https://</code> and a host, or one that already ends in <code>/chat/completions</code> or <code>/models</code>, and an <code>integrations.coglossa.base_url</code> that is not Coglossa's root URL (section "Coglossa"), now stop <code>migrate</code> with the reason (<code>docker compose logs migrate</code>). None of them worked before: Corelata's requests went to the wrong address.</p>
+<p>Migration 0007 also runs inside <code>migrate</code>, before <code>api</code> and <code>worker</code> start, and drops one index from the run table (<code>ix_run_project_id</code>, which <code>ix_run_project_created</code> makes redundant; it changes no data). A restore of a 0.1.8 backup into a newer version runs it too.</p>
+<p>Migration 0008 also runs inside <code>migrate</code> and adds one nullable column to the run table (<code>prior_reports</code>, the earlier accepted reports a run read; runs made before it read as none). It changes no data, and a restore of an older backup runs it too. A run reads its project's accepted reports only once you set <code>pipeline.prior_judgments.max_reports</code> above 0 (<a href="/docs/model-servers/#configuration">section 5</a>, Pipeline; unset, it is 0); <code>icd203.tc.7</code> is checked against them only once your pack has the base pack's <code>with_prior_reports</code> block (see the next paragraph).</p>
+<p>Migration 0011 also runs inside <code>migrate</code>, before <code>api</code> and <code>worker</code> start, and brings the job queue's tables and functions to procrastinate 3.12.0: it adds a <code>lock_mode</code> column to <code>procrastinate_jobs</code> (every existing job gets <code>ordered</code>, the behaviour it had), replaces one index on that table with another and replaces procrastinate's 3.10 functions with their 3.12 versions. Jobs waiting in the queue are kept and run after the upgrade. It needs the old version stopped first, as step 4 does: a 0.1.8 worker or API cannot queue jobs once it has run. A restore of an older backup runs it too.</p>
+<p><strong>New rules in a newer base pack.</strong> The bundle ships its base pack in <code>config/packs.example/</code>, which the installer never copies over your own. See what changed, then merge by hand:</p>
+<div class="code" role="region" aria-label="Shell example 5" tabindex="0"><pre><code>docker compose exec api corelata pack diff /etc/corelata/packs/icd203-base /etc/corelata/packs.example/icd203-base</code></pre></div>
+<p>(On the host: <code>corelata pack diff config/packs/icd203-base config/packs.example/icd203-base</code> from a checkout.) Exit 0 means the two are the same, 3 that they differ; <code>--json</code> gives the diff as data. The same command compares a pack with a profile or with the pack a run actually used. For a profile, name your packs directory too: <code>docker compose exec api corelata pack diff /etc/corelata/packs/icd203-base /etc/corelata/packs/icd203-base --profile-right team-east --packs-dir /etc/corelata/packs</code>. A bare pack name without <code>--packs-dir</code> or <code>--config</code> means the pack built into the image. Runs live in the database, so export the run first (<code>docker compose exec api corelata export &lt;run-id&gt; --out /data/files/run-&lt;id&gt;</code>; the path must be writable, and <code>/etc/corelata</code> is read-only), then <code>docker compose exec api corelata pack diff /data/files/run-&lt;id&gt; /etc/corelata/packs/icd203-base</code>. The exported directory's <code>trace.json</code> carries the snapshot.</p>
+<p>Take the rules you want, then run <code>pack validate</code> (<a href="/docs/model-servers/#configuration">section 5</a>). Base pack 1.1.0 adds the <code>source_summary</code> section to <code>template.yaml</code>, the <code>source_access</code> list to <code>lexicon.yaml</code> and the ICD 206 D.3.d wording of <code>icd206.src.1</code>; a pack without them runs exactly as before. Base pack 1.2.0 adds the <code>likelihood_alternates</code>, <code>unlisted_probability_words</code> and <code>confidence_phrases</code> lists to <code>lexicon.yaml</code>; copy them into a customised lexicon to have the engine check uncertainty wording.</p>
+<p><strong>Going back.</strong> Migrations only go forward, so an older version cannot run on an upgraded database. Run <code>docker compose down</code> in the new directory, then restore the pre-upgrade backup from step 1 (in <code>/srv/backups/corelata</code>) with <code>./restore.sh</code> in the old directory; if you removed the old image (step 7), run <code>./install.sh</code> there first, which loads it again from the old bundle. That replaces the data, schema included, with the state before the upgrade and starts the old version.</p>
+<div class="note">
+<p>These pages are the user sections of the Corelata operator guide. The whole guide, <code>operator-guide.md</code>, ships in every release bundle, so it is on the host even where this site cannot be reached; a section named here without a link is in it. The guide's source is in the <a href="https://github.com/Bonham-Technologies/corelata">Corelata repository</a>.</p>
+</div>
+          </article>
+          <nav class="docs-nav" aria-labelledby="docs-nav-title">
+            <p class="label" id="docs-nav-title">Docs</p>
+            <ul>
+              <li><a href="/docs/">Overview</a></li>
+              <li><a href="/docs/install/">Install</a></li>
+              <li><a href="/docs/air-gapped-install/" aria-current="page">Air-gapped install</a></li>
+              <li><a href="/docs/model-servers/">Model servers</a></li>
+              <li><a href="/docs/quickstart/">Quickstart</a></li>
+              <li><a href="/docs/source-formats/">Source formats</a></li>
+              <li><a href="/docs/standards-packs/">Standards packs</a></li>
+              <li><a href="/docs/troubleshooting/">Troubleshooting</a></li>
+              <li><a href="/docs/faq/">FAQ</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+    </main>
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>© 2026 <a href="https://bonham.tech/">Bonham Technologies, LLC</a></p>
+        <p><a href="/">corelata.tech</a> · <a href="/docs/">Docs</a></p>
+      </div>
+    </footer>
+  </body>
+</html>
