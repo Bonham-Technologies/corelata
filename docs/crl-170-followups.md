@@ -36,8 +36,9 @@ and 5). This file records how the open choices of the first were settled and wha
   per stage, from one local server such as vLLM or llama.cpp and one OpenAI-family provider) are
   a release rehearsal step: the synthetic model answers at once, so CI cannot measure the gain.
   Post them on the ticket before the release. — CRL-170
-- Cache-friendly prompt order (option B): new writer and auditor prompt versions with every
+- ~~Cache-friendly prompt order (option B): new writer and auditor prompt versions with every
   per-iteration value after the rules, lexicon and sources, a test that the draft and revision
-  requests share their first bytes, and older versions rendering byte for byte. — CRL-170
+  requests share their first bytes, and older versions rendering byte for byte.~~ — CRL-170,
+  CRL-206 (`docs/crl-206-followups.md`; the release measurement stays with the item above)
 - Honouring a Cancel inside the digest stage, between chunk requests, belongs with streaming
   and when Stop takes effect. — CRL-148

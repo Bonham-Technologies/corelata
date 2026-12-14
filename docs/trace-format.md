@@ -238,6 +238,12 @@ when the writer found no claim inconsistent with it. An empty list, an unset fla
 reader takes an absent one as empty. Every run from that release records `writer` version 9 and
 `conveyor` version 5 in `prompt_versions`, with the section or without it.
 
+A run from the CRL-206 release on records `writer` version 10 and `auditor` version 7 in
+`prompt_versions`: the writer's system prompt no longer names the iteration (the payload's
+`iteration` key still does), and the auditor's payload, in `llm_calls[].request`, lists `rules`,
+`lexicon`, `value_statement` and `prior_reports` before `draft` and `cited_units`. The keys are the
+same; only their order and the prompt text differ from an older trace's.
+
 Renders number the sources in `sources[]` order and cite them by that number in superscript after
 each paragraph or item whose claims cite their units.
 

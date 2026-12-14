@@ -303,10 +303,11 @@ def auditor_payload(
     """The auditor's input: the draft, every rule of the pack, the lexicon and the units the
     draft cites (`cited_unit_payload`), and with `prior` (`write.prior_reports_payload`, CRL-97)
     the earlier accepted reports the writer read. `corelata doctor`'s auditor probe sends the
-    same shape (R-M13-1)."""
+    same shape (R-M13-1). What is the same in every audit pass of a run comes first and the draft
+    and its cited units last, so a server that caches prompt prefixes reuses the rules and the
+    lexicon from one pass to the next (CRL-206)."""
     return {
         "task": "auditor",
-        "draft": draft.model_dump(),
         "rules": [
             {
                 "id": r.id,
@@ -319,9 +320,10 @@ def auditor_payload(
             for r in pack.rules
         ],
         "lexicon": pack.lexicon.model_view(),
-        "cited_units": cited_units,
         "value_statement": value_statement,
         **(prior or {}),
+        "draft": draft.model_dump(),
+        "cited_units": cited_units,
     }
 
 
