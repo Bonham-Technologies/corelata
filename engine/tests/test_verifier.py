@@ -37,11 +37,13 @@ VERIFIER = {"roles": {**BASE_CONFIG["roles"], "verifier": {"model": "model-b"}}}
 
 # What a run sent before the verifier existed, from the release before CRL-145: the sha256 of every
 # request of the run in `_pinned_run` and its config_hash, with evidence quotes off and required.
+# Re-pinned for CRL-206, whose writer (9 -> 10) and auditor (6 -> 7) versions change those two
+# roles' requests; config_hash and every other request are unchanged.
 PINNED = {
-    "off": ("b3eb47f1434ecf39", "aeb04684a746fdee27af328f471fa8e395fe66f5e06063dcfaea079fc265078b"),
+    "off": ("b3eb47f1434ecf39", "ac574e4c89ec04ba56b6cdb04c7b7177a6ead47c055425f96ebcc0b85a16f219"),
     "required": (
         "9029e38230e1da1b",
-        "ecb212483398a2161dc87d072e81ad1ad5ec03ea816234a90700a3d4976f024c",
+        "b4df274f468e6542fad0a9e94aa73840d7bad7e6eb4f33a9c243a183e1f60966",
     ),
 }
 
