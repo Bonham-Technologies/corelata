@@ -250,7 +250,10 @@ backends:
   draft and a revision, or between two audit passes, after the rules, the lexicon and the sources
   (CRL-206). With `structured_output` `json_object` or `none` the auditor's schema is in its prompt
   and names the draft's claims and units, so its passes share less. A `prompts_dir` override of
-  the writer keeps the reuse only if its text does not use `{{ iteration }}`.
+  the writer keeps the reuse only if its text does not use `{{ iteration }}`. On a rerun from a
+  review, `reviewer_findings` is now true at every iteration, not only the first draft: an
+  override that shows its reviewer paragraph on it alone should also test `iteration == 0`, as
+  `writer/v9` does, or describe the paragraph as `writer/v10` does.
 - `stream: true` (CRL-148; default off) reads each reply as the server writes it, as server-sent
   events, instead of waiting for the whole of it. Turn it on for a server whose replies take long
   in total, such as a reasoning model's. The stored reply and the trace are the ones a whole
