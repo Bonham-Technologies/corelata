@@ -78,9 +78,10 @@ committed, and `check.mjs` builds it again in memory and fails when the committe
   ships in every bundle and links the repository (`REPO_URL`).
 - **Cross-references.** The guide refers to sections in prose. A quoted heading name
   (`"Applying changes"`, `section 5, "Scanned PDFs"`) links to the page that publishes that
-  heading, and `section N` to the page holding `## N.`; a reference to a section the site does
-  not publish, a range (`sections 7 to 10`) and anything inside code stay plain text. Repository
-  paths stay code, never links.
+  heading, and `section N` to the page holding `## N.` when the site publishes all of section N
+  (every heading under it too); a reference to a section the site does not publish or publishes
+  only in part (section 5), a range (`sections 7 to 10`) and anything inside code stay plain
+  text. Repository paths stay code, never links.
 - **Ticket keys.** `CRL-123` and `R-M18-27` are left out of the published text by declared rules
   (`stripTicketKeys`): a parenthesis holding only keys, or a pointer such as `(more: CRL-1)`,
   goes with the space before it; a key with its separator at either end of a parenthesis goes
@@ -90,8 +91,9 @@ committed, and `check.mjs` builds it again in memory and fails when the committe
   fenced code (no language, `sh`, `yaml`), bullet and ordered lists with nested lists, indented
   fences and continuation paragraphs, and pipe tables; it escapes everything else literally
   (`<version>`, `<think>`, `{{ }}`). Anything else (a link, emphasis, a blockquote, raw HTML, an
-  indented code block, a list line without its indent) stops the build with the line, rather
-  than reaching the site rendered wrongly. Code and tables sit in a labelled, focusable region
+  indented code block, a list line without its indent, an entity, a backslash escape, a hard
+  line break, a setext or closed heading) stops the build with the line, rather than reaching
+  the site rendered wrongly. Code and tables sit in a labelled, focusable region
   that scrolls sideways (`.code`, `.table`), so a long line never widens the page at 360 px.
 - **Design.** The pages use the site's own header, footer and tokens: the article with the list
   of docs pages beside it (below it under 960 px), hairline rules above each section, plum for

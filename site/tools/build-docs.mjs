@@ -131,7 +131,7 @@ export function parseBlocks(lines, where = "guide") {
     }
     if (/^\s/.test(line))
       throw new DocsError(`${where}: an indented line the renderer does not read: "${line}"`);
-    if (/^(>|\* |\+ |<|!\[|={3,}|-{3,}\s*$)/.test(line))
+    if (/^(>|\* |\+ |<|!\[|={3,}|-{3,}\s*$|\d+\) |\[[^\]]+\]:)/.test(line))
       throw new DocsError(`${where}: Markdown the renderer does not read: "${line}"`);
     let m;
     if ((m = line.match(/^```(\S*)\s*$/))) {
@@ -142,6 +142,8 @@ export function parseBlocks(lines, where = "guide") {
     } else if (/^```/.test(line)) {
       throw new DocsError(`${where}: a code fence the renderer does not read: "${line}"`);
     } else if ((m = line.match(/^(#{1,6}) (.+)$/))) {
+      if (/\s#+\s*$/.test(m[2]))
+        throw new DocsError(`${where}: a heading with closing hashes: "${line}"`);
       blocks.push({ type: "heading", level: m[1].length, text: m[2].trim() });
       i++;
     } else if (line.startsWith("|")) {
@@ -158,6 +160,20 @@ export function parseBlocks(lines, where = "guide") {
         if (text.length && STARTS_BLOCK.test(lines[i])) break;
         if (text.length && /^\s/.test(lines[i]))
           throw new DocsError(`${where}: an indented line inside a paragraph: "${lines[i]}"`);
+        if (text.length && /^(=+|-+)\s*$/.test(lines[i]))
+          throw new DocsError(
+            `${where}: a heading underline the renderer does not read: "${lines[i]}"`,
+          );
+        const next = lines[i + 1];
+        if (
+          /( {2}|\\)$/.test(lines[i]) &&
+          next !== undefined &&
+          !BLANK(next) &&
+          !STARTS_BLOCK.test(next)
+        )
+          throw new DocsError(
+            `${where}: a hard line break the renderer does not read: "${lines[i]}"`,
+          );
         text.push(lines[i++].trim());
       }
       blocks.push({ type: "paragraph", text: text.join(" ") });
@@ -237,20 +253,34 @@ function parseTable(rows, where) {
 const REFERENCE =
   /\bsection (?<num>\d+), "(?<named>[^"]+)"|\bsection "(?<sname>[^"]+)"|"(?<quoted>[^"]+)"(?<suffix>,? \(?section \d+\b)?|\bsections \d+ (?:to|and) \d+|\bsection (?<single>\d+)\b/g;
 
+// Inline Markdown that a Markdown reader would render but this one would show literally.
+const UNREAD = [
+  [/(^|[^\w])_(?=\S)(?:[^_]*\S)?_(?!\w)/, "underscore emphasis"],
+  [/~~/, "strikethrough"],
+  [/&(?:[a-z][a-z0-9]*|#\d+|#x[0-9a-f]+);/i, "an HTML entity"],
+  [/\\[!-/:-@[-`{-~]/, "a backslash escape"],
+  [/<!--/, "an HTML comment"],
+];
+
 /**
  * Renders a line of prose: code spans, bold, ticket keys left out, and the guide's prose
  * cross-references ("section 5", `section 7, "The PDF"`, "Applying changes") as links to the
  * docs page that holds the section, or as plain text when the site does not publish it.
  */
 export function renderInline(raw, ctx = {}) {
+  // The renderer's own placeholders are control characters, so the text may hold none.
+  if (/[\u0000-\u0008\u000b-\u001f]/.test(raw))
+    throw new DocsError(`a control character in "${JSON.stringify(raw)}"`);
   const codes = [];
   let text = raw.replace(/`([^`]+)`/g, (_, code) => {
     codes.push(code);
     return `\u0000${codes.length - 1}\u0000`;
   });
   if (text.includes("`")) throw new DocsError(`an unclosed code span in "${raw}"`);
-  if (/\]\(|!\[/.test(text))
-    throw new DocsError(`a link or image the renderer does not read in "${raw}"`);
+  if (/\]\(|!\[|\]\[|^\[[ xX]\] /.test(text))
+    throw new DocsError(`a link, image or task box the renderer does not read in "${raw}"`);
+  for (const [pattern, what] of UNREAD)
+    if (pattern.test(text)) throw new DocsError(`${what} the renderer does not read in "${raw}"`);
   text = stripTicketKeys(text);
 
   const links = [];
@@ -358,7 +388,7 @@ export function buildDocs({ guide: markdown, manifest }) {
   // Where each published heading lands, so prose references can link to it.
   const names = new Map(); // a name two published headings share is ambiguous: null
   const numbers = new Map();
-  const published = new Set();
+  const published = new Map(); // a published heading's guide line index: where it lands
   const plans = pages.map((page) => {
     const used = new Set(["main", "docs-title", "docs-nav-title"]);
     const id = (name) => {
@@ -376,13 +406,21 @@ export function buildDocs({ guide: markdown, manifest }) {
         anchors.push(anchor);
         if (published.has(h.index))
           throw new DocsError(`the heading "${h.line}" is published twice`);
-        published.add(h.index);
+        published.set(h.index, `${pathOf(page)}#${anchor}`);
         names.set(h.name, names.has(h.name) ? null : `${pathOf(page)}#${anchor}`);
-        if (h.level === 2 && h.number) numbers.set(h.number, `${pathOf(page)}#${anchor}`);
       }
     }
     return { page, slices, anchors };
   });
+  // "section N" links only when all of section N is on the site (its heading and every heading
+  // under it), so the link never lands on a page that lacks what the sentence points to. A
+  // section published in part ("## 5. Configuration": only the model-server parts) stays text.
+  for (const h of guide.headings) {
+    if (h.level !== 2 || !h.number || !published.has(h.index)) continue;
+    const end = guide.headings.find((o) => o.index > h.index && o.level <= 2)?.index ?? Infinity;
+    const inside = guide.headings.filter((o) => o.index > h.index && o.index < end);
+    if (inside.every((o) => published.has(o.index))) numbers.set(h.number, published.get(h.index));
+  }
 
   const out = new Map();
   for (const { page, slices, anchors } of plans) {

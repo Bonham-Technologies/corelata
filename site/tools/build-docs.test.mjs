@@ -113,6 +113,12 @@ describe("blocks", () => {
     ["a table without its separator", "| a |\n| b |"],
     ["a table row of the wrong width", "| a | b |\n| --- | --- |\n| c |"],
     ["a fence in an unnamed language", "```python\nx\n```"],
+    ["an ordered list item with a parenthesis", "1) one"],
+    ["a link reference definition", "[x]: https://example.com"],
+    ["a heading with closing hashes", "## Head ##"],
+    ["a setext heading underline", "Title\n---"],
+    ["a hard line break of two spaces", "one  \ntwo"],
+    ["a hard line break of a backslash", "one\\\ntwo"],
   ])
     it(`refuses ${what}`, () => assert.throws(() => render(md), DocsError));
 });
@@ -142,6 +148,27 @@ describe("inline", () => {
   it("refuses emphasis, links and images it does not render", () => {
     for (const text of ["*one*", "see [x](y)", "![x](y)", "a `b"])
       assert.throws(() => renderInline(text), DocsError, text);
+  });
+
+  it("refuses inline Markdown it would otherwise show literally", () => {
+    for (const text of [
+      "_one_",
+      "a _two words_ b",
+      "see [x][y]",
+      "[ ] a task",
+      "~~gone~~",
+      "&amp; an entity",
+      "&#169; a number",
+      "a \\_ escape",
+      "a <!-- comment -->",
+      "a \u0001 control character",
+    ])
+      assert.throws(() => renderInline(text), DocsError, text);
+  });
+
+  it("keeps snake_case words, ampersands and a trailing space that ends a paragraph", () => {
+    assert.equal(renderInline("ocr_languages & max_units"), "ocr_languages &amp; max_units");
+    assert.equal(render("one  \n\ntwo"), "<p>one</p>\n<p>two</p>");
   });
 });
 
@@ -275,6 +302,44 @@ describe("pages", () => {
     assert.match(setup, /<a href="\/docs\/" aria-current="page">Docs<\/a>/);
     assert.match(setup, /<a href="https:\/\/github\.com\/Bonham-Technologies\/corelata">/);
     assert.doesNotMatch(setup, /<script|style=/);
+  });
+
+  it("links a section number only when the whole section is published", () => {
+    const g = [
+      "## 1. Whole",
+      "See section 2 and section 3.",
+      "### Part",
+      "x",
+      "## 2. Split",
+      "y",
+      "### Shown",
+      "z",
+      "### Not shown",
+      "w",
+      "## 3. Across",
+      "### Here",
+      "### There",
+    ].join("\n");
+    const m = {
+      index: page({ title: "I Corelata", description: "I", sections: ["## 1. Whole"] }),
+      pages: [
+        page({
+          slug: "a",
+          title: "A Corelata",
+          description: "A",
+          sections: [{ heading: "## 2. Split", subsections: false }, "### Shown"],
+        }),
+        page({
+          slug: "b",
+          title: "B Corelata",
+          description: "B",
+          sections: [{ heading: "## 3. Across", subsections: false }, "### Here"],
+        }),
+        page({ slug: "c", title: "C Corelata", description: "C", sections: ["### There"] }),
+      ],
+    };
+    const html = buildDocs({ guide: g, manifest: m }).get("docs/index.html");
+    assert.match(html, /See section 2 and <a href="\/docs\/b\/#across">section 3<\/a>\./);
   });
 
   it("refuses a heading the guide does not have, or has twice, and a heading published twice", () => {

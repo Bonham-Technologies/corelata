@@ -79,9 +79,10 @@ Run the `gh attestation verify` line for each file you want to check.
 ### Carry it across the air gap
 
 Inside the air gap you can still check the checksums (`sha256sum -c SHA256SUMS`, or the tar's
-`.sha256` in step 1), but they only prove the copy matches what you carried in. To check the
-attestation itself offline, save it and GitHub's trusted root on the connected machine and carry
-them in with the release (the machine inside the air gap needs the GitHub CLI too):
+`.sha256` in step 1 of "Install the bundle"), but they only prove the copy matches what you
+carried in. To check the attestation itself offline, save it and GitHub's trusted root on the
+connected machine and carry them in with the release (the machine inside the air gap needs the
+GitHub CLI too):
 
 ```sh
 gh attestation download corelata-<version>-linux-amd64.tar --repo Bonham-Technologies/corelata
