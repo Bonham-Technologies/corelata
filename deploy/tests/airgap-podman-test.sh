@@ -2,9 +2,9 @@
 # The air-gap install test under Podman (CRL-215): install the bundle as Quadlet units with
 # CORELATA_ENGINE=podman, seal its network, run doctor and a full report against the synthetic
 # model, check the worker's stop timeout, back up, lose the data, restore it. Rootless when the
-# host allows it (linger, a systemd user instance, subordinate uids, and a seal: an internal
-# network that resolves names, else a firewall rule in the rootless network namespace), else as
-# root; the last line says which mode and which seal ran. Needs Podman 4.9+ with netavark and
+# host allows it (linger, a systemd user instance, subordinate uids, a container that starts, and a
+# seal: an internal network that resolves names, else a firewall rule in the rootless network
+# namespace), else as root; the last line says which mode and which seal ran. Needs Podman 4.9+ with netavark and
 # aardvark-dns, systemd and sudo; it starts real units, so it runs in CI's airgap job, not in
 # deploy-check. It stops before touching anything when the host already has Corelata's volumes or
 # units, and removes only what it created. About 10 minutes with a bundle.
@@ -41,10 +41,16 @@ added_conf=false # whether step 2 wrote $netavark_conf, which cleanup removes
 UNITS=(corelata-api corelata-worker corelata-migrate corelata-postgres corelata-fake-openai)
 IMAGES=() # set in step 1: the app image of this bundle and its database image
 
+# root COMMAND...: COMMAND as root without the user's runtime directory. crun keeps its state in
+# $XDG_RUNTIME_DIR/crun whoever runs it, so a root podman that inherits XDG_RUNTIME_DIR=/run/user/UID
+# (a sudo that keeps it) makes /run/user/UID/crun as root, and every rootless container then fails
+# with "cannot open run directory": the first CI run of this test (CRL-215). It would also put root's
+# container state where root's systemd units do not look.
+root() { sudo env -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS "$@"; }
 # The service user's view: rootless runs as this user, root through sudo.
-pm() { if [ "$mode" = rootless ]; then podman "$@"; else sudo podman "$@"; fi; }
-sc() { if [ "$mode" = rootless ]; then systemctl --user "$@"; else sudo systemctl "$@"; fi; }
-as_svc() { if [ "$mode" = rootless ]; then "$@"; else sudo "$@"; fi; }
+pm() { if [ "$mode" = rootless ]; then podman "$@"; else root podman "$@"; fi; }
+sc() { if [ "$mode" = rootless ]; then systemctl --user "$@"; else root systemctl "$@"; fi; }
+as_svc() { if [ "$mode" = rootless ]; then "$@"; else root "$@"; fi; }
 unit_dir() {
   if [ "$mode" = rootless ]; then echo "${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd"; else echo /etc/containers/systemd; fi
 }
@@ -186,7 +192,7 @@ backend_ok() { # backend_ok PODMAN...: that podman uses netavark with aardvark-d
   [ "$("$@" info --format '{{.Host.NetworkBackend}}' 2>/dev/null)" = netavark ] \
     && [ -n "$("$@" info --format '{{.Host.NetworkBackendInfo.DNS.Path}}' 2>/dev/null)" ]
 }
-backends_ok() { backend_ok sudo podman && { [ "$mode" != rootless ] || backend_ok podman; }; }
+backends_ok() { backend_ok root podman && { [ "$mode" != rootless ] || backend_ok podman; }; }
 if ! backends_ok; then
   note "installing netavark and aardvark-dns, and naming netavark in $netavark_conf"
   sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} ';' -print -delete
@@ -210,19 +216,62 @@ load_images() { # loads the bundle's images in $mode; new_images lists those tha
       || die "podman load did not name $img: $(pm images --format '{{.Repository}}:{{.Tag}}' | tr '\n' ' ')"
   done
 }
-dns_spike() { # two containers on an internal network: the second finds the first by its alias
-  local ok=0
+to_root() { # to_root REASON: a rootless run moves to root, with the user's images and linger gone
+  mode_note=$1
+  note "$mode_note; the install runs as root"
+  drop_new_images # the user's copies, loaded above
+  if $added_linger; then sudo loginctl disable-linger "$(id -un)"; added_linger=false; fi
+  mode=root
+  guard
+  load_images
+}
+crun_dir_ours() { # rootless: $XDG_RUNTIME_DIR/crun is the user's, or absent; an empty one root made goes
+  local d=$XDG_RUNTIME_DIR/crun
+  [ -e "$d" ] || return 0
+  [ "$(stat -c %u "$d")" != "$(id -u)" ] || return 0
+  sudo rmdir "$d" 2>/dev/null || { echo "$d belongs to $(stat -c %U "$d") and is not empty"; return 1; }
+  note "removed $d, which $(id -un) did not own (a root podman or crun saw this XDG_RUNTIME_DIR)" >&2
+}
+starts() { # a throwaway container starts and exits 0 in $mode; its error otherwise
+  pm run --rm --network none --pull never "docker.io/corelata/app:$version" true 2>&1
+}
+# dns_spike: two containers on an internal network; 0 when the second finds the first by its alias,
+# 1 when the lookup itself fails (and only then). A container that does not start, or fails for any
+# other reason, stops the test: it says nothing about names.
+dns_spike() {
+  local out rc=0
   pm network rm -f corelata-spike >/dev/null 2>&1 || true
-  pm network create --internal corelata-spike >/dev/null
-  pm run -d --name corelata-spike-a --network corelata-spike --network-alias alpha \
-    "docker.io/corelata/app:$version" sleep 300 >/dev/null
-  pm run --rm --network corelata-spike "docker.io/corelata/app:$version" \
-    python3 -c "import socket; print('alpha is', socket.gethostbyname('alpha'))" || ok=$?
+  out=$(pm network create --internal corelata-spike 2>&1) || die "could not create an internal network ($mode): $out"
+  out=$(pm run -d --name corelata-spike-a --network corelata-spike --network-alias alpha --pull never \
+    "docker.io/corelata/app:$version" sleep 300 2>&1) || die "the spike's first container did not start ($mode): $out"
+  out=$(pm run --rm --network corelata-spike --pull never "docker.io/corelata/app:$version" python3 -c "
+import socket, sys
+try:
+    print('alpha is', socket.gethostbyname('alpha'))
+except socket.gaierror as e:
+    print('alpha does not resolve:', e)
+    sys.exit(3)
+" 2>&1) || rc=$?
   pm rm -f corelata-spike-a >/dev/null
   pm network rm -f corelata-spike >/dev/null
-  return "$ok"
+  case $rc in
+    0) note "$mode: $out"; return 0 ;;
+    3) note "$mode: $out"; return 1 ;;
+    *) die "the spike's lookup container failed ($mode, exit $rc), which says nothing about names: $out" ;;
+  esac
 }
 load_images
+# preflight: one container must run before the spike reads anything from containers, so a broken
+# runtime never reaches the units or passes for a DNS result
+if [ "$mode" = rootless ] && ! why=$(crun_dir_ours); then
+  to_root "rootless: $why"
+fi
+if ! out=$(starts); then
+  [ "$mode" = rootless ] || die "a container does not start as root: $out"
+  to_root "rootless: a container does not start: $(tr '\n' ' ' <<<"$out")"
+  out=$(starts) || die "a container does not start as root either: $out"
+fi
+note "$mode: a container starts"
 if dns_spike; then
   seal="internal network"
 elif [ "$mode" = rootless ] && ipt -t mangle -S FORWARD >/dev/null; then
@@ -230,13 +279,8 @@ elif [ "$mode" = rootless ] && ipt -t mangle -S FORWARD >/dev/null; then
   seal="firewall rule in the rootless network namespace"
 else
   if [ "$mode" = rootless ]; then
-    mode_note="rootless: an internal network does not resolve aliases, and the rootless network namespace takes no firewall rule"
-    note "$mode_note; the install runs as root"
-    drop_new_images # the user's copies, loaded above
-    if $added_linger; then sudo loginctl disable-linger "$(id -un)"; added_linger=false; fi
-    mode=root
-    guard
-    load_images
+    to_root "rootless: an internal network does not resolve aliases, and the rootless network namespace takes no firewall rule"
+    out=$(starts) || die "a container does not start as root: $out"
     if dns_spike; then seal="internal network"; fi
   fi
   if [ -z "$seal" ]; then seal="firewall rule on the host"; fi
