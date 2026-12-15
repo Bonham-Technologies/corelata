@@ -12,6 +12,7 @@ from corelata.store.runs import stored_notices
 from fastapi import APIRouter, Form, Response, UploadFile
 from pydantic import BaseModel, Field
 
+from corelata_api.audit import AuditNote
 from corelata_api.context import Ctx
 from corelata_api.uploads import UploadRoute, read_upload
 
@@ -131,9 +132,18 @@ ADDED_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 
 async def added_views(
-    ctx: Ctx, project_id: uuid.UUID, added: service.AddedSources, response: Response
+    ctx: Ctx,
+    project_id: uuid.UUID,
+    added: service.AddedSources,
+    response: Response,
+    audit: dict[str, Any],
 ) -> list[SourceView]:
-    """The views of what an upload gave, in its order; 200 when the project had the file."""
+    """The views of what an upload gave, in its order; 200 when the project had the file. The
+    access audit names the sources (CRL-216)."""
+    audit["source"] = str(added.ids[0]) if added.ids else None
+    if len(added.ids) > 1:
+        audit["sources"] = [str(i) for i in added.ids]
+    audit["already_in_project"] = added.existing
     if added.existing:
         response.status_code = 200
     by_id = {row.id: row for row in await service.list_sources(ctx.db, project_id)}
@@ -149,8 +159,9 @@ async def list_projects(ctx: Ctx) -> list[ProjectView]:
 
 
 @router.post("/projects", status_code=201)
-async def create_project(body: CreateProject, ctx: Ctx) -> ProjectView:
+async def create_project(body: CreateProject, ctx: Ctx, audit: AuditNote) -> ProjectView:
     project = await service.new_project(ctx.db, body.name)
+    audit["project"] = str(project.id)
     return ProjectView.of(project, service.new_project_summary(project))
 
 
@@ -213,6 +224,7 @@ async def upload_source(
     project_id: uuid.UUID,
     ctx: Ctx,
     response: Response,
+    audit: AuditNote,
     file: UploadFile,
     kind: Annotated[SourceKind, Form()] = SourceKind.FILE,
     descriptor: Annotated[str | None, _form("descriptor")] = None,
@@ -253,7 +265,7 @@ async def upload_source(
         max_units=ctx.cfg.ingest.max_units_per_source,
         statement=statement,
     )
-    return await added_views(ctx, project_id, added, response)
+    return await added_views(ctx, project_id, added, response, audit)
 
 
 # UploadRoute answers 413 for an over-limit body before it is spooled (CRL-88, CRL-104).
