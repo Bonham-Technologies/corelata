@@ -8,7 +8,13 @@ from types import SimpleNamespace
 import pytest
 
 from corelata.standards import patterns
-from corelata.standards.patterns import MAX_LENGTH, MAX_PATHS, PatternRefused, check_pattern
+from corelata.standards.patterns import (
+    MAX_LENGTH,
+    MAX_PATHS,
+    MAX_WORK,
+    PatternRefused,
+    check_pattern,
+)
 
 BACKSLASH = "\\"  # spelled out where an escape would read as a Python one
 
@@ -20,8 +26,7 @@ ACCEPTED = [
     (r"colou?r", 2),
     (r"a{0,50}", 51),
     (r"a{3}", 1),
-    (r"a{0}", 1),
-    (r"(?:a?){13}", 2**13),
+    (r"(?:a?){9}", 2**9),
     (r"(?:a|b|c){2}", 9),
     (r"^The\b", 1),
     (r"x$", 1),
@@ -32,7 +37,6 @@ ACCEPTED = [
     (r"[a-]", 1),
     (r"[\d\w\s\D\W\S.\]]", 1),
     (r"\d\w\s\D\W\S", 1),
-    (r"(?:)", 1),
     (r"(?:(?:a|b)c|d)", 3),
     ("é{2} – ok", 1),
     ("a" * MAX_LENGTH, 1),
@@ -55,6 +59,16 @@ def test_an_accepted_pattern_has_its_path_bound_and_compiles(pattern, paths):
         (r"(?:a?){50}a{50}", "more than 10000 ways"),
         (r"(?:a|a){14}", "more than 10000 ways"),
         (r"(?:a{0,9}){0,9}", "more than 10000 ways"),
+        (r"(?:a?){13}", "their product may be at most 10000"),
+        (r"(?:\w?){13}(?:\w{50}){10}Z", "their product may be at most 10000"),
+        (r"(?:\w?){6}(?:\w{50}){6}Z", "their product may be at most 10000"),
+        (r"(?:(?:\w{50}){50}){5}", "their product may be at most 10000"),
+        (r"^", "can only match empty text"),
+        (r"$", "can only match empty text"),
+        (r"\b", "can only match empty text"),
+        (r"a{0}", "can only match empty text"),
+        (r"(?:)", "can only match empty text"),
+        (r"^(?:\b|$){3}", "can only match empty text"),
         (r"(a+)+$", "capturing groups are not allowed"),
         (r".*", "'*' repeats without a bound"),
         (r"a+", "'+' repeats without a bound"),
@@ -120,14 +134,20 @@ def test_a_pattern_outside_the_allow_list_is_refused(pattern, why):
         check_pattern(pattern)
 
 
-def test_the_bound_is_exactly_the_limit():
+def test_the_bounds_are_exactly_the_limits():
+    """Paths times the longest match is the work bound: 50 paths of up to 200 characters."""
+    assert MAX_WORK == MAX_PATHS == 10_000
+    assert check_pattern(r"\w{0,49}(?:\w{50}){3}Z") == 50
+    with pytest.raises(PatternRefused, match="in 50 ways, each up to 201 characters long"):
+        check_pattern(r"\w{0,49}(?:\w{50}){3}\wZ")
     ten = "(?:" + "|".join("abcdefghij") + ")"
-    assert check_pattern(ten * 4) == MAX_PATHS
+    with pytest.raises(PatternRefused, match="in 10000 ways, each up to 4 characters long"):
+        check_pattern(ten * 4)
     with pytest.raises(PatternRefused, match="more than 10000 ways"):
         check_pattern(ten * 4 + "(?:a|b)")
-    assert check_pattern("(?:x|y)" * 13) == 2**13
+    assert check_pattern("(?:x|y)" * 9) == 2**9  # 512 paths of 9 characters
     with pytest.raises(PatternRefused):
-        check_pattern("(?:x|y)" * 14)
+        check_pattern("(?:x|y)" * 10)
 
 
 @pytest.mark.parametrize("error", [re.error("refused by re"), FutureWarning("refused by re")])
@@ -144,10 +164,20 @@ def test_a_pattern_re_refuses_is_refused_whatever_the_parser_says(monkeypatch, e
         check_pattern("abc")
 
 
-def test_the_worst_accepted_pattern_matches_a_long_sentence_quickly():
-    worst = "(?:a?){13}b"
-    assert check_pattern(worst) <= MAX_PATHS
-    sentence = "a" * 5000
+@pytest.mark.parametrize(
+    "worst",
+    [
+        r"(?:\w?){4}(?:\w{50}){10}Z",  # few paths, each as long as a sentence
+        r"(?:\w?){8}(?:\w{19})Z",  # many paths of middling length
+        r"\w{0,49}(?:\w{50}){3}Z",  # at the bound exactly
+        r"(?:\w?){9}Z",  # many short paths
+    ],
+)
+def test_the_worst_accepted_patterns_match_a_long_sentence_quickly(worst):
+    """Paths times the longest match bounds the work at each position of the sentence, so
+    matching stays linear in its length (CRL-217)."""
+    check_pattern(worst)
+    sentence = "a" * 10_000
     started = time.perf_counter()
-    assert re.search(worst, sentence) is None
+    assert re.search(worst, sentence, re.IGNORECASE) is None
     assert time.perf_counter() - started < 2

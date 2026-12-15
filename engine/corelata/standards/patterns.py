@@ -1,13 +1,19 @@
 """The patterns a rule's `pattern` engine check may use (CRL-217): regular expressions that
 Python's `re` matches in time linear in the text.
 
-A backtracking engine is slow only when a pattern can match the same text in very many ways,
-which takes an unbounded repeat (`*`, `+`, `{m,}`) or many bounded ones nested. So a pattern may
-use only bounded repeats, and the number of ways it can match a piece of text, its paths, is
-bounded: an atom has one, a sequence the product of its parts', an alternation the sum of its
-branches', `x?` one more than `x`'s, and `x{m,n}` the sum of `x`'s to the power k for k from m to
-n. A pattern with more than `MAX_PATHS` is refused, as are `(?:a{0,50}){0,50}` and `(?:a?){30}`.
-Matching one sentence then takes at most that bound times the sentence's length.
+A backtracking engine is slow when a pattern can match the same text in very many ways, which
+takes an unbounded repeat (`*`, `+`, `{m,}`) or many bounded ones nested, or when each of those
+ways is long. So a pattern may use only bounded repeats, and two numbers are bounded. Its paths,
+the number of ways it can match a piece of text: an atom has one, a sequence the product of its
+parts', an alternation the sum of its branches', `x?` one more than `x`'s, and `x{m,n}` the sum
+of `x`'s to the power k for k from m to n. And its length, the most characters one path can
+match: a character or class has one, `^`, `$` and `\\b` none, a sequence the sum of its parts',
+an alternation its longest branch's, and `x{m,n}` n times `x`'s. At each position of a sentence
+`re` tries each path at most once, character by character, so its work there is at most paths
+times length; a pattern whose paths exceed `MAX_PATHS` (`(?:a{0,50}){0,50}`, `(?:a?){30}`) or
+whose paths times length exceed `MAX_WORK` (`(?:\\w?){13}(?:\\w{50}){10}Z`) is refused. Matching
+one sentence then takes at most `MAX_WORK` steps per character, linear in its length. A pattern
+whose length is 0 (`^`, `\\b`, `a{0}`) can only match empty text, finds nothing, and is refused.
 
 The check is an allow-list parser, not `re`'s own: whatever it does not recognise is refused, so
 it is never more lenient than `re`, and every pattern it accepts is compiled by `re` before it is
@@ -26,7 +32,9 @@ import warnings
 MAX_LENGTH = 200
 MAX_REPEAT = 50
 MAX_PATHS = 10_000
+MAX_WORK = 10_000  # paths times the longest match
 _CAP = MAX_PATHS + 1  # every count above the bound is the same refusal; keep the numbers small
+_LONG = MAX_WORK + 1  # likewise for lengths
 _CLASS_ESCAPES = frozenset("dDwWsS")
 _PUNCTUATION = frozenset(string.punctuation)
 _SET_OPERATORS = frozenset("-&~|")  # doubled inside a class, `re` warns of a future meaning
@@ -38,18 +46,26 @@ class PatternRefused(ValueError):
 
 
 def check_pattern(pattern: str) -> int:
-    """The pattern's path bound, or `PatternRefused` naming what is not allowed."""
+    """The pattern's paths, or `PatternRefused` naming what is not allowed."""
     if not pattern:
         raise PatternRefused("the pattern is empty")
     if len(pattern) > MAX_LENGTH:
         raise PatternRefused(
             f"the pattern has {len(pattern)} characters; at most {MAX_LENGTH} are allowed"
         )
-    paths = _Parser(pattern).parse()
+    paths, length = _Parser(pattern).parse()
     if paths > MAX_PATHS:
         raise PatternRefused(
             f"the pattern can match a piece of text in more than {MAX_PATHS} ways; use fewer or "
             "smaller nested repeats"
+        )
+    if length == 0:
+        raise PatternRefused("the pattern can only match empty text, so it would find nothing")
+    if paths * length > MAX_WORK:
+        long = f"{length}" if length < _LONG else f"more than {MAX_WORK}"
+        raise PatternRefused(
+            f"the pattern can match a piece of text in {paths} ways, each up to {long} characters "
+            f"long; their product may be at most {MAX_WORK}: use fewer or shorter repeats"
         )
     try:
         with warnings.catch_warnings():
@@ -82,27 +98,30 @@ class _Parser:
     def _refuse(self, why: str) -> PatternRefused:
         return PatternRefused(f"{why} at position {self.pos}")
 
-    def parse(self) -> int:
-        paths = self._alternation()
+    def parse(self) -> tuple[int, int]:
+        """The pattern's paths and length (the most characters one path matches)."""
+        bounds = self._alternation()
         if self.pos < len(self.text):  # only a ')' stops an alternation early
             raise self._refuse("unbalanced ')'")
-        return paths
+        return bounds
 
-    def _alternation(self) -> int:
-        total = self._sequence()
+    def _alternation(self) -> tuple[int, int]:
+        paths, length = self._sequence()
         while self._peek() == "|":
             self.pos += 1
-            total = min(total + self._sequence(), _CAP)
-        return total
+            more, longer = self._sequence()
+            paths, length = min(paths + more, _CAP), max(length, longer)
+        return paths, length
 
-    def _sequence(self) -> int:
-        total = 1
+    def _sequence(self) -> tuple[int, int]:
+        paths, length = 1, 0
         while (c := self._peek()) is not None and c not in "|)":
-            paths, repeatable = self._atom()
-            total = min(total * self._quantified(paths, repeatable), _CAP)
-        return total
+            atom, repeatable = self._atom()
+            more, longer = self._quantified(atom, repeatable)
+            paths, length = min(paths * more, _CAP), min(length + longer, _LONG)
+        return paths, length
 
-    def _quantified(self, paths: int, repeatable: bool) -> int:
+    def _quantified(self, atom: tuple[int, int], repeatable: bool) -> tuple[int, int]:
         c = self._peek()
         if c == "?":
             self.pos += 1
@@ -114,12 +133,13 @@ class _Parser:
                 f"'{c}' repeats without a bound; write {{m,n}} with n at most {MAX_REPEAT}"
             )
         else:
-            return paths
+            return atom
         if not repeatable:
             raise self._refuse("nothing to repeat")
         if self._peek() in ("?", "+", "*", "{"):
             raise self._refuse("a repeat may not follow another (no lazy or possessive repeats)")
-        return _repeat(paths, low, high)
+        paths, length = atom
+        return _repeat(paths, low, high), min(length * high, _LONG)
 
     def _braces(self) -> tuple[int, int]:
         match = _BRACES.match(self.text, self.pos)
@@ -134,27 +154,28 @@ class _Parser:
         self.pos = match.end()
         return low, high
 
-    def _atom(self) -> tuple[int, bool]:
-        """One atom's paths, and whether a repeat may follow it."""
+    def _atom(self) -> tuple[tuple[int, int], bool]:
+        """One atom's paths and length, and whether a repeat may follow it."""
         c = self.text[self.pos]
         if c == "(":
             return self._group(), True
         if c == "[":
             self._class()
-            return 1, True
+            return (1, 1), True
         if c == "\\":
-            return 1, self._escape()
+            repeatable = self._escape()  # only `\\b` may not repeat, and it matches no character
+            return (1, 1 if repeatable else 0), repeatable
         if c in ("^", "$"):
             self.pos += 1
-            return 1, False
+            return (1, 0), False
         if c in ("*", "+", "?", "{"):
             raise self._refuse(f"nothing for '{c}' to repeat")
         if c in ("]", "}"):
             raise self._refuse(f"write a literal '{c}' as '\\{c}'")
         self.pos += 1  # a literal character, or `.`
-        return 1, True
+        return (1, 1), True
 
-    def _group(self) -> int:
+    def _group(self) -> tuple[int, int]:
         if not self.text.startswith("(?:", self.pos):
             if self._peek(1) == "?":
                 raise self._refuse(
@@ -164,12 +185,12 @@ class _Parser:
             raise self._refuse("write a group as (?:...); capturing groups are not allowed")
         start = self.pos
         self.pos += 3
-        paths = self._alternation()
+        bounds = self._alternation()
         if self._peek() != ")":
             self.pos = start
             raise self._refuse("unbalanced '('")
         self.pos += 1
-        return paths
+        return bounds
 
     def _escape(self) -> bool:
         """An escape outside a class; whether a repeat may follow it (not after `\\b`)."""
