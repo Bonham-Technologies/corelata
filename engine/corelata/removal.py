@@ -11,7 +11,8 @@ the rows are rolled back too; if the commit fails after them, the same command r
 the job (a missing file is no error). Either way one audit line on the `corelata.removal` logger
 records it: on success what went, with each storage prefix's object count; once any stored file
 was touched and the removal then failed, what went from storage, where it failed and what was not
-attempted (CRL-162). What goes:
+attempted (CRL-162). Each removal, and each one refused or failed once confirmed, is also an
+event on the access audit's `corelata.audit` logger (CRL-216, `corelata.audit_log`). What goes:
 
 - a source: its row and units, with every row that shares its stored file (a Coglossa export's
   guide), and the file's directory `projects/<project>/sources/<id>/`; the discoveries that read
@@ -35,6 +36,7 @@ from sqlalchemy import ColumnElement, Select, delete, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from corelata.audit_log import CLI_USER, Outcome, emit
 from corelata.schema import TERMINAL_STATES, DiscoveryState, RunState
 from corelata.service import ConflictError
 from corelata.storage import Storage, storage_call
@@ -340,15 +342,59 @@ def _audit_failure(progress: _Progress, error: BaseException) -> None:
     )
 
 
+SOURCE_ACTION = "source.remove"
+PROJECT_ACTION = "project.remove"
+
+
+def failure_outcome(error: BaseException) -> Outcome:
+    """A removal's failure as an access-audit outcome (CRL-216)."""
+    if isinstance(error, runs.NotFoundError):
+        return Outcome.NOT_FOUND
+    if isinstance(error, ConflictError):
+        return Outcome.REFUSED
+    return Outcome.ERROR
+
+
+def audit_event(
+    action: str,
+    outcome: Outcome,
+    removal: Removal | None = None,
+    *,
+    source: uuid.UUID | None = None,
+) -> None:
+    """The removal's access-audit event (CRL-216): its ids, and on success how much went."""
+    if removal is not None and not removal.whole_project:
+        source = removal.sources[0].id
+    counts: dict[str, int] = {}
+    if removal is not None and outcome is Outcome.ALLOWED:
+        counts = {
+            "sources": len(removal.sources),
+            "runs": len(removal.runs),
+            "discoveries": len(removal.discoveries),
+        }
+    emit(
+        action,
+        user=CLI_USER,
+        outcome=outcome,
+        project=removal.project_id if removal is not None else None,
+        source=source,
+        **counts,
+    )
+
+
 @contextlib.asynccontextmanager
-async def _audited() -> AsyncIterator[_Progress]:
+async def _audited(
+    action: str, expected: Removal | None, source: uuid.UUID | None = None
+) -> AsyncIterator[_Progress]:
     """Yield the removal's progress; on a failure, write the failure's audit line (if any file
-    was touched) and re-raise."""
+    was touched) and its access-audit event, and re-raise. A removal refused before its rows
+    went (under the lock) names the project and source of the plan the operator confirmed."""
     progress = _Progress()
     try:
         yield progress
     except BaseException as e:
         _audit_failure(progress, e)
+        audit_event(action, failure_outcome(e), progress.removal or expected, source=source)
         raise
 
 
@@ -362,7 +408,12 @@ async def delete_source(
 ) -> Removal:
     """Delete the source as the module says. `expected`: the plan the operator confirmed; if
     what would go differs from it now, nothing is deleted (ConflictError)."""
-    async with _audited() as progress, _lost_a_lock(), db.session() as s, s.begin():
+    async with (
+        _audited(SOURCE_ACTION, expected, source_id) as progress,
+        _lost_a_lock(),
+        db.session() as s,
+        s.begin(),
+    ):
         project_id = await s.scalar(select(SourceRow.project_id).where(SourceRow.id == source_id))
         if project_id is None:
             raise runs.NotFoundError(f"source {source_id} not found")
@@ -372,6 +423,7 @@ async def delete_source(
             s, storage, removal, with_runs=with_runs, expected=expected, progress=progress
         )
     _audit(removal, progress)
+    audit_event(SOURCE_ACTION, Outcome.ALLOWED, removal)
     return removal
 
 
@@ -379,12 +431,18 @@ async def delete_project(
     db: Database, storage: Storage, name: str, *, expected: Removal | None = None
 ) -> Removal:
     """Delete the project and everything in it, as the module says."""
-    async with _audited() as progress, _lost_a_lock(), db.session() as s, s.begin():
+    async with (
+        _audited(PROJECT_ACTION, expected) as progress,
+        _lost_a_lock(),
+        db.session() as s,
+        s.begin(),
+    ):
         project = await runs.find_project(s, name)
         await _lock_project(s, project.id)
         removal = await _project_removal(s, project)
         await _remove(s, storage, removal, with_runs=True, expected=expected, progress=progress)
     _audit(removal, progress)
+    audit_event(PROJECT_ACTION, Outcome.ALLOWED, removal)
     return removal
 
 
