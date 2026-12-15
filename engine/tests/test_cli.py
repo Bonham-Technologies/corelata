@@ -262,6 +262,9 @@ def test_fake_openai_command_binds_and_stops(monkeypatch):
     assert main(argv) == 0
     assert seen[1]._server.truncate_at == 4096  # CRL-211
     assert seen[1]._server.reported_window == 8192
+    assert seen[1]._server.cap_prompt_tokens is None
+    assert main(["fake-openai", "--port", "0", "--cap-prompt-tokens", "2048"]) == 0
+    assert seen[2]._server.cap_prompt_tokens == 2048  # CRL-239
 
 
 def test_run_out_pointing_at_a_file_is_usage_error_before_any_model_call(

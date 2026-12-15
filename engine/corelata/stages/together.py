@@ -16,14 +16,14 @@ async def calls_in_order[T](
     ctx: StageContext, model_key: str, calls: Sequence[Call[T]]
 ) -> list[asyncio.Task[T]]:
     """Each of `calls`, given a runner of the run's, run together with the others, at most the
-    `model_key` backend's `max_concurrency` at a time (each holds its slot through its retries
-    and its repair turn). Each records its calls into its own log; those records join the run's
-    log in the order of `calls`, so the trace and the usage are those of one call at a time
-    whatever order the replies arrive in. A call that fails cancels the others, and those not
-    yet sent end cancelled without being sent. Returns, once every call has ended, their tasks
-    in the order of `calls`: each has a result, an error or was cancelled (`first_failure`).
-    Cancelling the caller cancels every outstanding call and is raised once they have all
-    ended, their records still in the run's log."""
+    `model_key` backend's `max_concurrency` at a time (each holds its slot through its retries and
+    its repair turn). Each records its calls into its own log; those records and prompt sizes
+    (CRL-239) join the run's log in the order of `calls`, so the trace and the usage are those of
+    one call at a time whatever order the replies arrive in. A call that fails cancels the others,
+    and those not yet sent end cancelled without being sent. Returns, once every call has ended,
+    their tasks in the order of `calls`: each has a result, an error or was cancelled
+    (`first_failure`). Cancelling the caller cancels every outstanding call and is raised once they
+    have all ended, their records still in the run's log."""
     model = ctx.cfg.models[model_key]
     slots = asyncio.Semaphore(ctx.cfg.backends[model.backend].max_concurrency)
     logs = [CallLog(store_io=ctx.runner.log.store_io) for _ in calls]
@@ -51,9 +51,8 @@ async def calls_in_order[T](
         try:
             await settle(tasks)
         finally:
-            for log in logs:
-                for record in log.records:
-                    ctx.runner.log.add(record)
+            for log in logs:  # records and prompt sizes (CRL-239), in order
+                ctx.runner.log.merge(log)
     return tasks
 
 

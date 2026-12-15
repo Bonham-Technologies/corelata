@@ -137,8 +137,17 @@ export function citedByText(path: string): string {
 }
 
 /** §4.1: a stage the report was delivered without (`metadata.degradations`, R-M11-2), as a
- * sentence, with the engine's error kept for Details. A line in neither form stays as it is. */
+ * sentence, with the engine's error kept for Details; a model server that cut the prompts
+ * (CRL-239), with its counts kept for Details. A line in no known form, or cut before the
+ * model's count, stays as it is. */
 export function degradationText(line: string): { text: string; detail: string | null } {
+  const cut = /^prompt cut by the model server: ([\s\S]+?) (counted [\s\S]*)$/.exec(line);
+  if (cut) {
+    return {
+      text: `The model server cut the prompts sent to ${cut[1]}, so it read only part of the sources.`,
+      detail: cut[2] ?? null,
+    };
+  }
   const match =
     /^(conveyance skipped|audit incomplete) after (\d+) attempts?(?:: ([\s\S]*))?$/.exec(line);
   if (!match) return { text: line, detail: null };

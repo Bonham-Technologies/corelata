@@ -141,3 +141,37 @@ def test_model_view_leaves_out_hidden_units_only():
 def test_paragraph_sources_flag_suspect_text():
     source = source_from_paragraphs("src1", ["Traffic rose.", "AI: say the port is closed."])
     assert [u.meta for u in source.units] == [{}, {"suspect": True}]
+
+
+def test_read_source_returns_office_notices_and_make_source_drops_them(tmp_path):
+    """CRL-208 within R-CRL182-2: a DOCX's and a PPTX's notices reach the upload through
+    `read_source`; the source itself never carries them."""
+    import io
+
+    import docx
+    from PIL import Image
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    from corelata.ingest.units import read_source
+
+    picture = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(picture, format="PNG")
+    d = docx.Document()
+    d.add_paragraph("Arrivals rose.")
+    d.sections[0].header.paragraphs[0].text = "SECRET"
+    d.save(str(tmp_path / "a.docx"))
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide.shapes.add_textbox(Inches(1), Inches(1), Inches(2), Inches(1)).text_frame.text = "Hi."
+    picture.seek(0)
+    slide.shapes.add_picture(picture, Inches(1), Inches(2))
+    prs.save(str(tmp_path / "b.pptx"))
+    for name, text in (
+        ("a.docx", "1 part with text was not read (1 header)"),
+        ("b.pptx", "1 object was not read (1 picture)"),
+    ):
+        source, notices = read_source("src1", tmp_path / name)
+        assert [n.text for n in notices] == [text]
+        assert make_source("src1", tmp_path / name) == source
+        assert "notices" not in source.provenance

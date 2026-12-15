@@ -100,7 +100,7 @@ async def test_a_healthy_installation(tmp_path, server, monkeypatch, pg_url):
     )
     names = [c.name for c in report.checks]
     assert names.index("model fake-model auditor schema") == names.index("model fake-model") + 1
-    assert "0013" in checks["database"].message
+    assert "0014" in checks["database"].message
     assert f":{make_url(pg_url).password}@" not in checks["database"].message  # redacted
 
 
@@ -978,7 +978,7 @@ async def test_only_the_auditors_model_gets_the_auditor_probe(tmp_path, server, 
     ]
 
 
-async def test_a_none_model_gets_the_auditor_probe_with_the_schema_in_the_prompt(tmp_path):
+async def test_a_none_model_gets_the_auditor_probe_with_the_schema_after_the_input(tmp_path):
     backend = FakeBackend()
     path = _config(
         tmp_path,
@@ -998,8 +998,10 @@ async def test_a_none_model_gets_the_auditor_probe_with_the_schema_in_the_prompt
     ping, probe, window = backend.requests
     assert window.schema_name == "WindowEcho"
     assert probe.schema_name == "AuditByRule" and probe.structured_output is StructuredOutput.NONE
-    assert "matches this JSON Schema" in probe.messages[0].content
-    assert '"AuditFindings"' in probe.messages[0].content
+    # CRL-247: spelled out after the input, as a run's auditor request has it
+    assert "matches this JSON Schema" in probe.messages[1].content
+    assert '"AuditFindings"' in probe.messages[1].content
+    assert "JSON Schema" not in probe.messages[0].content
 
 
 async def test_a_none_model_that_returns_the_wrong_json_is_told_to_pick_another(tmp_path):

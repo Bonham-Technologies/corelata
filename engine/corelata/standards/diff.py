@@ -32,6 +32,8 @@ class PackDiff(BaseModel):
     lexicon: list[FieldChange]
     tone_changed: bool
     format: list[FieldChange]
+    # CRL-231: the profile's settings, which the pack's dump leaves out at their defaults
+    settings: list[FieldChange] = []
 
     @property
     def empty(self) -> bool:
@@ -44,6 +46,7 @@ class PackDiff(BaseModel):
             or self.lexicon
             or self.tone_changed
             or self.format
+            or self.settings
         )
 
 
@@ -94,6 +97,15 @@ def _changes(a: BaseModel, b: BaseModel) -> list[FieldChange]:
     return out
 
 
+def _settings(pack: ResolvedPack) -> dict[str, Any]:
+    """The profile's settings, at their defaults too: the review rules (CRL-139) and the figure
+    check (CRL-212)."""
+    return {
+        "review": pack.review.model_dump(mode="json"),
+        "figure_check": pack.figure_check.value,
+    }
+
+
 def diff_packs(
     left: ResolvedPack, right: ResolvedPack, *, left_name: str, right_name: str
 ) -> PackDiff:
@@ -120,7 +132,14 @@ def diff_packs(
         lexicon=_changes(left.lexicon, right.lexicon),
         tone_changed=left.tone != right.tone,
         format=_changes(left.format, right.format),
+        settings=_settings_changes(left, right),
     )
+
+
+def _settings_changes(left: ResolvedPack, right: ResolvedPack) -> list[FieldChange]:
+    out: list[FieldChange] = []
+    _diff_values("", _settings(left), _settings(right), out)
+    return out
 
 
 def _change_line(c: FieldChange) -> str:
@@ -159,6 +178,7 @@ def format_diff(
         ("template", diff.template),
         ("lexicon", diff.lexicon),
         ("format", diff.format),
+        ("settings", diff.settings),
     ):
         if changes:
             out.append(f"{title}:")

@@ -9,12 +9,14 @@ import logging
 import uuid
 from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import (
     Row,
     Text,
     and_,
+    bindparam,
+    case,
     cast,
     delete,
     func,
@@ -54,6 +56,7 @@ from corelata.schema import (
     Verdict,
     split_ref,
 )
+from corelata.schema.coverage import COVERAGE
 from corelata.store.db import error_reason
 from corelata.store.models import (
     AuditFindingRow,
@@ -136,6 +139,38 @@ async def get_project(s: AsyncSession, project_id: uuid.UUID) -> Project:
 
 async def list_projects(s: AsyncSession) -> list[Project]:
     return list(await s.scalars(select(Project).order_by(Project.created_at, Project.name)))
+
+
+class ProjectAccess(NamedTuple):
+    """The project a project, run or discovery id leads to, and its stored `groups` as stored:
+    read through `corelata.groups.stored_groups`, which fails closed (CRL-214)."""
+
+    project_id: uuid.UUID
+    groups: Any
+
+
+async def project_access(s: AsyncSession, project_id: uuid.UUID) -> ProjectAccess | None:
+    """None for an unknown project; one statement, the groups column alone."""
+    query = select(Project.id, Project.groups).where(Project.id == project_id)
+    row = (await s.execute(query)).first()
+    return None if row is None else ProjectAccess(row.id, row.groups)
+
+
+async def run_access(s: AsyncSession, run_id: uuid.UUID) -> ProjectAccess | None:
+    """The run's project and its groups (one join); None for an unknown run."""
+    query = (
+        select(Project.id, Project.groups)
+        .join(Run, Run.project_id == Project.id)
+        .where(Run.id == run_id)
+    )
+    row = (await s.execute(query)).first()
+    return None if row is None else ProjectAccess(row.id, row.groups)
+
+
+async def set_project_groups(s: AsyncSession, project_id: uuid.UUID, groups: list[str]) -> None:
+    """Restrict the project to `groups` (already cleaned); an empty list opens it (NULL)."""
+    await get_project(s, project_id)
+    await s.execute(update(Project).where(Project.id == project_id).values(groups=groups or None))
 
 
 # A return whose revision ended in one of these produced no report, so the run is to review
@@ -748,24 +783,36 @@ async def add_stage(s: AsyncSession, run_id: uuid.UUID, ordinal: int, result: St
     await s.flush()
 
 
-async def load_stages(s: AsyncSession, run_id: uuid.UUID) -> list[StageResult]:
-    rows = await s.scalars(
-        select(StageResultRow)
+async def load_stages(
+    s: AsyncSession, run_id: uuid.UUID, *, with_coverage: bool = True
+) -> list[StageResult]:
+    """`with_coverage=False`: each output without its `coverage` key (CRL-219), which the
+    database drops: a report run's `rendering` output lists every passage of every source there
+    (CRL-213), up to `ingest.max_units_per_source` entries a source, which the progress page and
+    the trace never show (the trace summary's counts come from `records.coverage_counts`)."""
+    output = StageResultRow.output
+    if not with_coverage:  # a failed stage's output is JSON `null`, which `-` refuses
+        output = case(
+            (
+                func.jsonb_typeof(output) == "object",
+                output.op("-")(bindparam("drop", COVERAGE, type_=Text)),
+            ),
+            else_=output,
+        )
+    rows = await s.execute(
+        select(
+            StageResultRow.stage,
+            StageResultRow.iteration,
+            StageResultRow.ok,
+            output.label("output"),
+            StageResultRow.error,
+            StageResultRow.started_at,
+            StageResultRow.finished_at,
+        )
         .where(StageResultRow.run_id == run_id)
         .order_by(StageResultRow.ordinal)
     )
-    return [
-        StageResult(
-            stage=r.stage,
-            iteration=r.iteration,
-            ok=r.ok,
-            output=r.output,
-            error=r.error,
-            started_at=r.started_at,
-            finished_at=r.finished_at,
-        )
-        for r in rows
-    ]
+    return [StageResult(**r._mapping) for r in rows]
 
 
 async def add_drafts(
