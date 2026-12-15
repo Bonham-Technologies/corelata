@@ -103,13 +103,17 @@ def request_messages(
     system: str, payload: dict[str, Any], model: ModelConfig, schema: dict[str, Any]
 ) -> list[ChatMessage]:
     """The first turn of a structured call: the system prompt and the input. A server that does
-    not enforce the schema (`json_object`, `none`) gets it spelled out in the system prompt."""
+    not enforce the schema (`json_object`, `none`) gets it spelled out after the input, in the
+    same user message: a schema built per call (the auditor's names the draft's claims and cited
+    units) then changes only the end of the request, and a server that caches prompt prefixes
+    reuses the system prompt and the input's stable keys from one call to the next (CRL-247)."""
+    user = render_input(payload)
     if model.structured_output is not StructuredOutput.JSON_SCHEMA:
         spelled = json.dumps(schema, ensure_ascii=False)
-        system += f"\n\nRespond with one JSON object that matches this JSON Schema:\n{spelled}"
+        user += f"\n\nRespond with one JSON object that matches this JSON Schema:\n{spelled}"
     return [
         ChatMessage(role="system", content=system),
-        ChatMessage(role="user", content=render_input(payload)),
+        ChatMessage(role="user", content=user),
     ]
 
 
@@ -225,7 +229,8 @@ class AgentRunner:
         schema: dict[str, Any] | None = None,
     ) -> M:
         """A caller may send a stricter schema than the type it parses with (the writer's unit
-        enum, R-M12-8): `schema` replaces `output_type`'s in the request and the system prompt."""
+        enum, R-M12-8): `schema` replaces `output_type`'s in the request and, for a server that
+        does not enforce it, in the user message."""
         model = self.cfg.models[model_key]
         backend = self._backends[model.backend]
         prompt = self.prompts.render(prompt_id, **prompt_vars)

@@ -672,16 +672,17 @@ async def test_a_server_that_caps_prompts_is_named_once_at_the_end_of_the_degrad
     skipped, cut = rec.report.metadata.degradations
     assert skipped.startswith("conveyance skipped after 2 attempts")
     # every prompt over 2048 estimated tokens is counted at the cap, under half its estimate:
-    # the writer's, the auditor's and the conveyor's repair turns (its first turn is under 2048)
+    # the writer's, the auditor's and all four of the conveyor's turns (its v6 prompt, CRL-247,
+    # puts its first turn over 2048 too)
     ests = [
         (b + 3) // 4
         for t in ("writer", "conveyor", "auditor")
         for b in _sent_bytes(fake_backend, t)
     ]
     over = [e for e in ests if e > 2048]
-    assert len(over) == 4
+    assert len(over) == 6
     assert cut == (
-        f"{PROMPT_CUT}: model-a counted ~1024 tokens on 4 prompts of {min(over)}+ tokens; "
+        f"{PROMPT_CUT}: model-a counted ~1024 tokens on 6 prompts of {min(over)}+ tokens; "
         "raise the server's context length"
     )
     files = render_outputs(rec, load_pack("icd203-base"), with_claim_ids=False, formats=["md"])
@@ -695,7 +696,8 @@ async def test_a_capped_server_alone_turns_a_clean_report_findings_open(
     rec = await run(cfg=make_config(roles=ONE_MODEL))
     assert rec.status is ReportStatus.FINDINGS_OPEN and rec.report.metadata.open_findings == []
     [cut] = rec.report.metadata.degradations
-    assert cut.startswith(f"{PROMPT_CUT}: model-a counted ~1024 tokens on 2 prompts of ")
+    # the writer's, the conveyor's and the auditor's prompts
+    assert cut.startswith(f"{PROMPT_CUT}: model-a counted ~1024 tokens on 3 prompts of ")
     fake_backend.cap_prompt_tokens = None
     uncapped = await run(cfg=make_config(roles=ONE_MODEL))
     assert uncapped.status is ReportStatus.CLEAN and uncapped.report.metadata.degradations == []

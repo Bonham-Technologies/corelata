@@ -32,9 +32,11 @@ amendment beside CRL-137's.
 - The release measurement (prefix-cache hit rate or revision latency on a vLLM or llama.cpp
   server, before and after) is a release rehearsal step, as for CRL-170: post it on the release
   ticket with the other real-server numbers. — CRL-225
-- With `structured_output` `json_object` or `none`, the auditor's by-rule schema is spelled in its
+- ~~With `structured_output` `json_object` or `none`, the auditor's by-rule schema is spelled in its
   system prompt and its `UnitRef` and `ClaimId` enums name the draft's cited units and claims, so
   two audit passes differ inside the system prompt and share only its start. Moving the spelled
-  schema after the payload would change every role's request in those modes. — CRL-247
-- The conveyor's prompt shows its findings paragraph only when it has findings, and its payload
-  puts `draft` first, so its passes share little; it was outside this ticket. — CRL-247
+  schema after the payload would change every role's request in those modes.~~ — CRL-247 (every
+  role's spelled schema now follows the input in the user message)
+- ~~The conveyor's prompt shows its findings paragraph only when it has findings, and its payload
+  puts `draft` first, so its passes share little; it was outside this ticket.~~ — CRL-247
+  (`conveyor/v6`, its payload's stable keys first)

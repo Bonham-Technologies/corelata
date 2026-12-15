@@ -154,12 +154,16 @@ async def run_conveyor(
             "indicators": ctx.pack.indicators,
             "hypotheses_matrix": ctx.pack.hypotheses_matrix,
         },
+        # CRL-247: what is the same on every pass of a run comes first and the draft, its
+        # findings and the iteration last, so a server that caches prompt prefixes reuses the
+        # template and the rules from one pass to the next; `conveyor/v6` reads the same on
+        # every pass and describes the inputs in this order
         payload={
             "task": "conveyor",
-            "draft": draft.model_dump(),
             "template": ctx.pack.template.model_dump(),
             "rules": [r.model_dump() for r in ctx.pack.rules_for("conveyor")],
             "tone": ctx.pack.tone,
+            "draft": draft.model_dump(),
             "findings": [f.model_dump() for f in findings],
             "iteration": iteration,
         },

@@ -13,7 +13,7 @@ from corelata.llm.agent import (
     extract_json,
     request_messages,
 )
-from corelata.llm.payload import render_input
+from corelata.llm.payload import parse_input, render_input
 from corelata.llm.types import PermanentBackendError, TransientBackendError
 from corelata.schema import LLMCallRecord
 from corelata.testing.synthetic import synthetic_prompt_tokens
@@ -80,7 +80,9 @@ async def test_store_io_false_omits_request_and_response(make_runner):
     assert rec.request is None and rec.response is None
 
 
-async def test_json_object_mode_describes_schema_in_prompt(make_runner, make_config, fake_backend):
+async def test_json_object_mode_describes_schema_after_the_input(
+    make_runner, make_config, fake_backend
+):
     cfg = make_config(
         models={
             "model-a": {"backend": "fake", "context_window": 32768, "structured_output": "none"},
@@ -88,7 +90,9 @@ async def test_json_object_mode_describes_schema_in_prompt(make_runner, make_con
         }
     )
     await _run(make_runner(cfg))
-    assert "JSON Schema" in fake_backend.requests[0].messages[0].content
+    system, user = fake_backend.requests[0].messages
+    assert "JSON Schema" not in system.content
+    assert user.content.index("JSON Schema") > user.content.index("INPUT_JSON:")  # CRL-247
 
 
 async def test_invalid_output_is_repaired_once(make_runner, fake_backend):
@@ -193,11 +197,19 @@ def test_request_messages_spell_out_the_schema_only_when_the_server_does_not_enf
         ("system", "sys"),
         ("user", render_input(PAYLOAD)),
     ]
-    loose = model.model_copy(update={"structured_output": StructuredOutput.JSON_OBJECT})
-    assert request_messages("sys", PAYLOAD, loose, schema)[0].content == (
-        "sys\n\nRespond with one JSON object that matches this JSON Schema:\n"
-        + json.dumps(schema, ensure_ascii=False)
-    )
+    for mode in (StructuredOutput.JSON_OBJECT, StructuredOutput.NONE):
+        loose = model.model_copy(update={"structured_output": mode})
+        # CRL-247: after the input, so the system prompt and the input's first keys are the same
+        # bytes in every call of a role whose schema changes from call to call (the auditor's)
+        system, user = request_messages("sys", PAYLOAD, loose, schema)
+        assert (system.role, system.content) == ("system", "sys")
+        assert (user.role, user.content) == (
+            "user",
+            render_input(PAYLOAD)
+            + "\n\nRespond with one JSON object that matches this JSON Schema:\n"
+            + json.dumps(schema, ensure_ascii=False),
+        )
+        assert parse_input([m.model_dump() for m in (system, user)]) == PAYLOAD
 
 
 async def test_run_sends_the_request_build_request_makes(make_runner, fake_backend):
@@ -222,7 +234,7 @@ async def test_run_sends_the_given_schema_and_parses_with_the_type(make_runner, 
     loose = runner.cfg.models["model-a"].model_copy(
         update={"structured_output": StructuredOutput.JSON_OBJECT}
     )
-    assert json.dumps(stricter) in request_messages("s", PAYLOAD, loose, stricter)[0].content
+    assert json.dumps(stricter) in request_messages("s", PAYLOAD, loose, stricter)[1].content
 
 
 def _bytes(request) -> int:

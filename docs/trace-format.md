@@ -244,6 +244,13 @@ A run from the CRL-206 release on records `writer` version 10 and `auditor` vers
 `lexicon`, `value_statement` and `prior_reports` before `draft` and `cited_units`. The keys are the
 same; only their order and the prompt text differ from an older trace's.
 
+A run from the CRL-247 release on records `conveyor` version 6 in `prompt_versions`: the
+conveyor's prompt reads the same on every pass, and its payload lists `template`, `rules` and
+`tone` before `draft`, `findings` and `iteration`. Under `structured_output` `json_object` or
+`none`, every request's spelled-out schema ("Respond with one JSON object that matches this JSON
+Schema: ...") is at the end of the user message, after `INPUT_JSON`, where an older trace has it at
+the end of the system message.
+
 Renders number the sources in `sources[]` order and cite them by that number in superscript after
 each paragraph or item whose claims cite their units.
 
