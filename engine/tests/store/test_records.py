@@ -9,6 +9,7 @@ from corelata.store import records, runs
 from corelata.testing.sources import coglossa_source, text_source
 from corelata.trace import TraceError, UnitCount, claim_provenance, run_trace, unit_count
 from tests.stages.conftest import PORT
+from tests.test_ranker import ranked_config
 
 STATEMENT = "Varna port capacity expansion matters to shippers"
 
@@ -138,6 +139,25 @@ async def test_review_reads_of_a_run_without_a_report_or_findings(db, run):
         await service.get_findings(db, unknown)
     with pytest.raises(runs.NotFoundError, match=f"run {unknown} not found"):
         await service.get_claim_provenance(db, unknown, "c0")
+
+
+async def test_the_trace_gives_each_ranked_unit_its_first_line(db, run):
+    """CRL-233: the trace's ranked units carry their first lines, read from those units alone,
+    as the record loaded whole gives them."""
+    rid = uuid.uuid4()
+    sources = [text_source("src1", *PORT), text_source("src2", "Shippers welcomed Varna.")]
+    record = await run(*sources, cfg=ranked_config(), run_id=str(rid))
+    run_id, source_ids = await _rows_for(db, record, sources)
+    async with db.session() as s, s.begin():
+        row = await runs.get_run(s, run_id, lock=True)
+        await records.save_outcome(s, row, record, source_ids=source_ids)
+    whole = await service.get_run_record(db, run_id, with_io=False)
+    trace = await service.get_run_trace(db, run_id)
+    assert trace == run_trace(whole)
+    ranking = trace.summary.ranking
+    assert ranking is not None and ranking.gate_units
+    texts = {f"{x.id}/{u.id}": u.text for x in sources for u in x.units}
+    assert [u.first_line for u in ranking.gate_units] == [texts[u.ref] for u in ranking.gate_units]
 
 
 async def test_the_trace_counts_units_and_a_claim_reads_only_its_evidence(db, run):

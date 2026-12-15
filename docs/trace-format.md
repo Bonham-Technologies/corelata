@@ -385,9 +385,11 @@ The writer's input carries those units like any other (`ref`, `text`, `locator`,
 writer read in full (units of digested sources the writer knew only from their digests stay
 exempt). The trace summary's `ranking` (`corelata trace`, the review screen's Process tab under
 "Passages chosen by <model>") holds the `ranking` output with `gate_units` and `writer_units`,
-the last completed gating and drafting stages' `ranked_units`. A run without a ranker, a check
-run and a discovery have no `ranking` stage, no `ranked_units` key and no `ranking` in the
-summary; their units are chosen by lexical overlap exactly as before.
+the last completed gating and drafting stages' `ranked_units`, each with `first_line` (CRL-233):
+the unit's first non-blank line, whitespace collapsed, cut at 160 characters with an ellipsis,
+absent when the unit is not found or blank. Only the summary has it, never a stage's output. A
+run without a ranker, a check run and a discovery have no `ranking` stage, no `ranked_units` key
+and no `ranking` in the summary; their units are chosen by lexical overlap exactly as before.
 
 ## Source coverage
 

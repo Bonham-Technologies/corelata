@@ -53,6 +53,7 @@ from corelata.schema import (
     Usage,
 )
 from corelata.schema.coverage import PassageView, SourcePassages
+from corelata.schema.ranking import ranked_refs, ranking_of
 from corelata.schema.review import accept_blockers, disputed_findings, marks_view
 from corelata.stages.marking import missing_marking_errors
 from corelata.stages.stated import statement_errors
@@ -62,7 +63,13 @@ from corelata.storage import Storage, StorageError, display_name, safe_filename,
 from corelata.store import discoveries, records, runs
 from corelata.store.db import Database, error_reason
 from corelata.store.models import Project, ReviewEvent, Run, SourceRow
-from corelata.trace import ClaimProvenance, RunTrace, report_claim_provenance, run_trace
+from corelata.trace import (
+    ClaimProvenance,
+    RunTrace,
+    ranked_texts,
+    report_claim_provenance,
+    run_trace,
+)
 
 log = logging.getLogger("corelata.service")
 
@@ -1225,7 +1232,11 @@ async def get_run_trace(db: Database, run_id: uuid.UUID) -> RunTrace:
     async with db.session() as s:
         record = await records.load_record(s, run_id, with_io=False, with_units=False)
         units = await records.unit_counts(s, run_id)
-    return await asyncio.to_thread(run_trace, record, units)
+        # CRL-233: the units the ranking lists alone, for their first lines
+        ranking = ranking_of(record.stages)
+        refs = ranked_refs(ranking)
+        sources = await records.load_sources(s, run_id, refs=refs) if refs else []
+    return await asyncio.to_thread(run_trace, record, units, ranked_texts(ranking, sources))
 
 
 async def source_passages(
