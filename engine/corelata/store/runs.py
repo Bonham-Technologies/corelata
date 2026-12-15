@@ -9,7 +9,7 @@ import logging
 import uuid
 from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import (
     Row,
@@ -136,6 +136,38 @@ async def get_project(s: AsyncSession, project_id: uuid.UUID) -> Project:
 
 async def list_projects(s: AsyncSession) -> list[Project]:
     return list(await s.scalars(select(Project).order_by(Project.created_at, Project.name)))
+
+
+class ProjectAccess(NamedTuple):
+    """The project a project, run or discovery id leads to, and its stored `groups` as stored:
+    read through `corelata.groups.stored_groups`, which fails closed (CRL-214)."""
+
+    project_id: uuid.UUID
+    groups: Any
+
+
+async def project_access(s: AsyncSession, project_id: uuid.UUID) -> ProjectAccess | None:
+    """None for an unknown project; one statement, the groups column alone."""
+    query = select(Project.id, Project.groups).where(Project.id == project_id)
+    row = (await s.execute(query)).first()
+    return None if row is None else ProjectAccess(row.id, row.groups)
+
+
+async def run_access(s: AsyncSession, run_id: uuid.UUID) -> ProjectAccess | None:
+    """The run's project and its groups (one join); None for an unknown run."""
+    query = (
+        select(Project.id, Project.groups)
+        .join(Run, Run.project_id == Project.id)
+        .where(Run.id == run_id)
+    )
+    row = (await s.execute(query)).first()
+    return None if row is None else ProjectAccess(row.id, row.groups)
+
+
+async def set_project_groups(s: AsyncSession, project_id: uuid.UUID, groups: list[str]) -> None:
+    """Restrict the project to `groups` (already cleaned); an empty list opens it (NULL)."""
+    await get_project(s, project_id)
+    await s.execute(update(Project).where(Project.id == project_id).values(groups=groups or None))
 
 
 # A return whose revision ended in one of these produced no report, so the run is to review

@@ -808,7 +808,7 @@ veraPDF under both flavours (`make pdf-validate`).
 - `GET /packs`, `GET /packs/{name}/resolved?profile=`, `GET /packs/{name}/validate`
 - `GET /system/doctor`, `GET /api/openapi.json` (behind auth)
 
-Auth: `none` or `trusted_header` (`X-Remote-User`), as Coglossa. The API never calls models except `doctor`.
+Auth: `none` or `trusted_header` (`X-Remote-User`), as Coglossa; with `trusted_header`, project groups (CRL-214, below) may restrict who reads each project. The API never calls models except `doctor`.
 
 M4a amendments: every route is mounted under `/api` (`/api/projects`, …), as in Coglossa, so the
 SPA owns every other path. Added: `GET /api/system/info` (version, auth mode, caller, whether the
@@ -888,9 +888,23 @@ text, in the coverage's order. A run or source with no recorded coverage is a 40
 route names a list that does not exist, whatever the run's state. The engine computes the
 coverage at delivery with no model call (`docs/trace-format.md`, "Source coverage").
 
+CRL-214 amendment (project groups): with `auth.groups_header` set (`trusted_header` only), a
+project may name groups, and only a caller whose proxy-set groups header (split on
+`auth.groups_delimiter`, default `,`) names one of them, or one of `auth.admin_groups`, reads it.
+A project with none is open to every signed-in user, and every project existing before the
+setting is such a project (`project.groups`, migration 0014, add-only). Every route that names a
+project, source, run, report, trace, claim, mark, event stream or discovery, by path, query or
+body id, answers a caller who cannot read the project exactly as it answers an unknown id (404,
+the same text), before anything else the route checks; `GET /projects` leaves the project out.
+`POST /projects` takes `groups` (only the caller's own unless they are an admin; 422 while the
+setting is unset) and `ProjectView` carries them; `corelata project-groups` sets them for the
+operator. The checks sit in the API (`corelata_api/access.py`); the CLI is the operator's and is
+never filtered. A missing groups header means no groups, not 401. Unset, no route reads the
+header or looks an id up for it, and every answer is as before. Rulings: `docs/crl-214-followups.md`.
+
 ### §10.2 CLI
 
-`corelata ingest`, `discover`, `run`, `report`, `trace`, `review`, `pack validate|show|diff`, `profile extract`, `doctor`, `fake-openai`, `migrate`, `worker`. `corelata run` can execute in-process without Postgres for M1 (results written to a directory), and against the database from M3. With `--project NAME` (M3) `run` and `discover` ingest their inputs into the project and queue the work; `ingest`, `status`, `cancel`, `review`, `export`, `migrate`, `worker` and `doctor` complete the queued surface. `sources`, `delete-source` and `delete-project` (CRL-125) let an operator remove a source added by mistake, or a project; the web app and the API have no delete.
+`corelata ingest`, `discover`, `run`, `report`, `trace`, `review`, `pack validate|show|diff`, `profile extract`, `doctor`, `fake-openai`, `migrate`, `worker`. `corelata run` can execute in-process without Postgres for M1 (results written to a directory), and against the database from M3. With `--project NAME` (M3) `run` and `discover` ingest their inputs into the project and queue the work; `ingest`, `status`, `cancel`, `review`, `export`, `migrate`, `worker` and `doctor` complete the queued surface. `sources`, `delete-source` and `delete-project` (CRL-125) let an operator remove a source added by mistake, or a project; the web app and the API have no delete. `project-groups PROJECT [--set GROUP ... | --clear]` (CRL-214) prints, sets or clears the groups a project is restricted to.
 
 M12 amendment (CRL-27): `doctor`'s backend check reports how many models the server serves and,
 for each configured model on that backend, whether it is served; a missing model's fix names up
@@ -1045,7 +1059,7 @@ database: {url_env: CORELATA_DATABASE_URL}
 storage: {kind: local, path: /data/files}
 worker: {concurrency: 2, stalled_after_s: 900, job_retention_days: 30, discovery_deadline_s: 600, discovery_start_deadline_s: 3600}
 api: {max_upload_mb: 200, progress_poll_s: 1.0, render_cache_mb: 64, web_dir: /app/web}
-auth: {mode: trusted_header, header: X-Remote-User}
+auth: {mode: trusted_header, header: X-Remote-User}   # CRL-214: groups_header, groups_delimiter, admin_groups
 integrations:
   coglossa: {base_url: http://coglossa-api:8080, api_key_env: CORELATA_COGLOSSA_KEY}   # optional
 ```
@@ -1188,7 +1202,9 @@ M6 may slip past the first customer deployment.
   ordering it: the engine sets the banner to the most restrictive marking of the run's sources,
   the earlier reports the writer reads and, on a return's rerun, the returned report (§6.4). Still out of scope: portion marks (CRL-169
   phase 2), derivative-classification reasoning, and combining dissemination controls.
-- User management, billing, cost estimation.
+- User management, billing, cost estimation. Narrowed by CRL-214 (owner's approval, 2026-12-10):
+  project groups read from the sign-in proxy's header restrict who reads a project (§10.1); Corelata
+  still stores no users, passwords, roles or per-user grants.
 - Live collection or search.
 - Bundled models.
 - ~~Extraction of the shared Coglossa/Corelata foundation package (after both products are

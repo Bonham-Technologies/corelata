@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from corelata import __version__
 from corelata.config import CorelataConfig, WorkerConfig, config_hash
 from corelata.exports import dump_json
+from corelata.groups import GroupsError, clean_groups, stored_groups
 from corelata.ingest.base import MAX_UNITS, IngestError
 from corelata.ingest.coglossa import load_coglossa_export
 from corelata.ingest.ocr import OcrSettings
@@ -241,10 +242,18 @@ async def create_project(db: Database, name: str) -> uuid.UUID:
         return (await runs.get_or_create_project(s, name)).id
 
 
-async def new_project(db: Database, name: str) -> Project:
-    """`POST /api/projects`: a new project; an existing name is a conflict. (The CLI's
-    `create_project` reuses an existing name instead: `run --project NAME` means "that project,
-    created if needed".)"""
+def clean_project_groups(values: list[str], delimiter: str) -> list[str]:
+    """`groups.clean_groups`, a bad name refused as an invalid request (CRL-214)."""
+    try:
+        return clean_groups(values, delimiter)
+    except GroupsError as e:
+        raise InvalidRequestError(str(e)) from None
+
+
+async def new_project(db: Database, name: str, groups: list[str] | None = None) -> Project:
+    """`POST /api/projects`: a new project, restricted to `groups` (already cleaned, CRL-214)
+    when given; an existing name is a conflict. (The CLI's `create_project` reuses an existing
+    name instead: `run --project NAME` means "that project, created if needed".)"""
     name = name.strip()
     if not name:
         raise InvalidRequestError("a project needs a name")
@@ -252,7 +261,7 @@ async def new_project(db: Database, name: str) -> Project:
         raise InvalidRequestError("a project name is at most 200 characters")
     try:
         async with db.session() as s, s.begin():
-            project = Project(name=name)
+            project = Project(name=name, groups=groups or None)
             s.add(project)
             await s.flush()
     except IntegrityError as e:
@@ -278,6 +287,41 @@ async def project_of(
         return None
     async with db.session() as s:
         return await s.scalar(query)
+
+
+async def access_of(
+    db: Database,
+    *,
+    project_id: uuid.UUID | None = None,
+    run_id: uuid.UUID | None = None,
+    discovery_id: uuid.UUID | None = None,
+) -> runs.ProjectAccess | None:
+    """The project a project, run or discovery id leads to, with its stored groups; None for an
+    unknown id (CRL-214). One statement."""
+    async with db.session() as s:
+        if project_id is not None:
+            return await runs.project_access(s, project_id)
+        if run_id is not None:
+            return await runs.run_access(s, run_id)
+        assert discovery_id is not None
+        return await discoveries.access(s, discovery_id)
+
+
+async def set_project_groups(
+    db: Database, name: str, values: list[str] | None, delimiter: str
+) -> list[str] | None:
+    """`corelata project-groups` (CRL-214): restrict the project named `name` to `values`, or
+    open it to everyone with None or an empty list; with `values` None the groups are only
+    read. Returns the project's groups after; None when the stored value is not a list of
+    group names, which only admins can then open (fails closed)."""
+    async with db.session() as s, s.begin():
+        project = await runs.find_project(s, name)
+        if values is not None:
+            cleaned = clean_project_groups(values, delimiter)
+            await runs.set_project_groups(s, project.id, cleaned)
+            return cleaned
+        stored = stored_groups(project.groups)
+        return None if stored is None else sorted(stored)
 
 
 async def project_id_by_name(db: Database, name: str) -> uuid.UUID:
@@ -357,14 +401,24 @@ async def edit_source(
     project_id: uuid.UUID,
     source_id: uuid.UUID,
     changes: Mapping[str, str],
+    *,
+    hide_other_projects: bool = False,
 ) -> SourceRow:
     """`PATCH /api/projects/{id}/sources/{sid}` and `corelata source set` (CRL-138): set the
     fields of what the analyst states about the source that `changes` names, an empty value
-    clearing one; the others stay. A run already queued keeps what it was queued with."""
+    clearing one; the others stay. A run already queued keeps what it was queued with. With
+    `hide_other_projects` (project groups on, CRL-214) an unknown source answers as one of
+    another project does, so the answer never says that a source the caller cannot see
+    exists."""
     given = await check_statement(cfg, changes)
     async with db.session() as s, s.begin():
-        row = await runs.get_source(s, source_id, lock=True)
-        if row.project_id != project_id:
+        try:
+            row: SourceRow | None = await runs.get_source(s, source_id, lock=True)
+        except runs.NotFoundError:
+            if not hide_other_projects:
+                raise
+            row = None
+        if row is None or row.project_id != project_id:
             raise runs.NotFoundError(f"source {source_id} not in project {project_id}")
         return await runs.set_source_statement(s, source_id, _restated(row, given))
 
