@@ -598,6 +598,16 @@ earlier version still reads at iteration 0 only. The auditor's payload lists `ru
 `auditor/v6` with its input sentences in that order. Every earlier version renders byte for byte
 as before (R-CRL206-1 to 3, `docs/crl-206-followups.md`).
 
+CRL-247 amendment (cache-friendly order for the conveyor, and for every role under `json_object`
+and `none`): a server that does not enforce the schema gets it spelled out after the input, at the
+end of the user message, not at the end of the system prompt (`llm/agent.request_messages`, which
+`corelata doctor`'s probes share), so the auditor's by-rule schema, whose `UnitRef` and `ClaimId`
+enums name the draft's cited units and claims, no longer splits two audit passes inside the system
+prompt. The conveyor's payload lists `template`, `rules` and `tone` before `draft`, `findings` and
+`iteration`, and `conveyor/v6` is `conveyor/v5` with its input sentence in that order and its
+findings paragraph shown on every pass ("if any"), so it renders the same on every pass of a run.
+Every earlier conveyor version renders byte for byte as before.
+
 CRL-145 amendment (claim verification): `roles.verifier` (optional, unset by default) adds a
 role that reads one claim and the units it cites (with their quotes when `evidence_quotes` is on)
 and returns `ClaimSupport{verdict: supported | partly | not_supported, reason}`; it cannot edit.
