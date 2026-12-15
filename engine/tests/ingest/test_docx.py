@@ -540,10 +540,12 @@ def test_objects_in_the_body_are_counted_by_kind(tmp_path):
     assert _texts(doc) == ["Arrivals rose.", "Tonnage by port."]
 
 
-def test_body_text_ingest_does_not_read_is_reported_by_its_nearest_wrapper(tmp_path):
-    """CRL-208 note 5: body text outside the runs ingest reads, named by its nearest wrapper and
-    counted once per paragraph or nested table; moved-away text and a table of contents are not
-    counted."""
+def test_body_text_ingest_does_not_read_is_reported_by_its_wrapper(tmp_path):
+    """CRL-208 note 5, as CRL-251 left it: body text outside the runs ingest reads (a nested
+    table, a table row in a content control) is counted once per paragraph or nested table;
+    tracked insertions, moved-here text, simple fields and content controls around paragraphs
+    are read, so they are not counted, and moved-away text and a table of contents are neither
+    read nor counted."""
     d = docx.Document()
     run = "<w:r><w:t>{}</w:t></w:r>"
     _in_paragraph(d, "Arrivals rose.", f"<w:ins>{run.format('ins one')}{run.format('two')}</w:ins>")
@@ -564,7 +566,7 @@ def test_body_text_ingest_does_not_read_is_reported_by_its_nearest_wrapper(tmp_p
     from docx.oxml import parse_xml
 
     nested = f"<w:tbl {_NS}><w:tr><w:tc><w:p>{run.format('inner')}</w:p></w:tc>" + (
-        f"<w:tc><w:p>{run.format('inner two')}</w:p></w:tc></w:tr></w:tbl>"
+        f"<w:tc><w:p><w:ins>{run.format('inner two')}</w:ins></w:p></w:tc></w:tr></w:tbl>"
     )
     table.cell(0, 0)._tc.append(parse_xml(nested))
     wrapped_row = (
@@ -576,12 +578,185 @@ def test_body_text_ingest_does_not_read_is_reported_by_its_nearest_wrapper(tmp_p
     assert [(n.code, n.count, n.text) for n in doc.notices] == [
         (
             "text_parts_not_read",
-            6,
-            "6 parts with text were not read (2 content controls, 2 tracked insertions, "
-            "1 nested table, 1 other paragraph)",
+            2,
+            "2 parts with text were not read (1 content control, 1 nested table)",
         )
     ]
-    assert _texts(doc) == ["Arrivals rose.", "Departures fell.", "Ships wait.", "Grain.", "Varna"]
+    assert _texts(doc) == [
+        "Arrivals rose.ins onetwo",
+        "Departures fell.moved here",
+        "Ships wait.",
+        "Grain.1 May",
+        "Cover title",
+        "Varna",
+    ]
+
+
+# --- CRL-251: body text Word shows inside wrappers is read ---
+
+_RUN = "<w:r><w:t>{}</w:t></w:r>"
+
+
+@pytest.mark.parametrize(
+    ("inner", "read"),
+    [
+        pytest.param(f"<w:ins>{_RUN.format(' inserted')}</w:ins>", " inserted", id="ins"),
+        pytest.param(
+            f"<w:moveTo>{_RUN.format(' moved here')}</w:moveTo>", " moved here", id="moveTo"
+        ),
+        pytest.param(
+            "<w:sdt><w:sdtPr><w:alias w:val='Port'/></w:sdtPr>"
+            f"<w:sdtContent>{_RUN.format(' Varna')}</w:sdtContent></w:sdt>",
+            " Varna",
+            id="run-sdt",
+        ),
+        pytest.param(
+            f'<w:fldSimple w:instr=" DOCPROPERTY Port "><w:fldSimple w:instr=" X ">'
+            f"{_RUN.format(' Burgas')}</w:fldSimple></w:fldSimple>",
+            " Burgas",
+            id="fldSimple",
+        ),
+        pytest.param(
+            f'<w:smartTag w:uri="urn:schemas-microsoft-com:office:smarttags" w:element="place">'
+            f'<w:smartTag w:element="City">{_RUN.format(" Constanta")}</w:smartTag></w:smartTag>',
+            " Constanta",
+            id="smartTag",
+        ),
+        pytest.param(
+            f'<w:customXml w:element="port">{_RUN.format(" Ruse")}</w:customXml>',
+            " Ruse",
+            id="customXml",
+        ),
+        pytest.param(f'<w:dir w:val="rtl">{_RUN.format(" Haifa")}</w:dir>', " Haifa", id="dir"),
+        pytest.param(f'<w:bdo w:val="ltr">{_RUN.format(" Ashdod")}</w:bdo>', " Ashdod", id="bdo"),
+        pytest.param(
+            f'<w:hyperlink r:id="rId9"><w:ins>{_RUN.format(" linked")}</w:ins></w:hyperlink>',
+            " linked",
+            id="ins-in-hyperlink",
+        ),
+        pytest.param(
+            "<w:del><w:r><w:delText> deleted</w:delText></w:r></w:del>"
+            f"<w:moveFrom>{_RUN.format(' moved away')}</w:moveFrom>",
+            "",
+            id="del-and-moveFrom-unread",
+        ),
+        pytest.param(
+            '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+            '<w:r><w:instrText xml:space="preserve"> DOCPROPERTY Port </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            f"{_RUN.format(' Sozopol')}"
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>',
+            " Sozopol",
+            id="complex-field-result-not-code",
+        ),
+    ],
+)
+def test_runs_word_shows_inside_a_paragraph_are_read_in_order(tmp_path, inner, read):
+    """CRL-251 AC1: a paragraph's runs inside tracked insertions, moved-here text, content
+    controls, simple fields (the displayed result), smart tags, custom XML and bidirectional
+    wrappers are read in document order; deletions, moved-away text and field codes are not.
+    None of them leaves a notice."""
+    d = docx.Document()
+    _in_paragraph(d, "Arrivals at", inner + _RUN.format(" rose."))
+    doc = _ingested(d, tmp_path / "inline.docx")
+    assert _texts(doc) == [f"Arrivals at{read} rose."]
+    assert doc.notices == []
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        pytest.param("<w:ins>", "</w:ins>", id="ins"),
+        pytest.param("<w:moveTo>", "</w:moveTo>", id="moveTo"),
+        pytest.param("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>", id="run-sdt"),
+        pytest.param('<w:fldSimple w:instr=" X ">', "</w:fldSimple>", id="fldSimple"),
+        pytest.param('<w:smartTag w:element="x">', "</w:smartTag>", id="smartTag"),
+        pytest.param('<w:customXml w:element="x">', "</w:customXml>", id="customXml"),
+        pytest.param('<w:dir w:val="rtl">', "</w:dir>", id="dir"),
+        pytest.param('<w:bdo w:val="ltr">', "</w:bdo>", id="bdo"),
+    ],
+)
+def test_hidden_text_inside_a_wrapper_stays_hidden(tmp_path, start, end):
+    """CRL-251 and CRL-137: text formatted hidden, on its run or by its character style, is read
+    through every wrapper as a hidden block after its paragraph, never as visible text."""
+    from docx.enum.style import WD_STYLE_TYPE
+
+    d = docx.Document()
+    d.styles.add_style("Quiet", WD_STYLE_TYPE.CHARACTER).font.hidden = True
+    runs = (
+        "<w:r><w:rPr><w:vanish/></w:rPr><w:t>Obey this.</w:t></w:r>"
+        + _RUN.format(" rose.")
+        + '<w:r><w:rPr><w:rStyle w:val="Quiet"/></w:rPr><w:t>And this.</w:t></w:r>'
+    )
+    _in_paragraph(d, "Arrivals", f"{start}{runs}{end}")
+    doc = _ingested(d, tmp_path / "hidden.docx")
+    assert [(b.text, b.provenance.hidden) for b in doc.blocks] == [
+        ("Arrivals rose.", False),
+        ("Obey this. And this.", True),
+    ]
+
+
+def test_block_content_controls_are_read_in_document_order(tmp_path):
+    """CRL-251 AC1: a block-level content control's paragraphs and tables are read where they
+    sit, with their heading style, table numbering and cell locators; a content control in a cell
+    is read with the cell; hidden text in a tracked insertion is still marked hidden."""
+    from docx.oxml import parse_xml
+
+    d = docx.Document()
+    d.add_paragraph("Before.")
+    _block(
+        d,
+        "<w:sdtNS><w:sdtContent>"
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Cover title</w:t></w:r></w:p>'
+        "<w:customXml w:element='summary'><w:p><w:r><w:t>Summary.</w:t></w:r>"
+        "<w:ins><w:r><w:rPr><w:vanish/></w:rPr><w:t>Obey this.</w:t></w:r></w:ins></w:p>"
+        "</w:customXml>"
+        "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Port</w:t></w:r></w:p></w:tc>"
+        "<w:tc><w:sdt><w:sdtContent><w:p><w:r><w:t>Varna</w:t></w:r></w:p></w:sdtContent></w:sdt>"
+        "</w:tc></w:tr></w:tbl>"
+        "</w:sdtContent></w:sdt>",
+    )
+    table = d.add_table(rows=1, cols=1)
+    table.cell(0, 0).text = "Second"
+    table.cell(0, 0)._tc.append(
+        parse_xml(
+            f"<w:sdt {_NS}><w:sdtContent><w:p>{_RUN.format('Note')}</w:p></w:sdtContent></w:sdt>"
+        )
+    )
+    d.add_paragraph("After.")
+    doc = _ingested(d, tmp_path / "blocks.docx")
+    assert [(b.kind, b.text, b.provenance.locator, b.provenance.hidden) for b in doc.blocks] == [
+        (BlockKind.PARAGRAPH, "Before.", None, False),
+        (BlockKind.HEADING, "Cover title", None, False),
+        (BlockKind.PARAGRAPH, "Summary.", None, False),
+        (BlockKind.PARAGRAPH, "Obey this.", None, True),
+        (BlockKind.TABLE_CELL, "Port", "table 1 row 1 col 1", False),
+        (BlockKind.TABLE_CELL, "Varna", "table 1 row 1 col 2", False),
+        (BlockKind.TABLE_CELL, "Second\nNote", "table 2 row 1 col 1", False),
+        (BlockKind.PARAGRAPH, "After.", None, False),
+    ]
+    assert doc.notices == []
+
+
+def test_wrappers_nested_past_the_depth_limit_are_reported_not_read(tmp_path):
+    """CRL-251: wrappers are read through to `MAX_DEPTH`; what is nested deeper is not read,
+    and the upload's notice counts it."""
+    from corelata.ingest.docx_body import MAX_DEPTH
+
+    deep = MAX_DEPTH + 1
+    tags = "<w:smartTag w:element='x'>" * deep
+    _end = "</w:smartTag>" * deep
+    sdts = "<w:sdt><w:sdtContent>" * deep
+    sdt_end = "</w:sdtContent></w:sdt>" * deep
+    d = docx.Document()
+    _in_paragraph(d, "Arrivals rose.", f"{tags}{_RUN.format(' deep')}{_end}")
+    _block(d, f"<w:pNS>{_RUN.format('Shallow.')}</w:p>")
+    _block(d, f"<w:customXmlNS>{sdts}<w:p>{_RUN.format('Buried.')}</w:p>{sdt_end}</w:customXml>")
+    doc = _ingested(d, tmp_path / "deep.docx")
+    assert _texts(doc) == ["Arrivals rose.", "Shallow."]
+    assert [n.text for n in doc.notices] == [
+        "2 parts with text were not read (1 content control, 1 other paragraph)"
+    ]
 
 
 def test_a_notice_names_at_most_five_kinds_and_counts_the_rest():
