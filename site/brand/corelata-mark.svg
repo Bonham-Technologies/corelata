@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- The Corelata mark, the one source of every icon: node site/tools/generate-icons.mjs -->
+  <rect id="background" width="512" height="512" fill="#6b3f86"/>
+  <path id="glyph" fill="#ffffff" d="M96 128h96v48H96zM96 232h96v48H96zM96 336h96v48H96zM192 136h72v32h-72zM192 240h112v32H192zM192 344h72v32h-72zM232 136h32v240h-32zM304 200h112v112H304z"/>
+</svg>

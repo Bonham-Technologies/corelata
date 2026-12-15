@@ -599,3 +599,38 @@ def test_a_workbook_with_more_rows_than_the_cap_is_refused(tmp_path, monkeypatch
     assert len(read) == 5  # the header, the three units and the one past the cap
     exactly = _workbook(tmp_path / "three.xlsx", {"S": [["k"], ["a"], ["b"]], "T": [["k"], ["c"]]})
     assert len(ingest_file(exactly, max_units=3).blocks) == 3
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("0.30000000000000004", "0.3"),
+        ("5.0000000000000002E-5", "0.00005"),
+        ("1.2345678901234567", "1.23456789012346"),
+        ("-0.1", "-0.1"),
+        ("1E-9", "0.000000001"),
+        ("123456789012345.6", "123456789012346"),
+        ("2.5E+20", "2.5e+20"),
+        ("1.7976931348623157E+308", "1.79769313486232e+308"),
+        ("-0.0", "0"),
+        ("2.0", "2"),
+        ("1E-10", "1e-10"),
+        ("0", "0"),
+        ("42", "42"),
+    ],
+)
+def test_a_number_reads_as_excel_shows_it(tmp_path, stored, shown):
+    """CRL-226: at most 15 significant digits and no exponent from 1e-9 to 1e15."""
+    path = _workbook(tmp_path / "g.xlsx", {"S": [["n"], [1]]})
+    _rewrite(
+        path,
+        "xl/worksheets/sheet1.xml",
+        lambda xml: re.sub(r"<v>1</v>", f"<v>{stored}</v>", xml),
+    )
+    assert ingest_file(path).blocks[0].text == f"n: {shown}"
+
+
+def test_a_number_of_no_finite_value_reads_as_stored():
+    """CRL-226: an infinity or NaN outside a percent format reads as stored, never failing."""
+    assert tabular._cell_text(float("-inf")) == "-inf"
+    assert tabular._cell_text(float("nan")) == "nan"
