@@ -87,6 +87,8 @@ WORDING_FIX = (
     "and state confidence in a sentence of its own, apart from the likelihood."
 )
 WORDING_RULE = "icd203.tc.2"
+# the rules the engine fails on its own problems, whatever the pack's checks say
+ENGINE_RULES = ("icd203.tc.8", "icd206.src.2", WORDING_RULE, ASSUMPTIONS_RULE, INDICATORS_RULE)
 BOTH_FIX = (
     "Cite a source unit for each claim and copy each quote word for word from the unit it "
     "cites, or remove the claim."
@@ -289,16 +291,7 @@ def engine_only_findings(
             route_to=rules[rid].route_to.value,
             iteration=iteration,
         )
-        for rid in dict.fromkeys(
-            (
-                "icd203.tc.8",
-                "icd206.src.2",
-                WORDING_RULE,
-                ASSUMPTIONS_RULE,
-                INDICATORS_RULE,
-                *checked_rules(pack),
-            )
-        )
+        for rid in dict.fromkeys((*ENGINE_RULES, *checked_rules(pack)))
         if rid in rules
     ]
     checked = apply_engine_checks(draft, seeds, pack, quotes, unsupported, figures)

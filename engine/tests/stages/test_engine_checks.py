@@ -414,3 +414,27 @@ def test_an_edited_report_drops_a_check_failure_the_analyst_fixed(audited):
     again = _edited_check(_draft(), pack, fresh)
     assert again.verdict is Verdict.FAIL
     assert again.evidence == f"{ENGINE_CHECK}the analysis has no section headed 'Rail'"
+
+
+@pytest.mark.parametrize("checked", [False, True])
+def test_an_edited_report_keeps_an_engine_failure_on_a_rule_with_a_passing_check(checked):
+    """A check on a rule the engine fails itself (icd203.tc.8) does not make the engine's own
+    carried failure stale: the verifier's failure on carried claim c1 stands either way."""
+    check = {"kind": "forbidden_terms", "terms": ["ZEBRA"], "scope": "report"}
+    rules = [
+        r.model_copy(
+            update={
+                "engine_check": Rule.model_validate({**RULE, "engine_check": check}).engine_check
+            }
+        )
+        if checked and r.id == "icd203.tc.8"
+        else r
+        for r in BASE.rules
+    ]
+    pack = BASE.model_copy(update={"rules": rules})
+    unsupported = {"c1": ["verifier: c1 not supported by src1/u2: no"]}
+    delivered = engine_only_findings(_draft(), pack, 0, unsupported=unsupported)
+    merged = merge_findings(pack, None, delivered, carried={"c0", "c1"})
+    [f] = [f for f in apply_engine_checks(_draft(), merged, pack) if f.rule_id == "icd203.tc.8"]
+    assert f.verdict is Verdict.FAIL and f.claim_ids == ["c1"]
+    assert f.evidence == f"{ENGINE_CHECK}verifier: c1 not supported by src1/u2: no"

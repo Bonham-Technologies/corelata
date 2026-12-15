@@ -83,7 +83,7 @@ from corelata.schema import (
     Verdict,
 )
 from corelata.schema.report import Paragraph
-from corelata.stages.audit import ENGINE_CHECK
+from corelata.stages.audit import ENGINE_CHECK, ENGINE_RULES
 from corelata.stages.structure import norm, split_sentences
 from corelata.standards.schema import ASSUMPTIONS, INDICATORS, ResolvedPack
 
@@ -878,8 +878,9 @@ def merge_findings(
     delivered one with only the carried claims it named); then a pass or attestation of the
     analyst's sentences; then the delivered verdict. A delivered failure that named only claims
     the analyst removed or rewrote no longer stands; without an audit of their replacements the
-    rule reads not applicable. Nor does one only a rule's engine check made (CRL-217): the engine
-    checks the edited report again and fails the rule if the problem is still there."""
+    rule reads not applicable. Nor does one only a pack's engine check made on a rule the engine
+    does not fail itself (CRL-217): the engine checks the edited report again and fails the rule
+    if the problem is still there."""
     fresh = {f.rule_id: f for f in audited or []}
     old = {f.rule_id: f for f in delivered}
     out: list[Finding] = []
@@ -894,9 +895,10 @@ def merge_findings(
                 }
             )
         stale = p is not None and bool(p.claim_ids) and not set(p.claim_ids) & carried
-        check_only = (
+        check_only = (  # a failure the rule's engine check alone made, not the engine's own
             p is not None
             and rule.engine_check is not None
+            and rule.id not in ENGINE_RULES
             and p.verdict is Verdict.FAIL
             and p.evidence.startswith(ENGINE_CHECK)
         )
