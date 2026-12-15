@@ -5,6 +5,7 @@ import pytest
 
 from corelata.ingest import msg as msg_module
 from corelata.ingest.base import IngestError
+from corelata.ingest.eml import HEADER_MAX_CHARS
 from corelata.ingest.registry import check_extension, ingest_file
 from corelata.ingest.units import make_source
 from corelata.schema import BlockKind, NoticeCode, SourceNotice
@@ -375,3 +376,58 @@ def test_a_stream_larger_than_the_file_is_refused_before_it_is_read(tmp_path, en
         match=r"^m\.msg is not a readable MSG file \(stream .+ is larger than the file\)$",
     ):
         ingest_file(path)
+
+
+@pytest.mark.parametrize("offset", [44, 64, 72])  # the FAT, mini FAT and DIFAT sector counts
+def test_a_header_counting_more_sectors_than_the_file_holds_is_refused(tmp_path, offset):
+    """olefile takes the counts on trust: a looping DIFAT chain grows the FAT without end, and a
+    looping chain is read to the mini FAT's count, from a file of a few kilobytes."""
+    data = bytearray(m.message({m.BODY: "Text."}))
+    data[offset : offset + 4] = (0xFFFFFFFF).to_bytes(4, "little")
+    path = _write(tmp_path, bytes(data))
+    with pytest.raises(
+        IngestError, match=r"^m\.msg is not a readable MSG file \(bad compound-file header\)$"
+    ):
+        ingest_file(path)
+
+
+def test_a_stream_is_read_from_the_entry_its_size_was_checked_on(tmp_path):
+    """Two names that differ only in case: the one read is the one checked against the file."""
+    other = ("y" * 5000).encode("utf-16-le")
+    data = m.message({m.SUBJECT: "S", m.BODY: "Text."}, extra={"__SUBSTG1.0_1000001F": other})
+    assert _texts(_write(tmp_path, data)) == [("S", "subject"), ("Text.", "para:1")]
+
+
+def _looping(data: bytes, name: str, size: int) -> bytes:
+    """`data` with every directory entry `name` saying it holds `size` bytes, its sector chain
+    looping on its first sector (the writer puts the FAT in the file's first sectors)."""
+    out = bytearray(data)
+    key = name.encode("utf-16-le") + b"\0\0"
+    at = out.find(key)
+    while at >= 0:
+        if at % 128 == 0:
+            start = int.from_bytes(out[at + 116 : at + 120], "little")
+            out[512 + 4 * start : 516 + 4 * start] = start.to_bytes(4, "little")
+            out[at + 120 : at + 124] = size.to_bytes(4, "little")
+        at = out.find(key, at + 1)
+    return bytes(out)
+
+
+def test_streams_reading_more_than_the_file_holds_in_all_are_refused(tmp_path):
+    """Each stream fits the file, but over one looping chain all of them would read it many
+    times over."""
+    names = [{m.ATTACH_LONG_FILENAME: f"{i:02d}" + "n" * 2100} for i in range(30)]
+    data = m.message({m.BODY: "Text."}, names)
+    path = _write(tmp_path, _looping(data, "__substg1.0_3707001F", len(data) - 1))
+    with pytest.raises(
+        IngestError,
+        match=r"^m\.msg is not a readable MSG file \(its streams hold more than the file\)$",
+    ):
+        ingest_file(path)
+
+
+def test_an_attachment_name_is_cut_to_the_length_of_a_header(tmp_path):
+    """As an EML's are, which its header parser reads no further than HEADER_MAX_CHARS."""
+    data = m.message({m.BODY: "Text."}, [{m.ATTACH_LONG_FILENAME: "a" * 10_000 + ".pdf"}])
+    text = ingest_file(_write(tmp_path, data)).blocks[-1].text
+    assert text == "Attachments (not read): " + "a" * HEADER_MAX_CHARS

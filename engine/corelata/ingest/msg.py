@@ -21,10 +21,18 @@ from typing import Any
 
 import olefile
 
-from corelata.ingest.base import IngestError, error_reason, make_blocks, plural, source_meta
+from corelata.ingest.base import (
+    MAX_UNPACKED_BYTES,
+    IngestError,
+    error_reason,
+    make_blocks,
+    plural,
+    source_meta,
+)
 from corelata.ingest.eml import (
     _PGP_MESSAGE,
     _POLICY,
+    HEADER_MAX_CHARS,
     MAX_ATTACHMENT_NAMES,
     PLAIN_MATCH_BUDGET_CHARS,
     _date,
@@ -105,12 +113,24 @@ def _filetime(value: int) -> str | None:
         return None
 
 
-def _fits(entry: Any, limit: int) -> None:
-    """Refuse a stream that says it is larger than the file. olefile reads a stream whole, as
-    many sectors as its size says, and only logs a sector chain that loops: a hostile size of
-    4 GB over a looping chain would be read into memory to the end."""
-    if entry.size > limit:
-        raise OSError(f"stream {entry.name!r} is larger than the file")
+class _Reads:
+    """What the reader may still read of the file's streams. olefile reads a stream whole, as
+    many sectors as its size says, and only logs a sector chain that loops: a stream that says it
+    is larger than the file is refused, else a hostile size of 4 GB would be read into memory to
+    the end. Many streams over one looping chain could each read up to the whole file, so all of
+    them together may read four times the file, at most `MAX_UNPACKED_BYTES`: a real message's
+    streams hold its bytes once, and none is read more than twice."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self.left = min(4 * size, MAX_UNPACKED_BYTES)
+
+    def take(self, entry: Any) -> None:
+        if entry.size > self.size:
+            raise OSError(f"stream {entry.name!r} is larger than the file")
+        if entry.size > self.left:
+            raise OSError("its streams hold more than the file")
+        self.left -= entry.size
 
 
 class _Object:
@@ -118,18 +138,10 @@ class _Object:
     streams by name and its fixed-size properties by tag."""
 
     def __init__(
-        self,
-        ole: Any,
-        limit: int,
-        path: list[str],
-        entry: Any,
-        header_size: int,
-        codepage: int | None,
+        self, ole: Any, reads: _Reads, entry: Any, header_size: int, codepage: int | None
     ) -> None:
-        """`limit`: the file's size, which no stream in it can be larger than."""
         self.ole = ole
-        self.limit = limit
-        self.path = path
+        self.reads = reads
         kids = entry.kids
         self.streams = {k.name.lower(): k for k in kids if k.entry_type == olefile.STGTY_STREAM}
         self.storages = {k.name.lower(): k for k in kids if k.entry_type == olefile.STGTY_STORAGE}
@@ -145,8 +157,10 @@ class _Object:
         found = self.streams.get(name.lower())
         if found is None:
             return None
-        _fits(found, self.limit)
-        return self.ole.openstream([*self.path, found.name]).read()
+        self.reads.take(found)
+        # By its entry, not by name: openstream finds the first name that matches without regard
+        # to case, which may be another entry than the one checked, and scans the storage for it.
+        return self.ole._open(found.isectStart, found.size).read()
 
     def _stream(self, prop: int, kind: int) -> bytes | None:
         return self._read(f"__substg1.0_{prop:04X}{kind:04X}")
@@ -184,9 +198,7 @@ class _Object:
         entry = self.storages.get(name)
         if entry is None:
             return None
-        return _Object(
-            self.ole, self.limit, [*self.path, entry.name], entry, _EMBEDDED_HEADER, self.codepage
-        )
+        return _Object(self.ole, self.reads, entry, _EMBEDDED_HEADER, self.codepage)
 
 
 def _sender(msg: _Object) -> str | None:
@@ -240,7 +252,8 @@ class _Attachments:
             item = att.embedded()
             subject = ((item.string(_SUBJECT) if item else None) or "").strip()
             name = f'attached message "{subject}"' if subject else "attached message"
-        self.names.append(name or "(unnamed)")
+        # cut as an EML's is, whose header parser reads no further (CRL-177)
+        self.names.append((name or "(unnamed)")[:HEADER_MAX_CHARS])
         mime = (att.string(_ATTACH_MIME_TAG) or "").strip().lower()
         inline = att.flag(_ATTACHMENT_HIDDEN) or (
             bool(att.string(_ATTACH_CONTENT_ID)) and mime.startswith("image/")
@@ -341,16 +354,26 @@ class MsgIngestor:
         data = path.read_bytes()
         if not data.startswith(olefile.MAGIC):
             raise IngestError(f"{path.name} is not an Outlook message (no compound-file header)")
-        # olefile takes the sector sizes on trust, and a shift of 65,535 fails it with an
-        # unrelated error: MS-CFB allows 512- or 4,096-byte sectors and 64-byte mini sectors.
+        # olefile takes the header on trust. A sector shift of 65,535 fails it with an unrelated
+        # error: MS-CFB allows 512- or 4,096-byte sectors and 64-byte mini sectors. A FAT or DIFAT
+        # sector count past what the file holds walks a looping DIFAT chain while the FAT grows
+        # without end, and a mini FAT count reads a looping chain to the count. A real file's FAT
+        # covers its own sectors and no more.
+        bad = f"{path.name} is not a readable MSG file (bad compound-file header)"
         if len(data) < 512 or struct.unpack_from("<HH", data, 30) not in ((9, 6), (12, 6)):
-            raise IngestError(f"{path.name} is not a readable MSG file (bad compound-file header)")
+            raise IngestError(bad)
+        sector = 1 << struct.unpack_from("<H", data, 30)[0]
+        sectors = len(data) // sector
+        fat, mini_fat, difat = (struct.unpack_from("<I", data, at)[0] for at in (44, 64, 72))
+        if fat > sectors // (sector // 4) + 1 or mini_fat > sectors or difat > sectors:
+            raise IngestError(bad)
         try:
             with olefile.OleFileIO(io.BytesIO(data)) as ole:
-                _fits(ole.root, len(data))  # the mini stream, which olefile reads whole
-                msg = _Object(ole, len(data), [], ole.root, _MESSAGE_HEADER, None)
+                reads = _Reads(len(data))
+                reads.take(ole.root)  # the mini stream, which olefile reads whole
+                msg = _Object(ole, reads, ole.root, _MESSAGE_HEADER, None)
                 attachments = [
-                    _Object(ole, len(data), [entry.name], entry, _ATTACHMENT_HEADER, msg.codepage)
+                    _Object(ole, reads, entry, _ATTACHMENT_HEADER, msg.codepage)
                     for key, entry in sorted(msg.storages.items())
                     if key.startswith(_ATTACHMENT_PREFIX)
                 ]
