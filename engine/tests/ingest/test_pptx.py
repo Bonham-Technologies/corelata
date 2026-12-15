@@ -243,3 +243,162 @@ def test_an_xml_part_with_no_extension_is_counted(tmp_path, monkeypatch):
     size = len(zipfile.ZipFile(path).read("ppt/slides/slide2"))
     monkeypatch.setattr(pptx_ingest, "MAX_XML_PART_BYTES", size - 1)
     _refused(path, monkeypatch, r"bare-name\.pptx has a slide or other part that unpacks")
+
+
+# --- CRL-208: what a deck holds that ingest does not read ---
+
+_PNS = (
+    'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+    'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+    'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+)
+
+
+def _png():
+    out = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(out, format="PNG")
+    out.seek(0)
+    return out
+
+
+def _frame(uri, inner=""):
+    return (
+        f'<p:graphicFrame {_PNS}><p:nvGraphicFramePr><p:cNvPr id="90" name="f"/>'
+        "<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm/>"
+        f'<a:graphic><a:graphicData uri="{uri}">{inner}</a:graphicData></a:graphic>'
+        "</p:graphicFrame>"
+    )
+
+
+def _alternate(uri):
+    return (
+        f'<mc:AlternateContent {_PNS}><mc:Choice Requires="x">'
+        f"{_frame(uri)}</mc:Choice><mc:Fallback>{_frame('fallback')}</mc:Fallback>"
+        "</mc:AlternateContent>"
+    )
+
+
+def _text_only_deck(path):
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[1])
+    slide.shapes.title.text = "Port activity"
+    slide.placeholders[1].text_frame.text = "Arrivals rose."
+    slide.notes_slide.notes_text_frame.text = "Say the figures are provisional."
+    prs.save(path)
+    return path
+
+
+def test_a_text_only_deck_with_speaker_notes_has_no_notice(tmp_path):
+    """CRL-208 AC3 and ruling 10: speaker notes are read (CRL-142), so they give no notice."""
+    doc = ingest_file(_text_only_deck(tmp_path / "text.pptx"))
+    assert doc.notices == []
+    assert [b.provenance.locator for b in doc.blocks] == ["slide:1", "slide:1", "slide:1/notes"]
+
+
+def _object_deck(path):
+    from lxml import etree
+    from pptx.chart.data import CategoryChartData
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.enum.shapes import PROG_ID
+
+    prs = Presentation()
+    first = prs.slides.add_slide(prs.slide_layouts[6])
+    first.shapes.add_textbox(Inches(1), Inches(1), Inches(2), Inches(1)).text_frame.text = "Ports"
+    first.shapes.add_picture(_png(), Inches(1), Inches(2))
+    group = first.shapes.add_group_shape()
+    group.shapes.add_picture(_png(), Inches(3), Inches(2))
+    data = CategoryChartData()
+    data.categories = ["Varna", "Burgas"]
+    data.add_series("Tonnes", (1200, 800))
+    first.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(3), Inches(3), Inches(2), data
+    )
+    first.shapes.add_ole_object(io.BytesIO(b"workbook"), PROG_ID.XLSX, Inches(5), Inches(1))
+    first.shapes.add_movie(io.BytesIO(b"movie"), Inches(5), Inches(3), Inches(2), Inches(2))
+    audio = first.shapes.add_picture(_png(), Inches(7), Inches(1))
+    nv_pr = audio._element.nvPicPr.nvPr
+    nv_pr.append(etree.fromstring(f'<a:audioFile {_PNS} r:link="rId99"/>'))
+    tree = first.shapes._spTree
+    tree.append(
+        etree.fromstring(_frame("http://schemas.openxmlformats.org/drawingml/2006/diagram"))
+    )
+    tree.append(etree.fromstring(_frame("urn:example:ink")))
+    tree.append(
+        etree.fromstring(_alternate("http://schemas.microsoft.com/office/drawing/2014/chartex"))
+    )
+    tree.append(etree.fromstring(_alternate("urn:example:model3d")))
+    hidden = prs.slides.add_slide(prs.slide_layouts[6])
+    hidden._element.set("show", "0")
+    hidden.shapes.add_picture(_png(), Inches(1), Inches(1))
+    prs.save(path)
+    return path
+
+
+def test_objects_on_slides_are_counted_by_kind(tmp_path):
+    """CRL-208: pictures (in a group and on a hidden slide too), charts (a newer chart saved in
+    `mc:AlternateContent`), SmartArt, embedded objects, video, audio and other objects; tables and
+    text are read and not counted."""
+    doc = ingest_file(_object_deck(tmp_path / "objects.pptx"))
+    assert [(n.code, n.count, n.text) for n in doc.notices] == [
+        (
+            "objects_not_read",
+            11,
+            "11 objects were not read (3 pictures, 2 charts, 1 SmartArt diagram, "
+            "1 embedded object, 1 video and 3 more)",
+        )
+    ]
+    assert [b.text for b in doc.blocks] == ["Ports"]
+
+
+_LEGACY = "application/vnd.openxmlformats-officedocument.presentationml.comments+xml"
+_MODERN = "application/vnd.ms-powerpoint.comments+xml"
+_MODERN_REL = "http://schemas.microsoft.com/office/2018/10/relationships/comments"
+
+
+def _commented_deck(path, legacy, modern):
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+    from pptx.opc.package import Part
+    from pptx.opc.packuri import PackURI
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide.shapes.add_textbox(Inches(1), Inches(1), Inches(2), Inches(1)).text_frame.text = "Hi."
+    slide.shapes.add_picture(_png(), Inches(1), Inches(2))
+    package = slide.part.package
+    for name, content_type, reltype, xml in (
+        ("/ppt/comments/comment1.xml", _LEGACY, RT.COMMENTS, legacy),
+        ("/ppt/comments/modernComment_1.xml", _MODERN, _MODERN_REL, modern),
+    ):
+        slide.part.relate_to(Part(PackURI(name), content_type, package, xml.encode()), reltype)
+    prs.save(path)
+    return path
+
+
+_P = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+_PC = 'xmlns:pc="http://schemas.microsoft.com/office/powerpoint/2018/8/main"'
+
+
+def test_comments_and_replies_are_counted_in_legacy_and_modern_parts(tmp_path):
+    """CRL-208 note 7: each legacy `p:cm`, each modern `cm` and each `reply` is a comment."""
+    legacy = (
+        f'<p:cmLst {_P}><p:cm authorId="0"><p:text>a</p:text></p:cm><p:cm authorId="1"/></p:cmLst>'
+    )
+    modern = (
+        f'<pc:cmLst {_PC}><pc:cm id="x"><pc:txBody/><pc:replyLst><pc:reply id="y"/></pc:replyLst>'
+        "</pc:cm></pc:cmLst>"
+    )
+    doc = ingest_file(_commented_deck(tmp_path / "c.pptx", legacy, modern))
+    assert [(n.code, n.count, n.text) for n in doc.notices] == [
+        ("objects_not_read", 1, "1 object was not read (1 picture)"),
+        ("comments_not_read", 4, "4 comments were not read"),
+    ]
+    assert [b.text for b in doc.blocks] == ["Hi."]
+
+
+def test_a_malformed_comment_part_gives_no_notice_and_the_deck_is_read(tmp_path):
+    """CRL-208 note 4: a comment part that cannot be parsed is not reported; the objects still
+    are, and the blocks are the same."""
+    doc = ingest_file(_commented_deck(tmp_path / "bad.pptx", "<p:cmLst", f"<pc:cmLst {_PC}/>"))
+    assert [n.text for n in doc.notices] == ["1 object was not read (1 picture)"]
+    assert [b.text for b in doc.blocks] == ["Hi."]
