@@ -9,6 +9,7 @@ from corelata.service import GUIDANCE_MAX_LENGTH, VALUE_STATEMENT_MAX_LENGTH
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
+from corelata_api.audit import AuditNote
 from corelata_api.auth import User
 from corelata_api.context import Ctx
 
@@ -75,9 +76,10 @@ class RunPage(BaseModel):
 
 
 @router.post("/runs", status_code=202)
-async def create_run(body: CreateRun, ctx: Ctx) -> RunProgress:
+async def create_run(body: CreateRun, ctx: Ctx, audit: AuditNote) -> RunProgress:
     """Snapshot the pack, store the run and queue it; the worker does the rest unattended. A
     check (`kind: check`) audits an uploaded report without rewriting it."""
+    audit.update(project=str(body.project_id), kind=body.kind.value)
     req = service.RunRequest(
         project_id=body.project_id,
         source_ids=body.source_ids,
@@ -91,6 +93,7 @@ async def create_run(body: CreateRun, ctx: Ctx) -> RunProgress:
         derived_from_run_id=body.derived_from_run_id,
     )
     run_id = await service.start_run(ctx.db, ctx.storage, ctx.queue, ctx.cfg, ctx.prompts, req)
+    audit["run"] = str(run_id)
     return await service.run_progress(
         ctx.db, run_id, stalled_after_s=ctx.cfg.worker.stalled_after_s
     )
@@ -99,12 +102,14 @@ async def create_run(body: CreateRun, ctx: Ctx) -> RunProgress:
 @router.get("/runs")
 async def list_runs(
     ctx: Ctx,
+    audit: AuditNote,
     project_id: uuid.UUID,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     before: Annotated[str | None, Query(max_length=100)] = None,
 ) -> RunPage:
     """A project's runs, newest first, `limit` at a time; `before` is the previous page's
     `next_before`."""
+    audit["project"] = str(project_id)
     after = service.parse_run_cursor(before) if before is not None else None
     found = await service.list_runs(ctx.db, project_id, limit=limit + 1, before=after)
     page = found[:limit]
@@ -131,9 +136,12 @@ async def cancel_run(run_id: uuid.UUID, ctx: Ctx) -> RunProgress:
 
 
 @router.post("/runs/{run_id}/review")
-async def review_run(run_id: uuid.UUID, body: ReviewRequest, ctx: Ctx, user: User) -> ReviewResult:
+async def review_run(
+    run_id: uuid.UUID, body: ReviewRequest, ctx: Ctx, user: User, audit: AuditNote
+) -> ReviewResult:
     """`accept` records the decision; `return` records it and queues a linked run seeded with
     the note as additional writer guidance."""
+    audit["decision"] = body.action.value
     child = await service.review_run(
         ctx.db,
         ctx.storage,
@@ -145,6 +153,7 @@ async def review_run(run_id: uuid.UUID, body: ReviewRequest, ctx: Ctx, user: Use
         note=body.note,
         actor=user,
     )
+    audit["child_run"] = str(child) if child is not None else None
     progress = (
         await service.run_progress(ctx.db, child, stalled_after_s=ctx.cfg.worker.stalled_after_s)
         if child is not None
@@ -162,12 +171,13 @@ async def get_marks(run_id: uuid.UUID, ctx: Ctx) -> ReviewMarks:
 
 @router.put("/runs/{run_id}/marks/{claim_id}")
 async def mark_claim(
-    run_id: uuid.UUID, claim_id: str, body: MarkRequest, ctx: Ctx, user: User
+    run_id: uuid.UUID, claim_id: str, body: MarkRequest, ctx: Ctx, user: User, audit: AuditNote
 ) -> ReviewMarks:
     """Mark a claim of the delivered report `checked` or `disputed`, with a comment; the latest
     mark on a claim is its mark, and every mark is kept in the trace (CRL-139). 409 once the
     run is accepted (marks are final then) or while a return's revision stands; 404 for a
     claim the report does not have."""
+    audit["mark"] = body.mark.value
     return await service.mark_claim(
         ctx.db, run_id, claim_id, body.mark, comment=body.comment, actor=user
     )
