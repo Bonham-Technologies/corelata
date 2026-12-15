@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v90. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: fleet role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -47,7 +47,7 @@ For each project, read:
 **Read the source systems, not only the digests.** Digests report what their run saw,
 often before a later merge; a digest-reported version is only a cross-check on input 6.
 Also read, once per run:
-- **the scheduled tasks:** `list_triggers` with `limit: 100` and no `recurring` filter, saved as JSON. If the tool isn't present, write "scheduled tasks: not readable" and skip
+- **the scheduled tasks:** `list_triggers` with `limit: 100`, `all_in_account: true` (so Bonham Social's tasks show) and no `recurring` filter, saved as JSON. If the tool isn't present, write "scheduled tasks: not readable" and skip
   **Drift** and the `last_run` half of **Missed runs**;
 - **the control panel:** the OPS page "Autopilot control panel" as Markdown, saved to a
   file; `bin/fleet check-panel <file>` prints its `Settings check` line, the cells that
@@ -110,7 +110,7 @@ statusCategory != Done`.
    A take ticket names the site's folder and quotes the stamp line `bin/design-sync <scratch dir> <newest>` writes, so a builder without bonham-ops puts it above that tag's `tokens.css` and copies its `fonts/` into `<folder>/design-system/`. The fleet run never opens the PR. A `pin:` line goes in the digest; exit 2 is "not read".
 6. bonham.tech's findings go to Bonham.Tech's own builder like a product's (BORG-178).
    Its `autopilot.local.md` makes every BTS change `ap-owner-merge`, so its PRs wait for
-   the owner and the digest lists them under **Waiting on you**, as "bonham.tech".
+   the owner (unless an approved scope lifts one: policy, **Owner floor and approved scope**) and the digest lists them under **Waiting on you**, as "bonham.tech".
 
 ### Fleet digest
 
@@ -119,7 +119,8 @@ you** comes first, then **Decided this week**, then **Missed runs**, then **Unre
 order, headed by its title (**Products**, **Sites and brand**, **Platform**,
 **Prototypes**), then **Policy findings filed this run**, linked, or "none".
 
-- **Waiting on you**, every lane, grouped by project, every item linked: each project's waiting
+- **Waiting on you**, every lane, grouped by project, every item linked. It opens with one line from `bin/fleet merge-rate` (BORG-255, run after input 6 attached the repos),
+  `Merged without you: N of M (x%), goal 90%`, a line "by the needs-owner label", and under 90% its top two reasons; repos `not read` are named. Then each project's waiting
   tickets, merged-off-main PRs and `needs-owner` PRs with its **mergeable now** count (from its digest, else
   counted as the steward does), and this project's own, with each refresh, paste and
   policy ticket under the project it concerns, and this repo's external
@@ -131,7 +132,9 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
 - **From GPT**, as **Weekly digest** gives it, for BORG; every other project's tickets come from its digest.
 - **External PRs**, as **Weekly digest** gives it, for BORG; every other project's come from its digest.
 - **Agent room:** one line per `autopilot` project: its room's posts this week, by agent and status, and each `blocked` or `starting`
-  post older than 48 hours with no later `done` (or, for `starting`, `blocked`) for its ticket; "no room" where none is open.
+  post (not an `all` one) older than 48 hours with no later `done` or `released` (or, for `starting`, `blocked`) for each of its tickets; "no room" where none is open.
+  After the counts, it quotes each `note` and `blocked` post of the week (its first body line, linked) and lists, per agent, the week's posts whose first line doesn't match the header grammar (**Agent room**). No run edits or deletes a post.
+- **Plan checks** (BORG-192, a pilot reviewed in BORG-203): one line per `autopilot` project, "Plan checks: N checked, M blocked" for the week, from `project = <jiraKey> AND updated >= -7d` and those tickets' comments of the last 7 days: N tickets with a `<!-- autopilot:plan-check -->` comment, M those whose latest says `Verdict: block`.
 - **Missed runs.** A task whose `last_run.status` is not `ROUTINE_RUN_STATUS_SUCCEEDED`,
   or whose last run is older than its previous scheduled time (a builder's `builder` cron, the shared
   tasks' `fleetTasks`, in `fleet.json`), is missed: quote the status and time. The expected tasks are `bin/fleet tasks`. Skip this run's own task and a
@@ -146,10 +149,10 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   invisible from here: write only "no trace of the <role> run since <date>". A steward
   or scout whose later run says "caught up <date>" for that due day is listed as "caught
   up <date>", not missed, and doesn't count toward "a missed run in two consecutive weeks"
-  (**Policy tickets**) unless it caught up two weeks running. A run that stopped as superseded or "claimed by another run" (**Resumed runs**) left the other run's trace, so it isn't missed; a stale stop outside the window is.
+  (**Policy tickets**) unless it caught up two weeks running. A run that stopped as superseded or "claimed by another run" (**Resumed runs**) left the other run's trace, so it isn't missed; a stale stop outside the window is. A task `bin/fleet drift` reports as `disabled` is named here too, as "switched off", whatever its `last_run`: most often claude.ai turned it off because its model needs usage credits; **Drift** tickets the fix.
 
-- **Unreviewed pushes** (BORG-141): each `autopilot` repo's PRs merged in the last 7 days (`gh api 'repos/<repo>/pulls?state=closed&sort=updated&direction=desc&per_page=100'`, attached as input 6), except refresh PRs (head `autopilot/refresh-v*`) and PRs opened before the repo's `main` took policy v43 (a repo still below v43 gets one line, "no markers before v43"), with a commit (by `commit.committer.date`) dated after the PR's `created_at` (`gh api 'repos/<repo>/pulls/{n}/commits'`) other than one by `dependabot[bot]` or a merge whose second parent is on `main` (`compare/<that sha>...main` status `ahead` or `identical`: an update-branch merge),
-  where no owner comment (`issues/{n}/comments`) names the last such commit, or a later one, as `Head:` under a first line `<!-- autopilot:re-reviewed -->` (on a Dependabot PR, `<!-- autopilot:dependabot-triage -->` with a `Review:` line); each linked, or "none". Each one also goes under **Waiting on you**.
+- **Unreviewed pushes** (BORG-141): each `autopilot` repo's PRs merged in the last 7 days (`gh api 'repos/<repo>/pulls?state=closed&sort=updated&direction=desc&per_page=100'`, attached as input 6), except refresh PRs (head `autopilot/refresh-v*`) and PRs opened before the repo's `main` took policy v43 (a repo still below v43 gets one line, "no markers before v43"), with a commit (by `commit.committer.date`) dated after the PR's `created_at` (`gh api 'repos/<repo>/pulls/{n}/commits'`) other than one by `dependabot[bot]` or an update-branch merge (committer `GitHub`, second parent on `main`: `compare/<that sha>...main` status `ahead` or `identical`; a conflict resolved in GitHub's web editor looks the same and stays unseen),
+  where no owner comment (`issues/{n}/comments`) names the last such commit, or a later one, as `Head:` under a first line `<!-- autopilot:re-reviewed -->` (on a Dependabot PR, `<!-- autopilot:dependabot-triage -->` with a `Review:` line); each linked with its cause, from that last commit: `conflict merge` (a merge of `main` not committed by GitHub), `branch merge` (a merge whose second parent isn't on `main`) or `commit`; or "none". Each one also goes under **Waiting on you**.
 
 **Products**, the `autopilot` products. Setup, Capacity, Scoreboard and the control panel list every
 `autopilot` repo, of any lane, and only those: an `on-request` or `tracked` repo gets no panel row; its level is its switch.
@@ -176,7 +179,7 @@ order, headed by its title (**Products**, **Sites and brand**, **Platform**,
   each with its trend (this digest's score minus the previous digest's); reverts this
   week; owner interventions this week, counted as decisions answered only (input 4;
   merges in another repo can't be read from here); auto-merged, formerly owner-merge (the
-  count in its digest's list); the security counts; tickets filed
+  count in its digest's list); merged on approved scope (the count in its digest's list); the security counts; tickets filed
   (input 4) and shipped (the digest's shipped list).
 - **Public sites:** the product sites checked with each one's SEO errors and warnings (or "not
   checked") and its design-system version (or "not adopted", "not read"), with `--psi` its LCP, INP and CLS (or "no field data" or "not checked"),
@@ -219,6 +222,7 @@ problem. The list is closed: a signal not in it files nothing.
 | The owner answered the same `ap-decision` question the same way in two or more projects | P3: propose promoting the answer to a rule |
 | The `scanner-releases` issue's tag, minus its leading `v`, is newer than the pin (`OSV=` or `GL=` in `security-sweep.md`) | P3 `ap-owner-merge`: bump the pin |
 | A missed run in two consecutive weeks | P2: the schedule, prompt or environment needs the owner; file `ap-decision` |
+| `Merged without you` under 90% in two digests running (this and the previous one; a missing or `not read` line doesn't count) | P2 `ap-decision` + `ap-asked`: the reason that cost most and a proposed rule change; skip if one filed in the last 4 weeks, closed included, names that reason |
 
 Cap 10 per run, highest priority first. Before filing, search this project's open
 tickets for the same signal and project, and skip a duplicate. Each ticket cites the
@@ -234,10 +238,10 @@ comment the ticket's link on the issue
 ### Drift
 
 Run `bin/fleet drift <saved listing>` in this checkout. For each project with lines (`fleet`
-is the shared steward and scout), file or update one `needs-operator` ticket in this project titled
+is the shared steward and scout, `social` Bonham Social's two tasks, from `bin/fleet tasks social`), file or update one `needs-operator` ticket in this project titled
 **`<project>: fix scheduled tasks`** (search for an open one with that title first). Its body lists every edit per
 task from `bin/fleet tasks <name>`: name, cron, model, effort where given, and the full prompt; `in another project`:
-create it here, then delete the old; `retired`: delete it (a paused task still shows as `paused: delete it`). When a later run finds no drift for that project, comment so
+create it here, then delete the old; `retired`: delete it (a paused task still shows as `paused: delete it`). `disabled`: turn it back on from its detail page, after changing its model or accepting usage credits if claude.ai showed a usage-credits notice (PLAYBOOK Troubleshooting). When a later run finds no drift for that project, comment so
 on the open ticket and move it to Done.
 
 ### Refresh and paste tickets

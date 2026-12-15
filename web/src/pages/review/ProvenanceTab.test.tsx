@@ -412,3 +412,58 @@ it("shows no filter and no verdicts for a run made without a verifier (CRL-145)"
   const evidence = await screen.findByRole("region", { name: "Evidence for claim c1" });
   expect(evidence.querySelector(".support-note")).toBeNull();
 });
+
+describe("with figures the cited evidence does not give (CRL-212)", () => {
+  beforeEach(() => {
+    server.use(
+      http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+        HttpResponse.json({
+          ...reportJson,
+          metadata: {
+            ...reportJson.metadata,
+            figures: [
+              { claim_id: "c1", unmatched_values: ["2027"], derived_values: [], judgment: false },
+              {
+                claim_id: "c3",
+                unmatched_values: ["a third", "40 percent"],
+                derived_values: ["40 percent"],
+                judgment: true,
+              },
+            ],
+          },
+        }),
+      ),
+    );
+  });
+
+  it("marks each claim's row and names the figures under the selected claim", async () => {
+    const { user } = renderWithClient(<Host />);
+    const list = await screen.findByRole("list", { name: "Claims" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Fact · 1 passage · Figure not in cited evidence");
+    expect(items[1]).toHaveTextContent("Figure not stated in cited evidence");
+    await user.click(within(items[0]!).getByRole("button"));
+    const c1 = await screen.findByRole("region", { name: "Evidence for claim c1" });
+    expect(within(c1).getByRole("list", { name: "Figures not in the evidence" })).toHaveTextContent(
+      "Figure not in cited evidence: 2027",
+    );
+    await user.click(within(items[1]!).getByRole("button"));
+    const c3 = await screen.findByRole("region", { name: "Evidence for claim c3" });
+    const notes = within(within(c3).getByRole("list", { name: "Figures not in the evidence" }))
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(notes).toEqual([
+      "Figure not stated in cited evidence (the claim is a judgment): a third",
+      "Figure appears worked out from cited evidence: 40 percent",
+    ]);
+  });
+});
+
+it("shows no figure note for a report without figures, as before the check (CRL-212)", async () => {
+  const { user } = renderWithClient(<Host />);
+  const list = await screen.findByRole("list", { name: "Claims" });
+  expect(list).not.toHaveTextContent("Figure");
+  await user.click(within(within(list).getAllByRole("listitem")[0]!).getByRole("button"));
+  const evidence = await screen.findByRole("region", { name: "Evidence for claim c1" });
+  expect(within(evidence).queryByRole("list", { name: "Figures not in the evidence" })).toBeNull();
+});

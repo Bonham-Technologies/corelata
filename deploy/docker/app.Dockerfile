@@ -37,8 +37,11 @@ LABEL org.opencontainers.image.title="corelata-app" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.source="https://github.com/Bonham-Technologies/corelata" \
       org.corelata.ocr-languages="${OCR_LANGUAGES}"
+# Pango and HarfBuzz's subsetter for the PDF export (CRL-172, WeasyPrint): the report's fonts
+# come with the package, and the subsetter keeps the same report the same bytes.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tesseract-ocr \
+      libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
       $(for l in $OCR_LANGUAGES; do echo "tesseract-ocr-$l" | tr '_' '-' | tr '[:upper:]' '[:lower:]'; done) \
  && rm -rf /var/lib/apt/lists/*
 RUN groupadd --gid 10001 corelata \

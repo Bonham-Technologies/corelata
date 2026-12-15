@@ -93,7 +93,14 @@ class RunProgress(BaseModel):
     )
     attempts: int = 0  # executions the worker started (2 after a crash and a requeue)
     error: str | None = None
-    export_error: str | None = None  # the run completed but its DOCX export failed
+    export_error: str | None = Field(
+        None,
+        description=(
+            "The run completed but a document export failed: a line for each failed format, "
+            "`DOCX export failed: <reason>` or `PDF export failed: <reason>` (CRL-172). The "
+            "other exports were stored; only the failed format is refused."
+        ),
+    )
     review: ReviewState | None = None  # completed runs only (M9, CRL-15)
     created_at: datetime
     started_at: datetime | None = None

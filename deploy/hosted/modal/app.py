@@ -47,6 +47,8 @@ secret = modal.Secret.from_name("corelata-hosted")
 
 app_image = (
     modal.Image.debian_slim(python_version="3.12")
+    # Pango and HarfBuzz's subsetter for the PDF export (CRL-172), as in the app image
+    .apt_install("libpango-1.0-0", "libpangoft2-1.0-0", "libharfbuzz-subset0")
     .pip_install("uv==0.13.0")
     .add_local_dir(REPO / "engine", "/src/engine", copy=True, ignore=IGNORE)
     .add_local_dir(REPO / "api", "/src/api", copy=True, ignore=IGNORE)

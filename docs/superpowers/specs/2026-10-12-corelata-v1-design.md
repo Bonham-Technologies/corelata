@@ -52,7 +52,7 @@ standing for a claim that is gone, to the structurer and the auditor. `report.me
 one. The review model (accept or return once) is unchanged and there is no in-app editing.
 Rulings R-CRL168-1 to R-CRL168-8 in `docs/crl-94-followups.md`.
 
-**Out of scope for v1** (see §15): PDF rendering, user management and billing, live web collection, multiple report products in the base pack, classification-guide enforcement beyond ordering handling markings (CRL-169), bundled models.
+**Out of scope for v1** (see §15): user management and billing, live web collection, multiple report products in the base pack, classification-guide enforcement beyond ordering handling markings (CRL-169), bundled models.
 
 ## §2 Context and decisions
 
@@ -586,6 +586,18 @@ no model request, schema enum or validator sees them; a unit whose text matches 
 heuristic (`ingest/injection.py`) carries `meta.suspect` and reaches the models with
 `"suspect": true`. A source with neither is the same object and its payloads are unchanged.
 
+CRL-206 amendment (cache-friendly prompt order, part B of CRL-170): a revision's requests begin
+with the same bytes as the first draft's, so a server that caches prompt prefixes (vLLM, llama.cpp
+`cache_prompt`) reuses the prompt, the pack's rules and lexicon and the sources. `writer/v10` is
+`writer/v9` with no iteration in its text: "Iteration N." leaves its first line, and the revision,
+reviewer and analyst-guidance paragraphs say which iteration they are for (`INPUT_JSON.iteration`,
+already the payload's last per-iteration key, after `prior_draft` and `findings`), so it renders
+the same at every iteration of a run; the stage passes `reviewer_findings` for the run, which every
+earlier version still reads at iteration 0 only. The auditor's payload lists `rules`, `lexicon`,
+`value_statement` and `prior_reports` before `draft` and `cited_units`, and `auditor/v7` is
+`auditor/v6` with its input sentences in that order. Every earlier version renders byte for byte
+as before (R-CRL206-1 to 3, `docs/crl-206-followups.md`).
+
 CRL-145 amendment (claim verification): `roles.verifier` (optional, unset by default) adds a
 role that reads one claim and the units it cites (with their quotes when `evidence_quotes` is on)
 and returns `ClaimSupport{verdict: supported | partly | not_supported, reason}`; it cannot edit.
@@ -693,6 +705,27 @@ before) dumps, hashes and runs as before. The base pack, version 1.2.0, fills th
 203 table: row 2 as alternates ("remote" only in phrases such as "remote chance"), common
 off-table words ("possibly", "perhaps", "certainly", ...) and "high/moderate/low confidence".
 
+CRL-212 amendment (figures and dates in claims): the engine reads the numbers (with percent
+and magnitude words: "14,800", "14.8 thousand" and "14.8k" are one value, "11 percent" and
+"11%" another), dates ("2 May 2026", "May 2, 2026", "2026-05-02"; "July 2026" a month) and years
+in each claim with evidence and looks for each in the claim's quotes (a quoted value counts only
+where its unit gives it too) and the full text of each cited unit it does not quote. A month the
+evidence names without its year matches when the year appears in the cited sources or their
+date; a hedge ("about", "more than") allows rounding or one side. Ordinals, section, table and
+clause numbers, unit refs, claim and rule ids and times are not read; in a claim, neither are
+number words nor a number after a label word ("source 2", "ICD 203"), while the evidence is read
+with both, so "Six trains" in a unit matches a claim's "6 trains". Every value found nowhere is
+recorded per claim in the delivered report's `metadata.figures` (`unmatched_values`) and shown on
+the review screen's Claims tab; a check run records the same. By default it is a flag for the reviewer. A profile's
+`figure_check: fail` (absent from the pack's dump and hash while `flag`) fails `icd203.tc.8`, as
+an engine check routed to the writer, for each claim with such a value (`engine check: figure not
+in cited evidence: 14,800 (c3)`), on a degraded audit too; the loop sends the draft back as for
+any engine finding, within `pipeline.max_iterations`. Soft values never fail a rule: every value
+of a `judgment` claim, and `derived_values`, a number the claim works out from two of its
+evidence's figures (sum, difference, ratio as a percent, percent change) at the precision it
+writes, when the claim names the arithmetic ("fewer", "rose", "total", "percent", ...). The
+writer and auditor are sent nothing new, so their requests are unchanged.
+
 CRL-146 amendment (likelihood probe, advisory): `pipeline.likelihood_probe.samples` (default 0,
 off; at most 10, typically 3) re-estimates each key judgment's likelihood term after the last
 audit of a report run, before rendering: `samples` independent calls to the auditor's model
@@ -738,6 +771,25 @@ section after the key judgments in all three renders, one item per entry: "Consi
 earlier analysis." or "Changed from earlier analysis.", the explanation, and the earlier judgment
 with the earlier report's title and acceptance date (never its run id).
 
+CRL-172 amendment: a fourth render, the PDF (`report.pdf`; `GET /runs/{id}/report?format=pdf`,
+the Download menu's "PDF (accessible, archival)", `corelata run` and `corelata report --format
+pdf --out FILE`). It is the HTML render's page printed by WeasyPrint (`render/pdf.py`), with no
+network and no host fonts: the vendored OFL fonts (Noto Serif and Noto Sans; Latin, Greek and
+Cyrillic) through a print-only stylesheet (`templates/report-print.css`), the handling marking at
+the top and bottom of every page and "page N of M" at the foot. The file declares PDF/A-2a and
+PDF/UA-1 in one XMP packet, with the report's title, the profile's language, tagged headings,
+lists and links, and the margin content marked as pagination artifacts; the in-flow markings stay
+as the tagged copy. Source reference superscripts link to their numbered source and show the
+HTML's numbers; claim ids appear only on an explicit request, as in the DOCX. Same record, same
+bytes: no dates, and HarfBuzz subsets the fonts. A report with a character the fonts lack is
+refused rather than drawn in a host font (wider scripts: CRL-209). The PDF and the DOCX are each
+rendered on their own; either failing is recorded in `export_error`, a line per format, and
+refuses only that format (409). The profile's `format.language` (BCP 47, default `en`),
+`format.author` and `format.subject` set the HTML's `lang`, the PDF's language and properties and
+the DOCX's core properties (and, for a language other than `en`, its default run language); all
+three are left out of the pack's dump at their defaults. CI validates a rendered fixture with
+veraPDF under both flavours (`make pdf-validate`).
+
 ## §10 API, CLI and web
 
 ### §10.1 API (`corelata_api`)
@@ -747,7 +799,7 @@ with the earlier report's title and acceptance date (never its run id).
 - `POST /projects/{id}/sources/from-coglossa` `{run_id}` (only when `integrations.coglossa` is configured)
 - `POST /discoveries` `{project_id, source_ids, audience_hint?}`, `GET /discoveries/{id}`
 - `POST /runs` `{project_id, source_ids, value_statement, profile?, max_iterations?}`, `GET /runs/{id}`, `GET /runs/{id}/events` (SSE), `POST /runs/{id}/cancel`
-- `GET /runs/{id}/report?format=json|md|html|docx[&with_claim_ids=1]`
+- `GET /runs/{id}/report?format=json|md|html|docx|pdf[&with_claim_ids=1]` (pdf: CRL-172)
 - `GET /runs/{id}/trace` (stage results, drafts, findings, token usage), `GET /runs/{id}/findings`, `GET /runs/{id}/claims/{claim_id}` (claim + evidence units)
 - `POST /runs/{id}/review` `{action: accept | return, note?}` → `return` creates a linked run seeded with the note as additional writer guidance and returns its id. A second `return` on the same run is a 409 conflict; the first rerun is the only one.
 - `GET /packs`, `GET /packs/{name}/resolved?profile=`, `GET /packs/{name}/validate`
@@ -822,6 +874,17 @@ child_state}`), computed by three statements for the whole list. `RunSummary` ca
 `review_decision` and `review_child_state` from the stored decision. `SystemInfo` carries
 `logout_url`. No new route.
 
+CRL-213 amendment (source coverage): `TraceSummary.coverage` (on `GET /runs/{id}/trace`) lists, per
+source of a report run that delivered a report, the counts of its passages the report cites, those
+a model read in full that no claim cites, those no model read in full (known only from the
+source's summary, or left out for length), and its hidden and uncited-suspect passages; it is
+absent for a check, a run that delivered no report and runs before CRL-213. A new route,
+`GET /runs/{id}/sources/{source_id}/passages?which=read|not_read&offset=&limit=` (limit 1 to 200,
+default 50; `source_id` `src<n>`), answers one page of that source's uncited passages with their
+text, in the coverage's order. A run or source with no recorded coverage is a 404, not a 409: the
+route names a list that does not exist, whatever the run's state. The engine computes the
+coverage at delivery with no model call (`docs/trace-format.md`, "Source coverage").
+
 ### §10.2 CLI
 
 `corelata ingest`, `discover`, `run`, `report`, `trace`, `review`, `pack validate|show|diff`, `profile extract`, `doctor`, `fake-openai`, `migrate`, `worker`. `corelata run` can execute in-process without Postgres for M1 (results written to a directory), and against the database from M3. With `--project NAME` (M3) `run` and `discover` ingest their inputs into the project and queue the work; `ingest`, `status`, `cancel`, `review`, `export`, `migrate`, `worker` and `doctor` complete the queued surface. `sources`, `delete-source` and `delete-project` (CRL-125) let an operator remove a source added by mistake, or a project; the web app and the API have no delete.
@@ -850,6 +913,16 @@ cut reply or a backend error gets no repair turn, as in a run. A backend error o
 request itself FAILs with `<mode> request failed on the repair turn: <error>`; unless it is a
 context overflow or transient, its fix is `check the model id and server logs`, since the schema
 was accepted on the first turn (R-M15-21).
+
+CRL-211 amendment: each served chat model gets a last line, `model <key> context window`. A
+window the server lists on `/models` (`max_model_len`, `context_length`) is compared with
+`context_window` and nothing is sent: PASS when it is at least the configured one, WARN when
+smaller. With none listed, and the model's test completion answered, one prompt near the
+configured window carries fresh start, middle and end markers and asks for them back, through
+the stages' request builder with its own `max_tokens` (R-CRL211-1, `docs/m12-followups.md`); a
+missing marker with a low or absent prompt token count FAILs with the fix per server, one with
+about the whole prompt counted WARNs, an overflow FAILs, and any other error WARNs that the
+window was not checked. A run does not yet compare the counts it gets back (CRL-239).
 
 ### §10.3 Web
 
@@ -917,6 +990,14 @@ CRL-97 amendment: the Process tab lists the earlier accepted reports the run was
 read or "left out: over the token budget"). The Standards tab groups a rule the pack marks
 advisory with the checked rules once any of its verdicts is pass or fail, as `icd203.tc.7` is
 when checked against earlier reports.
+
+CRL-213 amendment: the Sources tab adds a "Cited" column ("N of M passages cited", M leaving out
+the hidden passages and the uncited ones that read as instructions to an AI) and, at the top, a
+notice naming every source the report cites no passage of (a source with no such passage at all
+is named too, and says so). Under the table each source with uncited passages has a closed
+disclosure; opening it loads the first page of its "Read, not cited" or "Not read" list (a
+filter), ordered by the ranker's score when the run had one, with "Show more" for the next page;
+each passage opens in place. The tab is unchanged for a run with no coverage.
 
 M18 amendments (CRL-41): the web app is on Coglossa's design system, specified in
 `docs/superpowers/specs/2026-10-20-corelata-design-system-and-hosted-demo.md` §2 to §9 and the
@@ -1092,7 +1173,8 @@ M6 may slip past the first customer deployment.
 
 ## §15 Out of scope for v1 (candidates for later)
 
-- PDF rendering (needs an offline HTML-to-PDF toolchain; evaluate weasyprint).
+- ~~PDF rendering (needs an offline HTML-to-PDF toolchain; evaluate weasyprint).~~ Delivered by
+  CRL-172 (§9): WeasyPrint prints the HTML render as PDF/UA-1 and PDF/A-2a.
 - Additional report products in the base pack (short alert / BOLO, situational report).
 - ~~Prior-report memory so `icd203.tc.7` becomes verifiable.~~ Delivered by CRL-97 in its
   narrow, project-local form: a run reads only the key judgments of Corelata's own accepted

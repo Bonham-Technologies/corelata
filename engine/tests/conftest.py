@@ -16,7 +16,7 @@ from corelata.testing.fake_backend import FakeBackend
 from corelata.testing.sources import text_source
 from tests.stages.conftest import PORT
 
-pytest_plugins = ["corelata.testing.pytest_db"]
+pytest_plugins = ["corelata.testing.pytest_db", "corelata.testing.pdf_host", "pytester"]
 
 BASE_CONFIG: dict = {
     "backends": {"fake": {"base_url": "http://127.0.0.1:9/v1", "max_concurrency": 4}},

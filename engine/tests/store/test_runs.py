@@ -2,11 +2,13 @@ import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import openpyxl
 import pytest
 from sqlalchemy import delete, event, select
 from sqlalchemy.exc import IntegrityError
 
 from corelata import service
+from corelata.ingest.units import make_source, read_source
 from corelata.schema import (
     Claim,
     ClaimKind,
@@ -89,6 +91,55 @@ async def test_source_round_trip_strips_nul(db):
         assert (await runs.get_source(s, row.id)).name == "n.txt"
         with pytest.raises(runs.NotFoundError):
             await runs.get_source(s, uuid.uuid4())
+
+
+def _uncached_workbook(path):
+    """A header and three rows, the third hidden, each with a formula saved without a value."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Totals"
+    ws.append(["port", "total"])
+    for port in ("Varna", "Burgas", "Constanta"):
+        ws.append([port, "=1+1"])
+    ws.row_dimensions[4].hidden = True
+    wb.save(path)
+    return path
+
+
+async def test_an_uploads_notices_are_kept_beside_the_source_never_in_it(db, tmp_path):
+    """CRL-182: the notices are stored under one provenance key, an empty list when there are
+    none and nothing for a source stored without them; a loaded source never shows it, so a run
+    reads the source make_source gives, and the row's own dict keeps it."""
+    path = _uncached_workbook(tmp_path / "ports.xlsx")
+    source, notices = read_source("src1", path)
+    assert [n.count for n in notices] == [3]
+    async with db.session() as s, s.begin():
+        project = await runs.get_or_create_project(s, "p")
+        row = await runs.add_source(s, project.id, source, storage_key="k", notices=notices)
+        clean = await runs.add_source(
+            s, project.id, text_source("src1", "a", name="a.txt"), storage_key="k2", notices=[]
+        )
+        old = await runs.add_source(
+            s, project.id, text_source("src1", "b", name="b.txt"), storage_key="k3"
+        )
+    async with db.session() as s:
+        stored = await runs.get_source(s, row.id)
+        assert stored.provenance == {runs.NOTICES_KEY: [n.model_dump(mode="json") for n in notices]}
+        loaded = await runs.load_source(s, stored, as_id="src1")
+        assert loaded == make_source("src1", path)
+        assert loaded.model_dump() == make_source("src1", path).model_dump()
+        assert runs.NOTICES_KEY in stored.provenance  # the row's dict is not changed
+        assert runs.stored_notices(stored.provenance) == ({}, notices)
+        assert runs.stored_notices((await runs.get_source(s, clean.id)).provenance) == ({}, [])
+        assert runs.stored_notices((await runs.get_source(s, old.id)).provenance) == ({}, None)
+        assert runs.stored_notices(None) == ({}, None)
+        missing = uuid.uuid4()
+        assert await runs.source_unit_counts(s, [row.id, clean.id, missing]) == {
+            row.id: (3, 1),
+            clean.id: (1, 0),
+            missing: (0, 0),
+        }
+        assert await runs.source_unit_counts(s, []) == {}
 
 
 async def test_create_and_get_run_with_sources_in_order(db):

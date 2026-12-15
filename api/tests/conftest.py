@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from corelata_api.app import create_app
 from corelata_api.run_listener import listen_connection
 
-pytest_plugins = ["corelata.testing.pytest_db"]
+pytest_plugins = ["corelata.testing.pytest_db", "corelata.testing.pdf_host"]
 
 # The fake backend never answers over HTTP (port 9 is discard); routes that would need a model
 # are not exercised through the network, and the worker tests inject FakeBackend directly.

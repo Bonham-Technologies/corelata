@@ -35,6 +35,25 @@ it("lists the project's sources, all selected for the report by default, and tog
   expect(boxes[0]).toBeChecked();
 });
 
+it("says, muted, which listed sources have hidden passages or parts not read (CRL-182)", async () => {
+  serve([
+    { ...source, units: 5, hidden_units: 2 },
+    {
+      ...sources[1]!,
+      notices: [{ code: "parts_not_read", count: 1, text: "1 other part was not read" }],
+    },
+    { ...source, id: "22222222-2222-2222-2222-222222222224", name: "plain.txt" },
+  ]);
+  renderApp(`/new?project=${project.id}`);
+  const region = await screen.findByRole("region", { name: "Sources" });
+  const items = await within(region).findAllByRole("listitem");
+  expect(
+    within(items[0]!).getByText("5 passages, 2 hidden and withheld from the models"),
+  ).toHaveClass("muted");
+  expect(within(items[1]!).getByText("3 passages; 1 other part was not read")).toHaveClass("muted");
+  expect(within(items[2]!).queryByText(/passages/)).toBeNull();
+});
+
 it("uploads a file, adds and selects it (test_upload_adds_and_selects_the_source)", async () => {
   vi.stubGlobal("FormData", await nodeFormData());
   vi.stubGlobal("File", NodeFileClass);

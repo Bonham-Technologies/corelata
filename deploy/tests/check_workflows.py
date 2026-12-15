@@ -7,10 +7,21 @@
 - Every job has a `timeout-minutes`, so a hung job cannot hold a runner for six hours (CRL-115).
 - release.yml reads only by default; the `publish` job alone may write, it checks out nothing,
   and the `build` job runs the tag gate `deploy/check-release-tag.sh` (CRL-115) and checks the
-  tagged commit's ci-status (CRL-163).
+  tagged commit's ci-status (CRL-163): the latest `ci-status` run from the GitHub Actions app,
+  so a later failed re-run or another app's check of that name cannot pass it (CRL-191).
+- The release SBOM describes the tagged commit (CRL-189): the build job makes it from the
+  checkout's lockfiles with a syft release pinned by version and sha256, checks it lists packages
+  that ship, and puts it in its SHA256SUMS; nothing reads the dependency graph, which describes
+  the default branch, and the notes say what the SBOM covers.
 - Every Postgres service image in ci.yml is bundle.sh's digest-pinned POSTGRES_IMAGE (CRL-115).
 - Every `playwright install --with-deps` retries once after refreshing the apt index, so a mirror
   caught mid-sync (a 404 on a package the index still lists) does not fail the job (CRL-144).
+- The engine job runs `make pdf-validate`, and the Makefile's veraPDF image is pinned by digest,
+  so the PDF/A-2a and PDF/UA-1 check always runs the same validator (CRL-172).
+- Every ci.yml job that renders PDFs in its tests (engine, api, e2e) installs Pango and HarfBuzz's
+  font subsetter, since under CI the PDF tests fail rather than skip without them (CRL-224).
+- The operator guide's section 3 names exactly the assets release.yml publishes, so an operator
+  checking a download before carrying it into an air gap knows every file (CRL-188).
 
 Reads the workflow files as text, so it needs nothing beyond Python's standard library."""
 
@@ -21,6 +32,20 @@ from pathlib import Path
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 CHECKED = ("ci.yml", "hosted.yml", "release.yml")
 BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
+MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
+GUIDE = Path(__file__).resolve().parents[2] / "docs" / "operator-guide.md"
+VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
+# The release gate's query and its pick of the newest GitHub Actions ci-status run (CRL-191).
+CI_STATUS_QUERY = "check-runs?check_name=ci-status&app_id=15368&filter=all&per_page=100"
+CI_STATUS_PICK = (
+    '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.id) | last'
+    ' | (.conclusion // .status // "missing")'
+)
+# What the release notes say the SBOM covers (CRL-189); docs/operator-guide.md section 3 says it too.
+SBOM_COVERS = "lists every package locked in api/uv.lock and web/pnpm-lock.yaml at the tagged commit"
+SBOM_PURLS = ("pkg:pypi/fastapi@", "pkg:npm/react@")
+PDF_JOBS = ("engine", "api", "e2e")
+PDF_PACKAGES = ("libpango-1.0-0", "libpangoft2-1.0-0", "libharfbuzz-subset0")
 FORK_GUARD = "!github.event.pull_request.head.repo.fork"
 # The install, then once more after a pause and a fresh apt index if it failed.
 PLAYWRIGHT_RETRY = (
@@ -109,8 +134,61 @@ def check_release(lines: list[str]) -> list[str]:
         errors.append("release.yml: no publish job")
     if not any("deploy/check-release-tag.sh" in line for line in found.get("build", [])):
         errors.append("release.yml: the build job does not run deploy/check-release-tag.sh")
-    if not any("check_name=ci-status" in line for line in found.get("build", [])):
+    build = [re.sub(r"(^|\s)#.*", "", line) for line in found.get("build", [])]
+    if not any("check_name=ci-status" in line for line in build):
         errors.append("release.yml: the build job does not gate the tag on ci-status (CRL-163)")
+    if not any(CI_STATUS_QUERY in line for line in build):
+        errors.append(f"release.yml: the ci-status gate does not query {CI_STATUS_QUERY} (CRL-191)")
+    if not any(CI_STATUS_PICK in line for line in build):
+        errors.append("release.yml: the ci-status gate does not take the newest Actions run (CRL-191)")
+    if any('index("success")' in line for line in build):
+        errors.append("release.yml: the ci-status gate passes on any past success (CRL-191)")
+    # the test and its failure branch, a command continued with a trailing backslash joined
+    gate = re.sub(r"\\\n\s*", " ", "\n".join(build))
+    if not re.search(r'\[ "\$ci" = success \]\s*\|\|\s*\{[^}]*exit 1; \}', gate):
+        errors.append("release.yml: the ci-status gate does not require success (CRL-191)")
+    errors += check_release_sbom(lines, found)
+    return errors
+
+
+def check_release_sbom(lines: list[str], found: dict[str, list[str]]) -> list[str]:
+    errors = []
+    if any("dependency-graph/sbom" in line for line in lines):
+        errors.append("release.yml: reads the dependency graph's SBOM, which describes main (CRL-189)")
+    build = [re.sub(r"(^|\s)#.*", "", line) for line in found.get("build", [])]
+    text = "\n".join(build)
+    if not re.search(r"^\s+SYFT_VERSION:\s*\d+\.\d+\.\d+\s*$", text, re.M):
+        errors.append("release.yml: the build job does not pin SYFT_VERSION (CRL-189)")
+    if not re.search(r"^\s+SYFT_SHA256:\s*[0-9a-f]{64}\s*$", text, re.M):
+        errors.append("release.yml: the build job does not pin syft's SYFT_SHA256 (CRL-189)")
+    check = re.search(r'echo "\$SYFT_SHA256  \$asset" \| sha256sum -c\s*$', text, re.M)
+    untar = re.search(r'tar -xzf "\$asset"', text)
+    scan = re.search(r'syft"? scan "dir:\$src"', text)
+    if not (check and untar and scan and check.start() < untar.start() < scan.start()):
+        errors.append("release.yml: syft is not checked against SYFT_SHA256 before it runs (CRL-189)")
+    if not re.search(r'^\s+asset=syft_\$\{SYFT_VERSION\}_linux_amd64\.tar\.gz\s*$', text, re.M):
+        errors.append("release.yml: the checked syft asset is not syft_<version>_linux_amd64 (CRL-189)")
+    if not re.search(r'-o "spdx-json=dist/corelata-\$v\.spdx\.json"', text):
+        errors.append("release.yml: the build job does not write dist/corelata-$v.spdx.json (CRL-189)")
+    for purl in SBOM_PURLS:
+        if purl not in text:
+            errors.append(f"release.yml: the build job does not check the SBOM lists {purl} (CRL-189)")
+    # a command continued with a trailing backslash counts as one line
+    commands = re.sub(r"\\\n\s*", " ", text).splitlines()
+    sums = [line for line in commands if ">SHA256SUMS" in line and "dist" in line]
+    if not any('"corelata-$v.spdx.json"' in line for line in sums):
+        errors.append("release.yml: the build job's SHA256SUMS does not cover the SBOM (CRL-189)")
+    publish = [re.sub(r"(^|\s)#.*", "", line) for line in found.get("publish", [])]
+    if not any(re.search(r"sha256sum -c SHA256SUMS\b", line) for line in publish):
+        errors.append("release.yml: publish does not verify the build job's SHA256SUMS (CRL-189)")
+    if any("syft" in line for line in found.get("publish", [])):
+        errors.append("release.yml: the publish job runs syft; only the build job may (CRL-189)")
+    if not any(SBOM_COVERS in line for line in build):
+        errors.append("release.yml: the release notes do not say what the SBOM covers (CRL-189)")
+    if SBOM_COVERS.replace("api/uv.lock", "`api/uv.lock`").replace(
+        "web/pnpm-lock.yaml", "`web/pnpm-lock.yaml`"
+    ) not in " ".join(guide_section(3).split()):
+        errors.append("docs/operator-guide.md: section 3 does not say what the SBOM covers (CRL-189)")
     return errors
 
 
@@ -141,6 +219,66 @@ def check(name: str) -> list[str]:
             errors.append(f"{name}:{lineno}: playwright install --with-deps without the apt retry")
     if name == "release.yml":
         errors += check_release(lines)
+        errors += check_release_docs(lines)
+    if name == "ci.yml":
+        errors += check_pdf_validation(lines)
+        errors += check_pdf_libraries(lines)
+    return errors
+
+
+def check_pdf_validation(lines: list[str]) -> list[str]:
+    errors = []
+    engine = jobs(lines).get("engine", [])
+    if not any(re.search(r"run:\s*make -C \.\. pdf-validate\s*$", line) for line in engine):
+        errors.append("ci.yml: the engine job does not run `make -C .. pdf-validate` (CRL-172)")
+    if not re.search(VERAPDF_PIN, MAKEFILE.read_text(), re.M):
+        errors.append("Makefile: VERAPDF_IMAGE is not verapdf/cli pinned by its sha256 digest")
+    return errors
+
+
+def check_pdf_libraries(lines: list[str]) -> list[str]:
+    errors = []
+    found = jobs(lines)
+    for job in PDF_JOBS:
+        installs = [
+            line
+            for line in found.get(job, [])
+            if "apt-get install" in re.sub(r"(^|\s)#.*", "", line)
+        ]
+        for package in PDF_PACKAGES:
+            if not any(re.search(rf"(?<!\S){re.escape(package)}(?!\S)", line) for line in installs):
+                errors.append(f"ci.yml: job {job} does not apt-get install {package} (CRL-224)")
+    return errors
+
+
+def release_assets(lines: list[str]) -> set[str]:
+    """The asset names `gh release create` publishes, with `$v` written as `<version>`."""
+    text = "\n".join(lines)
+    m = re.search(r'gh release create "\$GITHUB_REF_NAME" \\\n(.*?)--verify-tag', text, re.S)
+    if m is None:
+        return set()
+    paths = re.findall(r'"?release/([^"\s]+)"?', m.group(1))
+    return {path.replace("$v", "<version>") for path in paths}
+
+
+def guide_section(number: int) -> str:
+    """The text of the guide's `## <number>.` section, up to the next `## ` heading."""
+    m = re.search(rf"^## {number}\. .*?(?=^## )", GUIDE.read_text(), re.S | re.M)
+    return m.group(0) if m else ""
+
+
+def check_release_docs(lines: list[str]) -> list[str]:
+    errors = []
+    published = release_assets(lines)
+    if not published:
+        return ["release.yml: no `gh release create` asset list found"]
+    install = guide_section(3)
+    named = set(re.findall(r"`((?:corelata-<version>[^`\s]*)|SHA256SUMS)`", install))
+    where = "docs/operator-guide.md: section 3"
+    for asset in sorted(published - named):
+        errors.append(f"{where} does not name the release asset `{asset}`")
+    for asset in sorted(named - published):
+        errors.append(f"{where} names `{asset}`, which release.yml does not publish")
     return errors
 
 

@@ -9,15 +9,27 @@ from corelata.testing.synthetic import (
     synthetic_embeddings,
     synthetic_rerank,
     synthetic_response,
+    synthetic_window,
 )
 
 Scripted = str | BaseException
 
 
 class FakeBackend:
-    def __init__(self, name: str = "fake", models: tuple[str, ...] = ("fake-model",)) -> None:
+    def __init__(
+        self,
+        name: str = "fake",
+        models: tuple[str, ...] = ("fake-model",),
+        *,
+        truncate_at: int | None = None,
+        reported_windows: dict[str, int] | None = None,
+    ) -> None:
         self.name = name
         self._models = list(models)
+        # CRL-211: the window probe's prompt is cut silently past this many words, and these are
+        # the windows the server reports, as `OpenAICompatBackend.reported_windows`
+        self.truncate_at = truncate_at
+        self.reported_windows = dict(reported_windows or {})
         self._scripts: dict[str, deque[Scripted]] = defaultdict(deque)
         self.requests: list[ChatRequest] = []
         self.score_requests: list[tuple[str, ScoreRequest]] = []  # CRL-171: (endpoint, request)
@@ -36,6 +48,10 @@ class FakeBackend:
             if isinstance(item, BaseException):
                 raise item
             return ChatResponse(content=item, tokens_in=1, tokens_out=1)
+        if payload["task"] == "window":
+            texts = [m.content for m in request.messages]
+            echo, counted = synthetic_window(texts, payload, self.truncate_at)
+            return ChatResponse(content=json.dumps(echo), tokens_in=counted, tokens_out=10)
         content = json.dumps(synthetic_response(payload), ensure_ascii=False)
         return ChatResponse(content=content, tokens_in=10, tokens_out=10)
 

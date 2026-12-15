@@ -18,7 +18,7 @@ from sqlalchemy.exc import InterfaceError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from corelata.config import CorelataConfig, config_hash
-from corelata.exports import render_outputs
+from corelata.exports import DOCUMENT_FORMATS, export_failure, render_outputs
 from corelata.llm.agent import AGENT_FAILURES, CallLog
 from corelata.llm.types import Backend
 from corelata.pipeline import RunOptions, discover, load_run_pack, run_check, run_report
@@ -279,8 +279,10 @@ async def _reference(storage: Storage, key: str | None) -> AsyncIterator[Path | 
 
 
 def _render(record: RunRecord, pack: ResolvedPack) -> tuple[dict[str, bytes], str | None]:
-    """Every export as bytes. The DOCX is the only render that reads a file (the reference
-    document); its failure is reported, not fatal: the trace and the other renders stand."""
+    """Every export as bytes. The DOCX (the only render that reads a file, the reference
+    document) and the PDF (which needs the Pango libraries, CRL-172) are each rendered on their
+    own; a failure is reported, a line per format, not fatal: the trace and the other renders
+    stand."""
     files = {
         name: content if isinstance(content, bytes) else content.encode("utf-8")
         for name, content in render_outputs(
@@ -289,19 +291,22 @@ def _render(record: RunRecord, pack: ResolvedPack) -> tuple[dict[str, bytes], st
     }
     if record.report is None:
         return files, None
-    try:
-        docx = render_outputs(
-            record,
-            pack,
-            with_claim_ids=False,
-            docx_reference=pack.docx_reference_path,
-            formats=("docx",),
-        )["report.docx"]
-    except Exception as e:  # noqa: BLE001 - whatever the reference document provokes
-        return files, f"DOCX export failed: {e or type(e).__name__}"
-    assert isinstance(docx, bytes)
-    files["report.docx"] = docx
-    return files, None
+    failures: list[str] = []
+    for fmt in DOCUMENT_FORMATS:
+        try:
+            data = render_outputs(
+                record,
+                pack,
+                with_claim_ids=False,
+                docx_reference=pack.docx_reference_path,
+                formats=(fmt,),
+            )[f"report.{fmt}"]
+        except Exception as e:  # noqa: BLE001 - whatever the reference or the host provokes
+            failures.append(export_failure(fmt, e))
+            continue
+        assert isinstance(data, bytes)
+        files[f"report.{fmt}"] = data
+    return files, "\n".join(failures) or None
 
 
 def _log_ended(run_id: uuid.UUID, e: RunEnded, observer: DbObserver) -> None:

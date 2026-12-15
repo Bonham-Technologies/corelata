@@ -60,6 +60,7 @@ def sent(fake_backend) -> list[dict]:
     return [r.model_dump() for r in fake_backend.requests]
 
 
+@pytest.mark.pdf
 async def test_one_accepted_report_reaches_the_writer_and_the_auditor_checks_tc7(
     run, fake_backend, make_config
 ):
@@ -271,7 +272,7 @@ async def test_a_source_ocr_read_and_earlier_reports_reach_the_writer_and_the_au
         assert '"ocr": true' in system and "INPUT_JSON.prior_reports" in system
         assert [p["run_id"] for p in payload(request)["prior_reports"]] == ["r-earlier"]
     versions = {(c.role, c.prompt_version) for c in rec.llm_calls}
-    assert {("writer", 9), ("auditor", 6)} <= versions
+    assert {("writer", 10), ("auditor", 7)} <= versions
 
 
 def small_window(window: int, **pipeline) -> dict:

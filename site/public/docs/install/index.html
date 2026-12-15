@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Install Corelata: requirements and verified setup</title>
+    <meta name="description" content="What the host needs, the five release files, how to check their checksums and signed build provenance, and the five steps that install and check Corelata." />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href="https://corelata.tech/docs/install/" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Corelata" />
+    <meta property="og:url" content="https://corelata.tech/docs/install/" />
+    <meta property="og:title" content="Install Corelata: requirements and verified setup" />
+    <meta property="og:description" content="What the host needs, the five release files, how to check their checksums and signed build provenance, and the five steps that install and check Corelata." />
+    <meta property="og:image" content="https://corelata.tech/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Install Corelata: requirements and verified setup" />
+    <meta name="twitter:description" content="What the host needs, the five release files, how to check their checksums and signed build provenance, and the five steps that install and check Corelata." />
+    <meta name="twitter:image" content="https://corelata.tech/og.png" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/assets/site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>CORELATA</b> <span>by Bonham Technologies</span></a>
+        <nav class="site-nav" aria-label="Main">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/sample/">Sample report</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/" aria-current="page">Docs</a></li>
+            <li><a href="/#licence">Licence</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="docs">
+      <div class="wrap">
+        <div class="docs-grid">
+          <article class="doc prose" aria-labelledby="docs-title">
+            <p class="eyebrow">Docs</p>
+            <h1 id="docs-title">Install Corelata</h1>
+            <p class="lede">What the host needs, the five release files, how to check their checksums and signed build provenance, and the five steps that install and check Corelata.</p>
+<h2 id="requirements">Requirements</h2>
+<ul>
+<li><strong>Host:</strong> Linux x86_64 with Docker Engine 24 or newer and the Compose plugin 2.24 or newer. Check with <code>docker compose version</code>.</li>
+<li><strong>Software on the host:</strong> bash, coreutils and tar.</li>
+<li><strong>Disk:</strong> about 2 GB for the images, plus room for the bundle while you unpack it, your sources, the exports and your backups.</li>
+<li><strong>A model server</strong> reachable from the host: vLLM, Ollama, TGI, a llama.cpp server or LM Studio, anything that exposes an OpenAI-compatible <code>/v1</code> API. It can run on the same host or elsewhere on your network.</li>
+<li><strong>Network:</strong> no internet access is needed, at install or at run time.</li>
+</ul>
+<h2 id="install">Install</h2>
+<p>Each version is published as a GitHub release of the <code>Bonham-Technologies/corelata</code> repository with five files; your vendor hands you these, since the air-gapped host cannot fetch them:</p>
+<div class="table" role="region" aria-label="Table 1: File, What it is for" tabindex="0">
+<table>
+<thead><tr><th scope="col">File</th><th scope="col">What it is for</th></tr></thead>
+<tbody>
+<tr><td><code>corelata-&lt;version&gt;-linux-amd64.tar</code></td><td>the bundle: everything you install (<a href="/docs/#what-corelata-is">section 1</a>)</td></tr>
+<tr><td><code>corelata-&lt;version&gt;-linux-amd64.tar.sha256</code></td><td>the tar's SHA-256, to check the copy you carried in</td></tr>
+<tr><td><code>corelata-&lt;version&gt;-manifest.json</code></td><td>the bundle's manifest, readable without unpacking the tar: version, commit, image ids, packs</td></tr>
+<tr><td><code>corelata-&lt;version&gt;.spdx.json</code></td><td>a software bill of materials (SPDX) that lists every package locked in <code>api/uv.lock</code> and <code>web/pnpm-lock.yaml</code> at the tagged commit, including development, test and build tools and optional extras the image does not install. It does not list the images' OS packages: the bundle's <code>sbom/app.cdx.json</code> and <code>sbom/postgres.cdx.json</code> (<a href="/docs/#what-corelata-is">section 1</a>) list the images' contents</td></tr>
+<tr><td><code>SHA256SUMS</code></td><td>the release's checksums: one line for each of the four files above</td></tr>
+</tbody>
+</table>
+</div>
+<p>The release's <code>SHA256SUMS</code> is not the bundle's own <code>SHA256SUMS</code> inside the tar (<a href="/docs/#what-corelata-is">section 1</a>): the release's covers the other four downloads, the bundle's covers every file you unpack, and <code>./install.sh</code> checks only the bundle's.</p>
+<h2 id="verify-the-release">Verify the release</h2>
+<p><strong>Before you carry the files in</strong>, on a machine with internet access and the GitHub CLI, check that GitHub Actions built each file from this repository. Every release asset has a signed build provenance attestation:</p>
+<div class="code" role="region" aria-label="Shell example 1" tabindex="0"><pre><code>sha256sum -c SHA256SUMS
+gh attestation verify corelata-&lt;version&gt;-linux-amd64.tar --repo Bonham-Technologies/corelata</code></pre></div>
+<p>Run the <code>gh attestation verify</code> line for each file you want to check.</p>
+<h2 id="install-the-bundle">Install the bundle</h2>
+<ol>
+<li>
+<p>Check the copy, then unpack it:</p>
+<div class="code" role="region" aria-label="Shell example 2" tabindex="0"><pre><code>sha256sum -c corelata-&lt;version&gt;-linux-amd64.tar.sha256
+tar -xf corelata-&lt;version&gt;-linux-amd64.tar
+cd corelata-&lt;version&gt;</code></pre></div>
+</li>
+<li>
+<p>Run the installer:</p>
+<div class="code" role="region" aria-label="Shell example 3" tabindex="0"><pre><code>./install.sh</code></pre></div>
+<p>It checks every file against <code>SHA256SUMS</code>, checks for Docker Compose 2.24 or newer, loads the two images into Docker, and creates three things if they do not exist: <code>config/corelata.yaml</code> (a copy of the example), <code>config/packs/</code> (a copy of <code>config/packs.example/</code>: your standards packs) and <code>.env</code> (a random database password, readable only by you). It never overwrites them, so it is safe to run again; they are not in <code>SHA256SUMS</code>, so your edits never fail the check. Keep <code>.env</code>: the database was created with that password.</p>
+<p>It also makes <code>config/</code> world-readable (<code>chmod -R a+rX config</code>). The containers run as uid 10001 and read <code>config/</code> through a read-only mount, and a strict umask (027, 077) would hide the files from them. Nothing in <code>config/</code> is secret: model-server keys go in <code>.env</code>.</p>
+</li>
+<li>Edit <code>config/corelata.yaml</code>. Three parts matter to start with (section 5 explains them): <code>backends</code> (your model servers), <code>models</code> (the model ids on them) and <code>roles</code> (which model does which job). Find a model id with <code>curl http://&lt;server&gt;:&lt;port&gt;/v1/models</code>.</li>
+<li>
+<p>Start it and check it:</p>
+<div class="code" role="region" aria-label="Shell example 4" tabindex="0"><pre><code>docker compose up -d --wait
+docker compose exec api corelata doctor</code></pre></div>
+<p><code>doctor</code> checks the configuration, the database, the files volume, the standards pack and each model server. For a server it reports how many models it serves and whether each model you configured is among them (a missing one's fix suggests up to five ids with the same prefix); then it sends each model a small test completion and, for a model set to <code>json_schema</code> or <code>json_object</code>, asks for a real gate verdict with the same schema and request builder a run uses, so a server that would reject a run's schema fails here, with the server's own error. The model you configured as auditor gets one more line, <code>model &lt;key&gt; auditor schema</code>: the auditor's schema has one required property per rule of your pack, the largest a run sends, and some servers limit schema size. A <code>roles</code> line warns when the writer and the auditor are the same model (the same config key, or two keys that serve the same model id on the same backend): a model tends to favour its own drafts when it audits them, so give <code>roles.auditor</code> a second model, preferably from a different family, when you have one; it is a warning only, and runs work either way. Every check must pass or warn; a failing check says what to fix. A model whose first reply to a probe is not the requested JSON gets one repair turn, as every call in a run does: if the repaired reply works, the line is a warning ("json_object output works after one repair turn") and the model can be used, at the price of a second request on some calls. Each chat model's last line, <code>model &lt;key&gt; context window</code>, checks that the server really has the window you configured (section 5, "<a href="/docs/model-servers/#model-servers">Model servers</a>", context windows). Add <code>--no-probe</code> to skip the test completions.</p>
+</li>
+<li>Open <code>http://&lt;host&gt;:8080</code> in a browser. To publish the port on this host's loopback address only (behind a reverse proxy, or reached through an SSH tunnel), add <code>CORELATA_HTTP_BIND=127.0.0.1</code> to <code>.env</code>; <code>CORELATA_HTTP_PORT</code> changes the port. Apply either as in "<a href="/docs/model-servers/#applying-changes">Applying changes</a>" (section 5).</li>
+</ol>
+<div class="note">
+<p>These pages are the user sections of the Corelata operator guide. The whole guide, <code>operator-guide.md</code>, ships in every release bundle, so it is on the host even where this site cannot be reached; a section named here without a link is in it. The guide's source is in the <a href="https://github.com/Bonham-Technologies/corelata">Corelata repository</a>.</p>
+</div>
+          </article>
+          <nav class="docs-nav" aria-labelledby="docs-nav-title">
+            <p class="label" id="docs-nav-title">Docs</p>
+            <ul>
+              <li><a href="/docs/">Overview</a></li>
+              <li><a href="/docs/install/" aria-current="page">Install</a></li>
+              <li><a href="/docs/air-gapped-install/">Air-gapped install</a></li>
+              <li><a href="/docs/model-servers/">Model servers</a></li>
+              <li><a href="/docs/quickstart/">Quickstart</a></li>
+              <li><a href="/docs/source-formats/">Source formats</a></li>
+              <li><a href="/docs/standards-packs/">Standards packs</a></li>
+              <li><a href="/docs/troubleshooting/">Troubleshooting</a></li>
+              <li><a href="/docs/faq/">FAQ</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+    </main>
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>© 2026 <a href="https://bonham.tech/">Bonham Technologies, LLC</a></p>
+        <p><a href="/">corelata.tech</a> · <a href="/docs/">Docs</a></p>
+      </div>
+    </footer>
+  </body>
+</html>

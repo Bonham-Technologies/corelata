@@ -5,7 +5,15 @@ import { project, source } from "../../test/fixtures";
 import { nodeFormData, NodeFileClass } from "../../test/node-web";
 import { renderWithClient } from "../../test/render";
 import { server } from "../../test/server";
-import { AddSources, fileProblem, sizeText, uploadErrorText } from "./AddSources";
+import {
+  ACCEPTED,
+  AddSources,
+  fileProblem,
+  readNote,
+  SAVE_AS,
+  sizeText,
+  uploadErrorText,
+} from "./AddSources";
 
 const MB = 1024 * 1024;
 const file = (name: string, bytes = 10) => new File(["x".repeat(bytes)], name);
@@ -156,6 +164,61 @@ it("keeps the chip of a file the project has already, says so, and hands nothing
   expect(chips().queryAllByRole("listitem")).toHaveLength(0);
 });
 
+it("keeps the chip of an upload with hidden passages or parts not read, saying so (CRL-182)", async () => {
+  const notice = {
+    code: "formula_without_value" as const,
+    count: 3,
+    text: "3 formula cells have no saved value and were not read (sheet Totals)",
+  };
+  server.use(
+    http.post(`*/api/projects/${project.id}/sources`, async ({ request }) => {
+      const name = ((await request.formData()).get("file") as File).name;
+      const view = { ...source, id: `id-${name}`, name };
+      if (name === "ports.xlsx") {
+        return HttpResponse.json([{ ...view, units: 42, hidden_units: 3, notices: [notice] }], {
+          status: 201,
+        });
+      }
+      return HttpResponse.json([view], { status: 201 });
+    }),
+  );
+  const added = vi.fn();
+  const done = vi.fn();
+  const { user } = renderWithClient(
+    <AddSources projectId={project.id} maxUploadMb={4} onAdded={added} onDone={done} />,
+  );
+  await user.upload(screen.getByLabelText("Choose files"), [file("ports.xlsx"), file("clean.txt")]);
+  await user.click(screen.getByRole("button", { name: "Upload" }));
+  await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
+  // both went up and were handed on; only the one with something to say keeps its chip
+  expect(added.mock.calls.map(([list]) => list[0].name)).toEqual(["ports.xlsx", "clean.txt"]);
+  expect(chips().getAllByRole("listitem")).toHaveLength(1);
+  expect(chips().getByRole("status")).toHaveTextContent(
+    "ports.xlsx added: 42 passages, 3 hidden and withheld from the models; " +
+      "3 formula cells have no saved value and were not read (sheet Totals)",
+  );
+  expect(chips().queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled(); // nothing to send again
+  await user.click(chips().getByRole("button", { name: "Remove ports.xlsx" }));
+  expect(chips().queryAllByRole("listitem")).toHaveLength(0);
+});
+
+it("says what a source's upload read and left out, or nothing when everything was read", () => {
+  expect(readNote(source)).toBeNull();
+  expect(readNote({ ...source, notices: null })).toBeNull(); // uploaded before CRL-182
+  expect(readNote({ ...source, units: 1, hidden_units: 1, notices: null })).toBe(
+    "1 passage, 1 hidden and withheld from the models",
+  );
+  const attachment = {
+    code: "attachments_not_read" as const,
+    count: 1,
+    text: "1 attachment was not read",
+  };
+  expect(readNote({ ...source, notices: [attachment] })).toBe(
+    "3 passages; 1 attachment was not read",
+  );
+});
+
 it("does not call onDone when every file was in the project already", async () => {
   server.use(
     http.post(`*/api/projects/${project.id}/sources`, () =>
@@ -228,6 +291,26 @@ it("words sizes and problems as Coglossa does", () => {
     "too large for this server",
   );
   expect(uploadErrorText(new ApiError(422, "x.txt is empty"))).toBe("x.txt is empty");
+});
+
+it("names the format to save a legacy Office file as (CRL-185)", () => {
+  // engine/tests/ingest/test_registry.py pins SAVE_AS to the engine's own table
+  expect(SAVE_AS).toEqual({
+    ".xls": ".xlsx",
+    ".xlsm": ".xlsx",
+    ".doc": ".docx",
+    ".rtf": ".docx",
+    ".ppt": ".pptx",
+    ".pptm": ".pptx",
+    ".msg": ".eml",
+  });
+  for (const [ext, target] of Object.entries(SAVE_AS)) {
+    expect(ACCEPTED).toContain(target);
+    expect(fileProblem(file(`Report${ext.toUpperCase()}`), 1)).toBe(
+      `Report${ext.toUpperCase()} isn't a file type Corelata reads: save it as ${target} and upload again.`,
+    );
+  }
+  expect(fileProblem(file("photo.png"), 1)).toMatch(/reads \(\.docx .*\)\.$/);
 });
 
 it("shows the drop target while a file is dragged over it", () => {

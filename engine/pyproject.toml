@@ -13,6 +13,9 @@ dependencies = [
   "pyyaml>=6.0",
   "jinja2>=3.1",
   "python-docx>=1.2,<2",
+  # PDF/UA-1 + PDF/A-2a export (CRL-172); needs the Pango runtime libraries at run time
+  "weasyprint>=70,<71",
+  "fonttools>=4.59",  # the PDF's glyph check reads the vendored fonts' character maps (CRL-172)
   "lxml>=5.2,<7",
   "pdfminer.six>=20240706",
   "pypdfium2>=5,<6",  # renders scanned PDF pages for OCR (ingest.ocr, CRL-95)
@@ -61,6 +64,8 @@ artifacts = [
   "corelata/prompts/templates/**/*.j2",
   "corelata/render/templates/**/*.j2",
   "corelata/render/templates/*.css",
+  "corelata/render/fonts/*.ttf",  # the PDF's fonts (CRL-172), SIL Open Font License
+  "corelata/render/fonts/OFL.txt",
   "corelata/ingest/vendor/*.json",
   "corelata/store/migrations/versions/*.sql",
   "corelata/store/migrations/script.py.mako",

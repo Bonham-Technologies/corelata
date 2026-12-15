@@ -81,6 +81,7 @@ async def run_verifier(
             payload=verifier_payload(claim, cited_unit_payload(ctx, claim)),
             output_type=ClaimSupport,
         )
+        ctx.read_refs.update(refs)  # CRL-213: only once the verifier answered
         done[claim.id] = ClaimVerification(
             claim_id=claim.id,
             verdict=support.verdict,

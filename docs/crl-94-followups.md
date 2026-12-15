@@ -92,7 +92,10 @@ CRL-168 amendment). The alignment itself is described in `engine/corelata/stages
   line is Corelata's text and is not read.
 - **R-CRL168-2 (edited or added).** A sentence of the analyst's is `analyst_edited` when a
   delivered sentence that is gone reads like it (`difflib` ratio at least 0.6, `SIMILAR`).
-  Otherwise it is `analyst_added`. An edited sentence's `parent_claim_id` is the one delivered
+  Otherwise it is `analyst_added`. CRL-223: only `PAIR_BUDGET` pairs are compared (a pair longer
+  than `PAIR_CHARS` squared counting as several), each new sentence first with the gone sentences
+  nearest its place in the report's order, so past the budget a rewrite is `analyst_added`; a
+  cancel stops the alignment at its next pair. An edited sentence's `parent_claim_id` is the one delivered
   claim the gone sentence stood for: the claim it was word for word, or else the one
   paraphrased claim its analysis paragraph listed among those not carried over. It is null for
   delivered text that was no claim (a key judgment's or alternative's wording), and when the

@@ -307,6 +307,40 @@
       "title": "EditedSentence",
       "type": "object"
     },
+    "FigureCheck": {
+      "description": "CRL-212: the figures and dates a claim states that its cited evidence does not give\n(`corelata.figures`), on the delivered report's `metadata.figures`.",
+      "properties": {
+        "claim_id": {
+          "title": "Claim Id",
+          "type": "string"
+        },
+        "derived_values": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Derived Values",
+          "type": "array"
+        },
+        "judgment": {
+          "default": false,
+          "title": "Judgment",
+          "type": "boolean"
+        },
+        "unmatched_values": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unmatched Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "claim_id",
+        "unmatched_values"
+      ],
+      "title": "FigureCheck",
+      "type": "object"
+    },
     "Finding": {
       "properties": {
         "cited_units": {
@@ -1235,6 +1269,13 @@
             }
           ],
           "default": null
+        },
+        "figures": {
+          "items": {
+            "$ref": "#/$defs/FigureCheck"
+          },
+          "title": "Figures",
+          "type": "array"
         },
         "iteration": {
           "default": 0,

@@ -19,8 +19,10 @@ from corelata.schema.doctor import CheckStatus, DoctorCheck, DoctorReport
 from corelata.schema.document import (
     Block,
     BlockKind,
+    NoticeCode,
     Provenance,
     SourceDocument,
+    SourceNotice,
 )
 from corelata.schema.gate import (
     CandidateStatement,
@@ -48,6 +50,7 @@ from corelata.schema.report import (
     ClaimKind,
     Confidence,
     EditedSentence,
+    FigureCheck,
     HypothesisEvidence,
     Indicator,
     IndicatorMoves,
@@ -110,6 +113,8 @@ __all__ = [
     "Provenance",
     "Block",
     "SourceDocument",
+    "SourceNotice",
+    "NoticeCode",
     "SourceKind",
     "SourceUnit",
     "Source",
@@ -121,6 +126,7 @@ __all__ = [
     "Confidence",
     "ClaimKind",
     "Claim",
+    "FigureCheck",
     "Quote",
     "KeyJudgment",
     "KeyAssumption",

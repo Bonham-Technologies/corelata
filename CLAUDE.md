@@ -35,6 +35,8 @@ customer corpus; ICD 203 + ICD 206 ship as the base pack and the customer tunes 
 
 Verify: `make lint && make -o db-up test` against a Postgres superuser at `CORELATA_TEST_DATABASE_URL` (`make db-up` first locally; `-o db-up` skips Docker where Postgres runs natively, as in cloud sessions).
 
+The PDF export needs system libraries: `sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0` (macOS: `brew install pango harfbuzz`, and on Apple Silicon `export DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib`). Without them the tests marked `@pytest.mark.pdf` skip locally, naming the missing library, and under `CI=true` the run stops before any test (`corelata/testing/pdf_host.py`). Mark any new test that renders a PDF.
+
 ```bash
 make db-up                 # Postgres 16 in Docker on 127.0.0.1:55433 (deploy/compose.dev.yaml)
 make lint                  # ruff check + format --check (engine, api); eslint, prettier, tsc (web)

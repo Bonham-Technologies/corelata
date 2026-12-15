@@ -666,6 +666,9 @@ async def test_doctor_sends_what_a_run_sends_streamed_or_not(tmp_path, monkeypat
     from corelata.doctor import run_doctor
 
     monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    # CRL-211: the window probe's markers are fresh each run; fixed here, so the bodies compare
+    fixed = {"start": "START-1", "middle": "MIDDLE-2", "end": "END-3"}
+    monkeypatch.setattr("corelata.doctor.window_markers", lambda: fixed)
     bodies = {}
     for streamed in (False, True):
         with FakeOpenAIServer() as server:
@@ -680,7 +683,9 @@ async def test_doctor_sends_what_a_run_sends_streamed_or_not(tmp_path, monkeypat
             path = tmp_path / f"doctor-{streamed}.yaml"
             path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
             report = await run_doctor(path)
-            assert {c.name: c.status.value for c in report.checks}["model fake-model"] == "pass"
+            statuses = {c.name: c.status.value for c in report.checks}
+            assert statuses["model fake-model"] == "pass"
+            assert statuses["model fake-model context window"] == "pass"  # usage when streamed
             bodies[streamed] = list(server.requests)
     assert bodies[True] and len(bodies[True]) == len(bodies[False])
     for whole, streamed in zip(bodies[False], bodies[True], strict=True):

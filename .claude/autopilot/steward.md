@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v90. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: steward role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and
@@ -141,10 +141,12 @@ The digest covers:
   "none", so the owner can spot-check them and pull a category back (list them with
   `gh api 'repos/{owner}/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100'`,
   keeping those merged since the last digest; a Dependabot PR's line is in its triage comment);
+- **Merged on approved scope** (BORG-254): each PR merged since the last digest whose body has an
+  `Approved scope:` line, linked, with its ticket and how the owner approved it, or "none", so the owner can read and revert;
 - what's in flight, with each open feature (`ap-feature-<slug>`) and its PRs in merge order;
 - **Waiting on you**, with links:
   - `ap-decision` tickets;
-  - `needs-operator` tickets;
+  - `needs-operator` tickets, and `needs-owner` tickets in To Do (**Plan check**) as "plan blocked: <KEY>"; room `blocked` posts older than 48 hours with no later `done` or `released` for their keys, read from the whole open room, not only **Read first**'s 72 hours (BORG-212);
   - PRs labelled `needs-owner`, split into **mergeable now** (base `main`, `behind_by` 0
     and `ci-status` passed on the head), with its count, and **needs attention** (every
     other: behind, pending, failing, stacked, or a `keep-fresh-conflict` comment naming
@@ -182,7 +184,7 @@ The digest covers:
   `.claude/rules/autopilot.md` and the commit on the `source-commit:` line of
   `.claude/.vendored-manifest`; the instructions version is the `Instructions v<M>.` that
   opens the Project instructions (task prompts carry none since BORG-188), or `unknown`; the model is the one this run can tell it is on, or
-  `unknown`; `analyst:` says where the sweep's judgment ran: `vendored fable`, `general-purpose fable` or `none` (no Fable agent was available; the session's own model, per `model:`, did it); `agents: vendored` or `agents: fallback` says which path the run's
+  `unknown`; `analyst:` says where the sweep's judgment ran: `vendored fable`, `general-purpose fable`, `none` (no Fable agent was available; the session's own model, per `model:`, did it) or `none (limit)` (one was offered but stopped at a usage limit, **Fallback**); `agents: vendored` or `agents: fallback` says which path the run's
   subagents took (**Models**);
 - scores and their trend;
 - backlog size by priority.
@@ -224,8 +226,8 @@ For each one:
 3. The record's convention is one child page per decision. Create a child of the
    Decision Log, titled `Corelata — <the decision, in a few words>`. The body says:
    - what was decided, in a sentence, and the options if the ticket listed any;
-   - **when**: the date the owner relabelled or closed the ticket, from its change
-     history; if the connector doesn't show history, the date of the owner's answering
+   - **when**: the date of the newest change that removed `ap-decision` (while the ticket still carries it, the one that moved it to Done), from its change history:
+     `executeRead` `listJiraIssueChangelogs`, oldest-first and paged, so read to the last page, diffing the labels' from and to sets (BORG-201); if that tool is missing or refused or shows no such change, the date of the owner's answering
      comment or the ticket's last update, marked "about";
    - **why**: the owner's reason from the ticket's comments, or "no reason given";
    - the ticket, linked.

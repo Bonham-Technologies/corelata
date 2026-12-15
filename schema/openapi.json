@@ -351,6 +351,74 @@
         "title": "ConfigIssue",
         "type": "object"
       },
+      "CoverageCounts": {
+        "description": "What the trace summary, `corelata trace` and the Sources tab show of a source's coverage.",
+        "properties": {
+          "cited": {
+            "description": "Passages a claim of the delivered report cites",
+            "title": "Cited",
+            "type": "integer"
+          },
+          "hidden": {
+            "description": "Passages the document hides from its reader (CRL-137)",
+            "title": "Hidden",
+            "type": "integer"
+          },
+          "not_read_summarised": {
+            "description": "Passages no model read in full, known to the writer only from the source's summary",
+            "title": "Not Read Summarised",
+            "type": "integer"
+          },
+          "not_read_withheld": {
+            "description": "Passages no model read in full, left out by the writer's token budget",
+            "title": "Not Read Withheld",
+            "type": "integer"
+          },
+          "ordered_by": {
+            "description": "How the uncited passages are listed: by the ranker's score, by the lexical weighting's score (the ranker failed), or in document order (no ranker)",
+            "enum": [
+              "ranker",
+              "lexical",
+              "document"
+            ],
+            "title": "Ordered By",
+            "type": "string"
+          },
+          "passages": {
+            "description": "The passages counted: every unit but the hidden ones and the uncited ones that read as instructions (`cited + read + not_read_summarised + not_read_withheld`)",
+            "title": "Passages",
+            "type": "integer"
+          },
+          "read": {
+            "description": "Passages a model read in full that no claim cites",
+            "title": "Read",
+            "type": "integer"
+          },
+          "source_id": {
+            "description": "The source, `src1`, `src2`, …",
+            "title": "Source Id",
+            "type": "string"
+          },
+          "suspect_uncited": {
+            "description": "Passages that read as instructions to an AI (CRL-137) that no claim cites; counted, never listed",
+            "title": "Suspect Uncited",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source_id",
+          "passages",
+          "cited",
+          "read",
+          "not_read_summarised",
+          "not_read_withheld",
+          "hidden",
+          "suspect_uncited",
+          "ordered_by"
+        ],
+        "title": "CoverageCounts",
+        "type": "object"
+      },
       "CreateDiscovery": {
         "properties": {
           "audience_hint": {
@@ -780,6 +848,15 @@
         ],
         "title": "EvidenceUnit",
         "type": "object"
+      },
+      "FigureCheckMode": {
+        "description": "CRL-212: what the engine does with a figure or date a claim states that its cited\nevidence does not give (`corelata.figures`). `flag` (the default) records it for the\nreviewer; `fail` also fails icd203.tc.8, which sends the draft back to the writer.",
+        "enum": [
+          "flag",
+          "fail"
+        ],
+        "title": "FigureCheckMode",
+        "type": "string"
       },
       "Finding": {
         "properties": {
@@ -1220,6 +1297,16 @@
         "title": "MarkRequest",
         "type": "object"
       },
+      "NoticeCode": {
+        "description": "What an upload's file held that was not read (CRL-182).",
+        "enum": [
+          "formula_without_value",
+          "attachments_not_read",
+          "parts_not_read"
+        ],
+        "title": "NoticeCode",
+        "type": "string"
+      },
       "PackSummary": {
         "description": "One entry of `GET /api/packs` (spec §10.1): a pack directory as found, built-in packs\nincluded. `name` is the directory name, which is what `load_pack` takes.",
         "properties": {
@@ -1299,6 +1386,61 @@
           "issues"
         ],
         "title": "PackValidation",
+        "type": "object"
+      },
+      "PassageView": {
+        "description": "A passage of a source's coverage list with its text, as the Sources tab opens it.",
+        "properties": {
+          "locator": {
+            "description": "Where it is in its source",
+            "title": "Locator",
+            "type": "string"
+          },
+          "ref": {
+            "description": "The passage, `<source_id>/<unit_id>`",
+            "title": "Ref",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its score; absent when the run had no ranker",
+            "title": "Score"
+          },
+          "text": {
+            "description": "Its text, as ingested",
+            "title": "Text",
+            "type": "string"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "enum": [
+                  "summarised",
+                  "withheld"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why no model read it in full; on `not_read` only",
+            "title": "Why"
+          }
+        },
+        "required": [
+          "ref",
+          "locator",
+          "text"
+        ],
+        "title": "PassageView",
         "type": "object"
       },
       "PriorJudgment": {
@@ -1389,6 +1531,12 @@
       "ProfileFormat": {
         "additionalProperties": false,
         "properties": {
+          "author": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Author",
+            "type": "string"
+          },
           "docx_reference": {
             "anyOf": [
               {
@@ -1410,6 +1558,12 @@
             "title": "Heading Style",
             "type": "string"
           },
+          "language": {
+            "default": "en",
+            "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$",
+            "title": "Language",
+            "type": "string"
+          },
           "likelihood_probe": {
             "default": false,
             "title": "Likelihood Probe",
@@ -1419,6 +1573,12 @@
             "default": false,
             "title": "Production Statement",
             "type": "boolean"
+          },
+          "subject": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Subject",
+            "type": "string"
           }
         },
         "title": "ProfileFormat",
@@ -1645,6 +1805,9 @@
       "ResolvedPack": {
         "description": "What a run snapshots (spec §6.6). Rules are sorted by id so the hash is stable.",
         "properties": {
+          "figure_check": {
+            "$ref": "#/components/schemas/FigureCheckMode"
+          },
           "format": {
             "$ref": "#/components/schemas/ProfileFormat"
           },
@@ -2109,6 +2272,7 @@
                 "type": "null"
               }
             ],
+            "description": "The run completed but a document export failed: a line for each failed format, `DOCX export failed: <reason>` or `PDF export failed: <reason>` (CRL-172). The other exports were stored; only the failed format is refused.",
             "title": "Export Error"
           },
           "extra_guidance": {
@@ -2535,6 +2699,82 @@
         "title": "SourceKind",
         "type": "string"
       },
+      "SourceNotice": {
+        "description": "Something of a file the source was not read from, as the upload's answer reports it\n(CRL-182): its code, how many there were, and the sentence a reader is shown.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/NoticeCode"
+          },
+          "count": {
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "count",
+          "text"
+        ],
+        "title": "SourceNotice",
+        "type": "object"
+      },
+      "SourcePassages": {
+        "description": "`GET /api/runs/{run_id}/sources/{source_id}/passages`: one page of a source's uncited\npassages, in the order the coverage lists them.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PassageView"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "ordered_by": {
+            "enum": [
+              "ranker",
+              "lexical",
+              "document"
+            ],
+            "title": "Ordered By",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "total": {
+            "description": "How many passages the whole list holds",
+            "title": "Total",
+            "type": "integer"
+          },
+          "which": {
+            "enum": [
+              "read",
+              "not_read"
+            ],
+            "title": "Which",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "which",
+          "total",
+          "offset",
+          "ordered_by",
+          "items"
+        ],
+        "title": "SourcePassages",
+        "type": "object"
+      },
       "SourceStatement": {
         "description": "What the analyst states about a source for its entry in the report (CRL-138). A stated\nvalue replaces whatever the writer or conveyor gives that field; a blank one is not stated\nand is left out of every dump, so a source with nothing stated serialises as it did before.",
         "properties": {
@@ -2684,6 +2924,11 @@
             "title": "Format",
             "type": "string"
           },
+          "hidden_units": {
+            "description": "How many of the units the document hides from its reader: kept in the trace and withheld from the models (CRL-137, CRL-182)",
+            "title": "Hidden Units",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -2694,6 +2939,21 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "notices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceNotice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What of the file was not read, each with its count and a sentence to show (CRL-182): formula cells without a saved value, attachments and other parts of a message. Empty when everything was read; null for a source uploaded before CRL-182, which has no record of it.",
+            "title": "Notices"
           },
           "project_id": {
             "title": "Project Id",
@@ -2711,6 +2971,11 @@
           "stated": {
             "$ref": "#/components/schemas/SourceStatement",
             "description": "What the analyst states about the source for its entry in a report (CRL-138); a run writes each stated value over the model's. Left out when nothing is stated."
+          },
+          "units": {
+            "description": "How many units (passages, rows, records) the source was read into, its hidden ones among them (CRL-182)",
+            "title": "Units",
+            "type": "integer"
           }
         },
         "required": [
@@ -2721,7 +2986,10 @@
           "format",
           "sha256",
           "provenance",
-          "created_at"
+          "created_at",
+          "units",
+          "hidden_units",
+          "notices"
         ],
         "title": "SourceView",
         "type": "object"
@@ -2951,6 +3219,20 @@
       },
       "TraceSummary": {
         "properties": {
+          "coverage": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CoverageCounts"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage"
+          },
           "error": {
             "anyOf": [
               {
@@ -4874,6 +5156,7 @@
                 "report.md",
                 "report.html",
                 "report.docx",
+                "report.pdf",
                 "findings.csv"
               ],
               "title": "Name",
@@ -4885,6 +5168,7 @@
           "200": {
             "content": {
               "application/json": {},
+              "application/pdf": {},
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {},
               "text/csv; charset=utf-8": {},
               "text/html; charset=utf-8": {},
@@ -5238,7 +5522,7 @@
     },
     "/api/runs/{run_id}/report": {
       "get": {
-        "description": "The delivered report. Without claim ids: the worker's stored file, byte for byte (404 if\nnone is stored). With them: re-rendered from the stored record (spec §9), as is a report whose\nprofile's \"How this report was produced\" counts review marks made since (CRL-139). 409 while\nthe run has no report, or when its DOCX export failed.",
+        "description": "The delivered report. Without claim ids: the worker's stored file, byte for byte (404 if\nnone is stored). With them: re-rendered from the stored record (spec §9), as is a report whose\nprofile's \"How this report was produced\" counts review marks made since (CRL-139). A run that\ncompleted before the PDF export existed has its PDF rendered from the stored record, once\n(CRL-172). 409 while the run has no report, or when the requested format's export failed (a\nfailed PDF never blocks the DOCX, nor the reverse).",
         "operationId": "get_report_api_runs__run_id__report_get",
         "parameters": [
           {
@@ -5261,7 +5545,8 @@
                 "json",
                 "md",
                 "html",
-                "docx"
+                "docx",
+                "pdf"
               ],
               "title": "Format",
               "type": "string"
@@ -5292,6 +5577,7 @@
           "200": {
             "content": {
               "application/json": {},
+              "application/pdf": {},
               "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {},
               "text/html; charset=utf-8": {},
               "text/markdown; charset=utf-8": {}
@@ -5452,6 +5738,141 @@
         "summary": "Review Run",
         "tags": [
           "runs"
+        ]
+      }
+    },
+    "/api/runs/{run_id}/sources/{source_id}/passages": {
+      "get": {
+        "description": "One page of a source's passages the report does not cite (spec §10.3 Sources tab,\nCRL-213): `read` those a model read in full, `not_read` those no model read in full, in the\norder the run's coverage lists them (by score with a ranker), each with its text. 404 for an\nunknown run or source, and for a run that recorded no coverage (a check, a run that delivered\nno report, a run from before CRL-213).",
+        "operationId": "get_source_passages_api_runs__run_id__sources__source_id__passages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "pattern": "^src[1-9][0-9]{0,5}$",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "which",
+            "required": false,
+            "schema": {
+              "default": "read",
+              "enum": [
+                "read",
+                "not_read"
+              ],
+              "title": "Which",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcePassages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "missing trusted header"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "conflicts with the current data"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "upload too large"
+          },
+          "422": {
+            "description": "invalid request"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "the database or job queue is unavailable"
+          }
+        },
+        "summary": "Get Source Passages",
+        "tags": [
+          "reports"
         ]
       }
     },

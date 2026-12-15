@@ -154,6 +154,9 @@ class ScenarioExpect(_Strict):
     edits: ScenarioEdits | None = None
     # CRL-171: the delivered report's claims cite at least these unit refs (cited-unit recall)
     cited_units: list[str] | None = Field(None, min_length=1)
+    # CRL-212: exactly these claims of the delivered report state figures their cited evidence
+    # does not give, with these `unmatched_values` each (`metadata.figures`)
+    unmatched_values: dict[str, list[str]] | None = None
 
     @model_validator(mode="after")
     def _one_form_each(self) -> "ScenarioExpect":
@@ -508,6 +511,13 @@ def compare(scenario: Scenario, record: RunRecord) -> list[str]:
         out += _compare_edits(e.edits, record)
     if e.cited_units is not None:
         out += _compare_cited(e.cited_units, record)
+    if e.unmatched_values is not None:
+        figures = record.report.metadata.figures if record.report is not None else []
+        check(
+            "unmatched_values",
+            e.unmatched_values,
+            {f.claim_id: f.unmatched_values for f in figures},
+        )
     return out
 
 

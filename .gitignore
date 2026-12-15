@@ -16,3 +16,4 @@ deploy/.env
 deploy/config/corelata.yaml
 deploy/config/packs/
 deploy/backups/
+.pdf-validate/

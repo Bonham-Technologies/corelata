@@ -1,0 +1,19 @@
+name: figure-unmatched-flagged
+description: A fact claim states a figure its cited unit does not give; by default the engine records it for the reviewer (metadata.figures) and fails no rule, so the report is clean.
+statement: Varna port capacity expansion matters to shippers
+sources:
+  - id: src1
+    paragraphs:
+      - The port of Varna expanded its container capacity in 2025.
+      - Capacity expansion was financed by a state bank.
+      - Container traffic through Varna rose 40 percent.
+      - FIGUREDRIFT appears in the Varna coverage.
+expect:
+  state: completed
+  status: clean
+  iterations: 0
+  failing_rules:
+    0: []
+  open_findings: []
+  unmatched_values:
+    c96: ["14,800"]

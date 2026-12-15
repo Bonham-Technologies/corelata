@@ -234,6 +234,7 @@ def test_names_reads_as_a_list():
     ]
 
 
+@pytest.mark.pdf
 def test_renders_are_unchanged_byte_for_byte_with_the_setting_off():
     """Criterion 4: off by default, and off renders exactly what a render without the setting
     renders; the pack's dump and hash are unchanged too."""
@@ -253,6 +254,7 @@ def test_renders_are_unchanged_byte_for_byte_with_the_setting_off():
     assert PRODUCTION_TITLE not in str(after["report.md"])
 
 
+@pytest.mark.pdf
 def test_md_html_and_docx_end_with_the_section_when_the_profile_asks():
     record = _record(review_marks=[_mark("c1", "checked", 0, "ana")])
     out = render_outputs(record, ON, with_claim_ids=False)
@@ -281,7 +283,7 @@ async def test_a_reruns_first_writer_call_reads_the_disputed_claims(run, fake_ba
     assert payload(first)["findings"][0]["recommendation"] == "Too sure"
     assert "the reviewer's findings on the previous version" in first.messages[0].content
     assert rec.reviewer_findings == findings
-    assert rec.prompt_versions["writer"] == 9  # CRL-149
+    assert rec.prompt_versions["writer"] == 10  # CRL-206
     dumped = json.loads(dump_json(rec.model_dump(mode="json")))
     assert dumped["reviewer_findings"][0]["claim_ids"] == ["c2"]
 

@@ -56,6 +56,9 @@ class OpenAICompatBackend:
             transport=transport,
         )
         self._sem = asyncio.Semaphore(max_concurrency)
+        # CRL-211: the context window the server reports per served id, from the last
+        # `list_models`; `corelata doctor` compares it with each model's `context_window`
+        self.reported_windows: dict[str, int] = {}
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
         if self.stream:
@@ -164,9 +167,14 @@ class OpenAICompatBackend:
     async def list_models(self) -> list[str]:
         resp = await self._send("GET", "models")
         try:
-            return [m["id"] for m in resp.json()["data"]]
+            data = resp.json()["data"]
+            ids = [m["id"] for m in data]
         except (ValueError, KeyError, TypeError) as e:
             raise PermanentBackendError(f"{self.name}: malformed /models response") from e
+        self.reported_windows = {  # every entry is a mapping: each has an `id`
+            m["id"]: window for m in data if (window := _reported_window(m)) is not None
+        }
+        return ids
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -186,6 +194,21 @@ class OpenAICompatBackend:
             raise TransientBackendError(f"{self.name}: {type(e).__name__}: {e}") from e
         _raise_for_status(self.name, resp)
         return resp
+
+
+# CRL-211: where a server lists a model's context window on /models: vLLM and SGLang
+# `max_model_len`, OpenRouter `context_length`. llama.cpp's `meta.n_ctx_train` is the length the
+# model was trained on, not the server's window (`-c`), so it is not read.
+_WINDOW_FIELDS = ("max_model_len", "context_length")
+
+
+def _reported_window(model: dict[str, Any]) -> int | None:
+    """The window a /models entry reports, when one of its fields is a positive whole number."""
+    for name in _WINDOW_FIELDS:
+        value = model.get(name)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            return value
+    return None
 
 
 def _shown(url: httpx.URL) -> str:

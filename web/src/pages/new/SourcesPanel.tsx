@@ -4,7 +4,7 @@ import { useSources } from "../../api/projects";
 import type { SourceView } from "../../api/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
-import { AddSources } from "./AddSources";
+import { AddSources, readNote } from "./AddSources";
 import { FetchFromCoglossa } from "./FetchFromCoglossa";
 import { SourceDetails, statedText } from "./SourceDetails";
 
@@ -61,6 +61,7 @@ export function SourcesPanel({
                 <span dir="auto">{s.name}</span>
                 <span className="badge">{kindText(s)}</span>
                 {statedText(s) ? <span className="muted">{statedText(s)}</span> : null}
+                {readNote(s) ? <span className="muted">{readNote(s)}</span> : null}
               </label>
               <SourceDetails projectId={projectId} source={s} />
             </li>

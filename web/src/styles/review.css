@@ -141,6 +141,12 @@
   margin: var(--space-1) 0 var(--space-3);
 }
 
+/* the figures a claim states that its cited evidence does not give (CRL-212) */
+.figure-note {
+  margin: var(--space-1) 0 var(--space-3);
+  padding-inline-start: var(--space-4);
+}
+
 .rule {
   padding: var(--space-3) 0;
   border-bottom: var(--border-width) solid var(--border);
@@ -215,4 +221,35 @@
   .review-body {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* CRL-213: the sources the report cites nothing of, and each source's uncited passages, each
+   opening in place */
+.coverage-notice {
+  margin-block-end: var(--space-3);
+}
+
+.coverage-notice ul {
+  margin-block: var(--space-1) 0;
+}
+
+.coverage + .coverage {
+  margin-block-start: var(--space-2);
+}
+
+.coverage-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-block: var(--space-2);
+}
+
+.passage-list {
+  font-size: var(--text-sm);
+  padding-inline-start: var(--space-4);
+}
+
+.passage-text {
+  white-space: pre-wrap;
+  margin-block: var(--space-1) var(--space-2);
 }

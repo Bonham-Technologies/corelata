@@ -36,11 +36,12 @@ export function acceptBlocked(marks: ReviewMarks | undefined): boolean {
   );
 }
 
-/** The Download menu's items (M18 spec §5.4): today's four URLs, with plain names, and for a
- * checked report its standards sheet (CRL-94). */
+/** The Download menu's items (M18 spec §5.4): the report's formats and the trace, with plain
+ * names, the PDF among them (CRL-172), and for a checked report its standards sheet (CRL-94). */
 export function downloads(runId: string, checked = false): [string, string][] {
   return [
     ["Word document (DOCX)", reportUrl(runId, "docx", { download: true })],
+    ["PDF (accessible, archival)", reportUrl(runId, "pdf", { download: true })],
     ["Markdown", reportUrl(runId, "md", { download: true })],
     ["Web page (HTML)", reportUrl(runId, "html", { download: true })],
     ...(checked

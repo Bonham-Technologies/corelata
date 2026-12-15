@@ -19,6 +19,7 @@ from corelata.llm.types import PermanentBackendError
 from corelata.pipeline import RunOptions, run_check, run_report
 from corelata.prompts.check import check_prompt_ids
 from corelata.prompts.library import PromptLibrary
+from corelata.render import RenderError
 from corelata.schema import (
     BlockKind,
     Finding,
@@ -33,6 +34,7 @@ from corelata.stages.structure import REPORT_ID, report_sentences
 from corelata.standards.loader import BUILTIN_PACKS_DIR, load_pack
 from corelata.testing.fake_openai import FakeOpenAIServer
 from corelata.testing.sources import text_source
+from corelata.trace import summarize
 from tests.conftest import BASE_CONFIG
 from tests.stages.conftest import PORT
 from tests.stages.test_structure import SAMPLE, UNSOURCED, report
@@ -271,6 +273,7 @@ def config_path(tmp_path, fake_server) -> Path:
     return path
 
 
+@pytest.mark.pdf
 def test_corelata_check_on_the_examples_writes_one_finding_per_rule(config_path, tmp_path, capsys):
     """Acceptance 1: `corelata check` on docs/examples/ and its sample report writes trace.json
     with one finding per rule, the claims being the report's sentences."""
@@ -296,6 +299,7 @@ def test_corelata_check_on_the_examples_writes_one_finding_per_rule(config_path,
         "report.md",
         "report.html",
         "report.docx",
+        "report.pdf",
     }
     trace = json.loads((out / "trace.json").read_text())
     rules = [r["id"] for r in trace["pack_snapshot"]["rules"]]
@@ -332,6 +336,36 @@ def test_corelata_check_exits_3_with_findings_open(config_path, tmp_path, capsys
     )
     trace = json.loads((tmp_path / "out" / "trace.json").read_text())
     assert trace["value_statement"] == "Varna matters to shippers."
+
+
+def test_corelata_check_keeps_its_exit_code_when_only_the_pdf_fails(
+    config_path, tmp_path, capsys, monkeypatch
+):
+    """R-CRL172-8: a PDF failure is reported on stderr; a DOCX failure still exits 1."""
+
+    def broken(*args, **kwargs):
+        raise RenderError("missing glyphs")
+
+    monkeypatch.setattr("corelata.exports.render_pdf", broken)
+    rep, src = str(EXAMPLES / "varna-port-assessment.md"), str(EXAMPLES / "varna-port.txt")
+    args = ["check", rep, src, "--config", str(config_path), "--out"]
+    out = tmp_path / "out"
+    assert main([*args, str(out)]) == 0
+    captured = capsys.readouterr()
+    assert "the PDF export failed: missing glyphs; every other file was written" in captured.err
+    assert "checked clean" in captured.out
+    names = {p.name for p in out.iterdir()}
+    assert "report.docx" in names and "findings.csv" in names and "report.pdf" not in names
+    unsourced = tmp_path / "outlook.md"
+    unsourced.write_text(f"# Outlook\n\n{UNSOURCED}\n", encoding="utf-8")
+    argv = ["check", str(unsourced), src, "--config", str(config_path), "--out"]
+    assert main([*argv, str(tmp_path / "open")]) == 3
+    assert "the PDF export failed: missing glyphs" in capsys.readouterr().err
+    monkeypatch.setattr("corelata.exports.render_docx", broken)
+    assert main([*args, str(out)]) == 1
+    err = capsys.readouterr().err
+    assert "the DOCX export failed: missing glyphs; the PDF export failed: missing glyphs" in err
+    assert str(out) in err
 
 
 def test_corelata_check_usage_errors(config_path, tmp_path, capsys):
@@ -373,3 +407,12 @@ def test_corelata_check_reports_a_failed_check(tmp_path, capsys):
         )
     assert code == 1
     assert "failed: structuring: empty.md has no sentences to check" in capsys.readouterr().out
+
+
+async def test_a_check_records_no_source_coverage(check):
+    """CRL-213: coverage is a report run's; a check's rendering output is as it was."""
+    rec = await check()
+    assert next(s for s in rec.stages if s.stage == "rendering").output == {
+        "status": rec.status.value
+    }
+    assert "coverage" not in summarize(rec).model_dump()

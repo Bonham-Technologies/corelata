@@ -1,4 +1,4 @@
-<!-- Vendored from bonham-ops, policy v71. Edit there and re-run bin/vendor-claude-setup. -->
+<!-- Vendored from bonham-ops, policy v90. Edit there and re-run bin/vendor-claude-setup. -->
 # Autopilot: dependabot role
 
 Part of the autopilot policy. `.claude/rules/autopilot.md` and `.claude/rules/autopilot.local.md` load in every session and apply here too.
@@ -47,7 +47,7 @@ For each untriaged PR:
    `requires-python` or `engines`, `.python-version`, `.nvmrc`, `.tool-versions`,
    ruff, mypy and tsconfig targets, Helm and compose image tags, and the docs. Also
    find companion packages that must move with it (vitest with `@vitest/coverage-v8`).
-   An image moving to Python 3.13 while CI and `requires-python` stay on 3.12 is drift.
+   An image moving to Python 3.13 while CI and `requires-python` stay on 3.12 is drift, and so is an action bump that leaves a committed `.github/workflows/actions.lock` unchanged: comment `@dependabot recreate` once and push nothing to the PR (a recreate drops pushed commits); if the lockfile still doesn't move, label it `needs-owner` with that reason; never edit the lockfile by hand.
    Fold any other open Dependabot PR for the same package or runtime into this one,
    then close it with a comment linking this PR.
 3. **Align on the PR.** Push the alignment, and any fix for a breakage (the smallest
@@ -80,7 +80,9 @@ For each untriaged PR:
    - nothing in its whole diff, Dependabot's commits and yours, touches anything on the
      `ap-owner-merge` list (policy, **Ticket classes**), `.github/workflows/` on a public
      repo included, except the version reference Dependabot itself bumped by a patch or
-     minor (an action's tag, an image tag);
+     minor (an action's tag, an image tag) and an alignment commit of yours that only moves
+     the same package to that version in a CI pin or a Dockerfile, never a runtime line
+     (BORG-254; say `Formerly owner-merge: alignment pin`);
    - for a major bump, or a PR you pushed commits to, the `reviewer` (opus) and `qc`
      (fable) subagents passed on its whole diff with nothing left open (step 4), and the
      triage comment carries `Review: reviewer pass, qc pass` and says `Formerly

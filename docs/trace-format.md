@@ -12,7 +12,7 @@ models disagree (`make schema` regenerates it).
 | `trace.json` | always | the `RunRecord`: everything below |
 | `gate.json` | the gate ran | `GateVerdict` |
 | `report.json` | a report was delivered | `Report` (body + `metadata`) |
-| `report.md`, `report.html`, `report.docx` | a report was delivered | renders of `report.json`, with numbered source references (CRL-96); the appendix "Cited passages" lists the claims' quotes (when any claim quotes), "Stages incomplete at delivery" lists `metadata.degradations` and "Audit findings open at delivery" lists `delivered_open_findings` (the findings `metadata.open_findings` names); with the profile's `format.production_statement`, "How this report was produced" comes last, except on a check run (CRL-139) |
+| `report.md`, `report.html`, `report.docx`, `report.pdf` | a report was delivered (the DOCX and the PDF each only when its export succeeded, CRL-172) | renders of `report.json`, with numbered source references (CRL-96); the appendix "Cited passages" lists the claims' quotes (when any claim quotes), "Stages incomplete at delivery" lists `metadata.degradations` and "Audit findings open at delivery" lists `delivered_open_findings` (the findings `metadata.open_findings` names); with the profile's `format.production_statement`, "How this report was produced" comes last, except on a check run (CRL-139) |
 | `findings.csv` | a check run delivered its report (CRL-94) | the findings sheet: one row per rule of the audit, in pack order (`rule_id`, `title`, `verdict`, `severity`, `claim_ids`, `cited_units`, `evidence`, `recommendation`; ids space-separated; a cell starting `=`, `+`, `-` or `@` gets a leading `'`) |
 | `reference.docx` | the run's profile named one (queued runs only) | the profile's DOCX reference as stored when the run was queued; `corelata report DIR --format docx` uses it |
 
@@ -55,10 +55,12 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   `prior_reports[]` (CRL-97, below). A unit OCR read from a scanned PDF page has `meta`
   `{"ocr": true, "ocr_confidence": <0-100>}` (Tesseract's mean word confidence), and its source's
   `provenance` names `ocr_pages` and `ocr_languages` (`ingest.ocr: auto`, CRL-95). A unit whose
-  text the document hides from its reader (HTML `hidden`, `aria-hidden="true"`, inline
-  `display:none` or `visibility:hidden`; DOCX `w:vanish`) has `"hidden": true`: it is kept here
-  and no model request contains it. A unit whose text reads as an instruction to an AI system has
-  `"suspect": true` and reaches the models flagged the same way (CRL-137, operator guide
+  text the document hides from its reader (HTML `hidden`, `aria-hidden="true"`, an inline
+  hiding style such as `display:none`, `visibility:hidden` or `font-size:0`, read as CSS reads
+  it, escapes, `calc()` and the last `font-size` declaration included, and listed in the
+  operator guide's "Instructions in sources"; DOCX `w:vanish`) has `"hidden": true`: it is kept
+  here and no model request contains it. A unit whose text reads as an instruction to an AI system
+  has `"suspect": true` and reaches the models flagged the same way (CRL-137, operator guide
   "Instructions in sources"). Other units have empty `meta`.
 - Process: `stages[]` — one entry per attempt of every stage, with `iteration`, `ok`,
   `started_at`, `finished_at`, `output` (small, stage-specific) or `error`; `drafts[]` — every
@@ -236,6 +238,12 @@ when the writer found no claim inconsistent with it. An empty list, an unset fla
 reader takes an absent one as empty. Every run from that release records `writer` version 9 and
 `conveyor` version 5 in `prompt_versions`, with the section or without it.
 
+A run from the CRL-206 release on records `writer` version 10 and `auditor` version 7 in
+`prompt_versions`: the writer's system prompt no longer names the iteration (the payload's
+`iteration` key still does), and the auditor's payload, in `llm_calls[].request`, lists `rules`,
+`lexicon`, `value_statement` and `prior_reports` before `draft` and `cited_units`. The keys are the
+same; only their order and the prompt text differ from an older trace's.
+
 Renders number the sources in `sources[]` order and cite them by that number in superscript after
 each paragraph or item whose claims cite their units.
 
@@ -327,6 +335,27 @@ row with the error, and `metadata.degradations` gets `verification incomplete af
 <error>`. A run without a verifier has no `verifying` stage, no verifier entry in
 `prompt_versions` and no `verifications` key.
 
+## Figures in claims
+
+The engine checks every figure and date of each claim against its evidence (CRL-212,
+`corelata.figures`, `docs/operator-guide.md`). The delivered report's `metadata.figures` lists
+each claim that states one its evidence does not give, in claim order:
+
+| Key | Meaning |
+|---|---|
+| `claim_id` | the claim |
+| `unmatched_values` | every figure or date found nowhere in the claim's evidence, as the claim writes it, in order |
+| `derived_values` | those of `unmatched_values` the claim works out from two figures of its evidence (worded softly; never a failure) |
+| `judgment` | the claim is a `judgment`: all its values are estimates (worded softly; never a failure) |
+
+A check run (CRL-94, CRL-168) records the same. The key is absent when no claim has such a
+figure, as in every report made before the check. With the profile's `figure_check: fail` (in the
+pack snapshot, absent while `flag`) each claim with a value that is neither soft nor derived fails
+`icd203.tc.8` as an engine check routed to the writer, with `figure not in cited evidence:
+14,800 (c3)` among its problems and the claim in `claim_ids`; when the auditor already failed the
+rule the problem is appended to its evidence, as quote and verifier problems are. It fails on a
+degraded audit too.
+
 ## Ranking
 
 With `roles.ranker` set (CRL-171), a report run has a `ranking` stage between `ingesting` and
@@ -359,6 +388,40 @@ exempt). The trace summary's `ranking` (`corelata trace`, the review screen's Pr
 the last completed gating and drafting stages' `ranked_units`. A run without a ranker, a check
 run and a discovery have no `ranking` stage, no `ranked_units` key and no `ranking` in the
 summary; their units are chosen by lexical overlap exactly as before.
+
+## Source coverage
+
+A report run that delivered a report (CRL-213) records, in its `rendering` stage's `output`
+beside `status`, `coverage`: one entry per source, in source order, computed at delivery with no
+model call.
+
+| Key | Meaning |
+|---|---|
+| `source_id` | the source |
+| `cited` | the refs of its units any claim of the delivered report cites, in document order |
+| `read` | `[{ref, score}]`: units a model read in full that no claim cites |
+| `not_read` | `[{ref, score, why}]`: units no model read in full; `why` is `summarised` (the source was digested and the writer knew the unit only from its digest) or `withheld` (the writer's `pipeline.writer_unit_budget_tokens` left it out) |
+| `hidden` | units with `meta.hidden` (CRL-137), counted, never listed |
+| `suspect_uncited` | units with `meta.suspect` that no claim cites, counted, never listed (a cited suspect unit is in `cited`) |
+| `ordered_by` | `ranker` or `lexical` (the run's `ranking` method): `read` and `not_read` go highest `score` first, document order breaking a tie, `score` rounded to six decimals; `document`: no ranker, document order, no `score` key |
+
+Each unit is in exactly one place, in this precedence: hidden, cited, suspect and not cited, read,
+not read. "Read" means read in full by the gate, the writer (any iteration), the auditor or the
+verifier, and only from a request the model answered: a request refused for its length (the
+halving ladder, spec §7.5) or that failed reads nothing, so a unit only it carried is `not_read`.
+The digester is not counted as reading: a digested source's units are `summarised` unless one of
+those roles read them in full (the gate reads a source digested only for the writer's budget; the
+writer reads the units the ranker chose; the auditor and the verifier read the units a draft
+cites). A unit cited by an earlier draft only is `read`. The likelihood probe (CRL-146) sends only
+units the delivered claims cite, so it never changes a place.
+
+The trace summary's `coverage` (`corelata trace`, the review screen's Sources tab) holds the counts
+per source: `passages` (cited + read + not read, so M in "N of M passages cited" leaves out hidden
+and uncited suspect units), `cited`, `read`, `not_read_summarised`, `not_read_withheld`, `hidden`,
+`suspect_uncited` and `ordered_by`; `GET /api/runs/{id}/sources/{source_id}/passages` serves the
+lists a page at a time with each unit's text. A check (its `rendering` output is still only
+`{status}`), a run that delivered no report and every trace before CRL-213 have no `coverage` key
+and no `coverage` in the summary.
 
 ## Invariants (spec §8.4)
 

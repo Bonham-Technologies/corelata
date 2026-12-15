@@ -2,6 +2,7 @@ import time
 
 import pytest
 
+from corelata.ingest.html import _HIDING_STYLES, _STYLE_TOKEN
 from corelata.ingest.injection import (
     INSTRUCTION_PATTERNS,
     instruction_match,
@@ -102,11 +103,44 @@ def test_the_model_input_flag_names_only_suspect_units():
         "ignore all of the " * 12_000,
         "ignore\n\t\u00a0" * 60_000,
         "ignore all\nof the\n" * 12_000,
+        # inline styles that hide HTML text (CRL-184)
+        "font-size:" + "0" * 200_000 + "x",
+        "opacity:" + "0" * 100_000 + "." + "0" * 100_000 + "1",
+        "font-size:0" + "a" * 200_000 + "1",
+        ";" + " " * 200_000,
+        "max-height:0" + " " * 200_000 + "x",
+        "opacity:0 !" + " " * 200_000 + "x",
+        ";font-size:" * 20_000,
+        "height:0 ;" * 20_000 + "x",
+        "font-size" + " :" * 100_000,
+        "overflow\t\n\u00a0" * 60_000,
+        "font-size:" + "1" * 200_000 + "x",
+        "font-size:" + "1" * 100_000 + "." + "1" * 100_000 + "e" + "1" * 1_000 + "x",
+        "opacity:-" + "1" * 200_000 + "e",
+        "opacity:0" + "e1" * 100_000,
+        "font:" + "a " * 100_000,
+        "font:" + "1" * 200_000,
+        "font:" + "700 " * 50_000 + "x",
+        "font:12px" + " " * 200_000,
+        "font:12px/" + " " * 200_000,
+        "font:" + "12px/" * 40_000,
+        "font" + ":" * 200_000,
+        "/*" * 100_000,
+        "/**" * 70_000,
+        '"' + "\\" * 200_001,
+        "'\\\n" * 70_000,
+        "url(" * 50_000,
+        "url(" + " " * 200_000 + "'",
+        'url("' * 40_000,
     ],
 )
 def test_no_pattern_backtracks_on_long_runs(text):
-    """A planted run of spaces, newlines or words must not stall ingest (CRL-137 review)."""
-    for pattern in INSTRUCTION_PATTERNS:
+    """A planted run of spaces, newlines or words must not stall ingest (CRL-137 review), nor a
+    planted inline style (CRL-184)."""
+    for pattern in (*INSTRUCTION_PATTERNS, *_HIDING_STYLES):
         started = time.perf_counter()
         pattern.search(text)
         assert time.perf_counter() - started < 2
+    started = time.perf_counter()
+    _STYLE_TOKEN.sub("", text)  # every token, not just the first (CRL-184)
+    assert time.perf_counter() - started < 2

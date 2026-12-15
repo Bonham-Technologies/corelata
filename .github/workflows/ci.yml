@@ -32,18 +32,21 @@ jobs:
       run:
         working-directory: engine
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
-      # CRL-95: the scanned-page test reads a page with the real Tesseract (English pack)
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
+      # CRL-95: the scanned-page test reads a page with the real Tesseract (English pack);
+      # CRL-172: Pango and HarfBuzz's subsetter for the PDF export (WeasyPrint)
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
+      # CRL-172: a rendered report passes veraPDF as PDF/A-2a and as PDF/UA-1
+      - run: make -C .. pdf-validate
   api:
     runs-on: ubuntu-24.04
     timeout-minutes: 15 # about 3 min; a hung job fails instead of holding the runner
@@ -64,13 +67,15 @@ jobs:
       run:
         working-directory: api
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
+      # CRL-172: Pango and HarfBuzz's subsetter for the PDF export (WeasyPrint)
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
@@ -82,13 +87,13 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: pnpm/action-setup@v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -116,18 +121,20 @@ jobs:
     env:
       CORELATA_TEST_DATABASE_URL: postgresql://corelata:corelata@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
         working-directory: api
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # CRL-172: Pango and HarfBuzz's subsetter for the PDF export (WeasyPrint)
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
+      - uses: pnpm/action-setup@v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -142,7 +149,7 @@ jobs:
         working-directory: web
       - run: pnpm e2e
         working-directory: web
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@v7.0.2
         if: failure()
         with:
           name: playwright-report
@@ -151,7 +158,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10 # under a minute; a hung job fails instead of holding the runner
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - run: make deploy-check
@@ -163,13 +170,13 @@ jobs:
       run:
         working-directory: deploy/hosted/vercel
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: pnpm/action-setup@v6.1.1
         with:
           package_json_file: deploy/hosted/vercel/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -185,10 +192,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
       - run: uv sync --all-groups
@@ -200,7 +207,7 @@ jobs:
       # pinned, in requirements.txt too, to api/uv.lock's version (1.46.0 deprecates a module
       # fastapi 0.165.0 imports, which -W error fails on; CRL-197).
       - run: >-
-          CORELATA_FORBID_SKIP=1 uv run --with pyyaml==6.0.4 --with fastapi==0.165.1 --with httpx
+          CORELATA_FORBID_SKIP=1 uv run --with pyyaml==6.0.4 --with fastapi==0.167.0 --with httpx
           --with opentelemetry-api==1.45.3
           python -m pytest ../deploy/hosted/modal ../deploy/hosted/test_smoke.py
           -q -p no:cacheprovider --no-cov --rootdir ../deploy/hosted/modal
@@ -214,13 +221,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: pnpm/action-setup@v6.1.1
         with:
           package_json_file: web/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: "22"
           cache: pnpm
@@ -239,7 +246,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45 # the image build, then three full stack starts and a restore
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: free disk space for the image and the bundle

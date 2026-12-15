@@ -5,7 +5,11 @@ review screen can highlight provenance; the visible superscripts appear only on 
 The stylesheet is `templates/report.css`, and the document's one `<style>` element holds exactly
 its text: the web build hashes the same file into the review frame's policy (`style-src
 'sha256-…'`, CRL-23), so the report needs no `'unsafe-inline'`. The report has no `style`
-attributes."""
+attributes.
+
+`lang` is the document language (`format.language`, CRL-172). `for_pdf` is the PDF render's
+variant of the same page (`render.pdf`): each source reference number links to its entry in the
+sources list, which carries an id; the visible text is the same."""
 
 from pathlib import Path
 
@@ -42,6 +46,8 @@ def render_html(
     with_claim_ids: bool = False,
     open_findings: list[Finding] | None = None,
     production: list[str] | None = None,
+    lang: str = "en",
+    for_pdf: bool = False,
 ) -> str:
     blocks = build_outline(
         report, pack, sources, open_findings=open_findings, production=production
@@ -52,5 +58,7 @@ def render_html(
         blocks=blocks,
         with_claim_ids=with_claim_ids,
         appendix_titles=(QUOTES_TITLE, DEGRADATION_TITLE, APPENDIX_TITLE, PRODUCTION_TITLE),
+        lang=lang,
+        pdf=for_pdf,
         css=Markup(REPORT_CSS),  # our own file: not escaped (its quotes must stay quotes)
     )

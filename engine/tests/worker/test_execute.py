@@ -18,6 +18,7 @@ from corelata.llm.openai_compat import OpenAICompatBackend
 from corelata.llm.payload import parse_input
 from corelata.llm.types import PermanentBackendError
 from corelata.prompts.check import run_prompt_ids
+from corelata.render import RenderError
 from corelata.schema import ReportStatus, RunState
 from corelata.standards.schema import ResolvedPack
 from corelata.store import records, runs
@@ -30,7 +31,15 @@ from tests.conftest import db_now, on_db_clock, skew_clock
 from tests.standards.test_loader import write_pack
 from tests.worker.conftest import drain, make_services, state, submit, tasks_sent
 
-EXPORTS = {"trace.json", "gate.json", "report.json", "report.md", "report.html", "report.docx"}
+EXPORTS = {
+    "trace.json",
+    "gate.json",
+    "report.json",
+    "report.md",
+    "report.html",
+    "report.docx",
+    "report.pdf",
+}
 
 
 def _as_bytes(value: str | bytes) -> bytes:
@@ -43,6 +52,7 @@ async def _exports(svc, run_id) -> dict[str, bytes]:
     return {r.name: svc.storage.get(r.storage_key) for r in rows}
 
 
+@pytest.mark.pdf
 async def test_a_queued_run_completes_and_its_exports_are_reproducible(services):
     run_id = await submit(services)
     assert await drain(services) == 1
@@ -60,6 +70,7 @@ async def test_a_queued_run_completes_and_its_exports_are_reproducible(services)
     assert progress.usage is not None and progress.usage.calls == 4
     stored = await _exports(services, run_id)
     assert set(stored) == EXPORTS and stored["report.docx"][:2] == b"PK"
+    assert stored["report.pdf"][:5] == b"%PDF-"
     record = await service.get_run_record(services.db, run_id)
     pack = ResolvedPack.model_validate(record.pack_snapshot)
     again = render_outputs(record, pack, with_claim_ids=False)
@@ -280,6 +291,7 @@ async def test_the_worker_times_runs_by_the_database(services, monkeypatch):
         assert run_id == cancelled or on_db_clock(progress.started_at, now)
 
 
+@pytest.mark.pdf
 async def test_the_exports_render_off_the_event_loop(services, monkeypatch):
     """CRL-118: the renders (the DOCX among them) run in a worker thread, from the record already
     loaded, so a slow render does not stall the other runs this worker executes."""
@@ -342,6 +354,7 @@ def _house_pack(tmp_path):
     return {"packs_dir": str(tmp_path / "packs"), "default_pack": "house"}
 
 
+@pytest.mark.pdf
 async def test_the_run_renders_with_the_stored_reference_even_after_it_changed(
     db, fake_backend, tmp_path
 ):
@@ -357,6 +370,7 @@ async def test_the_run_renders_with_the_stored_reference_even_after_it_changed(
     assert rendered.sections[0].page_width == Document().sections[0].page_width
 
 
+@pytest.mark.pdf
 async def test_a_broken_reference_document_fails_only_the_docx_export(db, fake_backend, tmp_path):
     svc = make_services(db, fake_backend, tmp_path, standards=_house_pack(tmp_path))
     run_id = await submit(svc, profile="east")
@@ -368,6 +382,25 @@ async def test_a_broken_reference_document_fails_only_the_docx_export(db, fake_b
         "DOCX export failed"
     )
     assert set(await _exports(svc, run_id)) == EXPORTS - {"report.docx"}
+
+
+async def test_a_pdf_failure_fails_only_the_pdf_export(services, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RenderError("no Pango")
+
+    monkeypatch.setattr("corelata.exports.render_pdf", broken)
+    run_id = await submit(services)
+    await drain(services)
+    progress = await service.run_progress(services.db, run_id)
+    assert progress.state is RunState.COMPLETED
+    assert progress.export_error == "PDF export failed: no Pango"
+    assert set(await _exports(services, run_id)) == EXPORTS - {"report.pdf"}
+    monkeypatch.setattr("corelata.exports.render_docx", broken)
+    run_id = await submit(services)
+    await drain(services)
+    progress = await service.run_progress(services.db, run_id)
+    assert progress.export_error == "DOCX export failed: no Pango\nPDF export failed: no Pango"
+    assert set(await _exports(services, run_id)) == EXPORTS - {"report.docx", "report.pdf"}
 
 
 async def test_a_configuration_change_since_submit_is_recorded(services, caplog):

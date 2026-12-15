@@ -1,6 +1,6 @@
 // Checks the static site in site/public: links and asset references, page metadata, the
-// sitemap, the home page's JSON-LD, the Vercel config, sizes, and axe (WCAG 2.0 A/AA, 2.1 AA) at
-// 1280 px and 360 px.
+// sitemap, the home page's JSON-LD, the docs built from the operator guide, the Vercel config,
+// sizes, and axe (WCAG 2.0 A/AA, 2.1 AA) at 1280 px and 360 px.
 // It serves site/public on a free local port with the headers vercel.json sets, so a
 // Content-Security-Policy violation or any request that leaves the site fails the check.
 //
@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, extname, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildDocs, committedDocs, readInputs } from "./tools/build-docs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "public");
@@ -79,6 +80,11 @@ const headerRules = vercel.headers.map((rule) => ({
   headers: rule.headers,
 }));
 
+// Everything under it is a run's export: not indexed, and not in the sitemap (CRL-198).
+const NOINDEX_DIR = "sample/files/";
+
+const isNoindex = (pathname) => /noindex/i.test(headersFor(pathname)["X-Robots-Tag"] ?? "");
+
 function headersFor(pathname) {
   const out = {};
   for (const rule of headerRules) {
@@ -89,6 +95,10 @@ function headersFor(pathname) {
 
 function checkVercel() {
   const where = "vercel.json";
+  // A run's exports, copied verbatim, would compete with the sample page in search (CRL-198).
+  for (const file of files.filter((f) => f.startsWith(NOINDEX_DIR))) {
+    if (!isNoindex("/" + file)) fail(where, `/${file}: no X-Robots-Tag: noindex`);
+  }
   if (vercel.outputDirectory !== "public") fail(where, "outputDirectory is not public");
   if (!/git diff --quiet HEAD\^ HEAD -- \./.test(vercel.ignoreCommand ?? ""))
     fail(where, "ignoreCommand does not skip deploys when site/ is unchanged");
@@ -101,7 +111,7 @@ function checkVercel() {
     if (/'unsafe-inline'|'unsafe-eval'/.test(csp)) fail(where, `${pathname}: unsafe CSP source`);
     if (!EXPORTS.has(page) && !/default-src 'self'/.test(csp))
       fail(where, `${pathname}: CSP default-src is not 'self'`);
-    if (h["X-Robots-Tag"])
+    if (!page.startsWith(NOINDEX_DIR) && h["X-Robots-Tag"])
       fail(where, `${pathname}: sends X-Robots-Tag, so it would not be indexed`);
     for (const key of [
       "Strict-Transport-Security",
@@ -116,12 +126,29 @@ function checkVercel() {
 
 function checkStatic() {
   const sitemap = readFileSync(join(ROOT, "sitemap.xml"), "utf-8");
+  // well formed: one urlset in the sitemaps namespace, each <url> holding exactly one <loc>
+  const body = sitemap.replace(/^<\?xml [^>]*\?>\s*/, "").trim();
+  const urlset = body.match(
+    /^<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">([\s\S]*)<\/urlset>$/,
+  );
+  if (!urlset) fail("sitemap.xml", "is not one <urlset> in the sitemaps 0.9 namespace");
+  else if (
+    urlset[1]
+      .replace(/<url>\s*<loc>(?:[^<&]|&(?:amp|lt|gt|quot|apos);)+<\/loc>\s*<\/url>/g, "")
+      .trim()
+  )
+    fail("sitemap.xml", "holds something other than <url><loc>…</loc></url> entries");
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   if (locs.length === 0) fail("sitemap.xml", "no <loc> entries");
   for (const loc of locs) {
     if (!loc.startsWith(ORIGIN + "/")) fail("sitemap.xml", `${loc} is not on ${ORIGIN}`);
     else if (!fileFor(new URL(loc).pathname)) fail("sitemap.xml", `${loc} has no page`);
+    else if (isNoindex(new URL(loc).pathname))
+      fail("sitemap.xml", `${loc} is noindex, so it does not belong in the sitemap`);
   }
+  // There is no build step to stamp a date, and a hand-kept one goes stale (CRL-198).
+  if (/<lastmod>/.test(sitemap))
+    fail("sitemap.xml", "has <lastmod>: nothing keeps it current, so leave it out");
   const robots = readFileSync(join(ROOT, "robots.txt"), "utf-8");
   if (!robots.includes(`Sitemap: ${ORIGIN}/sitemap.xml`)) fail("robots.txt", "no Sitemap line");
   if (/^\s*Disallow:\s*\/\s*$/im.test(robots)) fail("robots.txt", "disallows the whole site");
@@ -134,6 +161,33 @@ function checkStatic() {
   const total = files.reduce((sum, file) => sum + statSync(join(ROOT, file)).size, 0);
   log(`site/public: ${files.length} files, ${(total / 1024 / 1024).toFixed(2)} MB`);
   if (total > MAX_BYTES) fail("site/public", `is ${total} bytes, over ${MAX_BYTES}`);
+}
+
+// The home page's search copy (CRL-200): the title and description fit in a result without being
+// cut, and the title, description and the text right under the h1 name what buyers search for.
+function checkSearchCopy() {
+  const where = "index.html";
+  const html = readFileSync(join(ROOT, "index.html"), "utf-8");
+  const text = (s) =>
+    (s ?? "")
+      .split(/<[^>]*>/)
+      .join("")
+      .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi, "x")
+      .replace(/\s+/g, " ")
+      .trim();
+  const title = text(html.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
+  const description = text(html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1]);
+  const underH1 = text(html.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1]);
+  if (title.length >= 60) fail(where, `title is ${title.length} characters, not under 60`);
+  for (const term of ["Corelata", "ICD 203"])
+    if (!title.includes(term)) fail(where, `title does not name ${term}`);
+  if (description.length < 150 || description.length > 160)
+    fail(where, `meta description is ${description.length} characters, not 150 to 160`);
+  for (const term of ["ICD 203", "air-gapped"])
+    if (!description.includes(term)) fail(where, `meta description does not name ${term}`);
+  const firstSentence = underH1.split(/(?<=\.)\s/)[0];
+  if (!firstSentence.includes("ICD 203"))
+    fail(where, "the first sentence under the h1 does not name ICD 203");
 }
 
 // The home page's structured data (CRL-98): one JSON-LD block naming the publisher and the product.
@@ -195,6 +249,146 @@ function checkJsonLd() {
       fail(where, "SoftwareApplication offers is not an Offer with a price and a currency");
   }
   log(`ok   JSON-LD: ${org.name}; ${app.name}`);
+}
+
+// The home page's list of source formats matches the formats the engine reads (CRL-190): every
+// ingestor that available_ingestors() in engine/corelata/ingest/registry.py returns, named by its
+// first extension. A new ingestor needs a word on the site, which is the point.
+const INGEST = join(HERE, "..", "engine", "corelata", "ingest");
+const FORMAT_NAMES = { ".md": "Markdown" };
+
+function checkFormats() {
+  const where = "index.html";
+  const registry = readFileSync(join(INGEST, "registry.py"), "utf-8");
+  const list = registry.match(
+    /def available_ingestors\([\s\S]*?ingestors: list\[Ingestor\] = \[([^\]]*)\]/,
+  );
+  const classes = [...(list?.[1] ?? "").matchAll(/(\w+Ingestor)\(/g)].map((m) => m[1]);
+  if (classes.length === 0) {
+    fail("check.mjs", "could not read the ingestor list in engine/corelata/ingest/registry.py");
+    return;
+  }
+  const sources = readdirSync(INGEST)
+    .filter((name) => name.endsWith(".py"))
+    .map((name) => readFileSync(join(INGEST, name), "utf-8"));
+  const formats = [];
+  for (const cls of classes) {
+    let extension;
+    for (const source of sources) {
+      const start = source.search(new RegExp(`^class ${cls}\\b`, "m"));
+      if (start < 0) continue;
+      const rest = source.slice(start);
+      const end = rest.slice(1).search(/^class /m);
+      const body = end < 0 ? rest : rest.slice(0, end + 1);
+      extension = body.match(/^\s+extensions = \(\s*"(\.[a-z0-9]+)"/m)?.[1];
+      break;
+    }
+    if (!extension) fail("check.mjs", `could not read the extensions of ${cls}`);
+    else formats.push(FORMAT_NAMES[extension] ?? extension.slice(1).toUpperCase());
+  }
+  const html = readFileSync(join(ROOT, "index.html"), "utf-8").replace(/\s+/g, " ");
+  const shown = html.match(/Sources can be documents \(([^)]*)\)/)?.[1];
+  if (!shown) {
+    fail(where, 'no "Sources can be documents (…)" list of formats');
+    return;
+  }
+  const named = shown.split(",").map((s) => s.trim());
+  if (new Set(named).size !== named.length)
+    fail(where, "the list of source formats repeats a format");
+  const missing = formats.filter((f) => !named.includes(f));
+  const extra = named.filter((f) => !formats.includes(f));
+  if (missing.length)
+    fail(
+      where,
+      `the list of source formats misses ${missing.join(", ")}: add them in site/public/index.html`,
+    );
+  if (extra.length)
+    fail(
+      where,
+      `the list of source formats names ${extra.join(", ")}, which the engine does not read`,
+    );
+  if (!missing.length && !extra.length) log(`ok   source formats: ${formats.join(", ")}`);
+}
+
+// The docs (CRL-203): built from docs/operator-guide.md by site/tools/build-docs.mjs, each page
+// listed in docs.json with its own title, description, trailing-slash canonical and sitemap entry.
+const DOCS = JSON.parse(readFileSync(join(HERE, "docs.json"), "utf-8"));
+const DOC_PAGES = [{ ...DOCS.index, slug: "" }, ...DOCS.pages];
+const docPath = (page) => (page.slug ? `/docs/${page.slug}/` : "/docs/");
+const decode = (s) =>
+  (s ?? "")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+const headOf = (html) => ({
+  title: decode(html.match(/<title>([\s\S]*?)<\/title>/)?.[1]).trim(),
+  description: decode(html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1]).trim(),
+  canonical: html.match(/<link\s+rel="canonical"\s+href="([^"]*)"/)?.[1] ?? "",
+});
+
+function checkDocs() {
+  // The committed pages are exactly what the guide and the manifest produce.
+  let built;
+  try {
+    built = buildDocs(readInputs());
+  } catch (error) {
+    fail("site/tools/build-docs.mjs", error.message);
+    built = new Map();
+  }
+  const committed = committedDocs();
+  const rebuild = "run node site/tools/build-docs.mjs and commit the result";
+  for (const [path, html] of built) {
+    if (!committed.has(path)) fail(`public/${path}`, `missing: ${rebuild}`);
+    else if (committed.get(path) !== html)
+      fail(
+        `public/${path}`,
+        `is not what docs/operator-guide.md and docs.json produce: ${rebuild}`,
+      );
+  }
+  for (const path of committed.keys())
+    if (built.size && !built.has(path))
+      fail(`public/${path}`, `docs.json builds no such page: ${rebuild}`);
+
+  const sitemap = readFileSync(join(ROOT, "sitemap.xml"), "utf-8");
+  for (const page of DOC_PAGES) {
+    const path = docPath(page);
+    const file = fileFor(path);
+    if (!file) {
+      fail(path, "no page: docs.json lists it");
+      continue;
+    }
+    const { title, description, canonical } = headOf(readFileSync(file, "utf-8"));
+    if (title !== page.title) fail(path, `title is "${title}", not docs.json's "${page.title}"`);
+    if (title.length >= 60) fail(path, `title is ${title.length} characters, not under 60`);
+    if (!title.includes("Corelata")) fail(path, "title does not name Corelata");
+    if (description !== page.description) fail(path, "meta description is not docs.json's");
+    if (description.length < 150 || description.length > 160)
+      fail(path, `meta description is ${description.length} characters, not 150 to 160`);
+    if (canonical !== ORIGIN + path)
+      fail(path, `canonical is ${canonical || "missing"}, not ${ORIGIN + path}`);
+    if (!sitemap.includes(`<loc>${ORIGIN + path}</loc>`))
+      fail("sitemap.xml", `no entry for ${ORIGIN + path}`);
+  }
+
+  // Every page has its own title and description, and links to the docs from its nav and footer.
+  const seen = { title: new Map(), description: new Map() };
+  for (const file of pages.filter((f) => !EXPORTS.has(f))) {
+    const html = readFileSync(join(ROOT, file), "utf-8");
+    const meta = headOf(html);
+    for (const key of ["title", "description"]) {
+      const other = seen[key].get(meta[key]);
+      if (meta[key] && other) fail(file, `same ${key} as ${other}`);
+      seen[key].set(meta[key], file);
+    }
+    const nav = html.match(/<nav class="site-nav"[\s\S]*?<\/nav>/)?.[0] ?? "";
+    const footer = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? "";
+    if (!nav.includes('href="/docs/"')) fail(file, "the main nav has no link to /docs/");
+    if (!footer.includes('href="/docs/"')) fail(file, "the footer has no link to /docs/");
+  }
+  if (DOC_PAGES.every((page) => fileFor(docPath(page))))
+    log(`ok   docs: ${DOC_PAGES.length} pages built from docs/operator-guide.md`);
 }
 
 function serve() {
@@ -368,9 +562,12 @@ async function checkNotFound(browser, base) {
   await page.close();
 }
 
+checkFormats();
 checkVercel();
 checkStatic();
 checkJsonLd();
+checkSearchCopy();
+checkDocs();
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
 log(`serving site/public at ${base}`);

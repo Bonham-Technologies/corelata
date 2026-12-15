@@ -418,8 +418,10 @@ export interface paths {
          * Get Report
          * @description The delivered report. Without claim ids: the worker's stored file, byte for byte (404 if
          *     none is stored). With them: re-rendered from the stored record (spec §9), as is a report whose
-         *     profile's "How this report was produced" counts review marks made since (CRL-139). 409 while
-         *     the run has no report, or when its DOCX export failed.
+         *     profile's "How this report was produced" counts review marks made since (CRL-139). A run that
+         *     completed before the PDF export existed has its PDF rendered from the stored record, once
+         *     (CRL-172). 409 while the run has no report, or when the requested format's export failed (a
+         *     failed PDF never blocks the DOCX, nor the reverse).
          */
         get: operations["get_report_api_runs__run_id__report_get"];
         put?: never;
@@ -445,6 +447,30 @@ export interface paths {
          *     the note as additional writer guidance.
          */
         post: operations["review_run_api_runs__run_id__review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/sources/{source_id}/passages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Source Passages
+         * @description One page of a source's passages the report does not cite (spec §10.3 Sources tab,
+         *     CRL-213): `read` those a model read in full, `not_read` those no model read in full, in the
+         *     order the run's coverage lists them (by score with a ranker), each with its text. 404 for an
+         *     unknown run or source, and for a run that recorded no coverage (a check, a run that delivered
+         *     no report, a run from before CRL-213).
+         */
+        get: operations["get_source_passages_api_runs__run_id__sources__source_id__passages_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -649,6 +675,58 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * CoverageCounts
+         * @description What the trace summary, `corelata trace` and the Sources tab show of a source's coverage.
+         */
+        CoverageCounts: {
+            /**
+             * Cited
+             * @description Passages a claim of the delivered report cites
+             */
+            cited: number;
+            /**
+             * Hidden
+             * @description Passages the document hides from its reader (CRL-137)
+             */
+            hidden: number;
+            /**
+             * Not Read Summarised
+             * @description Passages no model read in full, known to the writer only from the source's summary
+             */
+            not_read_summarised: number;
+            /**
+             * Not Read Withheld
+             * @description Passages no model read in full, left out by the writer's token budget
+             */
+            not_read_withheld: number;
+            /**
+             * Ordered By
+             * @description How the uncited passages are listed: by the ranker's score, by the lexical weighting's score (the ranker failed), or in document order (no ranker)
+             * @enum {string}
+             */
+            ordered_by: "ranker" | "lexical" | "document";
+            /**
+             * Passages
+             * @description The passages counted: every unit but the hidden ones and the uncited ones that read as instructions (`cited + read + not_read_summarised + not_read_withheld`)
+             */
+            passages: number;
+            /**
+             * Read
+             * @description Passages a model read in full that no claim cites
+             */
+            read: number;
+            /**
+             * Source Id
+             * @description The source, `src1`, `src2`, …
+             */
+            source_id: string;
+            /**
+             * Suspect Uncited
+             * @description Passages that read as instructions to an AI (CRL-137) that no claim cites; counted, never listed
+             */
+            suspect_uncited: number;
+        };
         /** CreateDiscovery */
         CreateDiscovery: {
             /**
@@ -814,6 +892,14 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * FigureCheckMode
+         * @description CRL-212: what the engine does with a figure or date a claim states that its cited
+         *     evidence does not give (`corelata.figures`). `flag` (the default) records it for the
+         *     reviewer; `fail` also fails icd203.tc.8, which sends the draft back to the writer.
+         * @enum {string}
+         */
+        FigureCheckMode: "flag" | "fail";
         /** Finding */
         Finding: {
             /** Cited Units */
@@ -1001,6 +1087,12 @@ export interface components {
             mark: components["schemas"]["ClaimMark"];
         };
         /**
+         * NoticeCode
+         * @description What an upload's file held that was not read (CRL-182).
+         * @enum {string}
+         */
+        NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read";
+        /**
          * PackSummary
          * @description One entry of `GET /api/packs` (spec §10.1): a pack directory as found, built-in packs
          *     included. `name` is the directory name, which is what `load_pack` takes.
@@ -1027,6 +1119,37 @@ export interface components {
             issues: components["schemas"]["ConfigIssue"][];
             /** Ok */
             ok: boolean;
+        };
+        /**
+         * PassageView
+         * @description A passage of a source's coverage list with its text, as the Sources tab opens it.
+         */
+        PassageView: {
+            /**
+             * Locator
+             * @description Where it is in its source
+             */
+            locator: string;
+            /**
+             * Ref
+             * @description The passage, `<source_id>/<unit_id>`
+             */
+            ref: string;
+            /**
+             * Score
+             * @description Its score; absent when the run had no ranker
+             */
+            score?: number | null;
+            /**
+             * Text
+             * @description Its text, as ingested
+             */
+            text: string;
+            /**
+             * Why
+             * @description Why no model read it in full; on `not_read` only
+             */
+            why?: ("summarised" | "withheld") | null;
         };
         /** PriorJudgment */
         PriorJudgment: {
@@ -1071,6 +1194,11 @@ export interface components {
         };
         /** ProfileFormat */
         ProfileFormat: {
+            /**
+             * Author
+             * @default
+             */
+            author: string;
             /** Docx Reference */
             docx_reference?: string | null;
             /**
@@ -1079,6 +1207,11 @@ export interface components {
              * @enum {string}
              */
             heading_style: "plain" | "numbered";
+            /**
+             * Language
+             * @default en
+             */
+            language: string;
             /**
              * Likelihood Probe
              * @default false
@@ -1089,6 +1222,11 @@ export interface components {
              * @default false
              */
             production_statement: boolean;
+            /**
+             * Subject
+             * @default
+             */
+            subject: string;
         };
         /**
          * ProfileReview
@@ -1230,6 +1368,7 @@ export interface components {
          * @description What a run snapshots (spec §6.6). Rules are sorted by id so the hash is stable.
          */
         ResolvedPack: {
+            figure_check?: components["schemas"]["FigureCheckMode"];
             format: components["schemas"]["ProfileFormat"];
             lexicon: components["schemas"]["Lexicon"];
             /** Name */
@@ -1440,7 +1579,10 @@ export interface components {
             derived_from_run_id?: string | null;
             /** Error */
             error?: string | null;
-            /** Export Error */
+            /**
+             * Export Error
+             * @description The run completed but a document export failed: a line for each failed format, `DOCX export failed: <reason>` or `PDF export failed: <reason>` (CRL-172). The other exports were stored; only the failed format is refused.
+             */
             export_error?: string | null;
             /**
              * Extra Guidance
@@ -1603,6 +1745,46 @@ export interface components {
          */
         SourceKind: "file" | "coglossa_export";
         /**
+         * SourceNotice
+         * @description Something of a file the source was not read from, as the upload's answer reports it
+         *     (CRL-182): its code, how many there were, and the sentence a reader is shown.
+         */
+        SourceNotice: {
+            code: components["schemas"]["NoticeCode"];
+            /** Count */
+            count: number;
+            /** Text */
+            text: string;
+        };
+        /**
+         * SourcePassages
+         * @description `GET /api/runs/{run_id}/sources/{source_id}/passages`: one page of a source's uncited
+         *     passages, in the order the coverage lists them.
+         */
+        SourcePassages: {
+            /** Items */
+            items: components["schemas"]["PassageView"][];
+            /** Offset */
+            offset: number;
+            /**
+             * Ordered By
+             * @enum {string}
+             */
+            ordered_by: "ranker" | "lexical" | "document";
+            /** Source Id */
+            source_id: string;
+            /**
+             * Total
+             * @description How many passages the whole list holds
+             */
+            total: number;
+            /**
+             * Which
+             * @enum {string}
+             */
+            which: "read" | "not_read";
+        };
+        /**
          * SourceStatement
          * @description What the analyst states about a source for its entry in the report (CRL-138). A stated
          *     value replaces whatever the writer or conveyor gives that field; a blank one is not stated
@@ -1688,11 +1870,21 @@ export interface components {
             created_at: string;
             /** Format */
             format: string;
+            /**
+             * Hidden Units
+             * @description How many of the units the document hides from its reader: kept in the trace and withheld from the models (CRL-137, CRL-182)
+             */
+            hidden_units: number;
             /** Id */
             id: string;
             kind: components["schemas"]["SourceKind"];
             /** Name */
             name: string;
+            /**
+             * Notices
+             * @description What of the file was not read, each with its count and a sentence to show (CRL-182): formula cells without a saved value, attachments and other parts of a message. Empty when everything was read; null for a source uploaded before CRL-182, which has no record of it.
+             */
+            notices: components["schemas"]["SourceNotice"][] | null;
             /** Project Id */
             project_id: string;
             /** Provenance */
@@ -1703,6 +1895,11 @@ export interface components {
             sha256: string;
             /** @description What the analyst states about the source for its entry in a report (CRL-138); a run writes each stated value over the model's. Left out when nothing is stated. */
             stated?: components["schemas"]["SourceStatement"];
+            /**
+             * Units
+             * @description How many units (passages, rows, records) the source was read into, its hidden ones among them (CRL-182)
+             */
+            units: number;
         };
         /** StageLine */
         StageLine: {
@@ -1791,6 +1988,8 @@ export interface components {
         };
         /** TraceSummary */
         TraceSummary: {
+            /** Coverage */
+            coverage?: components["schemas"]["CoverageCounts"][] | null;
             /** Error */
             error: string | null;
             /** Findings */
@@ -3255,7 +3454,7 @@ export interface operations {
             header?: never;
             path: {
                 run_id: string;
-                name: "trace.json" | "gate.json" | "report.json" | "report.md" | "report.html" | "report.docx" | "findings.csv";
+                name: "trace.json" | "gate.json" | "report.json" | "report.md" | "report.html" | "report.docx" | "report.pdf" | "findings.csv";
             };
             cookie?: never;
         };
@@ -3268,6 +3467,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/pdf": unknown;
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
                     "text/csv; charset=utf-8": unknown;
                     "text/html; charset=utf-8": unknown;
@@ -3558,7 +3758,7 @@ export interface operations {
     get_report_api_runs__run_id__report_get: {
         parameters: {
             query?: {
-                format?: "json" | "md" | "html" | "docx";
+                format?: "json" | "md" | "html" | "docx" | "pdf";
                 with_claim_ids?: boolean;
                 download?: boolean;
             };
@@ -3577,6 +3777,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/pdf": unknown;
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": unknown;
                     "text/html; charset=utf-8": unknown;
                     "text/markdown; charset=utf-8": unknown;
@@ -3658,6 +3859,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewResult"];
+                };
+            };
+            /** @description missing trusted header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description conflicts with the current data */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description upload too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the database or job queue is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_source_passages_api_runs__run_id__sources__source_id__passages_get: {
+        parameters: {
+            query?: {
+                which?: "read" | "not_read";
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+                source_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourcePassages"];
                 };
             };
             /** @description missing trusted header */

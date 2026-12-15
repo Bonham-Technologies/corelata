@@ -71,7 +71,7 @@ iteration. They ship inside the package so `corelata bench` can play them agains
 (M6 in [docs/history.md](docs/history.md)). Add one when you change what a run does. The
 real-model set (`engine/corelata/bench/scenarios-real/*.yaml`) states ranges and rule sets
 instead; CI only checks that the real set loads and that `off-topic-sources` runs to an outcome on
-the synthetic model (the other seven are only loaded).
+the synthetic model (the rest are only loaded).
 
 ## Licence
 

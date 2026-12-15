@@ -6,17 +6,18 @@ a model."""
 import asyncio
 import tempfile
 import uuid
-from pathlib import Path
-from typing import Literal
+from pathlib import Path as FilePath
+from typing import Annotated, Literal
 
 from corelata import service
-from corelata.exports import render_outputs
+from corelata.exports import DOCUMENT_FORMATS, export_failure, format_failure, render_report
 from corelata.schema import Finding, RunRecord, RunState
+from corelata.schema.coverage import SourcePassages
 from corelata.service import InvalidRunStateError
 from corelata.standards.schema import ResolvedPack
 from corelata.store.runs import NotFoundError
 from corelata.trace import ClaimProvenance, RunTrace
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Path, Query, Response
 
 from corelata_api.context import ApiContext, Ctx
 from corelata_api.headers import REPORT_CSP, REPORT_FRAME_OPTIONS
@@ -30,9 +31,10 @@ MEDIA = {
     "md": "text/markdown; charset=utf-8",
     "html": "text/html; charset=utf-8",
     "docx": DOCX,
+    "pdf": "application/pdf",  # PDF/UA-1 and PDF/A-2a (CRL-172)
     "csv": "text/csv; charset=utf-8",  # a check run's findings sheet (CRL-94)
 }
-Format = Literal["json", "md", "html", "docx"]
+Format = Literal["json", "md", "html", "docx", "pdf"]
 ExportName = Literal[
     "trace.json",
     "gate.json",
@@ -40,6 +42,7 @@ ExportName = Literal[
     "report.md",
     "report.html",
     "report.docx",
+    "report.pdf",
     "findings.csv",
 ]
 
@@ -67,18 +70,18 @@ def _render(record: RunRecord, fmt: str, *, with_claim_ids: bool, reference: byt
     reference document from a temporary file."""
     pack = ResolvedPack.model_validate(record.pack_snapshot)
     with tempfile.TemporaryDirectory() as tmp:
-        path: Path | None = None
+        path: FilePath | None = None
         if fmt == "docx" and reference is not None:
-            path = Path(tmp) / "reference.docx"
+            path = FilePath(tmp) / "reference.docx"
             path.write_bytes(reference)
-        out = render_outputs(
+        out = render_report(
             record,
             pack,
+            fmt,
             with_claim_ids=with_claim_ids,
-            docx_claim_ids=with_claim_ids,
+            document_claim_ids=with_claim_ids,
             docx_reference=path,
-            formats=(fmt,),
-        )[f"report.{fmt}"]
+        )
     return out if isinstance(out, bytes) else out.encode("utf-8")
 
 
@@ -86,9 +89,11 @@ def _cache_key(fmt: str, *, with_claim_ids: bool, marks: int) -> str:
     """The render cache's key within a run: the format alone for the claim-ids render (R-M9-5),
     and the review marks counted when "How this report was produced" counts them (CRL-139):
     marks are only ever added, so the count changes whenever the section would, and the cache
-    drops a render's older `@<marks>` versions when it stores a newer one (CRL-156)."""
+    drops a render's older `@<marks>` versions when it stores a newer one (CRL-156). The plain
+    render of a format the worker never stored (the PDF of a run from before CRL-172) is
+    `<format>-plain`."""
     if not marks:
-        return fmt
+        return fmt if with_claim_ids else f"{fmt}-plain"
     return f"{fmt}{'+ids' if with_claim_ids else ''}@{marks}"
 
 
@@ -110,9 +115,9 @@ async def _re_render(
             _render, record, fmt, with_claim_ids=with_claim_ids, reference=reference
         )
     except Exception as e:
-        if fmt != "docx":
+        if fmt not in DOCUMENT_FORMATS:
             raise
-        raise InvalidRunStateError(f"DOCX export failed: {str(e) or type(e).__name__}") from e
+        raise InvalidRunStateError(export_failure(fmt, e)) from e
     ctx.renders.put(str(run_id), key, content)
     return content
 
@@ -120,7 +125,7 @@ async def _re_render(
 @router.get(
     "/runs/{run_id}/report",
     response_class=Response,
-    responses={200: {"content": {MEDIA[f]: {} for f in ("json", "md", "html", "docx")}}},
+    responses={200: {"content": {MEDIA[f]: {} for f in ("json", "md", "html", "docx", "pdf")}}},
 )
 async def get_report(
     run_id: uuid.UUID,
@@ -131,13 +136,15 @@ async def get_report(
 ) -> Response:
     """The delivered report. Without claim ids: the worker's stored file, byte for byte (404 if
     none is stored). With them: re-rendered from the stored record (spec §9), as is a report whose
-    profile's "How this report was produced" counts review marks made since (CRL-139). 409 while
-    the run has no report, or when its DOCX export failed."""
+    profile's "How this report was produced" counts review marks made since (CRL-139). A run that
+    completed before the PDF export existed has its PDF rendered from the stored record, once
+    (CRL-172). 409 while the run has no report, or when the requested format's export failed (a
+    failed PDF never blocks the DOCX, nor the reverse)."""
     progress = await service.run_progress(ctx.db, run_id)  # an unknown run is a plain 404
     if progress.state is not RunState.COMPLETED:
         raise InvalidRunStateError(f"run {run_id} has no report (state {progress.state.value})")
-    if format == "docx" and progress.export_error:
-        raise InvalidRunStateError(progress.export_error)
+    if format in DOCUMENT_FORMATS and (failed := format_failure(progress.export_error, format)):
+        raise InvalidRunStateError(failed)
     # CRL-139: a profile's "How this report was produced" counts the review marks, which come
     # after the worker stored the renders; with any, the report is re-rendered.
     marks = await service.production_marks(ctx.db, run_id)
@@ -145,6 +152,8 @@ async def get_report(
         content = await _re_render(ctx, run_id, format, with_claim_ids=with_claim_ids, marks=marks)
     else:
         stored = await service.stored_export(ctx.db, ctx.storage, run_id, f"report.{format}")
+        if stored is None and format == "pdf":  # a run from before CRL-172
+            stored = await _re_render(ctx, run_id, format, with_claim_ids=False)
         if stored is None:
             raise NotFoundError(f"run {run_id} has no stored export report.{format}")
         content = stored
@@ -152,7 +161,7 @@ async def get_report(
         content,
         media=MEDIA[format],
         filename=f"report-{str(run_id)[:8]}.{format}",
-        attachment=download or format == "docx",
+        attachment=download or format in DOCUMENT_FORMATS,
     )
 
 
@@ -198,3 +207,29 @@ async def get_claim(run_id: uuid.UUID, claim_id: str, ctx: Ctx) -> ClaimProvenan
     for a claim the report does not have."""
     # the report and the sources' units alone (CRL-103)
     return await service.get_claim_provenance(ctx.db, run_id, claim_id)
+
+
+PASSAGES_PAGE_MAX = 200
+# far past any source's units, and low enough that offset + limit stays a Postgres integer: the
+# page is cut in the database (CRL-213)
+PASSAGES_OFFSET_MAX = 1_000_000_000
+
+
+@router.get("/runs/{run_id}/sources/{source_id}/passages")
+async def get_source_passages(
+    run_id: uuid.UUID,
+    source_id: Annotated[str, Path(pattern=r"^src[1-9][0-9]{0,5}$")],
+    ctx: Ctx,
+    which: Literal["read", "not_read"] = "read",
+    offset: Annotated[int, Query(ge=0, le=PASSAGES_OFFSET_MAX)] = 0,
+    limit: Annotated[int, Query(ge=1, le=PASSAGES_PAGE_MAX)] = 50,
+) -> SourcePassages:
+    """One page of a source's passages the report does not cite (spec §10.3 Sources tab,
+    CRL-213): `read` those a model read in full, `not_read` those no model read in full, in the
+    order the run's coverage lists them (by score with a ranker), each with its text. 404 for an
+    unknown run or source, and for a run that recorded no coverage (a check, a run that delivered
+    no report, a run from before CRL-213)."""
+    # that source's coverage entry and the page's units alone (CRL-124)
+    return await service.source_passages(
+        ctx.db, run_id, source_id, which, offset=offset, limit=limit
+    )

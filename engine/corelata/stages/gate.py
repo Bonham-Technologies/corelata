@@ -46,7 +46,7 @@ def select_units(ctx: StageContext, budget_tokens: int) -> list[str]:
 
 async def run_gate(ctx: StageContext) -> GateVerdict:
     refs = select_units(ctx, ctx.cfg.pipeline.gate_unit_budget_tokens)
-    return await ctx.runner.run(
+    verdict = await ctx.runner.run(
         role="gate",
         model_key=ctx.model_key("gate"),
         prompt_id="gate",
@@ -60,6 +60,8 @@ async def run_gate(ctx: StageContext) -> GateVerdict:
         output_type=GateVerdict,
         validate=lambda v: ctx.check_refs(v.evidence),
     )
+    ctx.read_refs.update(refs)  # CRL-213: only once the gate answered
+    return verdict
 
 
 async def run_discovery(ctx: StageContext, audience_hint: str = "") -> DiscoveryResult:

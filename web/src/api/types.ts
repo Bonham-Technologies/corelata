@@ -54,7 +54,7 @@ export type ErrorBody = S["ErrorBody"];
 export type LikelihoodProbe = S["LikelihoodProbe"]; // CRL-146
 export type RankingSummary = S["RankingSummary"]; // CRL-171
 
-export type ReportFormat = "json" | "md" | "html" | "docx";
+export type ReportFormat = "json" | "md" | "html" | "docx" | "pdf";
 export type ExportName =
   | "trace.json"
   | "gate.json"
@@ -62,6 +62,7 @@ export type ExportName =
   | "report.md"
   | "report.html"
   | "report.docx"
+  | "report.pdf"
   | "findings.csv";
 
 /** A source's entry in the delivered report (the engine's `SourceEntry`). */
@@ -158,7 +159,21 @@ export type ReportJson = {
     edits?: ReportEdits;
     /** The verifier's verdicts on the delivered claims (CRL-145); absent without a verifier. */
     verifications?: ClaimVerification[];
+    /** Claims stating figures their cited evidence does not give (CRL-212); absent when none
+     * does, and in every report from before the check. */
+    figures?: FigureCheck[];
   };
+};
+
+/** CRL-212: one claim's figures and dates its cited evidence does not give, as the delivered
+ * report's `metadata.figures` carries them (the engine's `FigureCheck`). `derived_values` are
+ * those of `unmatched_values` the claim works out from its evidence; a `judgment` claim's are
+ * all estimates. Both are worded softly and fail no rule. */
+export type FigureCheck = {
+  claim_id: string;
+  unmatched_values: string[];
+  derived_values?: string[];
+  judgment?: boolean;
 };
 
 /** CRL-145: whether a claim's cited passages support it, as the verifier judged. */
@@ -176,3 +191,7 @@ export type ClaimVerification = {
   prompt_version: number;
   model: string;
 };
+/** CRL-213: a source's passage coverage, and one page of its uncited passages. */
+export type CoverageCounts = S["CoverageCounts"];
+export type SourcePassages = S["SourcePassages"];
+export type PassageView = S["PassageView"];

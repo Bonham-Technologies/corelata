@@ -15,6 +15,7 @@ import {
   plural,
   SENTENCE_ORIGIN,
 } from "../../lib/words";
+import { figureMeta, FigureNote, figuresByClaim } from "./ClaimFigures";
 import { doubtful, SupportFilter, SupportNote, verdictsByClaim } from "./ClaimSupport";
 
 /** A unit's text with the words the claim quotes from it marked (CRL-93). A quote the browser
@@ -126,6 +127,8 @@ export function ProvenanceTab({
   const [onlyDoubtful, setOnlyDoubtful] = useState(false);
   const doubted = (report.data?.claims ?? []).filter((c) => doubtful(verdicts.get(c.id)));
   const shown = onlyDoubtful ? doubted : (report.data?.claims ?? []);
+  // CRL-212: the figures each claim states that its cited evidence does not give
+  const figures = figuresByClaim(report.data);
   // the section takes its name from its heading and the list its own, so a screen reader does
   // not announce "Evidence for claim X" three times (CRL-161)
   const evidenceHeadingId = useId();
@@ -158,6 +161,7 @@ export function ProvenanceTab({
                     plural((c.evidence ?? []).length, "passage"),
                     originOf(c.id),
                     verdicts.has(c.id) ? SUPPORT[verdicts.get(c.id)!.verdict] : null,
+                    figureMeta(figures.get(c.id)),
                     markOf(c.id) ? CLAIM_MARK[markOf(c.id)!.mark] : null,
                   ]
                     .filter(Boolean)
@@ -177,6 +181,7 @@ export function ProvenanceTab({
         <section aria-labelledby={evidenceHeadingId} className="evidence">
           <h3 id={evidenceHeadingId}>Evidence for claim {selectedClaim}</h3>
           <SupportNote verification={verdicts.get(claim.data.claim.id)} />
+          <FigureNote check={figures.get(claim.data.claim.id)} />
           <ul aria-label="Passages">
             {claim.data.evidence.map((u) => (
               <li key={u.ref}>

@@ -134,6 +134,9 @@ describe("urls", () => {
     expect(reportUrl("r", "docx", { download: true })).toBe(
       "/api/runs/r/report?format=docx&download=true",
     );
+    expect(reportUrl("r", "pdf", { download: true })).toBe(
+      "/api/runs/r/report?format=pdf&download=true",
+    );
     expect(exportUrl("r", "trace.json")).toBe("/api/runs/r/exports/trace.json");
   });
 });

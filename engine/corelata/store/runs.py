@@ -47,6 +47,7 @@ from corelata.schema import (
     RunState,
     Source,
     SourceKind,
+    SourceNotice,
     SourceStatement,
     SourceUnit,
     StageResult,
@@ -248,6 +249,25 @@ async def _insert_many(s: AsyncSession, table: Any, rows: list[dict[str, Any]]) 
         await s.execute(pg_insert(table).values(rows[start : start + _BATCH]))
 
 
+# CRL-182: the key of a stored source's provenance that holds what of its file the upload did not
+# read (`SourceNotice`s), written on every upload since, an empty list when nothing was left out.
+# It is the upload's record, never the source's: `load_source` and `stored_notices` take it out,
+# so a run, its trace and the writer never see it.
+NOTICES_KEY = "_upload_notices"
+
+
+def stored_notices(
+    provenance: dict[str, Any] | None,
+) -> tuple[dict[str, Any], list[SourceNotice] | None]:
+    """A stored source's provenance without its upload notices, and the notices: None for a
+    source stored before CRL-182, which has no record of them. `provenance` is not changed."""
+    rest = dict(provenance or {})
+    found = rest.pop(NOTICES_KEY, None)
+    if found is None:
+        return rest, None
+    return rest, [SourceNotice.model_validate(n) for n in found]
+
+
 async def add_source(
     s: AsyncSession,
     project_id: uuid.UUID,
@@ -255,10 +275,15 @@ async def add_source(
     *,
     storage_key: str,
     source_id: uuid.UUID | None = None,
+    notices: list[SourceNotice] | None = None,
 ) -> SourceRow:
     """Store a parsed source and its units. `source.id` (the in-run name) is not kept: a run
     names its sources src1, src2, … by position (see RunSource). `source.stated` is kept
-    (CRL-138), NULL when nothing is stated."""
+    (CRL-138), NULL when nothing is stated. `notices`: what of the file was not read, kept under
+    `NOTICES_KEY` (CRL-182); None records nothing."""
+    provenance = dict(source.provenance)
+    if notices is not None:
+        provenance[NOTICES_KEY] = [n.model_dump(mode="json") for n in notices]
     row = SourceRow(
         id=source_id or uuid.uuid4(),
         project_id=project_id,
@@ -267,7 +292,7 @@ async def add_source(
         format=source.format,
         sha256=source.sha256,
         storage_key=storage_key,
-        provenance=dict(source.provenance),
+        provenance=provenance,
         stated=stated_json(source.stated),
     )
     s.add(row)
@@ -347,6 +372,24 @@ async def get_source(s: AsyncSession, source_id: uuid.UUID, *, lock: bool = Fals
     return row
 
 
+async def source_unit_counts(
+    s: AsyncSession, source_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, tuple[int, int]]:
+    """Each source's units and how many of them are hidden (CRL-182), counted in the database
+    without reading a unit's text, as `records.unit_counts` counts a run's; (0, 0) for a source
+    or id with none. Hidden units are among the units."""
+    if not source_ids:
+        return {}
+    hidden = func.count().filter(SourceUnitRow.meta["hidden"].astext == "true")
+    rows = await s.execute(
+        select(SourceUnitRow.source_id, func.count(), hidden)
+        .where(SourceUnitRow.source_id.in_(sorted(source_ids)))
+        .group_by(SourceUnitRow.source_id)
+    )
+    counts = {source_id: (units, n_hidden) for source_id, units, n_hidden in rows}
+    return {i: counts.get(i, (0, 0)) for i in source_ids}
+
+
 async def list_sources(s: AsyncSession, project_id: uuid.UUID) -> list[SourceRow]:
     return list(
         await s.scalars(
@@ -404,7 +447,7 @@ async def load_source(
         "name": row.name,
         "format": row.format,
         "sha256": row.sha256,
-        "provenance": dict(row.provenance),
+        "provenance": stored_notices(row.provenance)[0],  # the upload's record is not the source's
         "stated": SourceStatement.model_validate(stated or {}),
     }
     return await asyncio.to_thread(_source, head, rows)

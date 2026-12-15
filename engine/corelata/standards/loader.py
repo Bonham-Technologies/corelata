@@ -17,6 +17,7 @@ from pydantic import BaseModel, ValidationError
 from corelata.config import ConfigIssue
 from corelata.standards.schema import (
     SOURCE_SUMMARY,
+    FigureCheckMode,
     Lexicon,
     PackMeta,
     Profile,
@@ -242,6 +243,7 @@ def resolve(chain: list[RawPack], profile: Profile | None) -> ResolvedPack:
     tone = ""
     fmt = ProfileFormat()
     review = ProfileReview()
+    figure_check = FigureCheckMode.FLAG
     if profile is not None:
         for rid in profile.rules.disable:
             if rid not in rules:
@@ -301,6 +303,7 @@ def resolve(chain: list[RawPack], profile: Profile | None) -> ResolvedPack:
         tone = profile.tone
         fmt = profile.format
         review = profile.review
+        figure_check = profile.figure_check
     return ResolvedPack(
         name=leaf.meta.name,
         version=leaf.meta.version,
@@ -311,6 +314,7 @@ def resolve(chain: list[RawPack], profile: Profile | None) -> ResolvedPack:
         tone=tone,
         format=fmt,
         review=review,
+        figure_check=figure_check,
     )
 
 

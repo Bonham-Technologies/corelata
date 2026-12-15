@@ -5,9 +5,10 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from corelata import service
-from corelata.schema import LatestRun, ProjectSummary, SourceKind, SourceStatement
+from corelata.schema import LatestRun, ProjectSummary, SourceKind, SourceNotice, SourceStatement
 from corelata.schema.source import STATED_MAX_LENGTH
 from corelata.store.models import Project, SourceRow
+from corelata.store.runs import stored_notices
 from fastapi import APIRouter, Form, Response, UploadFile
 from pydantic import BaseModel, Field
 
@@ -70,9 +71,33 @@ class SourceView(BaseModel):
             "(CRL-126). Always false in a list."
         ),
     )
+    units: int = Field(
+        description=(
+            "How many units (passages, rows, records) the source was read into, its hidden ones "
+            "among them (CRL-182)"
+        )
+    )
+    hidden_units: int = Field(
+        description=(
+            "How many of the units the document hides from its reader: kept in the trace and "
+            "withheld from the models (CRL-137, CRL-182)"
+        )
+    )
+    notices: list[SourceNotice] | None = Field(
+        description=(
+            "What of the file was not read, each with its count and a sentence to show (CRL-182): "
+            "formula cells without a saved value, attachments and other parts of a message. "
+            "Empty when everything was read; null for a source uploaded before CRL-182, which has "
+            "no record of it."
+        )
+    )
 
     @classmethod
-    def of(cls, row: SourceRow, *, already_in_project: bool = False) -> "SourceView":
+    def of(
+        cls, row: SourceRow, counts: tuple[int, int], *, already_in_project: bool = False
+    ) -> "SourceView":
+        """`counts`: the source's units and hidden units (`service.source_unit_counts`)."""
+        provenance, notices = stored_notices(row.provenance)
         return cls(
             id=str(row.id),
             project_id=str(row.project_id),
@@ -80,11 +105,20 @@ class SourceView(BaseModel):
             name=row.name,
             format=row.format,
             sha256=row.sha256,
-            provenance=dict(row.provenance or {}),
+            provenance=provenance,
             stated=SourceStatement.model_validate(row.stated or {}),
             created_at=row.created_at,
             already_in_project=already_in_project,
+            units=counts[0],
+            hidden_units=counts[1],
+            notices=notices,
         )
+
+
+async def source_views(ctx: Ctx, rows: list[SourceRow]) -> list[SourceView]:
+    """The views of these sources, their units counted in one query (CRL-182)."""
+    counts = await service.source_unit_counts(ctx.db, [r.id for r in rows])
+    return [SourceView.of(r, counts[r.id]) for r in rows]
 
 
 # An upload or an import of a file the project has already answers 200 with that source.
@@ -103,7 +137,10 @@ async def added_views(
     if added.existing:
         response.status_code = 200
     by_id = {row.id: row for row in await service.list_sources(ctx.db, project_id)}
-    return [SourceView.of(by_id[i], already_in_project=added.existing) for i in added.ids]
+    counts = await service.source_unit_counts(ctx.db, added.ids)
+    return [
+        SourceView.of(by_id[i], counts[i], already_in_project=added.existing) for i in added.ids
+    ]
 
 
 @router.get("/projects")
@@ -124,7 +161,7 @@ async def get_project(project_id: uuid.UUID, ctx: Ctx) -> ProjectView:
 
 @router.get("/projects/{project_id}/sources")
 async def list_sources(project_id: uuid.UUID, ctx: Ctx) -> list[SourceView]:
-    return [SourceView.of(r) for r in await service.list_sources(ctx.db, project_id)]
+    return await source_views(ctx, await service.list_sources(ctx.db, project_id))
 
 
 def _stated(name: str, description: str) -> Any:
@@ -163,9 +200,9 @@ async def edit_source(
     """Set what the analyst states about a source (CRL-138): its descriptor, access and handling
     marking (CRL-169) are checked against the default pack's lexicon, and a run checks them again
     against its own. A run already queued keeps the values it was queued with."""
-    return SourceView.of(
-        await service.edit_source(ctx.db, ctx.cfg, project_id, source_id, body.changes())
-    )
+    row = await service.edit_source(ctx.db, ctx.cfg, project_id, source_id, body.changes())
+    [view] = await source_views(ctx, [row])
+    return view
 
 
 def _form(name: str) -> Any:

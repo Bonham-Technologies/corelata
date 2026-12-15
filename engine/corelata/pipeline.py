@@ -5,6 +5,7 @@ recorded as a degradation and the report is still delivered (R-M11-2). Nothing r
 import asyncio
 import logging
 import secrets
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -12,6 +13,7 @@ from typing import Any, Protocol
 
 from corelata import __version__
 from corelata.config import CorelataConfig, config_hash
+from corelata.coverage import source_coverage
 from corelata.ingest.units import UnitIndex, model_view
 from corelata.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
 from corelata.llm.types import OVERSIZE_ERRORS, Backend
@@ -36,6 +38,7 @@ from corelata.schema import (
     StageResult,
     Substance,
 )
+from corelata.schema.coverage import COVERAGE, SourceCoverage
 from corelata.schema.probe import PROBE_STAGE
 from corelata.schema.ranking import RANKING_STAGE, RankedUnit, ranked_output
 from corelata.stages.audit import (
@@ -50,7 +53,14 @@ from corelata.stages.audit import (
 from corelata.stages.context import ReturnedReport, StageContext, StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.digest import run_digests, writer_overflow
-from corelata.stages.edits import DeliveredRun, Derived, align, derive, merge_findings
+from corelata.stages.edits import (
+    Alignment,
+    DeliveredRun,
+    Derived,
+    align,
+    derive,
+    merge_findings,
+)
 from corelata.stages.gate import run_discovery, run_gate
 from corelata.stages.marking import apply_marking, run_marking_errors
 from corelata.stages.prior import select_prior_reports
@@ -519,6 +529,7 @@ class _Run:
                         iteration,
                         self.ctx.quote_check(),
                         verifier_problems(self.ctx.verifications),
+                        self.ctx.figure_problems(draft),
                     )
                     findings = merge_engine_findings(findings, engine)
                     rec.findings.extend(engine)
@@ -658,13 +669,29 @@ class _Run:
                 marking=marking,
                 edits=edits,
                 verifications=list(self.ctx.verifications),
+                figures=self.ctx.figure_checks(draft),
             ),
         )
-        await self._record_stage(
-            RunState.RENDERING, iteration, started, output={"status": status.value}
-        )
+        output: dict[str, Any] = {"status": status.value}
+        if self.checked is None:  # CRL-213: a report run's sources, never a check's
+            output[COVERAGE] = [c.model_dump(mode="json") for c in self._coverage(rec.report)]
+        await self._record_stage(RunState.RENDERING, iteration, started, output=output)
         rec.status = status
         rec.state = RunState.COMPLETED
+
+    def _coverage(self, report: Report) -> list[SourceCoverage]:
+        """CRL-213: each source's passages the report cites, read in full without being cited,
+        and read in full by no model, from what the run's models answered on; with a ranking,
+        the uncited ones by its scores."""
+        ranking = self.ctx.ranking
+        return source_coverage(
+            self.record.sources,  # every unit, the hidden ones included
+            cited={ref for claim in report.claims for ref in claim.evidence},
+            read=self.ctx.read_refs,
+            digested=self.ctx.digests.keys(),
+            scores=None if ranking is None else ranking.scores,
+            method="ranker" if ranking is None else ranking.method,
+        )
 
     async def _probe(self, draft: ReportBody, iteration: int) -> None:
         """CRL-146: the likelihood probe of the delivered draft's key judgments, recorded as the
@@ -738,7 +765,13 @@ class _Run:
                 findings = outcome.findings
             except (*AGENT_FAILURES, StageError) as e:
                 degradations.append(self._degradation(AUDIT_INCOMPLETE, RunState.AUDITING, 0, e))
-                findings = engine_only_findings(draft, self.ctx.pack, 0, self.ctx.quote_check())
+                findings = engine_only_findings(
+                    draft,
+                    self.ctx.pack,
+                    0,
+                    self.ctx.quote_check(),
+                    figures=self.ctx.figure_problems(draft),
+                )
             rec.findings.extend(findings)
             await self._deliver(draft, findings, degradations, 0)
         except RunCancelled:
@@ -758,9 +791,7 @@ class _Run:
         rec = self.record
         try:
             await self.stage(RunState.INGESTING, 0, self._ingest, lambda d: {"digested": sorted(d)})
-            # the delivered report as rendered: its pack as snapshotted, its sources in full; off
-            # the event loop, since pairing sentences is CPU work that grows with the edit
-            aligned = await asyncio.to_thread(align, report, delivered, self.pack, rec.sources)
+            aligned = await self._align(report, delivered)
             analyst = aligned.new_report()
 
             async def structure() -> Derived:
@@ -808,9 +839,14 @@ class _Run:
             merged = merge_findings(self.ctx.pack, audited, delivered.findings, carried)
             # the engine's own checks run on the whole report (spec §8.4 invariant 1); a rule
             # neither audit has a finding for still gets the engine's failure (R-M11-6)
-            findings = apply_engine_checks(draft, merged, self.ctx.pack, self.ctx.quote_check())
+            figures = self.ctx.figure_problems(draft)
+            findings = apply_engine_checks(
+                draft, merged, self.ctx.pack, self.ctx.quote_check(), figures=figures
+            )
             have = {f.rule_id for f in findings}
-            engine = engine_only_findings(draft, self.ctx.pack, 0, self.ctx.quote_check())
+            engine = engine_only_findings(
+                draft, self.ctx.pack, 0, self.ctx.quote_check(), figures=figures
+            )
             findings += [f for f in engine if f.rule_id not in have]
             rec.findings.extend(findings)
             rec.review_marks = list(derived.review_marks)
@@ -821,6 +857,32 @@ class _Run:
             rec.state = RunState.FAILED
             rec.error = str(e)
         return self._finish()
+
+    async def _align(self, report: Source, delivered: DeliveredRun) -> Alignment:
+        """The edited report aligned with the delivered one as rendered: its pack as snapshotted,
+        its sources in full. Off the event loop, since pairing sentences is CPU work that grows
+        with the edit (bounded by `edits.PAIR_BUDGET`, CRL-223). A thread cannot be killed, so the
+        observer is asked every `CANCEL_POLL_S`, whatever the backend, whether the run was
+        cancelled: on a cancel, or when this run's own task is cancelled (a worker stopping), the
+        run goes on without waiting for the thread, and `stop` ends the alignment at its next
+        pair; its result is dropped."""
+        stop = threading.Event()
+        task = asyncio.ensure_future(
+            asyncio.to_thread(align, report, delivered, self.pack, self.record.sources, stop=stop)
+        )
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=CANCEL_POLL_S)
+                if done:
+                    return task.result()
+                if await self._polled_cancel():
+                    raise RunCancelled
+        finally:
+            stop.set()
+            if task.done() and not task.cancelled():
+                task.exception()  # retrieved, so a failure left behind by a cancel is not logged
+            else:
+                task.cancel()
 
     def _check_budgets(self) -> None:
         """Everything the writer may receive in full must leave room in its window (spec §7.4,

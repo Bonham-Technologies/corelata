@@ -15,6 +15,7 @@ from corelata.schema import (
     Source,
     SourceDocument,
     SourceKind,
+    SourceNotice,
     SourceUnit,
     split_ref,
     unit_ref,
@@ -92,13 +93,15 @@ def ocr_note(pages: int) -> str:
     return f"text recovered by OCR ({pages} page{'' if pages == 1 else 's'})"
 
 
-def make_source(
+def read_source(
     source_id: str, path: Path, *, ocr: OcrSettings | None = None, max_units: int = MAX_UNITS
-) -> Source:
-    """`ocr`: the settings of `ingest.ocr: auto`; None (off) refuses scanned PDF pages.
-    `max_units`: `ingest.max_units_per_source`, the most units the file may give (CRL-177)."""
+) -> tuple[Source, list[SourceNotice]]:
+    """The source a file gives and what of the file was not read (CRL-182), which an upload's
+    answer reports and the source never carries. `ocr`: the settings of `ingest.ocr: auto`;
+    None (off) refuses scanned PDF pages. `max_units`: `ingest.max_units_per_source`, the most
+    units the file may give (CRL-177)."""
     doc = ingest_file(path, ocr=ocr, max_units=max_units)
-    return Source(
+    source = Source(
         id=source_id,
         kind=SourceKind.FILE,
         name=path.name,
@@ -107,6 +110,14 @@ def make_source(
         provenance={**doc.meta, **ocr_provenance(doc, ocr)},
         units=units_from_document(doc),
     )
+    return source, list(doc.notices)
+
+
+def make_source(
+    source_id: str, path: Path, *, ocr: OcrSettings | None = None, max_units: int = MAX_UNITS
+) -> Source:
+    """`read_source`'s source, without its notices."""
+    return read_source(source_id, path, ocr=ocr, max_units=max_units)[0]
 
 
 def make_sources(paths: list[Path]) -> list[Source]:

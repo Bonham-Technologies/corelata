@@ -90,7 +90,10 @@ export function RunOutcome({
           ) : null}
           {progress.export_error ? (
             <div data-raw-error>
-              <ErrorMessage error={new Error(progress.export_error)} />
+              {/* a line per failed format, "DOCX export failed: …" (CRL-172) */}
+              {progress.export_error.split("\n").map((line) => (
+                <ErrorMessage key={line} error={new Error(line)} />
+              ))}
             </div>
           ) : null}
           <Link to={`/runs/${progress.run_id}/review`} className="button primary">
