@@ -8,7 +8,7 @@ them in `public/assets/fonts/`.
 
 | Path                           | What it is                                                                                                                                 |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `public/`                      | everything Vercel serves: `index.html`, `sample/index.html`, `404.html`, `robots.txt`, `sitemap.xml`, the favicons and `og.png` (1200x630) |
+| `public/`                      | everything Vercel serves: `index.html`, `sample/index.html`, `404.html`, `robots.txt`, `sitemap.xml`, the icon set and `og.png` (1200x630) |
 | `public/assets/site.css`       | the one stylesheet                                                                                                                         |
 | `public/assets/walkthrough/`   | the screenshots (WebP at 1280 and 720 px), `walkthrough.webm`, its poster and captions (`walkthrough.vtt`)                                 |
 | `public/sample/files/`         | a run's exports, copied verbatim: `report.html`, `report.md`, `report.docx`, `trace.json`                                                  |
@@ -19,6 +19,9 @@ them in `public/assets/fonts/`.
 | `tools/record-walkthrough.mjs` | records the walkthrough against a local dev stack                                                                                          |
 | `tools/og.html`                | the Open Graph card that `public/og.png` is rendered from                                                                                  |
 | `tools/build-docs.mjs`         | builds `public/docs/` from the operator guide; `tools/build-docs.test.mjs` is its fixture tests                                            |
+| `brand/corelata-mark.svg`      | the mark: the one drawing every icon is generated from (not served)                                                                        |
+| `brand/icons.json`             | what `tools/generate-icons.mjs` wrote: the hash of the mark and of each icon, with its sizes                                               |
+| `tools/generate-icons.mjs`     | generates the icons and `site.webmanifest` from the mark (below)                                                                           |
 
 Every change under `site/` is merged by the owner (`ap-owner-merge`), and `.github/CODEOWNERS`
 names the owner for `site/`.
@@ -36,19 +39,41 @@ one primary button per view, and nothing else is orange.
 
 Corelata's own identity inside that system (owner, 2026-11-17):
 
-- **Accent: plum** (`--product-accent`, `#6b3f86` Daylight, `#c9a3e6` Night). It colours the square
-  in the lockup, eyebrows, link underlines and the threads. It never styles a button.
+- **Accent: plum** (`--product-accent`, `#6b3f86` Daylight, `#c9a3e6` Night). Its Daylight value is the
+  mark's ground; it colours eyebrows, link underlines and the threads. It never styles a button.
 - **Motif: source threads.** Several sources tied by thin lines to the one statement they support:
   the drawing in the hero (`.threads`, an inline SVG coloured from `site.css`, because the CSP
   allows no inline style), the rule under the headline's key word, and the short rule before each
   point.
-- **Lockup:** accent square, `CORELATA`, "by Bonham Technologies". There is no logo mark; the
-  favicon is the motif on paper.
+- **Mark:** the source threads as a glyph, white on a plum tile (CRL-249). The one drawing is
+  `brand/corelata-mark.svg`; the tile keeps its plum ground in both themes, with a 1 px Night
+  accent outline on the dark ground.
+- **Lockup:** the mark at 14 px (the name's cap height is 12 px), `CORELATA`, "by Bonham
+  Technologies". The mark is `aria-hidden`, so the link's accessible name is the text alone.
 - The parent's terrain imagery (mountains, ridgeline, contours) and forest green stay on
   bonham.tech and are not used here.
 
-`og.png` is `tools/og.html` rendered in Chromium at 1200 × 630; `apple-touch-icon.png` and
-`favicon.ico` (16, 32 and 48 px) are `public/favicon.svg` rendered the same way.
+`og.png` is `tools/og.html` rendered in Chromium at 1200 × 630.
+
+### Icons
+
+Every icon comes from the mark, `brand/corelata-mark.svg`, and nothing is drawn twice. To change
+one, edit the mark, then run
+
+    node site/tools/generate-icons.mjs   # Node 22; Playwright's Chromium from web/node_modules
+
+and commit the result. It renders the mark in Chromium and writes into `public/`: `favicon.svg`
+(the mark), `favicon.ico` (16, 32 and 48 px PNG entries), `apple-touch-icon.png` (180 px, opaque),
+`icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (the glyph at 80% about the centre, inside
+the maskable safe zone, on the full plum ground) and `site.webmanifest` (theme colour plum, the
+Daylight ground as background), and records every hash in `brand/icons.json`. The output is the
+same bytes on every run with the same Chromium. Every page carries the same four lines in its
+`<head>`, which the check compares byte for byte:
+
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
 
 ## Docs
 
@@ -144,6 +169,11 @@ on any of these:
   footer does not link to `/docs/`;
 - a sitemap that is not one `<urlset>` of `<url><loc>` entries, an entry without a page or for a
   `noindex` path, or a `<lastmod>` (there is no build step to keep one current);
+- an icon out of date with the mark (the mark's or an icon's hash differs from
+  `brand/icons.json`), an icon missing or the wrong size (the PNGs' own sizes, the ICO's 16, 32
+  and 48 px entries, every icon `site.webmanifest` lists), a page without exactly the four icon
+  links, or a header lockup without exactly one `aria-hidden` mark or whose text is not
+  "CORELATA by Bonham Technologies";
 - `robots.txt` without the sitemap, an `og.png` that is not 1200x630, `public/` over 6 MB, or a
   `vercel.json` without the security headers, a `frame-ancestors 'none'` CSP on every page or the
   `ignoreCommand`.

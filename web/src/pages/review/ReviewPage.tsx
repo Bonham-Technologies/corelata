@@ -129,6 +129,7 @@ export function ReviewPage() {
             runId={runId}
             review={review}
             checked={checked}
+            exportError={run.data!.export_error}
             onAccepted={() => banner.current?.focus()}
           />
         </div>

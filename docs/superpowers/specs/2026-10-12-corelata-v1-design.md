@@ -721,7 +721,10 @@ the review screen's Claims tab; a check run records the same. By default it is a
 an engine check routed to the writer, for each claim with such a value (`engine check: figure not
 in cited evidence: 14,800 (c3)`), on a degraded audit too; the loop sends the draft back as for
 any engine finding, within `pipeline.max_iterations`. Soft values never fail a rule: every value
-of a `judgment` claim, and `derived_values`, a number the claim works out from two of its
+of a `judgment` claim, every value of an `assumption` claim (CRL-221: an assumption may state its
+own premise; the check cannot tell a premise from a misread figure, so a value its evidence does
+not give, or gives differently, is recorded with `assumption: true` and worded softly for the
+reviewer, never sent back to the writer), and `derived_values`, a number the claim works out from two of its
 evidence's figures (sum, difference, ratio as a percent, percent change) at the precision it
 writes, when the claim names the arithmetic ("fewer", "rose", "total", "percent", ...). The
 writer and auditor are sent nothing new, so their requests are unchanged.
