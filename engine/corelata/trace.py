@@ -29,7 +29,7 @@ from corelata.schema import (
 )
 from corelata.schema.coverage import CoverageCounts, coverage_counts
 from corelata.schema.probe import LikelihoodProbe, probe_of
-from corelata.schema.ranking import RankingSummary, ranking_of
+from corelata.schema.ranking import RankingSummary, ranked_refs, ranking_of, with_first_lines
 from corelata.stages.audit import open_findings
 
 
@@ -209,6 +209,12 @@ def load_record(run_dir: Path) -> RunRecord:
         ) from e
 
 
+def ranked_texts(ranking: RankingSummary | None, sources: Sequence[Source]) -> dict[str, str]:
+    """The text of each unit the ranking lists that `sources` hold, by ref (CRL-233)."""
+    wanted = ranked_refs(ranking)
+    return {ref: u.text for s in sources for u in s.units if (ref := f"{s.id}/{u.id}") in wanted}
+
+
 def unit_count(source: Source) -> UnitCount:
     return UnitCount(
         len(source.units),
@@ -228,11 +234,22 @@ def suspect_note(n: int) -> str:
     return f"{n} passage{'' if n == 1 else 's'} read as instructions to an AI"
 
 
-def summarize(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -> TraceSummary:
+def summarize(
+    record: RunRecord,
+    units: Mapping[str, UnitCount] | None = None,
+    coverage: list[CoverageCounts] | None = None,
+    ranked: Mapping[str, str] | None = None,
+) -> TraceSummary:
     """`units`: each source's counted units, for a record loaded without them; None counts the
-    record's own."""
+    record's own. `coverage`: the coverage counts the database took, for a record loaded without
+    the coverage lists (CRL-219); None counts the record's stages' own (none, when they were left
+    out). `ranked`: the text of each unit the ranking lists, by ref, for such a record; None reads
+    the record's own (`ranked_texts`)."""
     if units is None:
         units = {s.id: unit_count(s) for s in record.sources}
+    ranking = ranking_of(record.stages)
+    if ranked is None:
+        ranked = ranked_texts(ranking, record.sources)
     digested = {d.source_id for d in record.digests}
     by_iteration: dict[int, list[Finding]] = {}
     for f in record.findings:
@@ -294,8 +311,8 @@ def summarize(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -
         prompt_versions=record.prompt_versions,
         prior_reports=record.prior_reports,
         likelihood_probe=probe_of(record.stages),
-        ranking=ranking_of(record.stages),
-        coverage=coverage_counts(record.stages),
+        ranking=with_first_lines(ranking, ranked),
+        coverage=coverage if coverage is not None else coverage_counts(record.stages),
     )
 
 
@@ -358,8 +375,13 @@ def draft_changes(prev: ReportBody, new: ReportBody) -> DraftChanges:
     )
 
 
-def run_trace(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -> RunTrace:
-    """`units`: as for `summarize`."""
+def run_trace(
+    record: RunRecord,
+    units: Mapping[str, UnitCount] | None = None,
+    coverage: list[CoverageCounts] | None = None,
+    ranked: Mapping[str, str] | None = None,
+) -> RunTrace:
+    """`units`, `coverage` and `ranked`: as for `summarize`."""
     steps: list[DraftStep] = []
     prev: ReportBody | None = None
     for draft in record.drafts:
@@ -372,7 +394,8 @@ def run_trace(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -
         )
         for c in record.llm_calls
     ]
-    return RunTrace(summary=summarize(record, units), drafts=steps, calls=calls)
+    summary = summarize(record, units, coverage, ranked)
+    return RunTrace(summary=summary, drafts=steps, calls=calls)
 
 
 def probe_lines(probe: LikelihoodProbe) -> list[str]:

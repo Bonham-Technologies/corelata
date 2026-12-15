@@ -43,6 +43,15 @@ it("says, muted, which listed sources have hidden passages or parts not read (CR
       notices: [{ code: "parts_not_read", count: 1, text: "1 other part was not read" }],
     },
     { ...source, id: "22222222-2222-2222-2222-222222222224", name: "plain.txt" },
+    {
+      ...source,
+      id: "22222222-2222-2222-2222-222222222225",
+      name: "brief.docx",
+      notices: [
+        { code: "objects_not_read", count: 2, text: "2 objects were not read (2 pictures)" },
+        { code: "comments_not_read", count: 1, text: "1 comment was not read" },
+      ],
+    },
   ]);
   renderApp(`/new?project=${project.id}`);
   const region = await screen.findByRole("region", { name: "Sources" });
@@ -52,6 +61,12 @@ it("says, muted, which listed sources have hidden passages or parts not read (CR
   ).toHaveClass("muted");
   expect(within(items[1]!).getByText("3 passages; 1 other part was not read")).toHaveClass("muted");
   expect(within(items[2]!).queryByText(/passages/)).toBeNull();
+  // CRL-208: a DOCX's objects and comments, not read
+  expect(
+    within(items[3]!).getByText(
+      "3 passages; 2 objects were not read (2 pictures); 1 comment was not read",
+    ),
+  ).toHaveClass("muted");
 });
 
 it("uploads a file, adds and selects it (test_upload_adds_and_selects_the_source)", async () => {

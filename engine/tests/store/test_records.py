@@ -1,14 +1,23 @@
 import uuid
 
 import pytest
+from sqlalchemy import text
 
 from corelata import service
 from corelata.ingest.units import source_from_html
 from corelata.schema import RunState
+from corelata.schema.coverage import (
+    COVERAGE,
+    CoveredPassage,
+    SourceCoverage,
+    UnreadPassage,
+    coverage_counts,
+)
 from corelata.store import records, runs
 from corelata.testing.sources import coglossa_source, text_source
 from corelata.trace import TraceError, UnitCount, claim_provenance, run_trace, unit_count
 from tests.stages.conftest import PORT
+from tests.test_ranker import ranked_config
 
 STATEMENT = "Varna port capacity expansion matters to shippers"
 
@@ -140,6 +149,25 @@ async def test_review_reads_of_a_run_without_a_report_or_findings(db, run):
         await service.get_claim_provenance(db, unknown, "c0")
 
 
+async def test_the_trace_gives_each_ranked_unit_its_first_line(db, run):
+    """CRL-233: the trace's ranked units carry their first lines, read from those units alone,
+    as the record loaded whole gives them."""
+    rid = uuid.uuid4()
+    sources = [text_source("src1", *PORT), text_source("src2", "Shippers welcomed Varna.")]
+    record = await run(*sources, cfg=ranked_config(), run_id=str(rid))
+    run_id, source_ids = await _rows_for(db, record, sources)
+    async with db.session() as s, s.begin():
+        row = await runs.get_run(s, run_id, lock=True)
+        await records.save_outcome(s, row, record, source_ids=source_ids)
+    whole = await service.get_run_record(db, run_id, with_io=False)
+    trace = await service.get_run_trace(db, run_id)
+    assert trace == run_trace(whole)
+    ranking = trace.summary.ranking
+    assert ranking is not None and ranking.gate_units
+    texts = {f"{x.id}/{u.id}": u.text for x in sources for u in x.units}
+    assert [u.first_line for u in ranking.gate_units] == [texts[u.ref] for u in ranking.gate_units]
+
+
 async def test_the_trace_counts_units_and_a_claim_reads_only_its_evidence(db, run):
     """CRL-124: the trace's record leaves the units unread and the database counts them; a
     claim's sources carry the units its refs name and no others."""
@@ -171,6 +199,75 @@ async def test_the_trace_counts_units_and_a_claim_reads_only_its_evidence(db, ru
         [whole.sources[1].units[1]],
         [],
     ]
+
+
+async def test_the_trace_counts_coverage_without_loading_its_lists(db, run):
+    """CRL-219: the trace's stages and the progress page's leave the `rendering` output's
+    coverage lists in the database, which counts them as `coverage_counts` does the loaded lists:
+    from the latest `rendering` stage that records coverage, an empty list as no sources, and
+    none as None."""
+    rid = uuid.uuid4()
+    sources = [text_source("src1", *PORT), text_source("src2", "Shippers welcomed Varna.")]
+    record = await run(*sources, run_id=str(rid))
+    run_id, source_ids = await _rows_for(db, record, sources)
+    async with db.session() as s, s.begin():
+        row = await runs.get_run(s, run_id, lock=True)
+        await records.save_outcome(s, row, record, source_ids=source_ids)
+    whole = await service.get_run_record(db, run_id, with_io=False)
+    counted = coverage_counts(whole.stages)
+    assert counted is not None and [c.source_id for c in counted] == ["src1", "src2"]
+    bare_stages = [
+        st.model_copy(update={"output": {k: v for k, v in st.output.items() if k != COVERAGE}})
+        if st.output
+        else st
+        for st in whole.stages
+    ]
+    async with db.session() as s:
+        assert await records.coverage_counts(s, run_id) == counted
+        assert await runs.load_stages(s, run_id, with_coverage=False) == bare_stages
+        bare = await records.load_record(s, run_id, with_io=False, with_coverage=False)
+    assert bare.model_copy(update={"stages": whole.stages}) == whole
+    assert run_trace(bare, coverage=counted) == run_trace(whole)
+    assert (await service.run_progress(db, run_id)).stages == bare_stages
+
+    # a later rendering stage records other coverage (every `why`, an order, hidden and suspect
+    # counts), and a later one still records none: the counts are the first one's
+    rendering = next(st for st in whole.stages if st.stage == RunState.RENDERING.value)
+    other = SourceCoverage(
+        source_id="src1",
+        cited=["src1/u1"],
+        read=[CoveredPassage(ref="src1/u2", score=0.5)],
+        not_read=[
+            UnreadPassage(ref="src1/u3", score=0.4, why="summarised"),
+            UnreadPassage(ref="src1/u4", score=0.3, why="withheld"),
+            UnreadPassage(ref="src1/u5", score=0.2, why="withheld"),
+        ],
+        hidden=2,
+        suspect_uncited=1,
+        ordered_by="lexical",
+    )
+    later = rendering.model_copy(
+        update={"output": {"status": "clean", COVERAGE: [other.model_dump(mode="json")]}}
+    )
+    plain = rendering.model_copy(update={"output": {"status": "clean"}})
+    async with db.session() as s, s.begin():
+        await runs.add_stage(s, run_id, len(whole.stages), later)
+        await runs.add_stage(s, run_id, len(whole.stages) + 1, plain)
+    async with db.session() as s:
+        stages = await runs.load_stages(s, run_id)
+        assert await records.coverage_counts(s, run_id) == coverage_counts(stages)
+        assert await records.coverage_counts(s, run_id) == [other.counts()]
+    async with db.session() as s, s.begin():
+        await s.execute(
+            text(
+                "UPDATE stage_result SET output = jsonb_set(output, '{coverage}', '[]') "
+                "WHERE run_id = :run AND output ? 'coverage'"
+            ),
+            {"run": run_id},
+        )
+    async with db.session() as s:
+        assert await records.coverage_counts(s, run_id) == []
+        assert await records.coverage_counts(s, uuid.uuid4()) is None
 
 
 async def test_unit_counts_match_the_loaded_sources_at_the_edges(db):

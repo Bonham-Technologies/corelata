@@ -260,6 +260,25 @@ async def test_a_failed_chunk_fails_the_stage_and_cancels_the_others(make_config
     assert asyncio.current_task().cancelling() == 0  # the failure leaves no cancel behind
     failed = [r for r in ctx.runner.log.records if not r.ok]
     assert len(failed) == 2  # the chunk's first reply and its repair are in the trace
+    # CRL-239: every answered call's prompt size reaches the run's log, the failed chunk's too
+    answered = [r for r in ctx.runner.log.records if r.ok or r.error.startswith("invalid output")]
+    assert len(ctx.runner.log.sizes) == len(answered) >= 2
+
+
+async def test_the_run_log_holds_a_prompt_size_per_digest_call_in_document_order(make_config):
+    """CRL-239: each chunk's forked log merges its prompt sizes into the run's, in document
+    order whatever order the replies arrive in, a repair turn included."""
+    seen = []
+    for slots, delay in ((1, lambda part: 0.0), (4, lambda part: 0.05 / part)):
+        backend = _Timed(delay=delay, bad={("src1", 2)})
+        ctx = _concurrent_ctx(make_config, backend, max_concurrency=slots)
+        await run_digests(ctx)
+        log = ctx.runner.log
+        assert len(log.sizes) == len(log.records) == 10  # nine chunks and one repair
+        assert {(s.role, s.model) for s in log.sizes} == {("writer", "model-a")}
+        assert [s.tokens_in for s in log.sizes] == [r.tokens_in for r in log.records]
+        seen.append(log.sizes)
+    assert seen[0] == seen[1]
 
 
 async def test_a_cancelled_run_cancels_its_outstanding_digest_calls(make_config):

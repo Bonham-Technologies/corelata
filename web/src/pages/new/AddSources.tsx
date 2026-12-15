@@ -81,7 +81,8 @@ export function alreadyText(file: File, existing: SourceView): string {
 
 /** What a source's upload read and left out (CRL-182): its passages, those hidden and withheld
  * from the models, as the review page's Sources tab says it, and what of the file was not read
- * (formula cells without a saved value, attachments). Null when everything was read and nothing
+ * (formula cells without a saved value, attachments; a DOCX's or PPTX's objects, comments and
+ * parts with text, CRL-208). Null when everything was read and nothing
  * is hidden, or for a source uploaded before CRL-182 with nothing hidden. */
 export function readNote(source: SourceView): string | null {
   const notices = source.notices ?? [];
