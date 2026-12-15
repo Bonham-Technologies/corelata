@@ -2,6 +2,7 @@ import json
 
 from corelata.standards.diff import FieldChange, PackDiff, diff_packs, format_diff
 from corelata.standards.loader import load_pack
+from corelata.standards.schema import ProfileReview
 from tests.standards.test_loader import LEXICON, RULE, TEMPLATE, write_pack
 
 RULE2 = {**RULE, "id": "test.r.2", "title": "Second rule", "severity": "minor"}
@@ -40,6 +41,7 @@ def test_identical_packs_have_an_empty_diff(tmp_path):
         "lexicon": [],
         "tone_changed": False,
         "format": [],
+        "settings": [],
     }
     assert format_diff(diff) == "pack diff: a -> b\nno differences\n"
 
@@ -133,3 +135,31 @@ def test_a_reordered_scalar_list_is_a_difference(tmp_path):
     ]
     assert not diff.empty
     assert "section_order order:" in format_diff(diff, left=left, right=right)
+
+
+def test_a_profiles_figure_check_is_a_setting_change(tmp_path):
+    """CRL-231: a profile that turns the figure check (CRL-212) to `fail` differs from the base,
+    though the setting is left out of the pack's dump while `flag`."""
+    strict = {"name": "strict", "extends": "base", "figure_check": "fail"}
+    write_pack(tmp_path, "base", rules=[RULE], profiles={"strict": strict})
+    base = load_pack("base", packs_dir=tmp_path)
+    profiled = load_pack("base", packs_dir=tmp_path, profile="strict")
+    diff = diff_packs(base, profiled, left_name="base", right_name="base@strict")
+    assert [c.model_dump() for c in diff.settings] == [
+        {"field": "figure_check", "before": "flag", "after": "fail"}
+    ]
+    assert "settings:\n  figure_check: flag -> fail" in format_diff(diff)
+    back = diff_packs(profiled, base, left_name="base@strict", right_name="base")
+    assert [(c.before, c.after) for c in back.settings] == [("fail", "flag")]
+    # a profile that sets only the figure check still differs from the base
+    alone = profiled.model_copy(update={"profile": None})
+    only = diff_packs(base, alone, left_name="base", right_name="other")
+    assert not only.empty and only.identity == [] and len(only.settings) == 1
+    # the review rules (CRL-139) are listed the same way
+    review = ProfileReview(require_key_judgments_checked=True)
+    reviewed = diff_packs(
+        base, base.model_copy(update={"review": review}), left_name="a", right_name="b"
+    )
+    assert [c.model_dump() for c in reviewed.settings] == [
+        {"field": "review.require_key_judgments_checked", "before": False, "after": True}
+    ]

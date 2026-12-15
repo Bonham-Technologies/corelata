@@ -1,5 +1,8 @@
 """DOCX ingestion in true document order (paragraphs and tables interleaved).
-Footnotes, headers and text boxes are not read in M1. Text hidden from the reader (`w:vanish`,
+Headers, footers, footnotes, endnotes, comments, text boxes, pictures, charts and other objects
+are not read, nor body text outside the runs of the body's paragraphs and its tables' cells
+(tracked insertions, content controls, nested tables); the upload's notices report them
+(CRL-208, `ingest.notices`). Text hidden from the reader (`w:vanish`,
 set on the run, its character style or its paragraph's style) becomes a block of its own marked
 hidden, after the paragraph or cell it sits in (CRL-137): the trace keeps it and no model reads
 it."""
@@ -21,6 +24,7 @@ from corelata.ingest.base import (
     make_blocks,
     source_meta,
 )
+from corelata.ingest.notices import docx_notices
 from corelata.schema import BlockKind, SourceDocument
 
 Item = tuple[BlockKind, str, str | None]
@@ -175,4 +179,5 @@ class DocxIngestor:
             sha256=file_sha256(path),
             blocks=make_blocks(str(path), out.items, out.hidden),
             meta=docx_meta(document),
+            notices=docx_notices(document),
         )

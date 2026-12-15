@@ -170,6 +170,11 @@ it("keeps the chip of an upload with hidden passages or parts not read, saying s
     count: 3,
     text: "3 formula cells have no saved value and were not read (sheet Totals)",
   };
+  const header = {
+    code: "text_parts_not_read" as const,
+    count: 1,
+    text: "1 part with text was not read (1 header)",
+  };
   server.use(
     http.post(`*/api/projects/${project.id}/sources`, async ({ request }) => {
       const name = ((await request.formData()).get("file") as File).name;
@@ -179,6 +184,9 @@ it("keeps the chip of an upload with hidden passages or parts not read, saying s
           status: 201,
         });
       }
+      if (name === "brief.docx") {
+        return HttpResponse.json([{ ...view, notices: [header] }], { status: 201 });
+      }
       return HttpResponse.json([view], { status: 201 });
     }),
   );
@@ -187,19 +195,33 @@ it("keeps the chip of an upload with hidden passages or parts not read, saying s
   const { user } = renderWithClient(
     <AddSources projectId={project.id} maxUploadMb={4} onAdded={added} onDone={done} />,
   );
-  await user.upload(screen.getByLabelText("Choose files"), [file("ports.xlsx"), file("clean.txt")]);
+  await user.upload(screen.getByLabelText("Choose files"), [
+    file("ports.xlsx"),
+    file("brief.docx"),
+    file("clean.txt"),
+  ]);
   await user.click(screen.getByRole("button", { name: "Upload" }));
   await waitFor(() => expect(done).toHaveBeenCalledTimes(1));
-  // both went up and were handed on; only the one with something to say keeps its chip
-  expect(added.mock.calls.map(([list]) => list[0].name)).toEqual(["ports.xlsx", "clean.txt"]);
-  expect(chips().getAllByRole("listitem")).toHaveLength(1);
-  expect(chips().getByRole("status")).toHaveTextContent(
+  // all went up and were handed on; only those with something to say keep their chip
+  expect(added.mock.calls.map(([list]) => list[0].name)).toEqual([
+    "ports.xlsx",
+    "brief.docx",
+    "clean.txt",
+  ]);
+  expect(chips().getAllByRole("listitem")).toHaveLength(2);
+  const [sheet, brief] = chips().getAllByRole("status");
+  expect(sheet).toHaveTextContent(
     "ports.xlsx added: 42 passages, 3 hidden and withheld from the models; " +
       "3 formula cells have no saved value and were not read (sheet Totals)",
+  );
+  // CRL-208: a DOCX's header, not read, is said the same way
+  expect(brief).toHaveTextContent(
+    "brief.docx added: 3 passages; 1 part with text was not read (1 header)",
   );
   expect(chips().queryByRole("alert")).toBeNull();
   expect(screen.getByRole("button", { name: "Upload" })).toBeDisabled(); // nothing to send again
   await user.click(chips().getByRole("button", { name: "Remove ports.xlsx" }));
+  await user.click(chips().getByRole("button", { name: "Remove brief.docx" }));
   expect(chips().queryAllByRole("listitem")).toHaveLength(0);
 });
 

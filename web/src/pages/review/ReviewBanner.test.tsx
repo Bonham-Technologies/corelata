@@ -71,6 +71,24 @@ it("says what was skipped, keeps the engine's error under Details, and shows an 
   ]);
 });
 
+it("says in plain words that the model server cut the prompts, with the counts under Details", () => {
+  const rest =
+    "counted ~1024 tokens on 2 prompts of 4411+ tokens; raise the server's context length";
+  const { banner } = show({
+    degradations: [`prompt cut by the model server: qwen3:32b ${rest}`],
+  });
+  expect(banner).toHaveTextContent(
+    "Delivered without a full check. The model server cut the prompts sent to qwen3:32b, " +
+      "so it read only part of the sources.",
+  );
+  expect(
+    within(banner)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent),
+  ).toEqual([rest]);
+  expectNoEngineWords(banner, { exceptRawErrors: true });
+});
+
 it("names who accepted and when, or only when", () => {
   const accepted: ReviewState = { decision: "accepted", at: AT, actor: "ana" };
   const when = new Date(AT).toLocaleString();

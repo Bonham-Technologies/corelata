@@ -32,7 +32,13 @@ from corelata.pipeline import (
 )
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import CheckStatus, ReportStatus, RunRecord, RunState
-from corelata.schema.ranking import RankedUnit
+from corelata.schema.ranking import (
+    FIRST_LINE_MAX,
+    RankedUnit,
+    first_line,
+    ranking_of,
+    with_first_lines,
+)
 from corelata.stages.context import StageContext, estimate_tokens
 from corelata.stages.rank import (
     MIN_DOCUMENT_BYTES,
@@ -72,17 +78,19 @@ PIPELINE = {"digest_threshold_tokens": 500, "gate_unit_budget_tokens": 500}
 # conveyor (4 -> 5) prompt versions that CRL-149 bumped. Re-pinned for CRL-206, whose writer
 # (9 -> 10) and auditor (6 -> 7) versions change those two roles' requests (the writer's prompt
 # text, the auditor's payload order) and the trace's prompt versions; config_hash and every other
-# request are unchanged.
+# request are unchanged. Re-pinned for CRL-247, whose conveyor version (5 -> 6) changes the
+# conveyor's requests (its prompt text and payload order) and the trace's prompt versions, and
+# nothing else.
 PINNED = {
     "off": (
         "ae2aeddabb9d6d24",
-        "f2ebdc73df083e1e947bf44debd4636b39b16c07287879a37e61acec5ef592dd",
-        "18daeef8256bbd1606fae50f7913bb4f667e067e04320bc4a72f544884261b1f",
+        "f2d1cf1034713ae86b7b249555b48cf88314f59e6493d163bd652fd45d71e378",
+        "dd54d666ef3957ad70ed7c9d8cd5bd461118ade42c8772d266f896813a517b1b",
     ),
     "required": (
         "2bbc4479e681a7c5",
-        "b85a0d7a4ae9f79eec4e2741b450b3e915ffbbd1a7d4e0603afa5aa1a1dea862",
-        "8f1f5f082a05b60e7be37e26f1e8189583c117aee0c997801848d1264e6f84db",
+        "a1cb622dc356e49063ef6ce4a0d7ba47881e7ede24b10f279b33cc6e51218d89",
+        "1560b7eacfa7f82ef68c4bf82260789a99b3c06a82cd7a496955b636c552ebc8",
     ),
 }
 
@@ -119,7 +127,15 @@ def _fingerprint(cfg, record: RunRecord, backend: FakeBackend) -> tuple[str, str
         else s
         for s in record.stages
     ]
-    trace = record.model_copy(update={"corelata_version": "-", "stages": stages}).model_dump_json()
+    # CRL-239 made the fake count prompts realistically; put back the flat 10 tokens a call it
+    # counted when the pin was taken, so the pin still proves that nothing else changed
+    calls = [c.model_copy(update={"tokens_in": 10}) for c in record.llm_calls]
+    by_role = {
+        role: {**d, "tokens_in": 10 * d["calls"]} for role, d in record.usage.by_role.items()
+    }
+    usage = record.usage.model_copy(update={"tokens_in": 10 * len(calls), "by_role": by_role})
+    flat = {"corelata_version": "-", "stages": stages, "llm_calls": calls, "usage": usage}
+    trace = record.model_copy(update=flat).model_dump_json()
     return config_hash(cfg), _digest(requests), _digest(trace)
 
 
@@ -267,11 +283,35 @@ async def test_the_trace_records_the_ranker_and_each_chosen_unit():
     summary = summarize(record).ranking
     assert summary is not None and summary.model == "rerank-m"
     assert summary.gate_units and summary.writer_units[0].ref == "src2/u24"
+    # CRL-233: each with its passage's first line; the stage outputs carry none
+    assert summary.writer_units[0].first_line == LONG[23]
+    assert all(u.first_line for u in summary.gate_units)
+    gating = next(s for s in record.stages if s.stage == "gating")
+    assert all(set(u) == {"ref", "score", "rank"} for u in gating.output["ranked_units"])
     assert "ranking" not in summarize((await _run(build_config(pipeline=PIPELINE)))[0]).model_dump()
     text = format_summary(summarize(record))
     assert "passages chosen by rerank-m (rerank, 42 units scored):" in text
     assert "  writer: #1 src2/u24 (" in text
     assert record.report is not None and record.report.metadata.degradations == []
+
+
+def test_a_ranked_units_first_line_is_its_first_text_cut_short():
+    """CRL-233: the first non-blank line, its whitespace collapsed, cut with an ellipsis."""
+    assert first_line("\n  \n  Varna   port\tcapacity \nsecond line") == "Varna port capacity"
+    assert first_line("   \n") == ""
+    long = first_line("word " * 100)
+    assert len(long) == FIRST_LINE_MAX and long.endswith("word…")
+    assert first_line("x" * FIRST_LINE_MAX) == "x" * FIRST_LINE_MAX
+
+
+async def test_first_lines_leave_a_unit_whose_text_is_missing_or_blank_alone():
+    record, _ = await _run(ranked_config())
+    ranking = ranking_of(record.stages)
+    assert ranking is not None and with_first_lines(None, {}) is None
+    ref = ranking.gate_units[0].ref
+    lined = with_first_lines(ranking, {ref: "  \n"})
+    assert lined is not None and all(u.first_line is None for u in lined.gate_units)
+    assert "first_line" not in lined.model_dump()["gate_units"][0]
 
 
 @pytest.mark.parametrize(

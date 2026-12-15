@@ -15,6 +15,7 @@ from corelata.llm.types import (
     PermanentBackendError,
 )
 from corelata.testing.fake_openai import FakeOpenAIServer
+from corelata.testing.synthetic import synthetic_prompt_tokens
 
 PING = {"task": "ping"}
 
@@ -102,7 +103,8 @@ async def test_the_fake_server_can_cut_the_window_probe_silently_and_report_a_wi
         }
         assert whole.tokens_in == len(_window(10).split())  # the fake counts words
         ping = await backend.chat(_req(render_input(PING)))  # other tasks: as before
-        assert json.loads(ping.content) == {"ok": True} and ping.tokens_in == 10
+        assert json.loads(ping.content) == {"ok": True}
+        assert ping.tokens_in == synthetic_prompt_tokens([render_input(PING)])
         await backend.aclose()
 
 
@@ -151,3 +153,26 @@ def test_the_fake_openai_server_can_forget_requests():
         assert server.requests == []
     finally:
         server.stop()
+
+
+async def test_the_fake_server_counts_prompts_realistically_and_can_cap_them():
+    """CRL-239: `usage.prompt_tokens` is the prompt's realistic count, streamed or whole; with
+    `cap_prompt_tokens` it is at most the cap (a server that cuts without an error), and the
+    window probe keeps its own word count."""
+    big = render_input({"task": "ping", "filler": "Варна " * 300})
+    count = synthetic_prompt_tokens([big])
+    with FakeOpenAIServer() as server:
+        backend = OpenAICompatBackend("fake", server.base_url)
+        assert (await backend.chat(_req(big))).tokens_in == count > 600
+        await backend.aclose()
+    with FakeOpenAIServer(cap_prompt_tokens=100) as server:
+        assert server.cap_prompt_tokens == 100
+        whole = OpenAICompatBackend("fake", server.base_url)
+        streamed = OpenAICompatBackend("fake", server.base_url, stream=True)
+        assert (await whole.chat(_req(big))).tokens_in == 100
+        assert (await streamed.chat(_req(big))).tokens_in == 100
+        small = render_input(PING)
+        assert (await whole.chat(_req(small))).tokens_in == synthetic_prompt_tokens([small])
+        assert (await whole.chat(_req(_window(200)))).tokens_in == len(_window(200).split())
+        await whole.aclose()
+        await streamed.aclose()
