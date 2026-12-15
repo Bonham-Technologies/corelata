@@ -386,9 +386,11 @@ The writer's input carries those units like any other (`ref`, `text`, `locator`,
 writer read in full (units of digested sources the writer knew only from their digests stay
 exempt). The trace summary's `ranking` (`corelata trace`, the review screen's Process tab under
 "Passages chosen by <model>") holds the `ranking` output with `gate_units` and `writer_units`,
-the last completed gating and drafting stages' `ranked_units`. A run without a ranker, a check
-run and a discovery have no `ranking` stage, no `ranked_units` key and no `ranking` in the
-summary; their units are chosen by lexical overlap exactly as before.
+the last completed gating and drafting stages' `ranked_units`, each with `first_line` (CRL-233):
+the unit's first non-blank line, whitespace collapsed, cut at 160 characters with an ellipsis,
+absent when the unit is not found or blank. Only the summary has it, never a stage's output. A
+run without a ranker, a check run and a discovery have no `ranking` stage, no `ranked_units` key
+and no `ranking` in the summary; their units are chosen by lexical overlap exactly as before.
 
 ## Source coverage
 
@@ -420,7 +422,10 @@ The trace summary's `coverage` (`corelata trace`, the review screen's Sources ta
 per source: `passages` (cited + read + not read, so M in "N of M passages cited" leaves out hidden
 and uncited suspect units), `cited`, `read`, `not_read_summarised`, `not_read_withheld`, `hidden`,
 `suspect_uncited` and `ordered_by`; `GET /api/runs/{id}/sources/{source_id}/passages` serves the
-lists a page at a time with each unit's text. A check (its `rendering` output is still only
+lists a page at a time with each unit's text. The database counts the lists for
+`GET /api/runs/{id}/trace` and cuts the page for the passages route, and `GET /api/runs/{id}` (the
+run's progress and its events) lists the stages without the `coverage` key (CRL-219), so no API
+read decodes a whole list; `trace.json` keeps it. A check (its `rendering` output is still only
 `{status}`), a run that delivered no report and every trace before CRL-213 have no `coverage` key
 and no `coverage` in the summary.
 
