@@ -45,11 +45,12 @@ corelata-<version>/
   (`podman info --format '{{.Host.NetworkBackend}}'` prints `netavark`; the `aardvark-dns`
   package), which RHEL 9 and 10 use by default. Rootless, the service user needs lingering
   (`sudo loginctl enable-linger <user>`) and subordinate uids that reach uid 10001, the uid the
-  containers run as (`/etc/subuid`). "Install with Podman" has the steps. Tested: Podman 4.9 on
-  Ubuntu 24.04, in the air-gap test the project runs on every change (rootless when the test host
-  allows it, else as root). Expected to work, not yet tested: RHEL 9.4 and newer, and RHEL 10.
-  RHEL 8.10 has Podman 4.9 but its rootless setup is untried. SELinux in enforcing mode has not
-  been run yet: the units label the configuration mount for it (`:z`).
+  containers run as (`/etc/subuid`). "Install with Podman" has the steps. What is checked: the
+  project's CI installs each change's bundle under Podman 4.9 on Ubuntu 24.04 in its air-gap test
+  (sealed network, a full report, a backup and a restore), rootless when the CI runner allows it,
+  else as root; that job's log says which ran, so the other mode may not have been run. Not yet
+  verified: Red Hat Enterprise Linux (8.10, 9 or 10), and SELinux in enforcing mode, rootless or
+  as root (the units label the configuration mount for it, `:z`).
 - **Software on the host:** bash, coreutils and tar.
 - **Disk:** about 2 GB for the images, plus room for the bundle while you unpack it, your sources,
   the exports and your backups.
