@@ -8,9 +8,11 @@ it (CRL-179): every inline text part in order, its paragraphs numbered through t
 inline forwarded message with its own subject, sender and date, located under `forwarded:N/`.
 Attachments, pictures (inline ones, and those beside a multipart/related's root) and other parts
 with nothing to read are named in one unit (`attachments`) and never read; notices count the
-attachments and the other parts apart (CRL-182). `Date` and `From` become the source's date and
+attachments and the other parts apart (CRL-182), and the characters no charset could read
+(CRL-229). `Date` and `From` become the source's date and
 origin hints (CRL-96). An encrypted message (S/MIME, PGP) is refused."""
 
+import codecs
 import email
 import email.policy
 import email.utils
@@ -80,18 +82,49 @@ def _date(raw: str | None) -> str | None:
         return raw
 
 
-def _text(part: EmailMessage) -> str:
+def _latin1_suspect(part: EmailMessage) -> bool:
+    """Whether a Latin-1 message could hide under the part's label: none, US-ASCII, UTF-8 or a
+    charset Python does not know (CRL-229). A part labelled with any other charset keeps that
+    charset's reading, so one stray byte never turns a whole message into Windows-1252."""
+    charset = part.get_content_charset()
+    if charset is None:
+        return True
+    try:
+        return codecs.lookup(charset).name in {"ascii", "utf-8"}
+    except LookupError:
+        return True
+
+
+def _text(part: EmailMessage) -> tuple[str, int]:
+    """A text part's text, and how many characters of it could not be read. When the declared
+    charset leaves replacement characters, the raw bytes are tried as UTF-8 (CRL-181), then as
+    Windows-1252 when every byte maps, the label could hide Latin-1 and no byte sequence in them
+    is UTF-8 (CRL-229); a part whose bytes are valid in its declared charset or in UTF-8, a
+    literal U+FFFD included, is never re-decoded."""
+    raw = part.get_payload(decode=True)  # a text part's decoded payload is always bytes
     try:
         text = part.get_content()
     except LookupError:  # a charset Python does not know: read it as UTF-8
-        payload = part.get_payload(decode=True)
-        return payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else ""
-    if "\ufffd" in text:  # no charset or a wrong one (CRL-181): UTF-8 bytes, if they all are
-        try:  # a text part's decoded payload is always bytes, as get_content() just read it
-            return part.get_payload(decode=True).decode("utf-8")
-        except UnicodeDecodeError:
+        text = raw.decode("utf-8", errors="replace")
+    if "\ufffd" not in text:
+        return text, 0
+    # every byte read by the declared charset (a literal U+FFFD), else as UTF-8 (CRL-181)
+    for charset in dict.fromkeys(c for c in (part.get_content_charset(), "utf-8") if c):
+        try:
+            return raw.decode(charset), 0
+        except (LookupError, UnicodeDecodeError):
             pass
-    return text
+    # a mix of UTF-8's mark and other bytes is not Windows-1252
+    if b"\xef\xbf\xbd" not in raw and _latin1_suspect(part):
+        as_utf8 = raw.decode("utf-8", errors="replace")
+        if any(c > "\x7f" and c != "\ufffd" for c in as_utf8):
+            text = as_utf8  # UTF-8 with a bad byte or two: never re-read whole as Windows-1252
+        else:
+            try:
+                return raw.decode("cp1252"), 0
+            except UnicodeDecodeError:
+                pass
+    return text, text.count("\ufffd")
 
 
 # How many characters the plain-text alternatives' paragraphs may scan of the HTML bodies' text in
@@ -114,11 +147,11 @@ def _flat(text: str) -> str:
     return " ".join(_URL_RE.sub(" ", _LINE_MARK_RE.sub("", text)).split())
 
 
-def _part_text(part: EmailMessage, path: Path) -> str:
-    text = _text(part)
+def _part_text(part: EmailMessage, path: Path) -> tuple[str, int]:
+    text, unreadable = _text(part)
     if _PGP_MESSAGE in text:
         raise IngestError(f"{path.name} is encrypted; decrypt it and retry")
-    return text
+    return text, unreadable
 
 
 def _plain_items(text: str) -> list[tuple[BlockKind, str]]:
@@ -206,6 +239,8 @@ class _Reader:
         # CRL-182: how many of the named parts are attached files, and how many other parts
         self.attached = 0
         self.other = 0
+        # CRL-229: characters of text parts that no charset could read
+        self.unreadable = 0
         self._named: set[int] = set()
         self._bodies: set[int] = set()
         # Whether a part has a body of a kind, by the part's id: each part is asked about once,
@@ -264,6 +299,16 @@ class _Reader:
                     "forwarded messages too deep to read, parts with no text)",
                 )
             )
+        if self.unreadable:
+            verb = "shows" if self.unreadable == 1 else "show"
+            out.append(
+                SourceNotice(
+                    code=NoticeCode.UNREADABLE_CHARACTERS,
+                    count=self.unreadable,
+                    text=f"{plural(self.unreadable, 'character')} could not be read and "
+                    f"{verb} as a replacement mark (the text does not match its declared charset)",
+                )
+            )
         return out
 
     def unnamed_attachments(self, msg: EmailMessage) -> None:
@@ -312,14 +357,17 @@ class _Reader:
         self.items.append((kind, text, f"{scope.prefix}para:{scope.paras}"))
 
     def _text(self, part: EmailMessage, scope: _Scope) -> None:
-        text = _part_text(part, self.path)
+        text, unreadable = _part_text(part, self.path)
         if part.get_content_type() == "text/html":
             doc = html_document(text.encode("utf-8"), str(self.path), "")
+            if unreadable:  # the marks the reader sees, not the markup's (CRL-229)
+                unreadable = sum(b.text.count("\ufffd") for b in doc.blocks)
             for b in doc.blocks:
                 self._add(scope, b.kind, b.text, b.provenance.hidden)
         else:
             for kind, para in _plain_items(text):
                 self._add(scope, kind, para)
+        self.unreadable += unreadable
 
     def _plain_parts(self, part: EmailMessage) -> Iterator[EmailMessage]:
         """The plain-text parts of an alternative a client does not show, in order."""
@@ -386,7 +434,8 @@ class _Reader:
                 if branch is shown:
                     continue
                 for p in self._plain_parts(branch):
-                    for kind, text in _plain_items(_part_text(p, self.path)):
+                    # hidden versions are not counted: the notice counts what is shown
+                    for kind, text in _plain_items(_part_text(p, self.path)[0]):
                         scope.plains += 1
                         plain.append((kind, text, f"{scope.prefix}plain:{scope.plains}"))
             if not plain:  # nothing to compare: the shown text is not flattened
