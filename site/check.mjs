@@ -1,6 +1,6 @@
 // Checks the static site in site/public: links and asset references, page metadata, the
-// sitemap, the home page's JSON-LD, the docs built from the operator guide, the Vercel config,
-// sizes, and axe (WCAG 2.0 A/AA, 2.1 AA) at 1280 px and 360 px.
+// sitemap, the home page's JSON-LD, the docs built from the operator guide, the icons generated
+// from the mark, the Vercel config, sizes, and axe (WCAG 2.0 A/AA, 2.1 AA) at 1280 px and 360 px.
 // It serves site/public on a free local port with the headers vercel.json sets, so a
 // Content-Security-Policy violation or any request that leaves the site fails the check.
 //
@@ -14,6 +14,7 @@ import { createRequire } from "node:module";
 import { dirname, extname, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildDocs, committedDocs, readInputs } from "./tools/build-docs.mjs";
+import { manifest, markSvg, sha256 } from "./tools/generate-icons.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "public");
@@ -47,6 +48,7 @@ const TYPES = {
   ".png": "image/png",
   ".webp": "image/webp",
   ".ico": "image/x-icon",
+  ".webmanifest": "application/manifest+json",
   ".webm": "video/webm",
   ".woff2": "font/woff2",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -152,7 +154,7 @@ function checkStatic() {
   const robots = readFileSync(join(ROOT, "robots.txt"), "utf-8");
   if (!robots.includes(`Sitemap: ${ORIGIN}/sitemap.xml`)) fail("robots.txt", "no Sitemap line");
   if (/^\s*Disallow:\s*\/\s*$/im.test(robots)) fail("robots.txt", "disallows the whole site");
-  for (const name of ["404.html", "favicon.ico", "favicon.svg", "og.png"]) {
+  for (const name of ["404.html", ...ICON_FILES, "og.png"]) {
     if (!files.includes(name)) fail(name, "missing");
   }
   const og = readFileSync(join(ROOT, "og.png"));
@@ -161,6 +163,162 @@ function checkStatic() {
   const total = files.reduce((sum, file) => sum + statSync(join(ROOT, file)).size, 0);
   log(`site/public: ${files.length} files, ${(total / 1024 / 1024).toFixed(2)} MB`);
   if (total > MAX_BYTES) fail("site/public", `is ${total} bytes, over ${MAX_BYTES}`);
+}
+
+// The icons (CRL-249): every one is generated from the one drawing of the mark,
+// brand/corelata-mark.svg, by tools/generate-icons.mjs, which records the hash of the source and
+// of each icon it wrote in brand/icons.json. Every page links them with the same four lines, and
+// the header lockup shows the mark beside the name, hidden from assistive technology.
+const ICON_FILES = [
+  "favicon.svg",
+  "favicon.ico",
+  "apple-touch-icon.png",
+  "icon-192.png",
+  "icon-512.png",
+  "icon-maskable-512.png",
+  "site.webmanifest",
+];
+const ICON_SIZES = {
+  "favicon.ico": ["16x16", "32x32", "48x48"],
+  "apple-touch-icon.png": ["180x180"],
+  "icon-192.png": ["192x192"],
+  "icon-512.png": ["512x512"],
+  "icon-maskable-512.png": ["512x512"],
+};
+const ICON_LINKS = [
+  '<link rel="icon" href="/favicon.ico" sizes="32x32" />',
+  '<link rel="icon" href="/favicon.svg" type="image/svg+xml" />',
+  '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />',
+  '<link rel="manifest" href="/site.webmanifest" />',
+];
+const MARK = "brand/corelata-mark.svg";
+const LOGO_TEXT = "CORELATA by Bonham Technologies";
+
+/** A PNG's "WxH" from its IHDR chunk, or null when the bytes are not a PNG. */
+function pngSize(bytes) {
+  if (bytes.length < 24 || bytes.toString("latin1", 1, 4) !== "PNG") return null;
+  if (bytes.toString("latin1", 12, 16) !== "IHDR") return null;
+  return `${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`;
+}
+
+/** An ICO's entries as "WxH", each checked against the PNG it holds; null when it is not an ICO. */
+function icoSizes(bytes) {
+  if (bytes.length < 6 || bytes.readUInt16LE(0) !== 0 || bytes.readUInt16LE(2) !== 1) return null;
+  const sizes = [];
+  for (let i = 0; i < bytes.readUInt16LE(4); i++) {
+    const at = 6 + 16 * i;
+    if (bytes.length < at + 16) return null;
+    const side = (b) => bytes.readUInt8(b) || 256;
+    const stated = `${side(at)}x${side(at + 1)}`;
+    const [length, offset] = [bytes.readUInt32LE(at + 8), bytes.readUInt32LE(at + 12)];
+    const inner = pngSize(bytes.subarray(offset, offset + length));
+    sizes.push(inner === stated ? stated : `${stated} holding ${inner ?? "no PNG"}`);
+  }
+  return sizes;
+}
+
+function checkIcons() {
+  const before = failures.length;
+  const regen = "run node site/tools/generate-icons.mjs and commit the result";
+  let record;
+  try {
+    record = JSON.parse(readFileSync(join(HERE, "brand", "icons.json"), "utf-8"));
+  } catch (error) {
+    return fail("brand/icons.json", `cannot be read: ${error.message}: ${regen}`);
+  }
+  // The source: unchanged since the icons were generated.
+  if (record.source?.path !== MARK) fail("brand/icons.json", `does not record ${MARK}`);
+  const source = existsSync(join(HERE, MARK)) ? readFileSync(join(HERE, MARK)) : null;
+  if (!source) return fail(MARK, "missing");
+  if (sha256(source) !== record.source?.sha256)
+    fail(MARK, `changed since the icons were generated from it: ${regen}`);
+
+  // Each icon: present, the bytes the generator wrote, and the right size.
+  for (const name of ICON_FILES) {
+    const where = `public/${name}`;
+    const entry = record.outputs?.[name];
+    if (!entry) fail("brand/icons.json", `does not record ${name}: ${regen}`);
+    if (!files.includes(name)) {
+      fail(where, `missing: ${regen}`);
+      continue;
+    }
+    const bytes = readFileSync(join(ROOT, name));
+    if (entry && sha256(bytes) !== entry.sha256)
+      fail(where, `is not what the generator wrote, so it is out of date with ${MARK}: ${regen}`);
+    const want = ICON_SIZES[name];
+    if (!want) continue;
+    const got = name.endsWith(".ico") ? icoSizes(bytes) : [pngSize(bytes)];
+    if (!got || got.join(", ") !== want.join(", "))
+      fail(where, `is ${got ? got.join(", ") : "not an icon"}, not ${want.join(", ")}`);
+  }
+  if (
+    files.includes("favicon.svg") &&
+    readFileSync(join(ROOT, "favicon.svg"), "utf-8") !== markSvg(source.toString("utf-8"))
+  )
+    fail("public/favicon.svg", `is not the mark in ${MARK}: ${regen}`);
+
+  // The manifest: what the generator writes, and every icon it lists there at its size.
+  if (files.includes("site.webmanifest")) {
+    const text = readFileSync(join(ROOT, "site.webmanifest"), "utf-8");
+    if (text !== manifest())
+      fail("public/site.webmanifest", `is not what the generator writes: ${regen}`);
+    let icons = [];
+    try {
+      icons = JSON.parse(text).icons ?? [];
+    } catch (error) {
+      fail("public/site.webmanifest", `does not parse: ${error.message}`);
+    }
+    if (icons.length === 0) fail("public/site.webmanifest", "lists no icons");
+    for (const icon of icons) {
+      const file = icon.src ? fileFor(new URL(icon.src, ORIGIN + "/").pathname) : null;
+      if (!file) {
+        fail("public/site.webmanifest", `icon ${icon.src} is missing`);
+        continue;
+      }
+      const size = pngSize(readFileSync(file));
+      if (size !== icon.sizes)
+        fail(
+          "public/site.webmanifest",
+          `icon ${icon.src} is ${size ?? "not a PNG"}, not ${icon.sizes}`,
+        );
+    }
+  }
+
+  // Every page: the same four icon links, and the mark in the header lockup.
+  for (const page of pages.filter((f) => !EXPORTS.has(f))) {
+    const html = readFileSync(join(ROOT, page), "utf-8");
+    const links = (
+      html.match(/<link\b[^>]*\brel="(?:icon|shortcut icon|apple-touch-icon|manifest)"[^>]*>/g) ??
+      []
+    ).map((tag) => tag.trim());
+    if (links.join("\n") !== ICON_LINKS.join("\n"))
+      fail(
+        page,
+        `icon links are not exactly these, in this order:\n    ${ICON_LINKS.join("\n    ")}`,
+      );
+    const logo = html.match(/<a class="logo"[^>]*>([\s\S]*?)<\/a>/)?.[1];
+    if (logo === undefined) continue;
+    const imgs = logo.match(/<img\b[^>]*>/g) ?? [];
+    const marks = imgs.filter(
+      (img) =>
+        /\bclass="logo-mark"/.test(img) &&
+        /\baria-hidden="true"/.test(img) &&
+        /\balt=""/.test(img) &&
+        /\bsrc="\/favicon\.svg"/.test(img),
+    );
+    if (imgs.length !== 1 || marks.length !== 1)
+      fail(
+        page,
+        'the header lockup has not exactly one <img class="logo-mark" src="/favicon.svg" alt="" aria-hidden="true">',
+      );
+    const text = logo
+      .replace(/<[^>]*>/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text !== LOGO_TEXT) fail(page, `the header lockup reads "${text}", not "${LOGO_TEXT}"`);
+  }
+  if (failures.length === before)
+    log(`ok   icons: ${ICON_FILES.length} files generated from ${MARK}, linked from every page`);
 }
 
 // The home page's search copy (CRL-200): the title and description fit in a result without being
@@ -565,6 +723,7 @@ async function checkNotFound(browser, base) {
 checkFormats();
 checkVercel();
 checkStatic();
+checkIcons();
 checkJsonLd();
 checkSearchCopy();
 checkDocs();
