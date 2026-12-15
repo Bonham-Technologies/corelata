@@ -203,6 +203,21 @@ def test_required_terms_are_looked_for_in_each_unit_of_the_scope():
     assert _problems(missing)[0] == ["the analysis has no section headed 'Rail'"]
 
 
+def test_a_required_term_is_not_found_across_two_parts():
+    """Each part is searched on its own: the report does not use "harbour cranes" when
+    "harbour" ends the title and "Cranes" starts the first key judgment, nor a section "rail
+    links" when "rail" ends one paragraph and "links" starts the next."""
+    draft = _draft(title="Varna harbour")
+    kj = draft.key_judgments[0].model_copy(update={"text": "Cranes will likely expand."})
+    draft = draft.model_copy(update={"key_judgments": [kj, *draft.key_judgments[1:]]})
+    report = {"kind": "required_terms", "terms": ["harbour cranes"], "scope": "report"}
+    assert _problems(report, draft)[0] == ["the report does not use 'harbour cranes'"]
+    paragraphs = [{"text": "Watch the rail", "claim_ids": []}, {"text": "links", "claim_ids": []}]
+    draft = _draft(analysis=[{"heading": "Rail", "paragraphs": paragraphs}])
+    section = {"kind": "required_terms", "terms": ["rail links"], "scope": {"section": "Rail"}}
+    assert _problems(section, draft)[0] == ["section 'Rail' does not use 'rail links'"]
+
+
 def test_section_required_names_a_missing_or_empty_section():
     check = {"kind": "section_required", "scope": {"section": "Outlook"}}
     assert _problems(check)[0] == []

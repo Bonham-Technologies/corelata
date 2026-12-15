@@ -159,22 +159,23 @@ def _max_words(check: MaxSentenceWords, draft: ReportBody, found: _Found) -> str
 
 
 def _required(check: RequiredTerms, draft: ReportBody, found: _Found) -> str:
+    # each whole the scope names, with its parts: a term is used when one part uses it, so a
+    # phrase is never found across the end of one part and the start of the next
     scope = check.scope
     if isinstance(scope, SectionScope):
         sections = _sections(draft, scope.section)
         if not sections:
             found.add(f"the analysis has no section headed '{scope.section}'")
-        wholes = [
-            _Unit(where, " ".join(u.text for u in units), _ids(units)) for where, units in sections
-        ]
+        wholes = [(where, units, _ids(units)) for where, units in sections]
     elif scope == "key_judgments":
-        wholes = _judgments(draft)
+        wholes = [(u.where, [u], u.claim_ids) for u in _judgments(draft)]
     else:
-        wholes = [_Unit("the report", " ".join(u.text for u in _report(draft)))]
-    for unit in wholes:
+        wholes = [("the report", _report(draft), ())]
+    for where, parts, claim_ids in wholes:
         for term in dict.fromkeys(" ".join(t.split()) for t in check.terms):
-            if _terms_pattern([term]).search(unit.text) is None:
-                found.add(f"{unit.where} does not use '{term}'", unit.claim_ids)
+            pattern = _terms_pattern([term])
+            if not any(pattern.search(part.text) for part in parts):
+                found.add(f"{where} does not use '{term}'", claim_ids)
     return "Use each term named where the rule asks for it."
 
 
