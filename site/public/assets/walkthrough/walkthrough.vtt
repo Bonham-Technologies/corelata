@@ -1,28 +1,28 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:01.700
+00:00:00.000 --> 00:00:02.400
 New report: Corelata asks which project the report is for.
 
-00:00:01.700 --> 00:00:04.900
+00:00:02.400 --> 00:00:11.500
 A new project, "Varna port".
 
-00:00:04.900 --> 00:00:07.000
+00:00:11.500 --> 00:00:15.900
 Its source, varna-port.txt, is uploaded and selected.
 
-00:00:07.000 --> 00:00:12.800
+00:00:15.900 --> 00:00:21.700
 The value statement: what the report is for and why it matters.
 
-00:00:12.800 --> 00:00:16.000
-Write the report. The run goes through its steps unattended; on the synthetic test model it takes under a second.
+00:00:21.700 --> 00:00:33.700
+Write the report. The run goes through its steps unattended, with a revision after the first check; it took about 90 seconds, shown here at eight times speed.
 
-00:00:16.000 --> 00:00:17.700
+00:00:33.700 --> 00:00:35.400
 The finished report, ready to review.
 
-00:00:17.700 --> 00:00:20.500
+00:00:35.400 --> 00:00:41.000
 Claims: choosing a claim highlights it in the report and lists its evidence.
 
-00:00:20.500 --> 00:00:23.300
+00:00:41.000 --> 00:00:43.900
 Standards: the auditor's verdict on every rule of the pack.
 
-00:00:23.300 --> 00:00:27.100
+00:00:43.900 --> 00:00:46.880
 Sources: each source with its SHA-256, and the pack the report was checked against.
