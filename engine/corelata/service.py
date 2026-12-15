@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any, BinaryIO, Literal, Protocol
 
 from pydantic import ValidationError
+from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -62,7 +63,7 @@ from corelata.standards.schema import Lexicon, ProfileReview, ResolvedPack
 from corelata.storage import Storage, StorageError, display_name, safe_filename, storage_call
 from corelata.store import discoveries, records, runs
 from corelata.store.db import Database, error_reason
-from corelata.store.models import Project, ReviewEvent, Run, SourceRow
+from corelata.store.models import Discovery, Project, ReviewEvent, Run, SourceRow
 from corelata.trace import (
     ClaimProvenance,
     RunTrace,
@@ -269,6 +270,27 @@ async def new_project(db: Database, name: str) -> Project:
 async def get_project(db: Database, project_id: uuid.UUID) -> Project:
     async with db.session() as s:
         return await runs.get_project(s, project_id)
+
+
+async def project_of(
+    db: Database, *, run_id: uuid.UUID | None = None, discovery_id: uuid.UUID | None = None
+) -> uuid.UUID | None:
+    """The project a run or a discovery belongs to, None for an unknown one: the access audit
+    names the project of every run it records (CRL-216)."""
+    if run_id is not None:
+        query = select(Run.project_id).where(Run.id == run_id)
+    elif discovery_id is not None:
+        query = select(Discovery.project_id).where(Discovery.id == discovery_id)
+    else:
+        return None
+    async with db.session() as s:
+        return await s.scalar(query)
+
+
+async def project_id_by_name(db: Database, name: str) -> uuid.UUID:
+    """The id of the project named `name` (NotFoundError when there is none)."""
+    async with db.session() as s:
+        return (await runs.find_project(s, name)).id
 
 
 async def list_projects(db: Database) -> list[Project]:
