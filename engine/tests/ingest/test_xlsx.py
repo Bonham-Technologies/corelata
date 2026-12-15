@@ -198,6 +198,10 @@ def test_only_a_percent_sign_that_scales_makes_a_percentage(tmp_path):
         (-0.125, "0%;0.0\\%", "-13%"),  # an escaped % is text: the first section's places
         (-0.125, "0.0%;0", "-12.5%"),  # a negative section that is no percentage: the first's
         (-0.00001, "0%;(0.0%)", "0.0%"),  # never "-0.0%"
+        (-0.125, "0%;[Red]-0.0%", "-12.5%"),  # a colour is no section text
+        (-0.125, "[Red]0.0%;[Blue](0%)", "-13%"),
+        (-0.125, "0%;", "-13%"),  # an empty negative section: the first's places
+        (-0.125, "[<0]0.0%;0%", "-12.5%"),  # a condition, not the sign, picks the section
     ],
 )
 def test_a_negative_percent_uses_its_own_number_format_section(

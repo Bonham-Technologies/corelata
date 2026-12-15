@@ -152,6 +152,9 @@ _FORMAT_LITERAL = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]')
 # The codes of a date format that show a part of a date rather than of a time of day.
 _DATE_CODE = re.compile(r"[ydegb]", re.IGNORECASE)
 _TIME_CODE = re.compile(r"[hs]", re.IGNORECASE)
+# A bracketed condition (`[<0]`, `[>=100]`): a format with one picks its sections by the
+# conditions, not by sign, so the second section is not simply the negative one.
+_FORMAT_CONDITION = re.compile(r"\[[<>=]")
 
 
 def _format_sections(code: str) -> list[str]:
@@ -170,12 +173,13 @@ def _percent_places(code: str, negative: bool = False) -> int | None:
     first section is not a percentage: a `%` that is quoted or escaped (`0\\%`) shows as text and
     does not scale the number. With `negative`, the places a negative number shows with (CRL-237):
     those of the second section when the format has one that is a percentage too, else the
-    first's."""
+    first's. A format with a condition (`[<0]`) keeps the first section's places for every
+    value."""
     section = _format_section(code)
     if "%" not in section:
         return None
     sections = _format_sections(code)
-    if negative and len(sections) > 1 and "%" in sections[1]:
+    if negative and len(sections) > 1 and "%" in sections[1] and not _FORMAT_CONDITION.search(code):
         section = sections[1]
     decimals = re.search(r"\.([0#?]+)", section)
     return len(decimals.group(1)) if decimals else 0
@@ -269,8 +273,9 @@ def _cell_text(
 
 def _style_formats(workbook: Any) -> Callable[[int], tuple[int | None, bool, int | None]]:
     """What a cell style's number format applies: the decimal places it shows a percentage with
-    (None for a format that is not a percentage) and whether it shows only a time of day; neither
-    for a style the workbook does not have. Each style is looked up once."""
+    (None for a format that is not a percentage), whether it shows only a time of day, and the
+    places it shows a negative percentage with (CRL-237); none of them for a style the workbook
+    does not have. Each style is looked up once."""
     styles = workbook._cell_styles
     custom = dict(enumerate(workbook._number_formats, BUILTIN_FORMATS_MAX_SIZE))
     shown: dict[int, tuple[int | None, bool, int | None]] = {}
