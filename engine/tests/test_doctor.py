@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Callable
 
 import httpx
 import pytest
@@ -30,6 +31,7 @@ from corelata.llm.payload import parse_input, render_input
 from corelata.llm.schema import strict_json_schema
 from corelata.llm.types import (
     ChatMessage,
+    ChatRequest,
     ChatResponse,
     ContextOverflowError,
     OutputTruncatedError,
@@ -1771,7 +1773,9 @@ async def test_without_probing_or_a_reported_window_there_is_no_window_line(tmp_
     assert server.requests == []
 
 
-def _window_stub(content: str | BaseException, tokens: int | None = None):
+def _window_stub(content: str | BaseException, tokens: int | Callable[[int], int] | None = None):
+    """`tokens`: the prompt count the server reports, or a function of the filler words sent."""
+
     class Stub(FakeBackend):
         async def chat(self, request):
             if request.schema_name != "WindowEcho":
@@ -1781,7 +1785,8 @@ def _window_stub(content: str | BaseException, tokens: int | None = None):
                 raise content
             payload = parse_input([m.model_dump() for m in request.messages])
             text = content.format(**payload)
-            return ChatResponse(content=text, tokens_in=tokens)
+            counted = tokens(_words(payload)) if callable(tokens) else tokens
+            return ChatResponse(content=text, tokens_in=counted)
 
     return Stub()
 
@@ -1841,7 +1846,7 @@ async def test_a_missing_middle_with_a_low_count_fails_naming_the_middle(tmp_pat
             "overflowed the server's context: local: HTTP 400: maximum context length is 4096",
             "OLLAMA_CONTEXT_LENGTH",
         ),
-        (  # newer llama.cpp words its overflow this way, which the backend does not classify
+        (  # newer llama.cpp words its overflow this way, from a backend that does not classify it
             PermanentBackendError(
                 "local: HTTP 400: the request exceeds the available context size, try increasing it"
             ),
@@ -1849,6 +1854,34 @@ async def test_a_missing_middle_with_a_low_count_fails_naming_the_middle(tmp_pat
             "overflowed the server's context: local: HTTP 400: the request exceeds the available "
             "context size, try increasing it",
             "llama.cpp -c",
+        ),
+        (  # CRL-240: and inside a stream, or with a 5xx: worth a retry to a run, still a refusal
+            TransientBackendError(
+                "local: error in the streamed reply: the request exceeds the available context "
+                "size, try increasing it"
+            ),
+            CheckStatus.FAIL,
+            "overflowed the server's context: local: error in the streamed reply: the request "
+            "exceeds the available context size",
+            "llama.cpp -c",
+        ),
+        (  # CRL-240: a server that refuses the probe's max_tokens is not a proxy's body limit
+            PermanentBackendError(
+                "local: HTTP 400: Unsupported parameter: 'max_tokens' is not supported with this "
+                "model. Use 'max_completion_tokens' instead."
+            ),
+            CheckStatus.WARN,
+            "window not checked: local: HTTP 400: Unsupported parameter: 'max_tokens'",
+            "max_completion_tokens",
+        ),
+        (
+            PermanentBackendError(
+                "local: HTTP 400: max_tokens is too large: 1024. This model supports at most 512 "
+                "completion tokens, whereas you provided 1024."
+            ),
+            CheckStatus.WARN,
+            "window not checked: local: HTTP 400: max_tokens is too large",
+            "set models.fake-model.max_output_tokens to the model's output limit",
         ),
         (
             TransientBackendError("local: timeout calling chat/completions"),
@@ -1877,6 +1910,169 @@ async def test_a_failed_window_probe_says_whether_the_window_was_checked(
     assert check.status is status
     assert message in check.message
     assert fix in check.fix
+    if "max_tokens" in str(error):  # CRL-240: the refusal names the reply's room, not a proxy
+        assert "body size" not in check.fix
+
+
+def _window_sse(*chunks: dict) -> bytes:
+    return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks).encode() + b"data: [DONE]\n\n"
+
+
+async def test_a_streamed_overflow_fails_the_window_line(tmp_path):
+    """CRL-240: with `stream: true`, llama.cpp answers 200 and sends its overflow inside the
+    stream; the line fails as for a refused whole request, not "window not checked"."""
+    overflow = {
+        "error": {
+            "code": 400,
+            "message": "the request exceeds the available context size, try increasing it",
+            "type": "exceed_context_size_error",
+        }
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "fake-model"}]})
+        body = json.loads(request.content)
+        assert body["stream"] is True
+        payload = parse_input(body["messages"])
+        if payload["task"] == "window":
+            return httpx.Response(200, content=_window_sse(overflow), headers=SSE)
+        content = json.dumps(synthetic_response(payload))
+        delta = {"index": 0, "delta": {"content": content}, "finish_reason": "stop"}
+        return httpx.Response(200, content=_window_sse({"choices": [delta]}), headers=SSE)
+
+    backend = OpenAICompatBackend(
+        "local", "http://unused.test/v1", transport=httpx.MockTransport(handler), stream=True
+    )
+    path = _window_config(tmp_path, "http://unused.test/v1")
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    check = _by_name(report)["model fake-model context window"]
+    assert check.status is CheckStatus.FAIL and not report.ok
+    assert "overflowed the server's context" in check.message
+    assert "available context size" in check.message
+    assert "llama.cpp -c" in check.fix
+
+
+SSE = {"content-type": "text/event-stream"}
+
+
+class Reasons(FakeBackend):
+    """CRL-240: a reasoning model (Qwen3, gpt-oss, DeepSeek-R1 on Ollama) whose every reply
+    carries its thinking, and which spends `thinks` output tokens thinking before it copies the
+    window probe's markers: a smaller max_tokens cuts the reply. `truncate_at` (FakeBackend) cuts
+    the probe's prompt silently, as Ollama past its window does."""
+
+    def __init__(self, thinks: int = 2000, **kw) -> None:
+        super().__init__(**kw)
+        self.thinks = thinks
+
+    async def chat(self, request):
+        if request.schema_name == "WindowEcho" and (request.max_tokens or 0) < self.thinks:
+            self.requests.append(request)
+            raise OutputTruncatedError("local: output truncated (finish_reason=length)")
+        reply = await super().chat(request)
+        return reply.model_copy(update={"reasoning": "weighing the input"})
+
+
+def _window_request(backend) -> ChatRequest:
+    [request] = [r for r in backend.requests if r.schema_name == "WindowEcho"]
+    return request
+
+
+async def test_a_reasoning_model_on_a_cutting_server_fails_the_window_line(tmp_path):
+    """CRL-240 case 2: a model doctor saw reason gets more reply room, so its thinking no longer
+    hides a server that cuts the prompt behind a "reply was cut" warning and exit 0."""
+    backend = Reasons(truncate_at=4096)
+    path = _window_config(tmp_path, "http://unused.test/v1", 16384)
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    assert _by_name(report)["model fake-model"].message.endswith(
+        "reasoning: present under json_schema"
+    )
+    check = _by_name(report)["model fake-model context window"]
+    assert check.status is CheckStatus.FAIL and not report.ok, check
+    assert "did not see the start and middle markers" in check.message
+    request = _window_request(backend)
+    assert request.max_tokens == 4096
+
+
+async def test_a_reasoning_model_on_a_healthy_server_passes_inside_the_window(tmp_path):
+    """No healthy server fails: the larger room comes off the prompt, so a server that counts
+    max_tokens against its window still holds both."""
+    backend = Reasons()
+    path = _window_config(tmp_path, "http://unused.test/v1", 16384)
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    check = _by_name(report)["model fake-model context window"]
+    assert check.status is CheckStatus.PASS, check
+    request = _window_request(backend)
+    words = _words(parse_input([m.model_dump() for m in request.messages]))
+    assert words + request.max_tokens < 16384 and words > 0.6 * 16384
+
+
+@pytest.mark.parametrize(
+    ("window", "cap", "room"),
+    [
+        (4096, None, 1024),  # a quarter of a small window is under the usual room: the usual
+        (8192, None, 2048),  # a quarter of the window, so the prompt still fills most of it
+        (32768, None, 4096),
+        (32768, 3000, 3000),  # the model's own cap, as for any model
+    ],
+)
+async def test_a_reasoning_models_reply_room(tmp_path, window, cap, room):
+    backend = Reasons(thinks=0)
+    path = _window_config(tmp_path, "http://unused.test/v1", window, max_output_tokens=cap)
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    assert _by_name(report)["model fake-model context window"].status is CheckStatus.PASS
+    assert _window_request(backend).max_tokens == room
+
+
+async def test_a_none_model_whose_test_completion_is_cut_gets_the_reasoning_room(tmp_path):
+    """A `none` model's reasoning part comes from its test completion, which a reasoning model's
+    thinking cuts at 50 tokens: that cut is the sign it reasons."""
+
+    class CutPing(FakeBackend):
+        async def chat(self, request):
+            if request.schema_name == "Ping":
+                raise OutputTruncatedError("local: output truncated")
+            return await super().chat(request)
+
+    backend = CutPing()
+    path = _window_config(tmp_path, "http://unused.test/v1", 16384, structured_output="none")
+    await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    assert _window_request(backend).max_tokens == 4096
+
+
+@pytest.mark.parametrize(("cap", "raise_it"), [(None, False), (2048, True)])
+async def test_a_reasoning_model_cut_even_so_says_what_helps(tmp_path, cap, raise_it):
+    backend = Reasons(thinks=100000)
+    path = _window_config(tmp_path, "http://unused.test/v1", 16384, max_output_tokens=cap)
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    check = _by_name(report)["model fake-model context window"]
+    assert check.status is CheckStatus.WARN and report.ok
+    room = cap or 4096
+    assert check.message == f"window not checked: the reply was cut at max_tokens={room}"
+    assert ("raise models.fake-model.max_output_tokens" in check.fix) is raise_it
+    if not raise_it:
+        assert "the probe allows a model that reasons 4096" in check.fix
+        assert "request_extra" in check.fix
+
+
+# a window whose probe sends a multiple of 20 filler words (6200), so 0.95 of them is whole
+WHOLE_SHARE_WINDOW = 8219
+
+
+@pytest.mark.parametrize(("share", "status"), [(0, CheckStatus.WARN), (-1, CheckStatus.FAIL)])
+async def test_a_count_at_exactly_the_read_share_is_the_ambiguous_warning(tmp_path, share, status):
+    """CRL-240 case 4: a count of exactly 0.95 of the words sent is "about all of it" (a warning);
+    one token fewer is a cut (a failure). The window makes the words a multiple of 20, so 0.95
+    of them is a whole count."""
+    stub = _window_stub(
+        '{{"start": "", "middle": "{middle}", "end": "{end}"}}',
+        tokens=lambda words: 19 * words // 20 + share,
+    )
+    _, check = await _window_line(tmp_path, stub, window=WHOLE_SHARE_WINDOW)
+    words = _words(parse_input([m.model_dump() for m in stub.requests[-1].messages]))
+    assert words % 20 == 0, words
+    assert check.status is status, check
 
 
 @pytest.mark.parametrize(("cap", "raise_it"), [(512, True), (4096, False)])

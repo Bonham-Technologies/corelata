@@ -44,7 +44,6 @@ from corelata.llm.types import (
     ChatResponse,
     ContextOverflowError,
     OutputTruncatedError,
-    PermanentBackendError,
     TransientBackendError,
 )
 from corelata.pipeline import load_run_pack
@@ -239,6 +238,10 @@ WINDOW_FILLER = (
 )
 WINDOW_FILL = 0.88  # the share of the window, less the reply's room, the prompt fills
 WINDOW_REPLY_ROOM = 1024  # the most tokens the probe gives the reply (its own max_tokens)
+# CRL-240: the most it gives a model doctor saw reason, which can spend WINDOW_REPLY_ROOM thinking
+# before it copies the markers; at most a quarter of the window, so the prompt still fills most
+# of it, and never less than WINDOW_REPLY_ROOM
+WINDOW_REASONING_ROOM = 4096
 WINDOW_READ = 0.95  # a prompt token count of at least this share of the words sent: read whole
 
 
@@ -602,9 +605,9 @@ async def _backend(
         if model.backend != name:
             continue
         try:
-            check, pinged = await _model(key, model, backend, served, probe)
+            check, pinged, reasons = await _model(key, model, backend, served, probe)
         except Exception as e:  # noqa: BLE001
-            check, pinged = _crashed(f"model {key}", e), False
+            check, pinged, reasons = _crashed(f"model {key}", e), False, False
         checks.append(check)
         # R-M13-1: the auditor's schema is the largest a run sends; probe it on its own line
         # once the model has answered the test completion
@@ -628,7 +631,9 @@ async def _backend(
         if model.kind is ModelKind.CHAT and _served(model.name or key, served):
             window = f"model {key} context window"
             try:
-                line = await _window(window, key, model, backend, probe and pinged, windows)
+                line = await _window(
+                    window, key, model, backend, probe and pinged, reasons, windows
+                )
             except Exception as e:  # noqa: BLE001
                 line = _crashed(window, e)
             if line is not None:
@@ -655,9 +660,12 @@ def _ping(model_id: str, mode: StructuredOutput, extra: dict[str, Any]) -> ChatR
 
 async def _model(
     key: str, model: ModelConfig, backend: Backend, served: list[str], probe: bool
-) -> tuple[DoctorCheck, bool]:
-    """The `model <key>` check and whether the model answered the test completion, which is what
-    decides if the model can take a further probe (the auditor's schema line)."""
+) -> tuple[DoctorCheck, bool, bool]:
+    """The `model <key>` check, whether the model answered the test completion, which is what
+    decides if the model can take a further probe (the auditor's schema line), and whether it
+    reasons, which gives its window probe more room (CRL-240): its reply in the configured mode
+    carried reasoning, or, with no such reply, its test completion was cut at 50 tokens, as a
+    reasoning model's often is."""
     label = f"model {key}"
     model_id = model.name or key
     if not _served(model_id, served):
@@ -675,17 +683,20 @@ async def _model(
                 fix,
             ),
             False,
+            False,
         )
     if not probe:
-        return _check(label, CheckStatus.PASS, "served"), False
+        return _check(label, CheckStatus.PASS, "served"), False, False
     if model.kind is not ModelKind.CHAT:
-        return await _ranker(label, key, model, backend), False
+        return await _ranker(label, key, model, backend), False, False
     parts: list[DoctorCheck] = []
     reply: ChatResponse | None = None  # the reply in the configured mode, for the reasoning part
+    cut = False
     try:
         reply = await backend.chat(_ping(model_id, StructuredOutput.NONE, model.request_extra))
         parts.append(_check(label, CheckStatus.PASS, PING_OK))
     except OutputTruncatedError:  # cut at max_tokens: the model answered
+        cut = True
         parts.append(_check(label, CheckStatus.PASS, PING_OK))
     except BackendError as e:
         parts.append(
@@ -711,7 +722,8 @@ async def _model(
         )
     worst = max(parts, key=lambda c: _ORDER[c.status])
     fix = next((c.fix for c in parts if c.status is not CheckStatus.PASS), "")
-    return _check(label, worst.status, "; ".join(c.message for c in parts), fix), pinged
+    reasons = cut if reply is None else reply_reasoning(reply) is not None
+    return _check(label, worst.status, "; ".join(c.message for c in parts), fix), pinged, reasons
 
 
 async def _ranker(label: str, key: str, model: ModelConfig, backend: Backend) -> DoctorCheck:
@@ -966,6 +978,7 @@ class _WindowProbe:
 
     words: int
     room: int
+    ceiling: int  # the most room the probe gives this model, whatever its cap (CRL-240)
     missing: tuple[str, ...] = ()
     counted: int | None = None
     error: BackendError | None = None
@@ -986,12 +999,14 @@ async def _window(
     model: ModelConfig,
     backend: Backend,
     probing: bool,
+    reasons: bool,
     probes: dict[tuple[str, int, int], _WindowProbe],
 ) -> DoctorCheck | None:
     """CRL-211: the `model <key> context window` line. A window the server reports is compared
     with the configured one and nothing is sent: such a server refuses a longer prompt rather
     than cut it. With none reported, and probing on for a model that answered its test
-    completion, the marker probe, sent once per served id and window. Otherwise no line."""
+    completion, the marker probe, sent once per served id, window and reply room (more of it
+    for a model that `reasons`, CRL-240). Otherwise no line."""
     model_id = model.name or key
     configured = model.context_window
     reported = _reported_window(backend, model_id)
@@ -1009,24 +1024,36 @@ async def _window(
         )
     if not probing:
         return None
-    seen = (model_id, configured, _reply_room(model))
+    ceiling = _room_ceiling(model, reasons)
+    seen = (model_id, configured, _reply_room(model, ceiling))
     if seen not in probes:
-        probes[seen] = await _window_probe(key, model, backend)
+        probes[seen] = await _window_probe(key, model, backend, ceiling)
     return _window_check(label, key, model, probes[seen])
 
 
-def _reply_room(model: ModelConfig) -> int:
-    """The window probe's max_tokens: the model's cap, at most WINDOW_REPLY_ROOM."""
-    return min(model.max_output_tokens or WINDOW_REPLY_ROOM, WINDOW_REPLY_ROOM)
+def _room_ceiling(model: ModelConfig, reasons: bool) -> int:
+    """The most room the window probe gives the reply: WINDOW_REPLY_ROOM, or for a model that
+    reasons WINDOW_REASONING_ROOM, at most a quarter of its window and at least
+    WINDOW_REPLY_ROOM (CRL-240)."""
+    if not reasons:
+        return WINDOW_REPLY_ROOM
+    return max(WINDOW_REPLY_ROOM, min(WINDOW_REASONING_ROOM, model.context_window // 4))
 
 
-async def _window_probe(key: str, model: ModelConfig, backend: Backend) -> _WindowProbe:
+def _reply_room(model: ModelConfig, ceiling: int) -> int:
+    """The window probe's max_tokens: the model's cap, at most `ceiling`."""
+    return min(model.max_output_tokens or ceiling, ceiling)
+
+
+async def _window_probe(
+    key: str, model: ModelConfig, backend: Backend, ceiling: int
+) -> _WindowProbe:
     """One request as a run sends it (the stages' builder, the model's mode and request_extra),
-    no repair turn, and its own max_tokens: the reply's room, at most WINDOW_REPLY_ROOM, so the
-    prompt and the reply fit the window on a server that counts max_tokens against it (a
-    departure from R-M12-3, R-CRL211-1). The prompt fills WINDOW_FILL of what is left, less the
-    system prompt and the JSON around the filler at the model's bytes_per_token."""
-    room = _reply_room(model)
+    no repair turn, and its own max_tokens: the reply's room, at most `ceiling`, so the prompt
+    and the reply fit the window on a server that counts max_tokens against it (a departure from
+    R-M12-3, R-CRL211-1). The prompt fills WINDOW_FILL of what is left, less the system prompt
+    and the JSON around the filler at the model's bytes_per_token."""
+    room = _reply_room(model, ceiling)
     markers = window_markers()
     schema = WindowEcho.model_json_schema()
     skeleton = request_messages(WINDOW_SYSTEM, window_payload(markers, 0), model, schema)
@@ -1037,9 +1064,9 @@ async def _window_probe(key: str, model: ModelConfig, backend: Backend) -> _Wind
     try:
         reply = await backend.chat(request)
     except BackendError as e:
-        return _WindowProbe(words, room, error=e)
+        return _WindowProbe(words, room, ceiling, error=e)
     missing = tuple(name for name in WINDOW_MARKERS if markers[name] not in reply.content)
-    return _WindowProbe(words, room, missing, reply.tokens_in)
+    return _WindowProbe(words, room, ceiling, missing, reply.tokens_in)
 
 
 def _markers(names: tuple[str, ...]) -> str:
@@ -1098,10 +1125,9 @@ def _window_error(
     the install, the hosted deploy and the air-gap test."""
     text = _cut(str(error))
     overflow = isinstance(error, ContextOverflowError) or (
-        # newer llama.cpp: "the request exceeds the available context size"
-        isinstance(error, PermanentBackendError)
-        and not isinstance(error, OutputTruncatedError)
-        and "context size" in str(error).lower()
+        # newer llama.cpp: "the request exceeds the available context size", from a backend that
+        # does not classify it, or inside a stream or with a 5xx (transient to a run, CRL-240)
+        not isinstance(error, OutputTruncatedError) and "context size" in str(error).lower()
     )
     if overflow:
         return _check(
@@ -1113,14 +1139,25 @@ def _window_error(
         )
     if isinstance(error, OutputTruncatedError):
         # a cap under the probe's ceiling is the operator's to raise; at the ceiling it is not
-        fix = (
-            f"raise models.{key}.max_output_tokens: the reply needs about 60 tokens plus any "
-            "reasoning the model emits first"
-            if probe.room < WINDOW_REPLY_ROOM
-            else f"the reply needs about 60 tokens and the probe allows {WINDOW_REPLY_ROOM} "
-            "whatever max_output_tokens says; a model that reasons before it answers can spend "
-            "them all: check the server logs"
-        )
+        if probe.room < probe.ceiling:
+            fix = (
+                f"raise models.{key}.max_output_tokens: the reply needs about 60 tokens plus any "
+                "reasoning the model emits first"
+            )
+        elif probe.ceiling > WINDOW_REPLY_ROOM:  # CRL-240: a model doctor saw reason
+            fix = (
+                f"the reply needs about 60 tokens and the probe allows a model that reasons "
+                f"{probe.ceiling} whatever max_output_tokens says; this one thought past them: "
+                "check the server logs, or check the window with the model's thinking off "
+                f"(models.{key}.request_extra, as for Qwen3 chat_template_kwargs: "
+                "{enable_thinking: false}) and turn it back on"
+            )
+        else:
+            fix = (
+                f"the reply needs about 60 tokens and the probe allows {WINDOW_REPLY_ROOM} "
+                "whatever max_output_tokens says; a model that reasons before it answers can "
+                "spend them all: check the server logs"
+            )
         return _check(
             label,
             CheckStatus.WARN,
@@ -1131,6 +1168,15 @@ def _window_error(
         fix = (
             "check the server logs; on a timeout raise backends."
             f"{model.backend}.timeout_s: the probe's prompt is near the configured window"
+        )
+    elif "max_tokens" in str(error).lower():
+        # CRL-240: the server refused the probe's own max_tokens, not the prompt
+        fix = (
+            f"the server refused the probe's max_tokens={probe.room}: set "
+            f"models.{key}.max_output_tokens to the model's output limit when that is smaller "
+            "(the probe sends the smaller of the two); a model that takes max_completion_tokens "
+            "only (OpenAI's reasoning models) refuses max_tokens at any value, and its window "
+            "cannot be probed: keep context_window at or under the provider's listed window"
         )
     else:
         fix = (
