@@ -71,8 +71,8 @@ amendment, and §15 "User management", which the owner's approval of 2026-12-10 
   overwriting both headers, `project-groups`, the limits above) goes in a separate docs PR, which
   also regenerates the published site's copy; the ticket is not done until it merges.
 - Projects created in the web app are open to everyone until the operator runs
-  `corelata project-groups`: the web app has no group picker.
-- R-CRL214-6: the 409 on a name a hidden project holds; an owner's decision.
+  `corelata project-groups`: the web app has no group picker. — CRL-253
+- R-CRL214-6: the 409 on a name a hidden project holds; an owner's decision. — CRL-254
 
 ## Later
 
