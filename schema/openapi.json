@@ -1302,7 +1302,8 @@
         "enum": [
           "formula_without_value",
           "attachments_not_read",
-          "parts_not_read"
+          "parts_not_read",
+          "unreadable_characters"
         ],
         "title": "NoticeCode",
         "type": "string"
