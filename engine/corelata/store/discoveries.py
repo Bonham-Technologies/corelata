@@ -16,7 +16,7 @@ from corelata.schema import (
     LLMCallRecord,
 )
 from corelata.store import runs
-from corelata.store.models import Discovery, DiscoveryCandidate, DiscoverySource
+from corelata.store.models import Discovery, DiscoveryCandidate, DiscoverySource, Project
 
 
 async def create(
@@ -49,6 +49,17 @@ async def get(s: AsyncSession, discovery_id: uuid.UUID, *, lock: bool = False) -
     if row is None:
         raise runs.NotFoundError(f"discovery {discovery_id} not found")
     return row
+
+
+async def access(s: AsyncSession, discovery_id: uuid.UUID) -> runs.ProjectAccess | None:
+    """The discovery's project and its groups (CRL-214, one join); None for an unknown one."""
+    query = (
+        select(Project.id, Project.groups)
+        .join(Discovery, Discovery.project_id == Project.id)
+        .where(Discovery.id == discovery_id)
+    )
+    row = (await s.execute(query)).first()
+    return None if row is None else runs.ProjectAccess(row.id, row.groups)
 
 
 # A discovery has two limits, both on the database's clock (CRL-38, R-M17-1, R-M17-26): one no

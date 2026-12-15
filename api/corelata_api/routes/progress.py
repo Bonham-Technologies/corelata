@@ -11,6 +11,7 @@ from corelata.schema import TERMINAL_STATES, RunProgress
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
+from corelata_api.access import ReadableRun
 from corelata_api.context import ApiContext, Ctx
 from corelata_api.progress_feed import Deleted, Ended
 
@@ -54,7 +55,9 @@ async def _stream(ctx: ApiContext, run_id: uuid.UUID, first: RunProgress) -> Asy
     response_class=StreamingResponse,
     responses={200: {"content": {"text/event-stream": {}}}},
 )
-async def run_events(run_id: uuid.UUID, ctx: Ctx) -> StreamingResponse:
+async def run_events(run_id: ReadableRun, ctx: Ctx) -> StreamingResponse:
+    # The caller's groups are checked here, as the stream opens (CRL-214): one that outlives a
+    # group change keeps going until the browser reconnects.
     first = await service.run_progress(
         ctx.db, run_id, stalled_after_s=ctx.cfg.worker.stalled_after_s
     )  # an unknown run is a plain 404
