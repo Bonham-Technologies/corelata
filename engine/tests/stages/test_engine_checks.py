@@ -1,0 +1,386 @@
+"""CRL-217: the exact checks a standards owner adds to a pack's rules, applied at audit."""
+
+import json
+
+import pytest
+
+from corelata.checks import checked_rules, engine_check_problems
+from corelata.schema import Finding, ReportBody, Verdict
+from corelata.stages.audit import (
+    ENGINE_CHECK,
+    WORDING_RULE,
+    apply_engine_checks,
+    auditor_payload,
+    engine_only_findings,
+    run_auditor,
+)
+from corelata.stages.convey import run_conveyor
+from corelata.stages.write import run_writer
+from corelata.standards.loader import load_pack, pack_hash
+from corelata.standards.schema import ResolvedPack, Rule
+from tests.stages.test_audit import lenient_reply
+from tests.standards.test_loader import RULE
+
+BASE = load_pack("icd203-base")
+
+
+def _draft(**changes) -> ReportBody:
+    body = {
+        "title": "Varna port outlook",
+        "handling_marking": "UNCLASSIFIED",
+        "key_judgments": [
+            {
+                "text": "Varna will likely expand. Shippers gain.",
+                "confidence": "moderate",
+                "claim_ids": ["c0"],
+            },
+            {"text": "Rail links will probably lag.", "confidence": "low", "claim_ids": ["c1"]},
+        ],
+        "scope_note": "This covers 2025 only.",
+        "sources": [],
+        "analysis": [
+            {
+                "heading": "Capacity",
+                "paragraphs": [
+                    {
+                        "text": "Capacity rose. Traffic rose 40 percent at Varna.",
+                        "claim_ids": ["c0"],
+                    }
+                ],
+            },
+            {
+                "heading": "  OUTLOOK ",
+                "paragraphs": [
+                    {"text": "Growth may continue, per CASE-1234.", "claim_ids": ["c1"]},
+                    {"text": "Watch the state bank.", "claim_ids": []},
+                ],
+            },
+        ],
+        "alternatives": [
+            {"hypothesis": "Growth stalls.", "assessment": "Perhaps not.", "claim_ids": ["c1"]}
+        ],
+        "gaps_and_indicators": ["No data on rail."],
+        "claims": [
+            {"id": "c0", "text": "Capacity rose.", "kind": "fact", "evidence": ["src1/u1"]},
+            {"id": "c1", "text": "Growth may continue.", "kind": "fact", "evidence": ["src1/u2"]},
+        ],
+    }
+    return ReportBody.model_validate(body | changes)
+
+
+def _pack(*checks: dict, **rule) -> ResolvedPack:
+    """The base pack with one checked rule per check, `test.c.1`, `test.c.2` ..."""
+    added = [
+        Rule.model_validate({**RULE, "id": f"test.c.{n}", **rule, "engine_check": check})
+        for n, check in enumerate(checks, start=1)
+    ]
+    rules = sorted([*BASE.rules, *added], key=lambda r: r.id)
+    return BASE.model_copy(update={"rules": rules})
+
+
+def _problems(check: dict, draft: ReportBody | None = None) -> tuple[list[str], list[str], str]:
+    pack = _pack(check)
+    found, fix = engine_check_problems(pack, draft or _draft())["test.c.1"]
+    return found.problems, found.claim_ids, fix
+
+
+def test_forbidden_terms_name_the_sentence_and_the_text_as_written():
+    check = {"kind": "forbidden_terms", "terms": ["probably", "may"], "scope": "report"}
+    problems, ids, fix = _problems(check)
+    assert problems == [
+        "key judgment 2 uses 'probably' in \"Rail links will probably lag.\"",
+        "section 'OUTLOOK' uses 'may' in \"Growth may continue, per CASE-1234.\"",
+    ]
+    assert ids == ["c1"]
+    assert fix == "Reword each sentence named without the term it uses."
+
+
+def test_terms_match_whole_words_ignoring_case_and_spacing():
+    check = {"kind": "forbidden_terms", "terms": ["state  BANK", "rose"], "scope": "report"}
+    problems, _, _ = _problems(check)
+    assert problems == [
+        "section 'Capacity' uses 'rose' in \"Capacity rose.\"",
+        "section 'Capacity' uses 'rose' in \"Traffic rose 40 percent at Varna.\"",
+        "section 'OUTLOOK' uses 'state bank' in \"Watch the state bank.\"",
+    ]
+    whole = {"kind": "forbidden_terms", "terms": ["lik"], "scope": "key_judgments"}
+    assert _problems(whole)[0] == []  # not inside "likely"
+
+
+def test_a_scope_narrows_where_a_check_looks():
+    kjs = {"kind": "forbidden_terms", "terms": ["Varna"], "scope": "key_judgments"}
+    assert _problems(kjs)[0] == ["key judgment 1 uses 'Varna' in \"Varna will likely expand.\""]
+    section = {"kind": "forbidden_terms", "terms": ["Varna"], "scope": {"section": "capacity"}}
+    assert _problems(section)[:2] == (
+        ["section 'Capacity' uses 'Varna' in \"Traffic rose 40 percent at Varna.\""],
+        ["c0"],
+    )
+    report = {"kind": "forbidden_terms", "terms": ["Varna"], "scope": "report"}
+    assert [p.split(" uses")[0] for p in _problems(report)[0]] == [
+        "the title",
+        "key judgment 1",
+        "section 'Capacity'",
+    ]
+    absent = {"kind": "forbidden_terms", "terms": ["Varna"], "scope": {"section": "Rail"}}
+    assert _problems(absent)[0] == []
+
+
+def test_the_report_scope_reads_every_part_of_the_report():
+    draft = _draft(
+        source_summary={
+            "strengths_and_weaknesses": "Weak ZEBRA reporting.",
+            "key_sources": [],
+            "corroboration": "No ZEBRA corroboration.",
+            "conflicting_sources": [],
+        },
+        claims=[
+            {"id": "c0", "text": "Capacity rose.", "kind": "assumption", "evidence": ["s/u1"]},
+            {"id": "c1", "text": "Growth may continue.", "kind": "fact", "evidence": ["s/u2"]},
+        ],
+        assumptions=[{"claim_id": "c0", "if_wrong": "ZEBRA collapses."}],
+        indicators=[{"text": "A ZEBRA order.", "moves": "judgment", "ref": 1}],
+        scope_note="ZEBRA scope.",
+        gaps_and_indicators=["", "ZEBRA gap."],
+        alternatives=[{"hypothesis": "ZEBRA wins.", "assessment": "", "claim_ids": []}],
+    )
+    check = {"kind": "forbidden_terms", "terms": ["zebra"], "scope": "report"}
+    problems, ids, _ = _problems(check, draft)
+    assert [p.split(" uses")[0] for p in problems] == [
+        "the scope note",
+        "alternative 1",
+        "gaps and indicators item 2",
+        "the source summary",
+        "the source summary",
+        "the assumption entry for c0",
+        "indicator 1",
+    ]
+    assert ids == ["c0"]
+
+
+def test_a_pattern_names_the_sentence_and_the_matched_text():
+    check = {"kind": "pattern", "pattern": r"\b[a-z]{4}-\d{2,6}\b", "scope": "report"}
+    problems, ids, fix = _problems(check)
+    assert problems == [
+        "section 'OUTLOOK' matches the pattern with 'CASE-1234' in "
+        '"Growth may continue, per CASE-1234."'
+    ]
+    assert (
+        ids == ["c1"]
+        and fix == "Reword each sentence named so it no longer matches the rule's pattern."
+    )
+    strict = {**check, "case_sensitive": True}
+    assert _problems(strict)[0] == []
+    empty = {"kind": "pattern", "pattern": r"(?:zzz)?", "scope": "report"}
+    assert _problems(empty)[0] == []  # an empty match names no text
+
+
+def test_max_sentence_words_names_each_long_sentence():
+    check = {"kind": "max_sentence_words", "max": 4, "scope": "key_judgments", "fix": "Be brief."}
+    problems, ids, fix = _problems(check)
+    assert problems == [
+        'key judgment 2 has a sentence of 5 words, more than 4: "Rail links will probably lag."'
+    ]
+    assert ids == ["c1"] and fix == "Be brief."
+    default = {"kind": "max_sentence_words", "max": 4, "scope": "report"}
+    assert _problems(default)[2] == "Split or shorten each sentence named to at most 4 words."
+
+
+def test_required_terms_are_looked_for_in_each_unit_of_the_scope():
+    kjs = {"kind": "required_terms", "terms": ["will"], "scope": "key_judgments"}
+    assert _problems(kjs)[:2] == ([], [])
+    kjs = {"kind": "required_terms", "terms": ["Varna", "will"], "scope": "key_judgments"}
+    problems, ids, fix = _problems(kjs)
+    assert problems == ["key judgment 2 does not use 'Varna'"]
+    assert ids == ["c1"] and fix == "Use each term named where the rule asks for it."
+    report = {"kind": "required_terms", "terms": ["ZEBRA", "Varna"], "scope": "report"}
+    assert _problems(report)[:2] == (["the report does not use 'ZEBRA'"], [])
+    section = {"kind": "required_terms", "terms": ["bank"], "scope": {"section": "outlook"}}
+    assert _problems(section)[0] == []
+    section = {"kind": "required_terms", "terms": ["rail"], "scope": {"section": "outlook"}}
+    assert _problems(section)[:2] == (["section 'OUTLOOK' does not use 'rail'"], ["c1"])
+    missing = {"kind": "required_terms", "terms": ["rail"], "scope": {"section": "Rail"}}
+    assert _problems(missing)[0] == ["the analysis has no section headed 'Rail'"]
+
+
+def test_section_required_names_a_missing_or_empty_section():
+    check = {"kind": "section_required", "scope": {"section": "Outlook"}}
+    assert _problems(check)[0] == []
+    missing = {"kind": "section_required", "scope": {"section": "Rail"}}
+    problems, ids, fix = _problems(missing)
+    assert problems == ["the analysis has no section headed 'Rail'"] and ids == []
+    assert fix == "Add an analysis section headed 'Rail' and write it."
+    draft = _draft(analysis=[{"heading": "Rail", "paragraphs": [{"text": " ", "claim_ids": []}]}])
+    assert _problems(missing, draft)[0] == ["the analysis section headed 'Rail' has no text"]
+
+
+def test_a_pack_without_checks_has_none():
+    assert checked_rules(BASE) == [] and engine_check_problems(BASE, _draft()) == {}
+
+
+FORBID = {"kind": "forbidden_terms", "terms": ["probably"], "scope": "key_judgments"}
+
+
+def _seed(pack: ResolvedPack, rule_id: str, verdict: Verdict, evidence: str = "") -> Finding:
+    rule = pack.rule(rule_id)
+    return Finding(
+        rule_id=rule_id,
+        verdict=verdict,
+        evidence=evidence,
+        severity=rule.severity.value,
+        route_to=rule.route_to.value,
+        iteration=0,
+    )
+
+
+def test_a_failing_check_fails_a_lenient_pass_with_the_rules_severity_and_route():
+    pack = _pack(FORBID, severity="minor", route_to="conveyor")
+    [f] = apply_engine_checks(_draft(), [_seed(pack, "test.c.1", Verdict.PASS, "ok")], pack)
+    assert f.verdict is Verdict.FAIL and f.severity == "minor" and f.route_to == "conveyor"
+    assert f.evidence == (
+        f"{ENGINE_CHECK}key judgment 2 uses 'probably' in \"Rail links will probably lag.\""
+    )
+    assert f.claim_ids == ["c1"]
+    assert f.recommendation == "Reword each sentence named without the term it uses."
+
+
+def test_an_auditor_failure_keeps_its_text_with_the_checks_problems_added_once():
+    pack = _pack(FORBID)
+    own = _seed(pack, "test.c.1", Verdict.FAIL, "Hedged.").model_copy(
+        update={"claim_ids": ["c0"], "recommendation": "Fix it."}
+    )
+    [f] = apply_engine_checks(_draft(), [own], pack)
+    assert f.evidence == (
+        f"Hedged.; {ENGINE_CHECK}key judgment 2 uses 'probably' in \"Rail links will probably "
+        'lag."'
+    )
+    assert f.claim_ids == ["c0", "c1"] and f.recommendation == "Fix it."
+    [again] = apply_engine_checks(_draft(), [f], pack)  # a second pass names nothing twice
+    assert again.evidence == f.evidence
+
+
+def test_a_passing_check_leaves_the_auditors_finding():
+    pack = _pack({**FORBID, "terms": ["ZEBRA"]})
+    seed = _seed(pack, "test.c.1", Verdict.PASS, "ok")
+    assert apply_engine_checks(_draft(), [seed], pack) == [seed]
+
+
+def test_a_check_on_an_engine_rule_adds_to_the_engines_own_problems():
+    """A pack may check icd203.tc.2 too: the wording problems and the check's are one
+    finding, with both fixes."""
+    tc2 = BASE.rule(WORDING_RULE).model_copy(
+        update={"engine_check": Rule.model_validate({**RULE, "engine_check": FORBID}).engine_check}
+    )
+    pack = BASE.model_copy(
+        update={"rules": [tc2 if r.id == WORDING_RULE else r for r in BASE.rules]}
+    )
+    draft = _draft(
+        key_judgments=[
+            {
+                "text": "We have high confidence it is likely.",
+                "confidence": "high",
+                "claim_ids": ["c0"],
+            },
+            {"text": "Rail links will probably lag.", "confidence": "low", "claim_ids": ["c1"]},
+        ]
+    )
+    [f] = [x for x in engine_only_findings(draft, pack, 0) if x.rule_id == WORDING_RULE]
+    assert "key judgment 1 puts a confidence level and a likelihood" in f.evidence
+    assert "key judgment 2 uses 'probably'" in f.evidence
+    assert f.recommendation.endswith("Reword each sentence named without the term it uses.")
+    assert f.recommendation.startswith("Use only the lexicon's likelihood terms")
+
+
+def test_an_incomplete_audit_still_fails_the_check():
+    pack = _pack(FORBID)
+    [f] = [x for x in engine_only_findings(_draft(), pack, 2) if x.rule_id != WORDING_RULE]
+    assert f.rule_id == "test.c.1" and f.verdict is Verdict.FAIL and f.iteration == 2
+    assert f.severity == "major" and f.route_to == "writer"
+    passing = engine_only_findings(_draft(), _pack({**FORBID, "terms": ["ZEBRA"]}), 0)
+    assert [x.rule_id for x in passing] == [WORDING_RULE]
+
+
+def test_a_run_with_earlier_reports_keeps_the_check():
+    pack = _pack(
+        FORBID, with_prior_reports={"checkability": "verifiable", "evidence_required": "x"}
+    )
+    assert pack.for_run(prior_reports=True).rule("test.c.1").engine_check is not None
+    assert pack.for_check().rule("test.c.1").engine_check is not None
+
+
+async def test_run_auditor_applies_the_check_over_a_lenient_auditor(make_ctx, fake_backend):
+    ctx = make_ctx()
+    ctx.pack = _pack({"kind": "required_terms", "terms": ["ZEBRA"], "scope": "report"})
+    draft = await run_writer(ctx, iteration=0, prior=None, findings=[])
+    fake_backend.script("auditor", lenient_reply(ctx.pack))
+    by_rule = {f.rule_id: f for f in (await run_auditor(ctx, iteration=0, draft=draft)).findings}
+    check = by_rule["test.c.1"]
+    assert check.verdict is Verdict.FAIL
+    assert check.evidence == f"{ENGINE_CHECK}the report does not use 'ZEBRA'"
+
+
+async def test_no_model_is_sent_a_rules_engine_check(make_ctx):
+    """The writer and conveyor read the rule as written, without its check; the auditor's
+    payload lists its own fields."""
+    ctx = make_ctx()
+    ctx.pack = _pack(FORBID, applies_to=["writer", "conveyor", "auditor"])
+    draft = await run_writer(ctx, iteration=0, prior=None, findings=[])
+    await run_conveyor(ctx, iteration=0, draft=draft, findings=[])
+    sent = [r.request["messages"][1]["content"] for r in ctx.runner.log.records]
+    assert len(sent) == 2
+    for content in sent:
+        rules = json.loads(content.split("\n", 1)[1])["rules"]
+        assert "test.c.1" in [r["id"] for r in rules]
+        assert all("engine_check" not in r for r in rules)
+    payload = auditor_payload(ctx.pack, draft, [], ctx.value_statement)
+    assert all("engine_check" not in r for r in payload["rules"])
+    assert "probably" not in json.dumps(sent)
+
+
+async def test_a_pack_without_checks_sends_byte_identical_requests_and_hashes_as_before(
+    make_ctx,
+):
+    """Acceptance 5: a rule without `engine_check` dumps as before (no key), so the pack
+    snapshots and hashes as it did and every request is the same; a check changes the hash
+    but not the requests."""
+    plain = Rule.model_validate(RULE)
+    assert "engine_check" not in plain.model_dump(mode="json")
+    assert Rule.model_validate({**RULE, "engine_check": None}).model_dump() == plain.model_dump()
+    checked = _pack(FORBID, applies_to=["writer", "conveyor", "auditor"])
+    unchecked = checked.model_copy(
+        update={"rules": [r.model_copy(update={"engine_check": None}) for r in checked.rules]}
+    )
+    assert pack_hash(unchecked) != pack_hash(checked)
+    assert pack_hash(BASE) == pack_hash(load_pack("icd203-base"))
+
+    async def requests(pack) -> list[str]:
+        ctx = make_ctx()
+        ctx.pack = pack
+        draft = await run_writer(ctx, iteration=0, prior=None, findings=[])
+        await run_conveyor(ctx, iteration=0, draft=draft, findings=[])
+        await run_auditor(ctx, iteration=0, draft=draft)
+        return [json.dumps(r.request, sort_keys=True) for r in ctx.runner.log.records]
+
+    assert await requests(unchecked) == await requests(checked)
+
+
+@pytest.mark.parametrize(
+    "snapshot_check", [{"kind": "pattern", "pattern": ".*", "scope": "report"}]
+)
+def test_a_snapshot_with_an_unsafe_pattern_does_not_rebuild(snapshot_check):
+    dumped = _pack(FORBID).model_dump(mode="json")
+    for rule in dumped["rules"]:
+        if rule["id"] == "test.c.1":
+            rule["engine_check"] = snapshot_check
+    with pytest.raises(ValueError, match="repeats without a bound"):
+        ResolvedPack.model_validate(dumped)
+    assert ResolvedPack.model_validate(_pack(FORBID).model_dump(mode="json")) == _pack(FORBID)
+
+
+def test_a_problem_found_twice_is_named_once():
+    paragraph = {"text": "Rail may lag.", "claim_ids": ["c1"]}
+    draft = _draft(analysis=[{"heading": "Rail", "paragraphs": [paragraph, paragraph]}])
+    check = {"kind": "forbidden_terms", "terms": ["may"], "scope": {"section": "rail"}}
+    assert _problems(check, draft)[:2] == (
+        ["section 'Rail' uses 'may' in \"Rail may lag.\""],
+        ["c1"],
+    )

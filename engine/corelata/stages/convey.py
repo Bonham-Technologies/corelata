@@ -158,7 +158,7 @@ async def run_conveyor(
             "task": "conveyor",
             "draft": draft.model_dump(),
             "template": ctx.pack.template.model_dump(),
-            "rules": [r.model_dump() for r in ctx.pack.rules_for("conveyor")],
+            "rules": [r.model_view() for r in ctx.pack.rules_for("conveyor")],
             "tone": ctx.pack.tone,
             "findings": [f.model_dump() for f in findings],
             "iteration": iteration,

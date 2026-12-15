@@ -14,6 +14,7 @@ from corelata.assumptions import (
     assumption_problems,
     indicator_problems,
 )
+from corelata.checks import checked_rules, engine_check_problems
 from corelata.config import EvidenceQuotes
 from corelata.hypotheses import HYPOTHESES_FIX, hypothesis_problems
 from corelata.quotes import QuoteCheck, quote_problems
@@ -144,8 +145,9 @@ def apply_engine_checks(
     section a key judgment below high confidence without an indicator fails icd203.tc.4. With
     its `hypotheses_matrix` section (CRL-149, `corelata.hypotheses`) an alternative with no
     inconsistent claim and no "no discriminating evidence" flag fails icd203.tc.4 too, in the
-    same finding. A rule the auditor already failed keeps the auditor's finding, with any quote,
-    verifier, figure, wording, assumption, indicator or hypotheses problems added to its
+    same finding. A rule with an engine check (CRL-217, `corelata.checks`) fails on what its
+    check finds. A rule the auditor already failed keeps the auditor's finding, with any quote,
+    verifier, figure, wording, assumption, indicator, hypotheses or check problems added to its
     evidence."""
     unsourced = [c.id for c in draft.unsourced_claims()]
     quoted = quote_problems(draft, quotes) if quotes is not None else {}
@@ -167,6 +169,14 @@ def apply_engine_checks(
         ASSUMPTIONS_RULE: (assumption_problems(pack, draft), ASSUMPTIONS_FIX),
         INDICATORS_RULE: _tc4_problems(pack, draft),
     }
+    for rule_id, (found, fix) in engine_check_problems(pack, draft).items():
+        if found.problems:  # CRL-217: the pack's own checks, beside the engine's
+            have, have_fix = own.get(rule_id, (Problems(), ""))
+            if have.problems:
+                ids = have.claim_ids + [c for c in found.claim_ids if c not in have.claim_ids]
+                found = Problems(have.problems + found.problems, ids)
+                fix = f"{have_fix} {fix}"
+            own[rule_id] = (found, fix)
     out: list[Finding] = []
     for f in findings:
         mine, own_fix = own.get(f.rule_id, (Problems(), ""))
@@ -229,8 +239,9 @@ def _tc4_problems(pack: ResolvedPack, draft: ReportBody) -> tuple[Problems, str]
 
 def _own_finding(f: Finding, found: Problems, order: list[str], fix: str) -> Finding:
     """A rule with the engine's own problems: icd203.tc.2 with its wording problems (CRL-136),
-    icd203.tc.3 and tc.4 with its assumption and indicator problems (CRL-147). Failed with them
-    as its evidence, or, when the auditor already failed it, its finding with them appended."""
+    icd203.tc.3 and tc.4 with its assumption and indicator problems (CRL-147), and a rule with
+    an engine check with the check's (CRL-217). Failed with them as its evidence, or, when the
+    auditor already failed it, its finding with those it does not already name appended."""
     problems, ids = found.problems, found.claim_ids
     text = "; ".join(problems)
     if f.verdict is not Verdict.FAIL:
@@ -243,7 +254,11 @@ def _own_finding(f: Finding, found: Problems, order: list[str], fix: str) -> Fin
             }
         )
     named = set(f.claim_ids) | set(ids)
-    evidence = f"{f.evidence}; {ENGINE_CHECK}{text}" if f.evidence else f"{ENGINE_CHECK}{text}"
+    # an edited report's check (CRL-168) runs the checks twice: a problem named is not repeated
+    text = "; ".join(p for p in problems if p not in f.evidence)
+    evidence = f.evidence
+    if text:
+        evidence = f"{evidence}; {ENGINE_CHECK}{text}" if evidence else f"{ENGINE_CHECK}{text}"
     return f.model_copy(
         update={"evidence": evidence, "claim_ids": [cid for cid in order if cid in named]}
     )
@@ -262,7 +277,8 @@ def engine_only_findings(
     icd203.tc.2 on a judgment's uncertainty wording, (CRL-145) icd203.tc.8 on a claim the
     verifier found not supported or (CRL-212) that states a figure its evidence does not give,
     (CRL-147) icd203.tc.3 and tc.4 on missing assumption entries and indicators, and (CRL-149)
-    icd203.tc.4 on an alternative never tested against the evidence; it asserts nothing else."""
+    icd203.tc.4 on an alternative never tested against the evidence, and (CRL-217) each rule
+    with an engine check on what its check finds; it asserts nothing else."""
     rules = {r.id: r for r in pack.rules}
     seeds = [
         Finding(
@@ -273,7 +289,16 @@ def engine_only_findings(
             route_to=rules[rid].route_to.value,
             iteration=iteration,
         )
-        for rid in ("icd203.tc.8", "icd206.src.2", WORDING_RULE, ASSUMPTIONS_RULE, INDICATORS_RULE)
+        for rid in dict.fromkeys(
+            (
+                "icd203.tc.8",
+                "icd206.src.2",
+                WORDING_RULE,
+                ASSUMPTIONS_RULE,
+                INDICATORS_RULE,
+                *checked_rules(pack),
+            )
+        )
         if rid in rules
     ]
     checked = apply_engine_checks(draft, seeds, pack, quotes, unsupported, figures)
