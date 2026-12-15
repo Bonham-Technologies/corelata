@@ -451,6 +451,21 @@
       },
       "CreateProject": {
         "properties": {
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Restrict the project to these groups, as the sign-in proxy names them in `auth.groups_header` (CRL-214); left out or null, it is open to every signed-in user. 422 while `auth.groups_header` is not set, and for a group the caller is not in, unless the caller is in one of `auth.admin_groups`.",
+            "title": "Groups"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -915,6 +930,60 @@
         "title": "Finding",
         "type": "object"
       },
+      "ForbiddenTerms": {
+        "additionalProperties": false,
+        "description": "A sentence in the scope may not use any of `terms` (whole words, ignoring case).",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "forbidden_terms",
+            "title": "Kind",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key_judgments",
+                  "report"
+                ],
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/SectionScope"
+              }
+            ],
+            "title": "Scope"
+          },
+          "terms": {
+            "items": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scope",
+          "kind",
+          "terms"
+        ],
+        "title": "ForbiddenTerms",
+        "type": "object"
+      },
       "FromCoglossa": {
         "properties": {
           "run_id": {
@@ -1297,12 +1366,65 @@
         "title": "MarkRequest",
         "type": "object"
       },
+      "MaxSentenceWords": {
+        "additionalProperties": false,
+        "description": "No sentence in the scope has more than `max` words.",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "max_sentence_words",
+            "title": "Kind",
+            "type": "string"
+          },
+          "max": {
+            "minimum": 1.0,
+            "title": "Max",
+            "type": "integer"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key_judgments",
+                  "report"
+                ],
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/SectionScope"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "scope",
+          "kind",
+          "max"
+        ],
+        "title": "MaxSentenceWords",
+        "type": "object"
+      },
       "NoticeCode": {
         "description": "What an upload's file held that was not read (CRL-182).",
         "enum": [
           "formula_without_value",
           "attachments_not_read",
-          "parts_not_read"
+          "parts_not_read",
+          "unreadable_characters",
+          "objects_not_read",
+          "text_parts_not_read",
+          "comments_not_read"
         ],
         "title": "NoticeCode",
         "type": "string"
@@ -1441,6 +1563,59 @@
           "text"
         ],
         "title": "PassageView",
+        "type": "object"
+      },
+      "PatternCheck": {
+        "additionalProperties": false,
+        "description": "A sentence in the scope may not match `pattern`, a bounded, linear-time regular\nexpression (`corelata.standards.patterns`).",
+        "properties": {
+          "case_sensitive": {
+            "default": false,
+            "title": "Case Sensitive",
+            "type": "boolean"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "pattern",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pattern": {
+            "title": "Pattern",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key_judgments",
+                  "report"
+                ],
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/SectionScope"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "scope",
+          "kind",
+          "pattern"
+        ],
+        "title": "PatternCheck",
         "type": "object"
       },
       "PriorJudgment": {
@@ -1628,6 +1803,14 @@
             "title": "Created At",
             "type": "string"
           },
+          "groups": {
+            "description": "The groups the project is restricted to when `auth.groups_header` is set (CRL-214). Left out when it has none: open to every signed-in user.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -1699,6 +1882,18 @@
       },
       "RankedUnit": {
         "properties": {
+          "first_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The trace summary's only: the unit's first line of text, cut at 160 characters (CRL-233); absent from a stage's output, and when the unit is not found",
+            "title": "First Line"
+          },
           "rank": {
             "description": "Its place among the units it was chosen from, from 1",
             "title": "Rank",
@@ -1801,6 +1996,60 @@
         ],
         "title": "ReportStatus",
         "type": "string"
+      },
+      "RequiredTerms": {
+        "additionalProperties": false,
+        "description": "Each key judgment, each section with the heading, or the report as a whole uses every\none of `terms` (whole words, ignoring case).",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "required_terms",
+            "title": "Kind",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key_judgments",
+                  "report"
+                ],
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/SectionScope"
+              }
+            ],
+            "title": "Scope"
+          },
+          "terms": {
+            "items": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scope",
+          "kind",
+          "terms"
+        ],
+        "title": "RequiredTerms",
+        "type": "object"
       },
       "ResolvedPack": {
         "description": "What a run snapshots (spec §6.6). Rules are sorted by id so the hash is stable.",
@@ -2131,6 +2380,43 @@
           },
           "checkability": {
             "$ref": "#/components/schemas/Checkability"
+          },
+          "engine_check": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "forbidden_terms": "#/components/schemas/ForbiddenTerms",
+                    "max_sentence_words": "#/components/schemas/MaxSentenceWords",
+                    "pattern": "#/components/schemas/PatternCheck",
+                    "required_terms": "#/components/schemas/RequiredTerms",
+                    "section_required": "#/components/schemas/SectionRequired"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ForbiddenTerms"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RequiredTerms"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PatternCheck"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MaxSentenceWords"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SectionRequired"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Check"
           },
           "evidence_required": {
             "title": "Evidence Required",
@@ -2595,6 +2881,53 @@
           "calls"
         ],
         "title": "RunTrace",
+        "type": "object"
+      },
+      "SectionRequired": {
+        "additionalProperties": false,
+        "description": "The analysis has a section with the scope's heading, and it has text.",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "section_required",
+            "title": "Kind",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/SectionScope"
+          }
+        },
+        "required": [
+          "scope",
+          "kind"
+        ],
+        "title": "SectionRequired",
+        "type": "object"
+      },
+      "SectionScope": {
+        "additionalProperties": false,
+        "description": "An analysis section, named by its heading (matched ignoring case and spacing).",
+        "properties": {
+          "section": {
+            "minLength": 1,
+            "title": "Section",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section"
+        ],
+        "title": "SectionScope",
         "type": "object"
       },
       "Severity": {
@@ -3910,6 +4243,7 @@
     },
     "/api/projects": {
       "get": {
+        "description": "Every project the caller may read (CRL-214), with what the sidebar shows for it.",
         "operationId": "list_projects_api_projects_get",
         "responses": {
           "200": {
@@ -4479,21 +4813,21 @@
         "parameters": [
           {
             "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
             "name": "source_id",
             "required": true,
             "schema": {
               "format": "uuid",
               "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
               "type": "string"
             }
           }
@@ -4586,16 +4920,6 @@
         "parameters": [
           {
             "in": "query",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -4621,6 +4945,16 @@
                 }
               ],
               "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
             }
           }
         ],
@@ -4958,20 +5292,20 @@
         "parameters": [
           {
             "in": "path",
-            "name": "run_id",
+            "name": "claim_id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Run Id",
+              "title": "Claim Id",
               "type": "string"
             }
           },
           {
             "in": "path",
-            "name": "claim_id",
+            "name": "run_id",
             "required": true,
             "schema": {
-              "title": "Claim Id",
+              "format": "uuid",
+              "title": "Run Id",
               "type": "string"
             }
           }
@@ -5136,16 +5470,6 @@
         "parameters": [
           {
             "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
             "name": "name",
             "required": true,
             "schema": {
@@ -5160,6 +5484,16 @@
                 "findings.csv"
               ],
               "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
               "type": "string"
             }
           }
@@ -5421,20 +5755,20 @@
         "parameters": [
           {
             "in": "path",
-            "name": "run_id",
+            "name": "claim_id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Run Id",
+              "title": "Claim Id",
               "type": "string"
             }
           },
           {
             "in": "path",
-            "name": "claim_id",
+            "name": "run_id",
             "required": true,
             "schema": {
-              "title": "Claim Id",
+              "format": "uuid",
+              "title": "Run Id",
               "type": "string"
             }
           }
@@ -5748,21 +6082,21 @@
         "parameters": [
           {
             "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
             "name": "source_id",
             "required": true,
             "schema": {
               "pattern": "^src[1-9][0-9]{0,5}$",
               "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
               "type": "string"
             }
           },

@@ -253,3 +253,15 @@
   white-space: pre-wrap;
   margin-block: var(--space-1) var(--space-2);
 }
+
+/* a ranked passage's first line (CRL-233; the engine cuts it at 160 characters), over its
+ * source and ref */
+.ranked-line {
+  display: block;
+  max-inline-size: 48ch;
+}
+
+.ranked-ref {
+  display: block;
+  font-size: var(--text-sm);
+}
