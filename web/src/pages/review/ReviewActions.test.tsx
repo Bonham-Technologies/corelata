@@ -54,6 +54,77 @@ it("offers the downloads in a menu, with plain names (M18 spec §5.4, CRL-172)",
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
+it.each([
+  ["PDF", "PDF (accessible, archival)", "pdf"],
+  ["DOCX", "Word document (DOCX)", "docx"],
+])("lists a failed %s export as unavailable, with the reason (CRL-230)", async (fmt, name, ext) => {
+  const reason = `${fmt} export failed: no Pango`;
+  serveCompleted({ export_error: reason });
+  const { user } = renderApp(`/runs/${RUN_ID}/review`);
+  await user.click(await screen.findByRole("button", { name: "Download" }));
+  const menu = screen.getByRole("menu", { name: "Download" });
+  const item = within(menu).getByRole("menuitem", { name });
+  expect(item).toHaveAttribute("aria-disabled", "true");
+  expect(item).not.toHaveAttribute("href");
+  expect(item).toHaveAccessibleDescription(reason);
+  expect(within(menu).getByText(reason)).toBeVisible();
+  // every other format stays a link
+  const links = within(menu)
+    .getAllByRole("menuitem")
+    .filter((i) => i.getAttribute("href"));
+  expect(links).toHaveLength(4);
+  expect(links.some((a) => a.getAttribute("href")?.includes(`format=${ext}`))).toBe(false);
+  // a valid menu (WAI-ARIA 1.2): the menu owns only items and groups, so the reason sits in a
+  // group with its item, not loose among the items
+  for (const child of Array.from(menu.children)) {
+    expect(["menuitem", "group"]).toContain(child.getAttribute("role"));
+  }
+  // the item takes focus like any other, and pressing it does nothing: the menu stays open
+  await user.keyboard("{ArrowDown}");
+  if (fmt === "PDF") expect(item).toHaveFocus();
+  item.focus();
+  await user.keyboard("{Enter}");
+  await user.keyboard(" ");
+  await user.click(item);
+  expect(screen.getByRole("menu", { name: "Download" })).toBeVisible();
+  expect(item).toHaveFocus();
+});
+
+it.each([
+  ["a newline", "\n"],
+  ["a carriage return and newline", "\r\n"],
+  ["a Unicode line separator", " "],
+])(
+  "lists both failed exports, a reason each, when the lines are split by %s (CRL-230)",
+  async (_, sep) => {
+    // the lines split as the server's `format_failure` splits them (Python's `splitlines`), so
+    // the menu never offers a file the server answers 409 for
+    const docx = "DOCX export failed: bad reference";
+    const pdf = "PDF export failed: no Pango";
+    serveCompleted({ export_error: `${docx}${sep}${pdf}` });
+    const { user } = renderApp(`/runs/${RUN_ID}/review`);
+    await user.click(await screen.findByRole("button", { name: "Download" }));
+    const menu = screen.getByRole("menu", { name: "Download" });
+    for (const [name, reason] of [
+      ["Word document (DOCX)", docx],
+      ["PDF (accessible, archival)", pdf],
+    ]) {
+      const item = within(menu).getByRole("menuitem", { name });
+      expect(item).toHaveAttribute("aria-disabled", "true");
+      const note = document.getElementById(item.getAttribute("aria-describedby")!);
+      expect(note?.textContent).toBe(reason);
+    }
+    const links = within(menu)
+      .getAllByRole("menuitem")
+      .filter((i) => i.getAttribute("href"));
+    expect(links.map((a) => a.textContent)).toEqual([
+      "Markdown",
+      "Web page (HTML)",
+      "Trace (JSON)",
+    ]);
+  },
+);
+
 const accepted = {
   decision: "accepted" as const,
   at: "2026-10-15T10:00:00Z",
