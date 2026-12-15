@@ -476,6 +476,9 @@ class FigureCheck(BaseModel):
     derived_values: list[str] = Field(default_factory=list)
     # A `judgment` claim: every value is worded softly and fails no rule.
     judgment: bool = False
+    # CRL-221: an `assumption` claim, whose values are its own premise: worded softly and failing
+    # no rule, as a judgment's are; left out when false, so other checks serialise as before.
+    assumption: bool = Field(False, exclude_if=_unset)
 
 
 class ReportMetadata(BaseModel):
