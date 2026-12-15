@@ -115,8 +115,9 @@ class StageContext:
     read_refs: set[str] = field(default_factory=set)
     # CRL-220: the sources the writer's last answered request had as digests, not in full. A
     # later overflow can digest more (halved budgets, then a re-digest) without the delivered
-    # draft's writer ever having read those summaries; coverage's `why` goes by this.
-    writer_digested: set[str] = field(default_factory=set)
+    # draft's writer ever having read those summaries; coverage's `why` and the quote check
+    # (CRL-264) go by this. None until a writer answers, as on every check run.
+    writer_digested: set[str] | None = None
 
     def source(self, source_id: str) -> Source:
         return next(s for s in self.sources if s.id == source_id)
@@ -136,6 +137,11 @@ class StageContext:
                 | unit_flags(unit)
             )
         return out
+
+    def drafted_digests(self) -> set[str]:
+        """The sources the delivered draft's writer had only as digests (`writer_digested`); on a
+        run no writer has answered (a check run), those digested now (CRL-264)."""
+        return set(self.digests) if self.writer_digested is None else self.writer_digested
 
     def digest_payload(self) -> list[dict[str, Any]]:
         return [d.model_dump() for d in self.digests.values()]
@@ -166,15 +172,16 @@ class StageContext:
         if self.evidence_quotes is EvidenceQuotes.OFF:
             return None
         ranked = {u.ref for u in self.writer_ranked}
+        digested = self.drafted_digests()
         return QuoteCheck(
             required=self.evidence_quotes is EvidenceQuotes.REQUIRED,
             threshold=self.cfg.pipeline.quote_match_threshold,
             unit_text=lambda ref: self.index.text(ref) if self.index.has(ref) else None,
             # the writer sees a digested source's summary, never its units' words, except the
-            # units the ranker gave it in full (CRL-171)
+            # units the ranker gave it in full (CRL-171); digested as that writer had them, not
+            # as a later overflow's re-digest left them (CRL-264)
             needs_quote=lambda ref: (
-                self.index.has(ref)
-                and (self.index.get(ref)[0].id not in self.digests or ref in ranked)
+                self.index.has(ref) and (self.index.get(ref)[0].id not in digested or ref in ranked)
             ),
         )
 
