@@ -181,10 +181,6 @@ def apply_engine_checks(
             own[rule_id] = (found, fix)
     out: list[Finding] = []
     for f in findings:
-        mine, own_fix = own.get(f.rule_id, (Problems(), ""))
-        if mine.problems:
-            out.append(_own_finding(f, mine, order, own_fix))
-            continue
         bad_unsourced, bad_quotes, bad_support, bad_figures = overrides.get(
             f.rule_id, ([], {}, {}, {})
         )
@@ -219,6 +215,11 @@ def apply_engine_checks(
             f = f.model_copy(
                 update={"evidence": evidence, "claim_ids": [cid for cid in order if cid in ids]}
             )
+        # the engine's own problems on the rule, and then (CRL-217) its check's: a check on
+        # icd203.tc.8 or icd206.src.2 adds to their failure and never hides it
+        mine, own_fix = own.get(f.rule_id, (Problems(), ""))
+        if mine.problems:
+            f = _own_finding(f, mine, order, own_fix)
         out.append(f)
     return out
 

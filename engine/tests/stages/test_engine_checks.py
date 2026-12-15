@@ -453,3 +453,56 @@ def test_an_edited_report_keeps_an_engine_failure_on_a_rule_with_a_passing_check
     [f] = [f for f in apply_engine_checks(_draft(), merged, pack) if f.rule_id == "icd203.tc.8"]
     assert f.verdict is Verdict.FAIL and f.claim_ids == ["c1"]
     assert f.evidence == f"{ENGINE_CHECK}verifier: c1 not supported by src1/u2: no"
+
+
+def _on_tc8(check: dict) -> ResolvedPack:
+    """The base pack with `check` on icd203.tc.8, a rule the engine fails itself."""
+    checked = Rule.model_validate({**RULE, "engine_check": check}).engine_check
+    rules = [
+        r.model_copy(update={"engine_check": checked}) if r.id == "icd203.tc.8" else r
+        for r in BASE.rules
+    ]
+    return BASE.model_copy(update={"rules": rules})
+
+
+@pytest.mark.parametrize("fixed", [True, False])
+def test_an_edited_report_drops_a_check_failure_on_an_engine_rule_the_analyst_fixed(fixed):
+    """On a rule the engine fails itself, a carried failure whose every problem is the pack
+    check's is the engine's to repeat, as on any other checked rule."""
+    pack = _on_tc8({"kind": "section_required", "scope": {"section": "Rail"}})
+    delivered = engine_only_findings(_draft(), pack, 0)
+    [carried] = [f for f in delivered if f.rule_id == "icd203.tc.8"]
+    assert carried.evidence == f"{ENGINE_CHECK}the analysis has no section headed 'Rail'"
+    rail = {"heading": "Rail", "paragraphs": [{"text": "Rail lags.", "claim_ids": []}]}
+    edited = _draft(analysis=[*_draft().model_dump()["analysis"], rail]) if fixed else _draft()
+    merged = merge_findings(pack, None, delivered, {"c0", "c1"}, delivered_body=_draft())
+    [f] = [f for f in apply_engine_checks(edited, merged, pack) if f.rule_id == "icd203.tc.8"]
+    if fixed:
+        assert f.verdict is Verdict.NOT_APPLICABLE and f.evidence == CARRIED_CHECK_ONLY
+    else:
+        assert f.verdict is Verdict.FAIL and f.evidence == carried.evidence
+
+
+def test_an_edited_report_keeps_an_engine_rules_failure_with_its_own_problems_in_it():
+    """A carried failure on an engine rule that also names the engine's own problems stands."""
+    pack = _on_tc8({"kind": "section_required", "scope": {"section": "Rail"}})
+    unsupported = {"c1": ["verifier: c1 not supported by src1/u2: no"]}
+    delivered = engine_only_findings(_draft(), pack, 0, unsupported=unsupported)
+    [carried] = [f for f in delivered if f.rule_id == "icd203.tc.8"]
+    assert "verifier: c1" in carried.evidence and "no section headed 'Rail'" in carried.evidence
+    merged = merge_findings(pack, None, delivered, {"c0", "c1"}, delivered_body=_draft())
+    [f] = [f for f in merged if f.rule_id == "icd203.tc.8"]
+    assert f.verdict is Verdict.FAIL and f.evidence == carried.evidence
+
+
+def test_a_failing_check_on_an_engine_rule_never_hides_the_engines_own_problems():
+    """A check on icd203.tc.8 adds to the verifier's failure; it never replaces it."""
+    pack = _on_tc8({"kind": "section_required", "scope": {"section": "Rail"}})
+    unsupported = {"c1": ["verifier: c1 not supported by src1/u2: no"]}
+    seed = _seed(pack, "icd203.tc.8", Verdict.PASS)
+    [f] = apply_engine_checks(_draft(), [seed], pack, unsupported=unsupported)
+    assert f.verdict is Verdict.FAIL and f.claim_ids == ["c1"]
+    assert f.evidence == (
+        f"{ENGINE_CHECK}verifier: c1 not supported by src1/u2: no; "
+        f"{ENGINE_CHECK}the analysis has no section headed 'Rail'"
+    )

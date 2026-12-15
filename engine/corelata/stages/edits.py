@@ -53,6 +53,8 @@ from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
+from corelata.assumptions import Problems
+from corelata.checks import engine_check_problems
 from corelata.ingest.units import model_view
 from corelata.render.outline import (
     APPENDIX_TITLE,
@@ -866,11 +868,20 @@ CARRIED_CHECK_ONLY = (
 )
 
 
+def _only_the_checks(finding: Finding, checked: tuple[Problems, str] | None) -> bool:
+    """Whether `finding`'s evidence is exactly its rule's engine-check problems, as the engine
+    wrote them on the delivered report (`stages.audit._own_finding`)."""
+    if checked is None or not checked[0].problems:
+        return False
+    return finding.evidence == ENGINE_CHECK + "; ".join(checked[0].problems)
+
+
 def merge_findings(
     pack: ResolvedPack,
     audited: list[Finding] | None,
     delivered: list[Finding],
     carried: set[str],
+    delivered_body: ReportBody | None = None,
 ) -> list[Finding]:
     """One finding per rule for the edited report, before the engine's own checks: the audit of
     the analyst's sentences (`audited`, None when there was none) and the delivered report's
@@ -878,9 +889,11 @@ def merge_findings(
     delivered one with only the carried claims it named); then a pass or attestation of the
     analyst's sentences; then the delivered verdict. A delivered failure that named only claims
     the analyst removed or rewrote no longer stands; without an audit of their replacements the
-    rule reads not applicable. Nor does one only a pack's engine check made on a rule the engine
-    does not fail itself (CRL-217): the engine checks the edited report again and fails the rule
-    if the problem is still there."""
+    rule reads not applicable. Nor does one only a pack's engine check made (CRL-217): the engine
+    checks the edited report again and fails the rule if the problem is still there. On a rule the
+    engine fails itself (`ENGINE_RULES`) that is a failure whose evidence is exactly the check's
+    problems on the delivered report (`delivered_body`); one naming the engine's own stands."""
+    pack_checks = engine_check_problems(pack, delivered_body) if delivered_body is not None else {}
     fresh = {f.rule_id: f for f in audited or []}
     old = {f.rule_id: f for f in delivered}
     out: list[Finding] = []
@@ -898,9 +911,9 @@ def merge_findings(
         check_only = (  # a failure the rule's engine check alone made, not the engine's own
             p is not None
             and rule.engine_check is not None
-            and rule.id not in ENGINE_RULES
             and p.verdict is Verdict.FAIL
             and p.evidence.startswith(ENGINE_CHECK)
+            and (rule.id not in ENGINE_RULES or _only_the_checks(p, pack_checks.get(rule.id)))
         )
         stale = stale or check_only
         if d is not None and d.verdict is Verdict.FAIL:
