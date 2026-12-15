@@ -3,19 +3,20 @@ Python's `re` matches in time linear in the text.
 
 A backtracking engine is slow when a pattern can match the same text in very many ways, which
 takes an unbounded repeat (`*`, `+`, `{m,}`) or many bounded ones nested, or when each of those
-ways is long. So a pattern may use only bounded repeats, and two numbers are bounded. Its paths,
-the number of ways it can match a piece of text: an atom has one, a sequence the product of its
-parts', an alternation the sum of its branches', `x?` one more than `x`'s, and `x{m,n}` the sum
-of `x`'s to the power k for k from m to n. And its length, the most characters one path can
-match: a character or class has one, `^`, `$` and `\\b` none, a sequence the sum of its parts',
-an alternation its longest branch's, and `x{m,n}` n times `x`'s. At each position of a sentence
-`re` tries each path at most once, character by character, so its work there is at most paths
-times length; a pattern whose paths exceed `MAX_PATHS` (`(?:a{0,50}){0,50}`, `(?:a?){30}`) or
-whose paths times length exceed `MAX_WORK` (`(?:\\w?){13}(?:\\w{50}){10}Z`) is refused. Matching
-one sentence then takes at most `MAX_WORK` steps per character, linear in its length. A pattern
-whose length is 0 (`^`, `\\b`, `a{0}`) can only match empty text, finds nothing, and is refused, as
-is a repeat of a part whose length is 0 (`(?:\\b){50}`, `(?:a{0}){50}`): `re` runs each of its
-rounds, which the bound would not count.
+ways takes many steps. So a pattern may use only bounded repeats, and two numbers are bounded.
+Its paths, the number of ways it can match a piece of text: an atom has one, a sequence the
+product of its parts', an alternation the sum of its branches', `x?` one more than `x`'s, and
+`x{m,n}` the sum of `x`'s to the power k for k from m to n. And its steps, the most atoms one
+path tests: a character, a class and each zero-width test (`^`, `$`, `\\b`) one, an empty group
+or branch one, a sequence the sum of its parts', an alternation its longest branch's, and
+`x{m,n}` n times `x`'s. At each position of a sentence `re` tries each path at most once, one
+step at a time, so its work there is at most paths times steps; a pattern whose paths exceed
+`MAX_PATHS` (`(?:a{0,50}){0,50}`, `(?:a?){30}`) or whose paths times steps exceed `MAX_WORK`
+(`(?:\\w?){13}(?:\\w{50}){10}Z`, `(?:(?:\\b\\b\\b.){50}){50}Z`) is refused. Matching one sentence
+then takes at most `MAX_WORK` steps per character, linear in its length. Three kinds of part are
+refused outright: a pattern that can only match empty text (`^`, `\\b`), which finds nothing; a
+repeat of a part that matches no text (`(?:\\b){50}`), whose rounds find nothing; and a repeat of
+none (`a{0}`, `a{0,0}`), which is pointless.
 
 The check is an allow-list parser, not `re`'s own: whatever it does not recognise is refused, so
 it is never more lenient than `re`, and every pattern it accepts is compiled by `re` before it is
@@ -30,17 +31,29 @@ and a pattern longer than `MAX_LENGTH` characters."""
 import re
 import string
 import warnings
+from typing import NamedTuple
 
 MAX_LENGTH = 200
 MAX_REPEAT = 50
 MAX_PATHS = 10_000
-MAX_WORK = 10_000  # paths times the longest match
+MAX_WORK = 10_000  # paths times the most steps one path takes
 _CAP = MAX_PATHS + 1  # every count above the bound is the same refusal; keep the numbers small
-_LONG = MAX_WORK + 1  # likewise for lengths
+_LONG = MAX_WORK + 1  # likewise for steps and lengths
 _CLASS_ESCAPES = frozenset("dDwWsS")
 _PUNCTUATION = frozenset(string.punctuation)
 _SET_OPERATORS = frozenset("-&~|")  # doubled inside a class, `re` warns of a future meaning
 _BRACES = re.compile(r"\{(\d+)(?:,(\d+))?\}")
+
+
+class _Bounds(NamedTuple):
+    paths: int  # the ways it can match a piece of text
+    length: int  # the most characters one way matches
+    steps: int  # the most atoms one way tests: characters, classes and zero-width tests
+
+
+_EMPTY = _Bounds(1, 0, 1)  # an empty group or branch: one way, no character, one step
+_CHARACTER = _Bounds(1, 1, 1)
+_ZERO_WIDTH = _Bounds(1, 0, 1)  # `^`, `$`, `\\b`
 
 
 class PatternRefused(ValueError):
@@ -55,7 +68,7 @@ def check_pattern(pattern: str) -> int:
         raise PatternRefused(
             f"the pattern has {len(pattern)} characters; at most {MAX_LENGTH} are allowed"
         )
-    paths, length = _Parser(pattern).parse()
+    paths, length, steps = _Parser(pattern).parse()
     if paths > MAX_PATHS:
         raise PatternRefused(
             f"the pattern can match a piece of text in more than {MAX_PATHS} ways; use fewer or "
@@ -63,11 +76,12 @@ def check_pattern(pattern: str) -> int:
         )
     if length == 0:
         raise PatternRefused("the pattern can only match empty text, so it would find nothing")
-    if paths * length > MAX_WORK:
-        long = f"{length}" if length < _LONG else f"more than {MAX_WORK}"
+    if paths * steps > MAX_WORK:
+        most = f"{steps}" if steps < _LONG else f"more than {MAX_WORK}"
         raise PatternRefused(
-            f"the pattern can match a piece of text in {paths} ways, each up to {long} characters "
-            f"long; their product may be at most {MAX_WORK}: use fewer or shorter repeats"
+            f"the pattern can match a piece of text in {paths} ways of up to {most} steps each "
+            "(a step tests one character, or one place as \\b does); their product may be at "
+            f"most {MAX_WORK}: use fewer or shorter repeats"
         )
     try:
         with warnings.catch_warnings():
@@ -100,30 +114,38 @@ class _Parser:
     def _refuse(self, why: str) -> PatternRefused:
         return PatternRefused(f"{why} at position {self.pos}")
 
-    def parse(self) -> tuple[int, int]:
-        """The pattern's paths and length (the most characters one path matches)."""
+    def parse(self) -> _Bounds:
         bounds = self._alternation()
         if self.pos < len(self.text):  # only a ')' stops an alternation early
             raise self._refuse("unbalanced ')'")
         return bounds
 
-    def _alternation(self) -> tuple[int, int]:
-        paths, length = self._sequence()
+    def _alternation(self) -> _Bounds:
+        bounds = self._sequence()
         while self._peek() == "|":
             self.pos += 1
-            more, longer = self._sequence()
-            paths, length = min(paths + more, _CAP), max(length, longer)
-        return paths, length
+            more = self._sequence()
+            bounds = _Bounds(
+                min(bounds.paths + more.paths, _CAP),
+                max(bounds.length, more.length),
+                max(bounds.steps, more.steps),
+            )
+        return bounds
 
-    def _sequence(self) -> tuple[int, int]:
-        paths, length = 1, 0
+    def _sequence(self) -> _Bounds:
+        parts: list[_Bounds] = []
         while (c := self._peek()) is not None and c not in "|)":
             atom, repeatable = self._atom()
-            more, longer = self._quantified(atom, repeatable)
-            paths, length = min(paths * more, _CAP), min(length + longer, _LONG)
-        return paths, length
+            parts.append(self._quantified(atom, repeatable))
+        if not parts:
+            return _EMPTY
+        paths, length, steps = 1, 0, 0
+        for part in parts:
+            paths = min(paths * part.paths, _CAP)
+            length, steps = min(length + part.length, _LONG), min(steps + part.steps, _LONG)
+        return _Bounds(paths, length, steps)
 
-    def _quantified(self, atom: tuple[int, int], repeatable: bool) -> tuple[int, int]:
+    def _quantified(self, atom: _Bounds, repeatable: bool) -> _Bounds:
         c = self._peek()
         if c == "?":
             self.pos += 1
@@ -138,12 +160,15 @@ class _Parser:
             return atom
         if not repeatable:
             raise self._refuse("nothing to repeat")
-        paths, length = atom
-        if length == 0:  # `re` runs each round, but the bound would count none of them
+        if atom.length == 0:  # each round would find nothing
             raise self._refuse("the pattern repeats something that matches no text")
         if self._peek() in ("?", "+", "*", "{"):
             raise self._refuse("a repeat may not follow another (no lazy or possessive repeats)")
-        return _repeat(paths, low, high), min(length * high, _LONG)
+        return _Bounds(
+            _repeat(atom.paths, low, high),
+            min(atom.length * high, _LONG),
+            min(atom.steps * high, _LONG),
+        )
 
     def _braces(self) -> tuple[int, int]:
         match = _BRACES.match(self.text, self.pos)
@@ -155,31 +180,33 @@ class _Parser:
             raise self._refuse(f"a repeat may go up to {MAX_REPEAT}, not {high}")
         if low > high:
             raise self._refuse(f"the repeat {{{low},{high}}} has its bounds reversed")
+        if high == 0:
+            raise self._refuse("a repeat of none is pointless; leave the part out")
         self.pos = match.end()
         return low, high
 
-    def _atom(self) -> tuple[tuple[int, int], bool]:
-        """One atom's paths and length, and whether a repeat may follow it."""
+    def _atom(self) -> tuple[_Bounds, bool]:
+        """One atom's bounds, and whether a repeat may follow it."""
         c = self.text[self.pos]
         if c == "(":
             return self._group(), True
         if c == "[":
             self._class()
-            return (1, 1), True
+            return _CHARACTER, True
         if c == "\\":
             repeatable = self._escape()  # only `\\b` may not repeat, and it matches no character
-            return (1, 1 if repeatable else 0), repeatable
+            return (_CHARACTER if repeatable else _ZERO_WIDTH), repeatable
         if c in ("^", "$"):
             self.pos += 1
-            return (1, 0), False
+            return _ZERO_WIDTH, False
         if c in ("*", "+", "?", "{"):
             raise self._refuse(f"nothing for '{c}' to repeat")
         if c in ("]", "}"):
             raise self._refuse(f"write a literal '{c}' as '\\{c}'")
         self.pos += 1  # a literal character, or `.`
-        return (1, 1), True
+        return _CHARACTER, True
 
-    def _group(self) -> tuple[int, int]:
+    def _group(self) -> _Bounds:
         if not self.text.startswith("(?:", self.pos):
             if self._peek(1) == "?":
                 raise self._refuse(

@@ -66,16 +66,27 @@ def test_an_accepted_pattern_has_its_path_bound_and_compiles(pattern, paths):
         (r"^", "can only match empty text"),
         (r"$", "can only match empty text"),
         (r"\b", "can only match empty text"),
-        (r"a{0}", "can only match empty text"),
+        (r"a{0}", "a repeat of none is pointless"),
+        (r"ab{0,0}", "a repeat of none is pointless"),
+        (r"(?:ab){0}c", "a repeat of none is pointless"),
         (r"(?:)", "can only match empty text"),
         (r"^(?:\b|$){3}", "repeats something that matches no text"),
         (r"(?:(?:(?:\b){50}){50}){50}Z", "repeats something that matches no text"),
         (r"(?:(?:(?:(?:\b){50}){50}){50}){50}Z", "repeats something that matches no text"),
         (r"(?:(?:(?:(?:){50}){50}){50}){50}Z", "repeats something that matches no text"),
-        (r"(?:(?:(?:(?:a{0}){50}){50}){50}){50}Z", "repeats something that matches no text"),
+        (r"(?:(?:(?:(?:a{0}){50}){50}){50}){50}Z", "a repeat of none is pointless"),
         (r"(?:a(?:(?:(?:\b){50}){50}){50}){2}Z", "repeats something that matches no text"),
         (r"(?:^)?a", "repeats something that matches no text"),
         (r"(?:\b$){2}a", "repeats something that matches no text"),
+        # zero-width parts in sequence inside a repeated group that matches text: each is a step
+        ("(?:(?:" + "a{0}" * 45 + ".){50}){50}Z", "a repeat of none is pointless"),
+        ("(?:(?:(?:" + "a{0}" * 40 + ".){50}){50}){3}Z", "a repeat of none is pointless"),
+        ("(?:(?:(?:" + "\\b" * 87 + ".){50}){50}){3}Z", "their product may be at most 10000"),
+        ("(?:(?:" + "\\b" * 3 + ".){50}){50}Z", "their product may be at most 10000"),
+        ("(?:(?:" + "^$\\b" * 10 + ".){50}){10}Z", "their product may be at most 10000"),
+        ("(?:(?:(?:\\b|$)(?:\\b|^)\\b.){50}){50}Z", "more than 10000 ways"),
+        ("(?:(?:\\b(?:\\b\\b|.)\\b.){1}){50}Z", "more than 10000 ways"),
+        ("(?:(?:\\b\\b\\b\\b.){50}){50}Z", "their product may be at most 10000"),
         (r"(a+)+$", "capturing groups are not allowed"),
         (r".*", "'*' repeats without a bound"),
         (r"a+", "'+' repeats without a bound"),
@@ -142,17 +153,22 @@ def test_a_pattern_outside_the_allow_list_is_refused(pattern, why):
 
 
 def test_the_bounds_are_exactly_the_limits():
-    """Paths times the longest match is the work bound: 50 paths of up to 200 characters."""
+    """Paths times the most steps one path takes is the work bound: 50 paths of up to 200
+    steps, a step being one character or one zero-width test such as `\\b`."""
     assert MAX_WORK == MAX_PATHS == 10_000
     assert check_pattern(r"\w{0,49}(?:\w{50}){3}Z") == 50
-    with pytest.raises(PatternRefused, match="in 50 ways, each up to 201 characters long"):
+    with pytest.raises(PatternRefused, match="in 50 ways of up to 201 steps each"):
         check_pattern(r"\w{0,49}(?:\w{50}){3}\wZ")
     ten = "(?:" + "|".join("abcdefghij") + ")"
-    with pytest.raises(PatternRefused, match="in 10000 ways, each up to 4 characters long"):
+    with pytest.raises(PatternRefused, match="in 10000 ways of up to 4 steps each"):
         check_pattern(ten * 4)
     with pytest.raises(PatternRefused, match="more than 10000 ways"):
         check_pattern(ten * 4 + "(?:a|b)")
-    assert check_pattern("(?:x|y)" * 9) == 2**9  # 512 paths of 9 characters
+    assert check_pattern("(?:x|y)" * 9) == 2**9  # 512 paths of 9 steps
+    assert check_pattern(r"(?:\b\w){50}(?:\w{50}){2}Z") == 1  # 251 steps, 151 of them characters
+    assert check_pattern(r"\w{0,48}\b(?:\w{50}){3}Z") == 49  # 49 paths of up to 200 steps
+    with pytest.raises(PatternRefused, match="in 50 ways of up to 201 steps each"):
+        check_pattern(r"\w{0,49}\b(?:\w{50}){3}Z")  # the \b is a step
     with pytest.raises(PatternRefused):
         check_pattern("(?:x|y)" * 10)
 
@@ -179,6 +195,8 @@ def test_a_pattern_re_refuses_is_refused_whatever_the_parser_says(monkeypatch, e
         r"\w{0,49}(?:\w{50}){3}Z",  # at the bound exactly
         r"(?:\w?){9}Z",  # many short paths
         r"(?:\b\w\b){50}Z",  # zero-width steps between the characters it matches
+        "(?:(?:" + "\\b" * 47 + ".){10}){20}Z",  # mostly zero-width steps, near the bound
+        r"(?:\b|$|^|\w){4}(?:\b\w){7}Z",  # zero-width alternatives, many paths
     ],
 )
 def test_the_worst_accepted_patterns_match_a_long_sentence_quickly(worst):
@@ -186,7 +204,7 @@ def test_the_worst_accepted_patterns_match_a_long_sentence_quickly(worst):
     matching stays linear in its length (CRL-217)."""
     check_pattern(worst)
     pattern = re.compile(worst, re.IGNORECASE)  # as the check matches (`corelata.checks`)
-    for sentence in ("a" * 10_000, "a " * 5_000):
+    for sentence in ("a" * 10_000, "a " * 5_000, "ab" * 5_000, "a-" * 5_000):
         started = time.perf_counter()
         assert next((m for m in pattern.finditer(sentence) if m.group()), None) is None
         assert time.perf_counter() - started < 2
