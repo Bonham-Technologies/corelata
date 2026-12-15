@@ -565,8 +565,10 @@ def test_deploy_configs_load_with_their_ocr_settings():
 
 def test_prior_judgments_default_and_bounds():
     """CRL-97: unset, project memory is off (`max_reports: 0`), so an upgraded install keeps its
-    behaviour; the example config a new install starts from turns it on with three reports in
-    2000 tokens. The settings shape output, so they are in config_hash."""
+    behaviour; the engine's example config (`engine/corelata.example.yaml`), read here, turns it
+    on with three reports in 2000 tokens, while the bundle's (`deploy/config/`), which a new
+    install starts from, leaves it unset. The settings shape output, so they are in
+    config_hash."""
     from corelata.config import config_hash
     from tests.conftest import build_config
 

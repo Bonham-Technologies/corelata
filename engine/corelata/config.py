@@ -283,7 +283,8 @@ class PriorJudgmentsConfig(_Strict):
     the auditor read so a report can say how its judgments stand against them (ICD 203
     D.6.e(7), `icd203.tc.7`). `max_reports: 0` reads none: the run is the one Corelata made
     before project memory existed. Unset in a config, 0: an upgraded install keeps its
-    behaviour until it opts in; the example config a new install starts from says 3."""
+    behaviour until it opts in. The engine's example config says 3; the bundle's, which a new
+    install starts from, leaves it unset."""
 
     max_reports: int = Field(0, ge=0, le=20)  # the newest accepted reports, by acceptance
     # What their judgments may take of the writer's input; the oldest are left out first.
