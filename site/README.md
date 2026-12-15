@@ -187,8 +187,7 @@ changed `report.css`, update the hash in `vercel.json`; `check.mjs` reports the 
 ## How the demo and the sample were made
 
 Both are real product output from Corelata 0.1.9 running locally against real language models
-through OpenRouter, recorded on 2026-12-09 (the release rehearsal,
-`docs/rehearsals/2026-12-09-real-servers.md`): `openai/gpt-4.1-mini` for the gate, the writer and
+through OpenRouter, recorded on 2026-12-09 during the release rehearsal: `openai/gpt-4.1-mini` for the gate, the writer and
 the conveyor, and `google/gemini-3.5-flash-lite` for the auditor. These are the hosted demo's
 models (`deploy/hosted/corelata.hosted.yaml`), except the auditor: OpenRouter no longer serves
 `google/gemini-2.5-flash`. The pages name the models and say it was a real run. Earlier versions
