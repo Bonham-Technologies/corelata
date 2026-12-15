@@ -148,4 +148,223 @@ if install "$b" --bogus; then fail "an unknown option was accepted"; fi
 grep -q "^error: unknown option --bogus" "$work/out" || fail "usage: $(cat "$work/out")"
 echo "ok - unknown options are refused"
 
+# --- Podman (CRL-215) ---------------------------------------------------------------------
+# Stubs for podman, systemctl and loginctl record their calls in the same log, prefixed with
+# their name; they come first on PATH only in these cases. The units go to a temporary
+# XDG_CONFIG_HOME, and CORELATA_PODMAN_SCOPE=user makes the run rootless whoever runs the test.
+mkdir -p "$work/pbin" "$work/shim"
+cat >"$work/pbin/podman" <<'EOF'
+#!/usr/bin/env bash
+echo "podman $*" >>"$DOCKER_LOG"
+case $1 in
+  --version) echo "podman version ${STUB_PODMAN_VERSION:-4.9.3}" ;;
+  info)
+    case $* in
+      *NetworkBackendInfo.DNS.Path*) echo "${STUB_PODMAN_DNS-/usr/libexec/podman/aardvark-dns}" ;;
+      *NetworkBackend*) echo "${STUB_PODMAN_BACKEND:-netavark}" ;;
+    esac ;;
+  unshare) printf '%s\n' "0 1000 1" "1 ${STUB_SUBUID_START:-100000} ${STUB_SUBUID_COUNT:-65536}" ;;
+esac
+EOF
+cat >"$work/pbin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+echo "systemctl $*" >>"$DOCKER_LOG"
+exit "${STUB_SYSTEMCTL_RC:-0}"
+EOF
+cat >"$work/pbin/loginctl" <<'EOF'
+#!/usr/bin/env bash
+echo "loginctl $*" >>"$DOCKER_LOG"
+echo "Linger=${STUB_LINGER:-yes}"
+EOF
+cat >"$work/shim/docker" <<'EOF'
+#!/usr/bin/env bash
+# podman-docker: `docker` runs podman, and its Compose may even answer
+echo "docker $*" >>"$DOCKER_LOG"
+case "$1 ${2:-}" in
+  "--version ") echo "podman version 4.9.3" ;;
+  "compose version") echo "2.29.1" ;;
+esac
+EOF
+chmod +x "$work/pbin/"* "$work/shim/docker"
+
+new_podman_bundle() {  # new_bundle, plus what bundle.sh ships for Podman
+  local b
+  b=$(new_bundle)
+  cp "$deploy/engine.sh" "$b/"
+  cp -R "$deploy/podman" "$b/podman"
+  # shellcheck disable=SC2094  # find skips SHA256SUMS, so it is not read while written
+  (cd "$b" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256 >SHA256SUMS)
+  echo "$b"
+}
+
+xdg=""
+pinstall() {  # install.sh in bundle $1, rootless, units under $xdg; like install()
+  local b=$1; shift
+  : >"$work/log"
+  PATH="$work/pbin:$PATH" XDG_CONFIG_HOME="$xdg" CORELATA_PODMAN_SCOPE=${CORELATA_PODMAN_SCOPE:-user} \
+    DOCKER_LOG="$work/log" "$b/install.sh" "$@" >"$work/out" 2>&1
+}
+units_of() { echo "$xdg/containers/systemd"; }
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+quadlet=""
+for q in /usr/libexec/podman/quadlet /usr/lib/systemd/system-generators/podman-system-generator; do
+  if [ -x "$q" ]; then quadlet=$q; break; fi
+done
+
+xdg=$(mktemp -d "$work/xdg-XXXXXX")
+b=$(new_podman_bundle)
+CORELATA_ENGINE=podman pinstall "$b" || fail "podman install: $(cat "$work/out")"
+[ "$(cat "$b/.engine")" = podman ] || fail "podman install: .engine is $(cat "$b/.engine")"
+{ grep -qx "podman load -i images/app.tar" "$work/log" && grep -qx "podman load -i images/postgres.tar" "$work/log"; } \
+  || fail "podman install: images not loaded with podman load: $(cat "$work/log")"
+if grep -q "^load" "$work/log"; then fail "podman install: docker loaded an image: $(cat "$work/log")"; fi
+grep -Eq '^CORELATA_DB_PASSWORD=[0-9a-f]{48}$' "$b/.env" || fail "podman install: .env has no 48-hex password"
+grep -q 'base_url: http://host.containers.internal:8000/v1' "$b/config/corelata.yaml" \
+  || fail "podman install: the new config does not name host.containers.internal: $(grep base_url "$b/config/corelata.yaml")"
+if grep -q 'base_url: http://host.docker.internal' "$b/config/corelata.yaml"; then fail "podman install: host.docker.internal left in the config"; fi
+units=$(units_of)
+for f in "$deploy"/podman/*; do
+  u="$units/$(basename "$f")"
+  [ -f "$u" ] || fail "podman install: $(basename "$f") was not rendered into $units"
+  if grep -q '@[A-Z_]*@' "$u"; then fail "podman install: a placeholder is left in $u: $(grep '@[A-Z_]*@' "$u")"; fi
+done
+grep -qx "EnvironmentFile=$b/.env" "$units/corelata-api.container" || fail "podman install: api does not read $b/.env"
+grep -qx "EnvironmentFile=$b/podman.env" "$units/corelata-worker.container" || fail "podman install: worker does not read podman.env"
+grep -qx "Volume=$b/config:/etc/corelata:ro,z" "$units/corelata-migrate.container" || fail "podman install: config mount"
+grep -qx "Image=docker.io/corelata/app:0.0.0-test" "$units/corelata-api.container" || fail "podman install: app image"
+grep -qx "PublishPort=0.0.0.0:8080:8080" "$units/corelata-api.container" || fail "podman install: default port"
+grep -qx "WantedBy=default.target" "$units/corelata-postgres.container" || fail "podman install: a rootless unit is not wanted by default.target"
+[ "$(mode_of "$b/podman.env")" = 600 ] || fail "podman.env must be mode 600"
+password=$(sed -n 's/^CORELATA_DB_PASSWORD=//p' "$b/.env")
+for line in POSTGRES_USER=corelata POSTGRES_DB=corelata "POSTGRES_PASSWORD=$password" \
+  "CORELATA_DATABASE_URL=postgresql://corelata:$password@postgres:5432/corelata"; do
+  grep -qxF "$line" "$b/podman.env" || fail "podman.env lacks ${line%%=*}: $(cat "$b/podman.env")"
+done
+grep -qx "systemctl --user daemon-reload" "$work/log" || fail "podman install: no systemctl --user daemon-reload: $(cat "$work/log")"
+grep -qx "loginctl show-user -p Linger $(id -un)" "$work/log" || fail "podman install: linger not checked"
+grep -q "systemctl --user restart corelata-postgres corelata-migrate corelata-api corelata-worker" "$work/out" \
+  || fail "podman install: the Podman next steps are not printed: $(cat "$work/out")"
+grep -q "podman exec corelata-api corelata doctor" "$work/out" || fail "podman install: doctor step not printed"
+if grep -q "docker compose" "$work/out"; then fail "podman install: Docker next steps printed: $(cat "$work/out")"; fi
+echo "ok - a Podman install loads with podman load, writes .engine, podman.env and the units"
+
+if [ -n "$quadlet" ]; then
+  QUADLET_UNIT_DIRS=$units "$quadlet" -dryrun -user >"$work/quadlet.out" 2>&1 \
+    || fail "quadlet rejects the rendered units: $(cat "$work/quadlet.out")"
+  for unit in corelata-postgres corelata-migrate corelata-worker corelata-api corelata-network; do
+    grep -q "^---$unit.service---$" "$work/quadlet.out" || fail "quadlet generated no $unit.service: $(cat "$work/quadlet.out")"
+  done
+  grep -q -- "--stop-timeout 300" "$work/quadlet.out" || fail "quadlet: the worker lost its stop timeout"
+  echo "ok - $quadlet -dryrun accepts the rendered units"
+else
+  echo "skip - no Podman Quadlet generator on this host; the rendered units were not validated"
+fi
+
+# a second run keeps config, packs and .env, and Corelata's units now mean Podman (even
+# though Docker Compose answers); .env changes reach podman.env and the units
+cp "$b/.env" "$work/env.before"
+cp "$b/config/corelata.yaml" "$work/config.before"
+pinstall "$b" || fail "podman second run: $(cat "$work/out")"
+[ "$(cat "$b/.engine")" = podman ] || fail "existing units did not choose Podman"
+cmp -s "$b/.env" "$work/env.before" || fail "podman second run changed .env"
+cmp -s "$b/config/corelata.yaml" "$work/config.before" || fail "podman second run changed the config"
+echo "ok - Corelata's units on the host choose Podman"
+
+# --units-only: re-derives podman.env and re-renders from .env, without the checksums or images
+printf '%s\n' "CORELATA_DB_PASSWORD=\"changed\"" CORELATA_HTTP_BIND=127.0.0.1 CORELATA_HTTP_PORT=9090 >>"$b/.env"
+echo x >>"$b/images/app.tar"
+pinstall "$b" --units-only || fail "--units-only: $(cat "$work/out")"
+grep -qx "PublishPort=127.0.0.1:9090:8080" "$units/corelata-api.container" || fail "--units-only did not follow .env's address and port"
+grep -qx "POSTGRES_PASSWORD=changed" "$b/podman.env" || fail "--units-only did not follow .env's password: $(cat "$b/podman.env")"
+grep -qx "CORELATA_DATABASE_URL=postgresql://corelata:changed@postgres:5432/corelata" "$b/podman.env" || fail "--units-only: database url"
+[ "$(mode_of "$b/podman.env")" = 600 ] || fail "--units-only: podman.env must stay mode 600"
+if grep -q "^podman load" "$work/log"; then fail "--units-only loaded images: $(cat "$work/log")"; fi
+grep -qx "systemctl --user daemon-reload" "$work/log" || fail "--units-only: no daemon-reload"
+grep -q "systemctl --user restart corelata-migrate corelata-api corelata-worker" "$work/out" || fail "--units-only: how to apply it is not printed"
+echo "ok - --units-only follows .env without checking the bundle"
+
+mv "$b/.env" "$work/env.kept"
+if pinstall "$b" --units-only; then fail "--units-only without .env was accepted"; fi
+grep -q "^error: .env is missing" "$work/out" || fail "--units-only without .env: $(cat "$work/out")"
+[ ! -e "$b/.env" ] || fail "--units-only created .env"
+echo "ok - --units-only refuses a missing .env and creates no password"
+
+# an upgrade: a second bundle directory stops the first one's units and takes them over
+old=$b
+b=$(new_podman_bundle)
+cp "$work/env.kept" "$b/.env"
+pinstall "$b" || fail "upgrade: $(cat "$work/out")"
+grep -q "Corelata's units run the install in $old" "$work/out" || fail "upgrade: the old directory is not named: $(cat "$work/out")"
+grep -qx "systemctl --user stop corelata-api corelata-worker corelata-migrate corelata-postgres" "$work/log" \
+  || fail "upgrade: the old units were not stopped: $(cat "$work/log")"
+grep -qx "EnvironmentFile=$b/.env" "$units/corelata-api.container" || fail "upgrade: the units still point at the old directory"
+pinstall "$b" || fail "upgrade, second run: $(cat "$work/out")"
+if grep -q "stop" "$work/log"; then fail "a run in the same directory stopped the units: $(cat "$work/log")"; fi
+echo "ok - an upgrade stops the old directory's units and renders the new one's"
+
+# Podman's docker shim is not Docker
+xdg=$(mktemp -d "$work/xdg-XXXXXX")
+b=$(new_podman_bundle)
+: >"$work/log"
+PATH="$work/shim:$work/pbin:$PATH" XDG_CONFIG_HOME="$xdg" CORELATA_PODMAN_SCOPE=user DOCKER_LOG="$work/log" \
+  "$b/install.sh" >"$work/out" 2>&1 || fail "docker shim: $(cat "$work/out")"
+[ "$(cat "$b/.engine")" = podman ] || fail "the podman-docker shim was taken for Docker"
+grep -qx "podman load -i images/app.tar" "$work/log" || fail "docker shim: not loaded with podman"
+echo "ok - the podman-docker shim means Podman"
+
+xdg=$(mktemp -d "$work/xdg-XXXXXX")
+b=$(new_podman_bundle)
+CORELATA_ENGINE=docker pinstall "$b" || fail "CORELATA_ENGINE=docker: $(cat "$work/out")"
+[ "$(cat "$b/.engine")" = docker ] || fail "CORELATA_ENGINE=docker: .engine is $(cat "$b/.engine")"
+[ ! -e "$b/podman.env" ] || fail "a Docker install wrote podman.env"
+[ ! -d "$(units_of)" ] || fail "a Docker install rendered units"
+grep -q "docker compose up -d --wait" "$work/out" || fail "a Docker install printed no Docker next steps"
+if pinstall "$b" --units-only; then fail "--units-only on a Docker install was accepted"; fi
+grep -q "^error: --units-only is for an install on Podman" "$work/out" || fail "--units-only on Docker: $(cat "$work/out")"
+if CORELATA_ENGINE=lxc pinstall "$b"; then fail "CORELATA_ENGINE=lxc was accepted"; fi
+grep -q "^error: CORELATA_ENGINE must be docker or podman" "$work/out" || fail "CORELATA_ENGINE=lxc: $(cat "$work/out")"
+echo "ok - CORELATA_ENGINE picks the engine; --units-only is for Podman"
+
+# Podman's requirements are checked before an image is loaded
+podman_refused() {  # podman_refused WHAT EXPECTED-ERROR-START [VAR=VALUE...]
+  local what=$1 expected=$2
+  shift 2
+  xdg=$(mktemp -d "$work/xdg-XXXXXX")
+  b=$(new_podman_bundle)
+  if (for kv in "$@"; do export "${kv?}"; done && CORELATA_ENGINE=podman pinstall "$b"); then
+    fail "$what was accepted"
+  fi
+  grep -q "^error: $expected" "$work/out" || fail "$what: $(cat "$work/out")"
+  if grep -q "^podman load" "$work/log"; then fail "$what: an image was loaded"; fi
+  [ ! -e "$b/.env" ] || fail "$what: .env was created"
+}
+podman_refused "Podman 4.6" "Podman 4.6.1 is too old; Corelata needs 4.9.0 or newer" STUB_PODMAN_VERSION=4.6.1
+podman_refused "the CNI backend" "Podman's network backend is 'cni'" STUB_PODMAN_BACKEND=cni
+podman_refused "no aardvark-dns" "aardvark-dns is missing" STUB_PODMAN_DNS=
+podman_refused "no linger" "lingering is off for $(id -un).*sudo loginctl enable-linger $(id -un)" STUB_LINGER=no
+podman_refused "too few subuids" "the subordinate uids of $(id -un) do not reach uid 10001.*usermod --add-subuids" STUB_SUBUID_COUNT=10000
+echo "ok - Podman's version, netavark, aardvark-dns, linger and subuids are checked first"
+
+# a rootful install: system units, wanted by multi-user.target, no linger or subuid check
+xdg=$(mktemp -d "$work/xdg-XXXXXX")
+b=$(new_podman_bundle)
+: >"$work/log"
+PATH="$work/pbin:$PATH" CORELATA_ENGINE=podman CORELATA_PODMAN_SCOPE=system CORELATA_UNIT_DIR="$xdg/system" \
+  STUB_LINGER=no STUB_SUBUID_COUNT=1 DOCKER_LOG="$work/log" "$b/install.sh" >"$work/out" 2>&1 \
+  || fail "rootful: $(cat "$work/out")"
+grep -qx "WantedBy=multi-user.target" "$xdg/system/corelata-api.container" || fail "rootful: not wanted by multi-user.target"
+grep -qx "systemctl daemon-reload" "$work/log" || fail "rootful: no system daemon-reload: $(cat "$work/log")"
+if grep -q -- "--user" "$work/log"; then fail "rootful: a --user call: $(cat "$work/log")"; fi
+grep -q "^  2. systemctl restart corelata-postgres" "$work/out" || fail "rootful: next steps: $(cat "$work/out")"
+echo "ok - a rootful install writes system units"
+
+# an existing config is never rewritten for Podman
+xdg=$(mktemp -d "$work/xdg-XXXXXX")
+b=$(new_podman_bundle)
+cp "$b/config/corelata.example.yaml" "$b/config/corelata.yaml"
+CORELATA_ENGINE=podman pinstall "$b" || fail "existing config: $(cat "$work/out")"
+cmp -s "$b/config/corelata.yaml" "$b/config/corelata.example.yaml" || fail "an existing config was changed for Podman"
+echo "ok - an existing config is kept as it is under Podman"
+
 echo "install.sh: all tests passed"

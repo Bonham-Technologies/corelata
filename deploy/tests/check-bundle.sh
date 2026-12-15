@@ -28,12 +28,22 @@ diff "$work/shipped.txt" "$work/listed.txt" >&2 || fail "SHA256SUMS does not lis
 for f in install.sh backup.sh restore.sh; do [ -x "$b/$f" ] || fail "$f is missing or not executable"; done
 for f in compose.yaml compose.demo.yaml config/corelata.example.yaml config/corelata.demo.yaml \
   config/packs.example/icd203-base/pack.yaml examples/varna-port.txt \
-  operator-guide.md manifest.json images/app.tar images/postgres.tar \
+  operator-guide.md manifest.json images/app.tar images/postgres.tar engine.sh \
+  podman/corelata.network podman/corelata-pgdata.volume podman/corelata-files.volume \
+  podman/corelata-postgres.container podman/corelata-migrate.container \
+  podman/corelata-worker.container podman/corelata-api.container \
   sbom/app.cdx.json sbom/postgres.cdx.json sbom/web.cdx.json; do
   [ -s "$b/$f" ] || fail "$f is missing or empty"
 done
 # the files install.sh creates and the operator edits are not shipped, so SHA256SUMS never names them
-for f in config/corelata.yaml config/packs .env; do [ ! -e "$b/$f" ] || fail "$f must not be in the bundle"; done
+for f in config/corelata.yaml config/packs .env .engine podman.env; do [ ! -e "$b/$f" ] || fail "$f must not be in the bundle"; done
+# CRL-215: the Podman units run the images the bundle loads (the app's tag is rendered at install)
+grep -qx "Image=docker.io/library/postgres:16-alpine" "$b/podman/corelata-postgres.container" \
+  || fail "podman/corelata-postgres.container does not run docker.io/library/postgres:16-alpine"
+for f in migrate worker api; do
+  grep -qx "Image=docker.io/corelata/app:@VERSION@" "$b/podman/corelata-$f.container" \
+    || fail "podman/corelata-$f.container does not run docker.io/corelata/app:@VERSION@"
+done
 if grep -q 'CORELATA_VERSION' "$b"/compose*.yaml; then fail "a compose file still names CORELATA_VERSION"; fi
 grep -q "corelata/app:$version" "$b/compose.yaml" || fail "compose.yaml does not name corelata/app:$version"
 [ -z "$(find "$b" -name '._*' -o -name '.DS_Store')" ] || fail "macOS metadata files are in the bundle"

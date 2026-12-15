@@ -25,6 +25,7 @@
   these jobs installs from, cannot fail `apt-get update` (CRL-244).
 - The operator guide's section 3 names exactly the assets release.yml publishes, so an operator
   checking a download before carrying it into an air gap knows every file (CRL-188).
+- The airgap job installs the bundle under Docker, then the same bundle under Podman (CRL-215).
 
 Reads the workflow files as text, so it needs nothing beyond Python's standard library."""
 
@@ -233,7 +234,19 @@ def check(name: str) -> list[str]:
         errors += check_pdf_validation(lines)
         errors += check_pdf_libraries(lines)
         errors += check_apt_sources(lines)
+        errors += check_airgap_engines(lines)
     return errors
+
+
+def check_airgap_engines(lines: list[str]) -> list[str]:
+    code = [re.sub(r"(^|\s)#.*", "", line) for line in jobs(lines).get("airgap", [])]
+    docker = next((i for i, line in enumerate(code) if re.search(r"make airgap-test\b", line)), None)
+    podman = next((i for i, line in enumerate(code) if "make airgap-podman-test" in line), None)
+    if docker is None or podman is None or podman < docker:
+        return ["ci.yml: the airgap job must run `make airgap-test`, then `make airgap-podman-test` (CRL-215)"]
+    if "AIRGAP_KEEP_BUNDLE=" not in code[docker] or "BUNDLE=" not in code[podman]:
+        return ["ci.yml: the Podman air-gap test must reuse the bundle airgap-test kept (CRL-215)"]
+    return []
 
 
 def check_pdf_validation(lines: list[str]) -> list[str]:
