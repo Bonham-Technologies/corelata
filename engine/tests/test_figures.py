@@ -297,3 +297,82 @@ def test_a_long_unit_of_numbers_parses_in_linear_time():
     started = time.perf_counter()
     assert len(claim_values(text, labels=False)) == 159000
     assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize(
+    ("claim", "evidence", "unmatched"),
+    [
+        # CRL-222: a year after "mid-", "pre-" and their like is read, so it is checked
+        ("Output fell in mid-2025.", "Output fell in 2025.", {}),
+        ("Output stayed at pre-2020 levels.", "Levels were last seen in 2020.", {}),
+        ("Output fell in mid-2025.", "Output fell in 2024.", {"c1": ["2025"]}),
+        ("Output fell in early–2025.", "Output fell in 2024.", {"c1": ["2025"]}),
+        ("Output stayed at pre-2020 levels.", "Levels were last seen in 2019.", {"c1": ["2020"]}),
+        # full-width digits and separators read as their ASCII forms, in a claim and its evidence
+        ("１４，８００ containers", "14,800 containers", {}),
+        ("14,800 containers", "１４，８００ containers", {}),
+        ("１．５ million euros", "1.5 million euros", {}),
+        ("a rise of １１％ in ２０２６", "a rise of 11% in 2026", {}),
+        ("１４，８００ containers", "14,700 containers", {"c1": ["14,800"]}),
+        # "report", "source", "claim" and "figure" after a subject are verbs: the number is read
+        ("They report 12 deaths.", "It counted 9 deaths.", {"c1": ["12"]}),
+        ("Officials claim 40 died.", "Officials put the toll at 40.", {}),
+        ("Officials claim 40 died.", "Officials put the toll at 30.", {"c1": ["40"]}),
+        ("Reuters report 12 deaths.", "It counted 9 deaths.", {"c1": ["12"]}),
+        ("They also report 12 deaths.", "It counted 9 deaths.", {"c1": ["12"]}),
+        ("They did not report 12 deaths.", "It counted 9 deaths.", {"c1": ["12"]}),
+        # a magnitude keeps every digit written: "10 million" is not "14 million"
+        ("10 million people", "14 million people", {"c1": ["10 million"]}),
+        ("a $500m loan", "a loan of 520 million dollars", {"c1": ["500m"]}),
+        ("10 million people", "10.4 million people", {}),
+        # a hedge still rounds a magnitude loosely
+        ("about 10 million people", "9.6 million people", {}),
+    ],
+)
+def test_hyphenated_years_full_width_digits_verbs_and_magnitudes_are_checked(
+    claim, evidence, unmatched
+):
+    src = text_source("src1", evidence)
+    assert _unmatched(_fact("c1", claim, "src1/u1"), sources=[src]) == unmatched
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Source 2 says so",
+        "as source 2 says",
+        "in report 3 and see figure 5",
+        "(claim 4)",
+        "per source 12, and the report 3",
+        # a noun after a conjunction, an adverb or an adjective is still a label
+        "but source 2 disputes this",
+        "while source 3 says so",
+        "both source 2 and source 3 agree",
+        "the earlier report 3 says",
+        "the latest report 3",
+        "the police report 2 states",
+        "which figure 5 shows",
+        "unlike source 2, it",
+        "only source 2 gives it",
+        "because source 2 is weak",
+        "if report 3 holds",
+        "also source 2",
+        "the UN's report 3",
+        # "mid-" and its like before a number that is no year: part of a name
+        "the mid-1 phase",
+        # NFKC keeps superscripts, fractions and circled numbers as written: no "102" or "14,8001"
+        "10² km² and a footnote 14,800¹",
+        "½ and ① and ⑵",
+        "the Su-35 and the MiG-29",
+    ],
+)
+def test_short_labels_as_nouns_and_numeric_signs_are_not_figures(text):
+    assert _values(text) == []
+
+
+def test_a_full_width_figure_is_shown_in_ascii():
+    assert _values("１４，８００ containers in ２０２６ and ｍｉｄ-２０２５") == [
+        "14,800",
+        "2026",
+        "2025",
+    ]
