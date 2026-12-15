@@ -1,7 +1,9 @@
 """How CSS reads an inline `style` attribute, as far as the hidden-text screen needs it
 (CRL-210): the tokenizer of CSS Syntax Level 3, the declarations of a style attribute, and the
-font size, opacity, height and overflow they set. It is written by hand, without regular
-expressions, so a hostile style is read in time linear in its length.
+font size, opacity, height, width and overflow they set, and (CRL-248) the `font-size-adjust`,
+`content-visibility`, `transform`, `scale` and `clip-path` that leave no text to see. It is
+written by hand, without regular expressions, so a hostile style is read in time linear in its
+length.
 
 A value whose result Corelata does not work out reads as zero, so the screen fails toward
 hidden: one that uses `var()`, `env()` or `attr()`, a math function other than `calc()`,
@@ -10,8 +12,9 @@ hidden: one that uses `var()`, `env()` or `attr()`, a math function other than `
 browser drops). A declaration CSS drops as invalid (an unknown unit, a negative size, a `font`
 shorthand without a family) sets nothing, as in a browser."""
 
+from collections.abc import Sequence
 from functools import lru_cache
-from math import copysign, inf, isnan, nan
+from math import copysign, cos, hypot, inf, isnan, nan, pi, radians
 from typing import NamedTuple
 
 _MAX_DEPTH = 32  # brackets nested in a math function before it reads as unknown
@@ -831,41 +834,42 @@ def cascade(sizes: list[tuple[float, bool]]) -> float | None:
 
 
 _HEIGHTS = frozenset({"height", "max-height", "block-size", "max-block-size"})
+_WIDTHS = frozenset({"width", "max-width", "inline-size", "max-inline-size"})
 _Y_OVERFLOWS = frozenset({"overflow-y", "overflow-block"})
 _X_OVERFLOWS = frozenset({"overflow-x", "overflow-inline"})
 _OVERFLOW_PROPERTIES = _Y_OVERFLOWS | _X_OVERFLOWS | {"overflow"}
 _OVERFLOWS = frozenset({"visible", "hidden", "clip", "scroll", "auto", "overlay"})
 
 
-def _zero_height(d: Declaration, font_px: float, root_px: float) -> bool:
-    """A zero height, whatever the containing block's height, the viewport and the line height
-    are: a percentage of a block whose height is not set acts as `auto`, so `calc(100% - 120px)`
-    is not zero, but `0%` and `calc(0% + 0px)` are."""
+def _zero_size(d: Declaration, font_px: float, root_px: float) -> bool:
+    """A zero height or width, whatever the containing block's size, the viewport and the line
+    height are: a percentage of a block whose height is not set acts as `auto`, so
+    `calc(100% - 120px)` is not zero, but `0%` and `calc(0% + 0px)` are."""
     if substitutes(d.value):
         return True
     parts = _parts(d.value)
     if len(parts) != 1:
         return False
     if _keyword(parts) == "inherit":
-        return True  # the parent's height, which may be zero
-    heights = (
+        return True  # the parent's size, which may be zero
+    sizes = (
         _computed(parts[0], base, want_length=True)
         for base in _bases(parts[0], font_px, root_px, _PERCENT_SAMPLES)
     )
-    return all(height is not None and height <= 0 for height in heights)
+    return all(size is not None and size <= 0 for size in sizes)
 
 
-def _clips(d: Declaration) -> bool:
-    """The declaration clips its element's content vertically. One axis set to anything but
-    `visible` or `clip` turns the other's `visible` into `auto`, which clips too; `inherit` and
-    `revert` may clip."""
+def _clips(d: Declaration) -> tuple[bool, bool]:
+    """Whether the declaration clips its element's content horizontally and vertically. One
+    axis set to anything but `visible` or `clip` turns the other's `visible` into `auto`, which
+    clips too; `inherit` and `revert` may clip."""
     if substitutes(d.value):
-        return True
+        return True, True
     words = [lower(p.text) if _is(p, "ident") else "" for p in _parts(d.value)]
     if len(words) == 1 and words[0] in ("inherit", "revert", "revert-layer"):
-        return True
+        return True, True
     if not words or len(words) > 2 or any(w not in _OVERFLOWS for w in words):
-        return False
+        return False, False
     if d.name == "overflow":
         x, y = words[0], words[-1]
     elif d.name in _Y_OVERFLOWS and len(words) == 1:
@@ -873,8 +877,11 @@ def _clips(d: Declaration) -> bool:
     elif len(words) == 1:
         x, y = words[0], "visible"
     else:
-        return False
-    return y != "visible" or x not in ("visible", "clip")
+        return False, False
+    return (
+        x != "visible" or y not in ("visible", "clip"),
+        y != "visible" or x not in ("visible", "clip"),
+    )
 
 
 def _zero_opacity(parts: list[Value]) -> bool:
@@ -883,14 +890,422 @@ def _zero_opacity(parts: list[Value]) -> bool:
     return opacity is not None and opacity <= 0
 
 
+# --- what scales, clips or skips an element to nothing (CRL-248) -------------------------------
+
+_FONT_METRICS = frozenset({"ex-height", "cap-height", "ch-width", "ic-width", "ic-height"})
+_TRANSFORMS = frozenset(
+    {"transform", "-webkit-transform", "-moz-transform", "-ms-transform", "-o-transform"}
+)
+_CLIP_PATHS = frozenset({"clip-path", "-webkit-clip-path"})
+# What a clip-path percentage is of, the reference box's width or height: never zero, since a
+# box of no size shows nothing anyway.
+_BOX_SAMPLES = _PERCENT_SAMPLES[1:]
+_SIDES = ((0, 0, 0, 0), (0, 1, 0, 1), (0, 1, 2, 1), (0, 1, 2, 3))  # `inset()`'s 1 to 4 offsets
+_POLYGON_OPTIONS = frozenset({"nonzero", "evenodd", "round"})
+# What `auto` stands for in `rect()`, edge by edge: top, right, bottom, left.
+_PERCENT_AUTO = tuple(Token("percentage", "", n) for n in (0.0, 100.0, 100.0, 0.0))
+_RECTANGLES = frozenset({"inset", "rect", "xywh"})
+_SIDE_EXTENTS = frozenset({None, "closest-side", "farthest-side"})
+_EXTENTS = _SIDE_EXTENTS | {"closest-corner", "farthest-corner"}
+_CLOSEST_SIDE = Token("ident", "closest-side")
+_CENTRE = Token("percentage", "", 50.0)
+_X_KEYWORDS = {"left": 0.0, "center": 50.0, "right": 100.0}
+_Y_KEYWORDS = {"top": 0.0, "center": 50.0, "bottom": 100.0}
+_X_ONLY = frozenset({"left", "right"})
+_Y_ONLY = frozenset({"top", "bottom"})
+# Shapes Corelata does not work out, read as hiding like any value it cannot work out: an SVG
+# `<clipPath>` (`url()`) can be empty, and so can a path.
+_UNWORKED_SHAPES = frozenset({"url", "path", "shape"})
+# A polygon is checked at a few boxes, each its (width, height, px per `1vw`, line height as a
+# multiple of the font size), every one of them varied at once: points on one line whatever the
+# box are on one line at each, and a polygon whose points meet a line only for some boxes is
+# seldom so at all of them. A few samples keep a long polygon quick to check.
+_POLYGON_BOXES = ((100.0, 300.0, 3.2, 1.2), (1e4, 1e4, 38.4, 0.0), (1.0, 7.0, 10.0, 1.2))
+
+
+def _signed(part: Value, base: _Lengths | None) -> float | None:
+    """A length in px (`base` given) or a number, unclamped, or None when CSS reads none in it.
+    A math function Corelata cannot work out, or of the wrong type, is NaN, which the callers
+    read as hiding."""
+    if isinstance(part, Block):
+        if part.kind != "function" or part.name not in _MATH:
+            return None
+        try:
+            if part.name not in _EVALUATED_MATH or _too_long(part):
+                raise _Unknown
+            is_length, value = _math(part, base, 0)
+        except _Unknown:
+            return nan
+        return value if is_length == (base is not None) else nan
+    if base is None:
+        if part.kind == "number":
+            return part.number
+        return part.number / 100 if part.kind == "percentage" else None
+    return _length(part, base) if part.kind in ("dimension", "percentage", "number") else None
+
+
+def _zero_font_adjust(parts: list[Value]) -> bool:
+    """`font-size-adjust` with a zero number, which makes the used font size zero; a negative
+    one is invalid, and a math function is clamped to zero from below."""
+    if len(parts) == 2 and _is(parts[0], "ident") and lower(parts[0].text) in _FONT_METRICS:
+        parts = parts[1:]
+    if len(parts) != 1:
+        return False
+    if isinstance(parts[0], Block):
+        value = _signed(parts[0], None)
+        return value is not None and not value > 0
+    return _is(parts[0], "number") and parts[0].number == 0
+
+
+def _single_values(block: Block) -> list[Value] | None:
+    """A function's comma-separated arguments, each a single component value, or None."""
+    arguments = [_parts(argument) for argument in _arguments(block.content)]
+    if any(len(argument) != 1 for argument in arguments):
+        return None
+    return [argument[0] for argument in arguments]
+
+
+_DEGREES = {"deg": 1.0, "grad": 0.9, "rad": 180 / pi, "turn": 360.0}
+# How near zero a rotated plane's determinant must be to count as edge-on: an angle in degrees
+# leaves rounding of about 1e-16 (`cos(90deg)` is not exactly zero in floating point).
+_EDGE_ON = 1e-9
+_AXIS_WORDS = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+_AXIS_ROTATIONS = {"rotatex": _AXIS_WORDS["x"], "rotatey": _AXIS_WORDS["y"]}
+_MATRIX3D_PLANE = (0, 1, 3, 4, 5, 7, 12, 13, 15)  # where the plane z=0 goes, homogeneously
+
+
+def _flat(determinant: float) -> bool:
+    return determinant == 0 or isnan(determinant)
+
+
+def _cosine(value: Value) -> float | None:
+    """The cosine of an angle (a bare `0` included), or None when CSS reads no angle in it. A
+    math function is NaN: Corelata does not work out angles in one, so it reads as hiding."""
+    if isinstance(value, Block):
+        return nan if value.kind == "function" and value.name in _MATH else None
+    if value.kind == "number" and value.number == 0:
+        return 1.0
+    if value.kind != "dimension" or value.text not in _DEGREES:
+        return None
+    return cos(radians(value.number * _DEGREES[value.text] % 360))
+
+
+def _edge_on(axis: Sequence[float | None], angle: Value) -> bool:
+    """A rotation by `angle` about `axis` that turns the element's plane edge-on to the page, so
+    it shows as a line: the plane's determinant after it, the cosine between its normal before
+    and after, is zero (to rounding; a value Corelata cannot work out is NaN, which hides). An
+    axis of zeros rotates nothing."""
+    c = _cosine(angle)
+    if c is None or None in axis:
+        return False
+    x, y, z = (v for v in axis if v is not None)
+    length = x * x + y * y + z * z
+    if length == 0:
+        return False
+    determinant = c + (1 - c) * z * z / length
+    return isnan(determinant) or abs(determinant) < _EDGE_ON
+
+
+def _edge_on_rotate(parts: list[Value]) -> bool:
+    """A `rotate` property that turns the element edge-on: an axis (`x`, `y`, `z` or three
+    numbers) and an angle, in either order. An angle alone turns it about `z`, in its plane."""
+    if len(parts) == 2:
+        word, angle = (parts[0], parts[1]) if _is(parts[0], "ident") else (parts[1], parts[0])
+        axis = _AXIS_WORDS.get(lower(word.text)) if _is(word, "ident") else None
+        return axis is not None and _edge_on(axis, angle)
+    if len(parts) != 4:
+        return False
+    if _is(parts[0], "number"):
+        return _edge_on([_signed(v, None) for v in parts[:3]], parts[3])
+    return _edge_on([_signed(v, None) for v in parts[1:]], parts[0])
+
+
+def _flattens(block: Block) -> bool:
+    """A transform function that maps the plane of the element to a line or a point: its
+    determinant on that plane is zero (or NaN, for a value Corelata cannot work out), or a
+    rotation that turns it edge-on. An unknown function, or one with the wrong arguments,
+    flattens nothing."""
+    values = _single_values(block)
+    if values is None:
+        return False
+    if block.name in _AXIS_ROTATIONS:
+        axis = _AXIS_ROTATIONS[block.name]
+        return len(values) == 1 and _edge_on(axis, values[0])
+    if block.name == "rotate3d":
+        if len(values) != 4:
+            return False
+        return _edge_on([_signed(v, None) for v in values[:3]], values[3])
+    numbers = [_signed(v, None) for v in values]
+    if None in numbers:
+        return False
+    n = [v for v in numbers if v is not None]
+    count = {"scale": (1, 2), "scalex": (1,), "scaley": (1,), "scale3d": (3,), "matrix": (6,)}
+    if block.name == "matrix3d" and len(n) == 16:
+        a, b, c, d, e, f, g, h, i = (n[k] for k in _MATRIX3D_PLANE)
+        determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+    elif len(n) not in count.get(block.name, ()):
+        return False
+    elif block.name == "matrix":
+        determinant = n[0] * n[3] - n[1] * n[2]
+    elif block.name in ("scale", "scale3d"):
+        determinant = n[0] * n[-1] if block.name == "scale" else n[0] * n[1]
+    else:
+        determinant = n[0]
+    return _flat(determinant)
+
+
+def _flat_transform(d: Declaration, parts: list[Value]) -> bool:
+    """A `transform` list with a function that flattens the element, a `scale` property whose
+    x or y factor is zero, or a `rotate` property that turns it edge-on. Composing a flattening
+    function with others leaves it flat (exactly so in 2D; in 3D a rotation after it can lift it
+    again, which reads as hidden)."""
+    if d.name == "rotate":
+        return _edge_on_rotate(parts)
+    if d.name == "scale":
+        if not 1 <= len(parts) <= 3:
+            return False
+        factors = [_signed(p, None) for p in parts[:2]]
+        if None in factors:
+            return False
+        x, y = factors[0], factors[-1]
+        return x is not None and y is not None and _flat(x * y)
+    return any(isinstance(p, Block) and p.kind == "function" and _flattens(p) for p in parts)
+
+
+def _lengths(
+    values: list[Value], font_px: float, root_px: float
+) -> list[tuple[_Lengths, list[float]]] | None:
+    """Each value in px for each sample of the reference box (and of the viewport and line
+    height when a value uses them), or None when one is not a length or percentage."""
+    together = Block("(", "", tuple(values))
+    bases = [
+        sampled._replace(percent_of=box)
+        for sampled in _bases(together, font_px, root_px, _BOX_SAMPLES[:1])
+        for box in _BOX_SAMPLES
+    ]
+    measured = []
+    for base in bases:
+        lengths = [_signed(v, base) for v in values]
+        if None in lengths:
+            return None
+        measured.append((base, [v for v in lengths if v is not None]))
+    return measured
+
+
+def _before_round(content: list[Value]) -> list[Value]:
+    """A shape's values before its `round <border-radius>`, which leaves its area as it is."""
+    for k, v in enumerate(content):
+        if _is(v, "ident") and lower(v.text) == "round":
+            return content[:k]
+    return content
+
+
+def _no_area(edges: list[Value], font_px: float, root_px: float, kind: str) -> bool:
+    """A rectangle that leaves no area of the box, for every box sampled: empty, or lying
+    outside the box. It is given as `inset()`'s offsets (top, right, bottom and left, each from
+    its own edge), `rect()`'s edges (top and bottom from the top, right and left from the left)
+    or `xywh()`'s x, y, width and height. A value Corelata cannot work out hides."""
+    measured = _lengths(edges, font_px, root_px)
+    if measured is None:
+        return False
+    if any(isnan(v) for _, values in measured for v in values):
+        return True
+    for base, (a, b, c, d) in measured:
+        box = base.percent_of
+        if kind == "inset":
+            top, right, bottom, left = a, box - b, box - c, d
+        elif kind == "rect":
+            top, right, bottom, left = a, b, c, d
+        else:
+            top, right, bottom, left = b, a + c, b + d, a
+        if min(bottom, box) > max(top, 0.0) and min(right, box) > max(left, 0.0):
+            return False
+    return True
+
+
+def _empty_rectangle(block: Block, font_px: float, root_px: float) -> bool:
+    """`inset()`, `rect()` or `xywh()` that leaves no area of the box."""
+    values = _before_round(_parts(block.content))
+    if block.name == "inset":
+        if not 1 <= len(values) <= 4:
+            return False
+        # One to four offsets, as `margin` takes them: top, right, bottom, left.
+        return _no_area([values[k] for k in _SIDES[len(values) - 1]], font_px, root_px, "inset")
+    if len(values) != 4:
+        return False
+    if block.name == "rect":  # `auto` is the box's own edge
+        edges = [
+            _PERCENT_AUTO[k] if _is(v, "ident") and lower(v.text) == "auto" else v
+            for k, v in enumerate(values)
+        ]
+        return _no_area(edges, font_px, root_px, "rect")
+    if any(isinstance(v, Token) and v.number < 0 for v in values[2:]):
+        return False  # a negative width or height, which CSS drops
+    return _no_area(values, font_px, root_px, "xywh")
+
+
+def _axis(value: Value, keywords: dict[str, float]) -> Value | None:
+    """One coordinate of a `<position>`: a keyword as the percentage it stands for, or the
+    value itself (a length or percentage, checked when it is measured)."""
+    if not _is(value, "ident"):
+        return value
+    percent = keywords.get(lower(value.text))
+    return None if percent is None else Token("percentage", "", percent)
+
+
+def _position(values: list[Value]) -> tuple[Value, bool, Value, bool] | None:
+    """The centre `at` gives a `circle()` or `ellipse()`: its x and y, each with whether it is
+    measured from the right or bottom edge, from a `<position>` of one, two or four values; or
+    None when CSS reads none in it."""
+    words = [lower(v.text) if _is(v, "ident") else "" for v in values]
+    if len(values) == 1:
+        if words[0] in ("top", "bottom"):
+            values, words = [_CENTRE, values[0]], ["center", words[0]]
+        else:
+            values, words = [values[0], _CENTRE], [words[0], "center"]
+    if len(values) == 2:
+        if words[0] and words[1] and (words[0] in _Y_ONLY or words[1] in _X_ONLY):
+            values = values[::-1]  # two keywords, in either order
+        x, y = _axis(values[0], _X_KEYWORDS), _axis(values[1], _Y_KEYWORDS)
+        return None if x is None or y is None else (x, False, y, False)
+    if len(values) == 4 and not words[1] and not words[3]:
+        if words[0] in _Y_ONLY:
+            values, words = values[2:] + values[:2], words[2:] + words[:2]
+        if words[0] in _X_ONLY and words[2] in _Y_ONLY:
+            return values[1], words[0] == "right", values[3], words[2] == "bottom"
+    return None
+
+
+def _radius(radius: str | float, centre: tuple[float, ...], box: float, axes: int) -> float:
+    """A radius in px: a length, or an extent keyword measured from the centre (x and y) to the
+    sides or corners of a square box; `axes` says which distances count (1 for x, 2 for y, 3 for
+    both, as a circle measures)."""
+    if not isinstance(radius, str):
+        return radius
+    x, y = centre
+    sides = [abs(x), abs(box - x)] * (axes & 1 > 0) + [abs(y), abs(box - y)] * (axes & 2 > 0)
+    if radius.endswith("side"):
+        return (min if radius == "closest-side" else max)(sides)
+    corners = [hypot(dx, dy) for dx in (x, box - x) for dy in (y, box - y)]
+    return (min if radius == "closest-corner" else max)(corners)
+
+
+def _empty_round(content: list[Value], font_px: float, root_px: float, count: int) -> bool:
+    """`circle()` (`count` 1) or `ellipse()` (2) that leaves no area of the box, for every box
+    sampled: a zero radius (a math result below zero is clamped to zero), or one that does not
+    reach the box from its centre. The radius is `closest-side` unless given, so a circle
+    centred on the box's edge (`circle(at 0 0)`) has none. A negative radius, and an ellipse's
+    corner keyword, are dropped by CSS and hide nothing; a value Corelata cannot work out
+    hides."""
+    at = [k for k, v in enumerate(content) if _is(v, "ident") and lower(v.text) == "at"]
+    radii = content[: at[0]] if at else content
+    position = _position(content[at[0] + 1 :]) if at else (_CENTRE, False, _CENTRE, False)
+    extents = _EXTENTS if count == 1 else _SIDE_EXTENTS
+    if not radii:
+        radii = [_CLOSEST_SIDE] * count
+    elif count == 2 and len(radii) == 1 and _is(radii[0], "ident"):
+        radii = radii * 2  # one extent for both axes
+    keywords = [lower(r.text) if _is(r, "ident") else None for r in radii]
+    if position is None or len(radii) != count or any(k not in extents for k in keywords):
+        return False
+    if any(isinstance(r, Token) and r.kind != "ident" and r.number < 0 for r in radii):
+        return False
+    x, x_from_end, y, y_from_end = position
+    lengths = [r for r, k in zip(radii, keywords, strict=True) if k is None]
+    measured = _lengths([x, y, *lengths], font_px, root_px)
+    if measured is None:
+        return False
+    for base, values in measured:
+        if any(isnan(v) for v in values):
+            return True
+        box = base.percent_of
+        cx = box - values[0] if x_from_end else values[0]
+        cy = box - values[1] if y_from_end else values[1]
+        sizes = iter(values[2:])
+        given = [next(sizes) if k is None else k for k in keywords]
+        rx = _radius(given[0], (cx, cy), box, 3 if count == 1 else 1)
+        ry = _radius(given[-1], (cx, cy), box, 3 if count == 1 else 2)
+        if rx > 0 and ry > 0:
+            # Scaled to a unit circle, the box must come nearer the centre than 1.
+            dx = max(-cx, 0.0, cx - box) / rx
+            dy = max(-cy, 0.0, cy - box) / ry
+            if dx * dx + dy * dy < 1:
+                return False
+    return True
+
+
+def _collinear(points: list[tuple[float, float]]) -> bool:
+    """The points lie on one line (or are one point), so the polygon has no area."""
+    x0, y0 = points[0]
+    direction = next(((x - x0, y - y0) for x, y in points if (x, y) != (x0, y0)), None)
+    if direction is None:
+        return True
+    dx, dy = direction
+    return all(dx * (y - y0) - dy * (x - x0) == 0 for x, y in points)
+
+
+def _empty_polygon(block: Block, font_px: float, root_px: float) -> bool:
+    """`polygon()` that leaves no area of the box: fewer than three points, or, for each box
+    sampled, all on one line or all beyond one of the box's sides. A coordinate Corelata cannot
+    work out hides."""
+    arguments = [_parts(argument) for argument in _arguments(block.content)]
+    first = arguments[0][:1]
+    if first and _is(first[0], "ident") and lower(first[0].text) in _POLYGON_OPTIONS:
+        arguments = arguments[1:]  # the fill rule, or CSS Shapes 2's `round <length>`
+    if not arguments or any(len(argument) != 2 for argument in arguments):
+        return False
+    for width, height, viewport, line in _POLYGON_BOXES:
+        across = _Lengths(font_px, root_px, width, viewport, line)
+        down = across._replace(percent_of=height)
+        measured = [
+            _signed(v, down if k else across) for point in arguments for k, v in enumerate(point)
+        ]
+        if None in measured:
+            return False
+        coordinates = [c for c in measured if c is not None]
+        if any(isnan(c) for c in coordinates):
+            return True
+        xs, ys = coordinates[0::2], coordinates[1::2]
+        outside = max(xs) <= 0 or min(xs) >= width or max(ys) <= 0 or min(ys) >= height
+        if not outside and not _collinear(list(zip(xs, ys, strict=True))):
+            return False
+    return True
+
+
+def _clips_everything(parts: list[Value], font_px: float, root_px: float) -> bool:
+    """A `clip-path` basic shape that leaves no area of the box: `inset()`, `rect()` or `xywh()`
+    that is empty or outside the box, `circle()` or `ellipse()` with a zero radius, or a
+    `polygon()` whose points lie on one line. `url()`, `path()` and `shape()` are not worked
+    out, so they hide."""
+    for part in parts:
+        if _is(part, "url"):
+            return True
+        if not (isinstance(part, Block) and part.kind == "function"):
+            continue
+        if part.name in _UNWORKED_SHAPES:
+            return True
+        if part.name in _RECTANGLES:
+            return _empty_rectangle(part, font_px, root_px)
+        content = _parts(part.content)
+        if part.name in ("circle", "ellipse"):
+            return _empty_round(content, font_px, root_px, 1 if part.name == "circle" else 2)
+        if part.name == "polygon":
+            return _empty_polygon(part, font_px, root_px)
+    return False
+
+
 def hides(style: Style, font_px: float, root_px: float) -> bool:
     """A declaration hides the element and everything in it: `display:none`,
-    `visibility:hidden` or `collapse`, an opacity of zero or below, `mso-hide:all`, or a zero
-    height with an overflow that clips. A hiding property whose value uses `var()` hides, and
-    so does a style too long to read."""
+    `visibility:hidden` or `collapse`, an opacity of zero or below, `mso-hide:all`, a zero
+    height or width with an overflow that clips on that axis; and (CRL-248) a zero
+    `font-size-adjust`, `content-visibility:hidden`, a `transform` or `scale` that flattens the
+    element to a line or a point, or a `clip-path` that leaves no area. A hiding property whose
+    value uses `var()` hides, and so does a style too long to read. A zero width hides a table
+    cell as any element: its used width depends on the table, which is not read, so this fails
+    closed (the truncated-cell idiom `max-width:0;overflow:hidden` can show its text)."""
     if style.overlong:
         return True
-    zero_height = clipped = False
+    zero_height = zero_width = clipped_x = clipped_y = False
     for d in style.declarations:
         parts = _parts(d.value)
         keyword = _keyword(parts)
@@ -903,6 +1318,19 @@ def hides(style: Style, font_px: float, root_px: float) -> bool:
             return True
         if d.name == "opacity" and (unresolved or _zero_opacity(parts)):
             return True
-        zero_height = zero_height or (d.name in _HEIGHTS and _zero_height(d, font_px, root_px))
-        clipped = clipped or (d.name in _OVERFLOW_PROPERTIES and _clips(d))
-    return zero_height and clipped
+        if d.name == "font-size-adjust" and (unresolved or _zero_font_adjust(parts)):
+            return True
+        if d.name == "content-visibility" and (unresolved or keyword == "hidden"):
+            return True
+        if (d.name in _TRANSFORMS or d.name in ("scale", "rotate")) and (
+            unresolved or _flat_transform(d, parts)
+        ):
+            return True
+        if d.name in _CLIP_PATHS and (unresolved or _clips_everything(parts, font_px, root_px)):
+            return True
+        zero_height = zero_height or (d.name in _HEIGHTS and _zero_size(d, font_px, root_px))
+        zero_width = zero_width or (d.name in _WIDTHS and _zero_size(d, font_px, root_px))
+        if d.name in _OVERFLOW_PROPERTIES:
+            x, y = _clips(d)
+            clipped_x, clipped_y = clipped_x or x, clipped_y or y
+    return (zero_height and clipped_y) or (zero_width and clipped_x)
