@@ -38,18 +38,46 @@ export function acceptBlocked(marks: ReviewMarks | undefined): boolean {
 
 /** The Download menu's items (M18 spec §5.4): the report's formats and the trace, with plain
  * names, the PDF among them (CRL-172), and for a checked report its standards sheet (CRL-94). */
-export function downloads(runId: string, checked = false): [string, string][] {
+export function downloads(
+  runId: string,
+  checked = false,
+  exportError: string | null = null,
+): Download[] {
   return [
-    ["Word document (DOCX)", reportUrl(runId, "docx", { download: true })],
-    ["PDF (accessible, archival)", reportUrl(runId, "pdf", { download: true })],
-    ["Markdown", reportUrl(runId, "md", { download: true })],
-    ["Web page (HTML)", reportUrl(runId, "html", { download: true })],
+    {
+      name: "Word document (DOCX)",
+      href: reportUrl(runId, "docx", { download: true }),
+      failure: exportFailure(exportError, "DOCX"),
+    },
+    {
+      name: "PDF (accessible, archival)",
+      href: reportUrl(runId, "pdf", { download: true }),
+      failure: exportFailure(exportError, "PDF"),
+    },
+    { name: "Markdown", href: reportUrl(runId, "md", { download: true }), failure: null },
+    { name: "Web page (HTML)", href: reportUrl(runId, "html", { download: true }), failure: null },
     ...(checked
-      ? [["Standards sheet (CSV)", exportUrl(runId, "findings.csv")] as [string, string]]
+      ? [{ name: "Standards sheet (CSV)", href: exportUrl(runId, "findings.csv"), failure: null }]
       : []),
-    ["Trace (JSON)", exportUrl(runId, "trace.json")],
+    { name: "Trace (JSON)", href: exportUrl(runId, "trace.json"), failure: null },
   ];
 }
+
+/** One Download menu item; `failure` is the run's "<FORMAT> export failed: …" line when that
+ * format's export failed (CRL-230), so the menu does not offer a file the server answers 409 for. */
+export type Download = { name: string; href: string; failure: string | null };
+
+/** The line of a run's `export_error` that says `format`'s export failed (the server's
+ * `format_failure`, CRL-172), or null. */
+function exportFailure(exportError: string | null, format: "DOCX" | "PDF"): string | null {
+  const prefix = `${format} export failed`;
+  return exportError?.split(LINE_BREAK).find((line) => line.startsWith(prefix)) ?? null;
+}
+
+/** The line boundaries Python's `str.splitlines` splits on, which `format_failure` uses, so the
+ * menu and the server agree on which format failed. */
+// eslint-disable-next-line no-control-regex -- \x1c-\x1e are among splitlines' boundaries
+const LINE_BREAK = /\r\n|[\n\v\f\r\x1c-\x1e\x85\u2028\u2029]/;
 
 /** The review header's actions (M18 spec §5.4): Accept, Return with note…, Download ▾. The
  * button rules are M9–M16's: both off while a request is out or once decided, on again when the
@@ -59,9 +87,13 @@ export function ReviewActions({
   review,
   onAccepted,
   checked = false,
+  exportError = null,
 }: {
   runId: string;
   review: ReviewState | null;
+  /** The run's `export_error`: a format named in it is listed as unavailable, with the reason
+   * (CRL-230). */
+  exportError?: string | null;
   /** A finished report written elsewhere and checked as it is (CRL-94): nothing to accept or
    * return, so only Download shows. */
   checked?: boolean;
@@ -79,6 +111,7 @@ export function ReviewActions({
   const noteId = useId();
   const countId = useId();
   const whyId = useId();
+  const exportId = useId();
   const blocked = acceptBlocked(marks);
   const busy = send.isPending;
   const freed = rerunFreed(review); // R-M15-4: Return and Accept are offered again
@@ -150,11 +183,29 @@ export function ReviewActions({
       )}
       <Menu label="Download" button="Download ▾">
         {(close) =>
-          downloads(runId, checked).map(([name, href]) => (
-            <a key={href} role="menuitem" href={href} onClick={close}>
-              {name}
-            </a>
-          ))
+          downloads(runId, checked, exportError).map(({ name, href, failure }, i) =>
+            failure ? (
+              // a menu owns only items and groups (WAI-ARIA), so the reason sits in a group
+              // with its item; the item stays focusable, and pressing it does nothing
+              <div key={href} role="group" className="menu-group">
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-disabled="true"
+                  aria-describedby={`${exportId}-${i}`}
+                >
+                  {name}
+                </button>
+                <p className="menu-note" id={`${exportId}-${i}`}>
+                  {failure}
+                </p>
+              </div>
+            ) : (
+              <a key={href} role="menuitem" href={href} onClick={close}>
+                {name}
+              </a>
+            ),
+          )
         }
       </Menu>
       {send.error && !open && !confirming ? <ErrorMessage error={send.error} /> : null}
