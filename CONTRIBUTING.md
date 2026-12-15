@@ -47,6 +47,15 @@ make schema && git status --short schema web/src/api/schema.d.ts   # empty unles
 - Before a release, run `corelata doctor` and `corelata bench --scenarios real` against a real
   model server; the synthetic model cannot produce a real server's failures.
 
+## Changelog fragments
+
+Each change that a user could notice adds one fragment, `changelog.d/<KEY>.md`, named for its
+ticket (for example `changelog.d/CRL-12.md`). It is one line in the style of
+[Keep a Changelog](https://keepachangelog.com/), ending `Ticket: <KEY>`. One fragment per
+ticket: if the ticket needs more than one line, the change is probably two tickets. Never edit
+`CHANGELOG.md` in a feature pull request: the release pull request moves the fragments' lines
+into it and removes the files. Look at the existing files in `changelog.d/` for the style.
+
 ## Developer Certificate of Origin
 
 Every commit needs a `Signed-off-by: Name <email>` line with the same name and email as the
