@@ -39,6 +39,28 @@
   there while every run fits. It has no repair turn and its own outcome mapping: an overflow
   (or llama.cpp's "context size" wording) FAILs, every other backend error WARNs "window not
   checked". A server that lists its window on `/models` is compared, never probed.
+- **R-CRL239-1** (CRL-239, the run-time backstop to R-CRL211-1): every call the server answers
+  records its backend, model, role, the UTF-8 bytes of every message sent and the reported
+  `tokens_in`, whether or not its reply parsed (`llm/agent.PromptSize`); the digest's forked logs
+  merge theirs in document order. At delivery `llm/prompt_cut.prompt_cut_lines` groups them by
+  (backend, model), drops counts that are missing or zero, and flags a plateau: 2+ calls with
+  `est = ceil(bytes / 4)` (`BYTES_PER_TOKEN`) at least 2048 (`FLOOR_TOKENS`), a count at least
+  0.95 of the model's largest (`CAP_BAND` 0.05) and under half of `est` (`CUT_RATIO` 0.5). One line per flagged model, sorted by
+  model then backend, appended after the stages' own degradations and cut to
+  `DEGRADATION_CHARS`. Warm-cache counts vary, so they do not form a plateau within 5% of the
+  top; a cold call then a tiny repair count puts one call at the top. Limits: it fires only at
+  roughly 3.5x or more mismatch (prompts are sized at 2.5 bytes a token, about 0.625 of the
+  window in 4-byte estimates), so `corelata doctor` is the check for the 2x case; and 4 bytes a
+  token over-estimates mostly non-Latin text (Cyrillic or Arabic can tokenize near 7-8 bytes a
+  token), which pushes uncut counts toward the 0.5 line and can raise the line on an uncut
+  server, digest chunks being filled to one budget; `corelata doctor` settles it. Estimating
+  from characters instead is a possible follow-up.
+- **R-CRL239-2** (CRL-239): the prompt sizes stay in the run's in-memory `CallLog.sizes`, never
+  in the trace or `LLMCallRecord` (a bonham-keel type), so `schema/` is unchanged. A restarted
+  run's new execution sees only its own calls. The fakes count prompts as `ceil(UTF-8 bytes /
+  4)` (`synthetic_prompt_tokens`), the same bytes a run sizes, so a default fake never raises
+  the line; `cap_prompt_tokens` (`FakeBackend`, `FakeOpenAIServer`, `corelata fake-openai
+  --cap-prompt-tokens`) reports at most the cap for every request but the window probe.
 - **R-M12-10**: when the delivered iteration's audit degraded, `rules_must_pass` and a closed
   `rules_may_fail` are not scored against an earlier iteration; `compare` adds
   `rules: no audit of the delivered draft (iteration <n> degraded)`, `rules_agree` is `False`

@@ -15,10 +15,11 @@ Markers in source text steer it so tests and demos have something to find:
 - CONFLICT: with a source_summary section in the template (CRL-96), the writer lists every
   source whose text says CONFLICT as conflicting.
 - With an `assumptions` section in the template (CRL-147) the writer adds an assumption claim
-  (ASSUMPTION_CLAIM, citing its first unit) and its entry, whose `if_wrong` is empty while a
-  source says NOIFWRONG and findings are not routed back; with an `indicators` section it gives
-  its key judgment an indicator, unless a source says NOINDICATOR and findings are not routed
-  back.
+  (ASSUMPTION_CLAIM, citing its first unit; ASSUMED_FIGURE_CLAIM, a figure its unit does not
+  give, while a source says ASSUMEDFIGURE, findings or not, CRL-221) and its entry, whose
+  `if_wrong` is empty while a source says NOIFWRONG and findings are not routed back; with an
+  `indicators` section it gives its key judgment an indicator, unless a source says NOINDICATOR
+  and findings are not routed back.
 - With a `hypotheses_matrix` section in the template (CRL-149) the writer finds its fact claims
   consistent with the main judgment and its first fact claim inconsistent with its alternative,
   unless a source says NODISCRIMINATING and findings are not routed back: the alternative then
@@ -36,7 +37,8 @@ otherwise.
 The structurer (CRL-94) makes one claim per sentence and cites every unit that shares at least
 two key terms with it; a sentence no unit shares two terms with stays unsourced. Sentences under
 a heading that names key judgments are the key judgments (all of them when there is no such
-heading, the first sentence); a sentence using a lexicon likelihood term is a judgment.
+heading, the first sentence); a sentence using a lexicon likelihood term is a judgment, and one
+that opens with "Assuming" an assumption (CRL-221).
 A unit marked "suspect" (CRL-137: its text reads as an instruction to an AI system) is cited like
 any other in the first draft; the auditor fails icd203.tc.8 for each claim whose every cited unit
 is suspect, and the writer leaves suspect units uncited once findings are routed back.
@@ -54,7 +56,11 @@ term), else the middle term; a test scripts other answers to spread them.
 
 The window probe (CRL-211) gets its three markers back. `synthetic_window` is the fakes' answer to
 it: a server that counts a prompt's tokens in words and, with `truncate_at`, keeps only its last
-`truncate_at` words, without an error, as Ollama does past its window."""
+`truncate_at` words, without an error, as Ollama does past its window.
+
+Every other prompt is counted realistically (CRL-239): `synthetic_prompt_tokens`, about four
+UTF-8 bytes a token, as English text tokenizes. A fake with `cap_prompt_tokens` reports at most
+that many, as a server that cuts a longer prompt without an error does."""
 
 import math
 import re
@@ -73,6 +79,8 @@ NOCHANGES = "NOCHANGES"
 NOIFWRONG, NOINDICATOR = "NOIFWRONG", "NOINDICATOR"
 NODISCRIMINATING = "NODISCRIMINATING"
 ASSUMPTION_CLAIM = "Synthetic assumption: the sources' reporting is current."
+ASSUMEDFIGURE = "ASSUMEDFIGURE"
+ASSUMED_FIGURE_CLAIM = "Synthetic assumption: the port keeps handling 3,000 containers a day."
 OVERREACH = "OVERREACH"
 FIGUREDRIFT = "FIGUREDRIFT"
 FIGURE_CLAIM = "The source counts 14,800 containers."
@@ -195,7 +203,7 @@ def _writer(p: Payload) -> Payload:
         claims.append(
             {
                 "id": "c97",
-                "text": ASSUMPTION_CLAIM,
+                "text": ASSUMED_FIGURE_CLAIM if ASSUMEDFIGURE in texts else ASSUMPTION_CLAIM,
                 "kind": "assumption",
                 "evidence": [cited[0]["ref"]],
                 "likelihood_term": None,
@@ -323,11 +331,12 @@ def _structurer(p: Payload) -> Payload:
     for i, sentence in enumerate(p["sentences"], start=1):
         words = set(key_terms(sentence))
         found = next((t for t in terms if re.search(rf"\b{t}\b", sentence, re.I)), None)
+        assumed = sentence.startswith("Assuming")
         claims.append(
             {
                 "id": f"c{i}",
                 "text": sentence,
-                "kind": "judgment" if found else "fact",
+                "kind": "judgment" if found else "assumption" if assumed else "fact",
                 "evidence": [ref for ref, have in units if len(words & have) >= 2],
                 "likelihood_term": found,
             }
@@ -569,7 +578,21 @@ def synthetic_rerank(query: str, documents: list[str]) -> list[float]:
     ]
 
 
-def chat_completion(content: str, *, finish_reason: str = "stop") -> dict[str, Any]:
+def synthetic_prompt_tokens(texts: list[str]) -> int:
+    """CRL-239: a prompt's token count as a server reports it, from its messages' texts: about
+    four UTF-8 bytes a token, rounded up."""
+    return math.ceil(sum(len(t.encode("utf-8")) for t in texts) / 4)
+
+
+def capped_prompt_tokens(texts: list[str], cap: int | None) -> int:
+    """`synthetic_prompt_tokens`, at most `cap` when it is set (CRL-239)."""
+    counted = synthetic_prompt_tokens(texts)
+    return counted if cap is None else min(counted, cap)
+
+
+def chat_completion(
+    content: str, *, finish_reason: str = "stop", prompt_tokens: int = 10
+) -> dict[str, Any]:
     return {
         "id": "chatcmpl-fake",
         "object": "chat.completion",
@@ -580,5 +603,5 @@ def chat_completion(content: str, *, finish_reason: str = "stop") -> dict[str, A
                 "finish_reason": finish_reason,
             }
         ],
-        "usage": {"prompt_tokens": 10, "completion_tokens": 10},
+        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 10},
     }

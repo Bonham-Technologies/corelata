@@ -15,6 +15,25 @@ and ICD 206 ship as the base standards pack; you can tune it or replace it.
 Watch the [30-second walkthrough](https://corelata.tech/#demo) or read a
 [sample report](https://corelata.tech/sample/) on [corelata.tech](https://corelata.tech).
 
+## What it reads and writes
+
+Corelata reads these source files (by file extension):
+
+<!-- source-formats -->
+- Documents: Word `.docx`, PDF `.pdf` (scanned pages too, where OCR is switched on), PowerPoint `.pptx`
+- Spreadsheets and data: Excel `.xlsx`, `.csv`, `.json`
+- Web and email: HTML `.html` `.htm` `.xhtml`, saved email `.eml`
+- Text: plain text `.txt`, Markdown `.md` `.markdown`
+<!-- /source-formats -->
+
+Older Office files (`.doc`, `.xls`, `.ppt`, `.rtf`) are refused with a note on what to save them as.
+
+Each report is delivered in these formats, with a trace of the run alongside:
+
+<!-- export-formats -->
+- Word `docx`, PDF `pdf`, Markdown `md`, HTML `html`, and `json` (the report as data)
+<!-- /export-formats -->
+
 ## Requirements
 
 To try it from this repository:
@@ -56,7 +75,8 @@ but say nothing true; point Corelata at a real model server
 - [Trace format](docs/trace-format.md): what each report's trace records.
 - [Design](docs/superpowers/specs/2026-10-12-corelata-v1-design.md) and
   [milestone history](docs/history.md): how Corelata got here, milestone by milestone.
-- [Changelog](CHANGELOG.md): what changed since the last release.
+- [Changelog](CHANGELOG.md): what changed in each release. Changes not yet released are in
+  [`changelog.d/`](changelog.d), one short file per ticket.
 
 ## Development
 

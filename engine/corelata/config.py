@@ -23,8 +23,10 @@ from pydantic import (
     model_validator,
 )
 
+from corelata.groups import group_name_error
 from corelata.ingest.base import MAX_UNITS
 from corelata.ingest.ocr import OcrSettings
+from corelata.product import PRODUCT
 
 CONFIG_ENV = "CORELATA_CONFIG"
 ROLE_NAMES = ("gate", "writer", "conveyor", "auditor", "profiler")
@@ -378,6 +380,26 @@ class IngestConfig(_Strict):
 
 class AuditConfig(_Strict):
     store_llm_io: bool = True
+    # CRL-216: one JSON line per access on the `corelata.audit` logger (corelata.audit_log): who
+    # opened, downloaded and decided on what. `sink: file` appends them to `path`, by default
+    # audit/events.jsonl on the files volume. Operational: config_hash leaves all three out.
+    events: bool = True
+    sink: Literal["stderr", "file"] = "stderr"
+    path: Path | None = None
+
+
+AUDIT_FILE = Path("audit") / "events.jsonl"  # under a local storage.path (CRL-216)
+
+
+def audit_file(cfg: "CorelataConfig") -> Path | None:
+    """Where `audit.sink: file` appends: `audit.path`, else audit/events.jsonl on the files
+    volume; None with S3 storage and no `audit.path` (validate_config refuses that with the
+    file sink)."""
+    if cfg.audit.path is not None:
+        return cfg.audit.path
+    if isinstance(cfg.storage, StorageConfig):
+        return cfg.storage.path / AUDIT_FILE
+    return None
 
 
 class DatabaseConfig(_Strict):
@@ -503,16 +525,54 @@ class AuthConfig(_Strict):
     # requests without it are refused, /api/health excepted. For an API whose address is
     # reachable without the proxy, such as the hosted demo's (copied from Coglossa, M19).
     proxy_secret_env: str | None = None
+    # CRL-214: project groups. With `groups_header` set (trusted_header only), a project that
+    # names groups is read only by callers the proxy puts in one of them, in that header split on
+    # `groups_delimiter`, and by callers in an `admin_groups` group. Unset, every project is open
+    # to every signed-in user, as before. Each leaves the dump at its default, so the
+    # `config_snapshot` of a run is unchanged until they are set.
+    groups_header: str | None = Field(None, exclude_if=lambda v: v is None)
+    groups_delimiter: str = Field(",", exclude_if=lambda v: v == ",")
+    admin_groups: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
 
-    @field_validator("header")
+    @field_validator("header", "groups_header")
     @classmethod
-    def _http_token(cls, value: str) -> str:
-        if not _HTTP_TOKEN.fullmatch(value):
+    def _http_token(cls, value: str | None) -> str | None:
+        if value is not None and not _HTTP_TOKEN.fullmatch(value):
             raise ValueError(
                 "must be an HTTP header name: letters, digits and !#$%&'*+-.^_`|~, without "
                 "spaces (e.g. X-Remote-User)"
             )
         return value
+
+    @field_validator("groups_delimiter")
+    @classmethod
+    def _delimiter(cls, value: str) -> str:
+        if len(value) != 1 or not "!" <= value <= "~":
+            raise ValueError("must be one printable ASCII character, such as , or ;")
+        if value.isalnum() or value == "-":
+            raise ValueError("must be a punctuation character, not a letter, a digit or -")
+        return value
+
+    @model_validator(mode="after")
+    def _project_groups(self) -> "AuthConfig":
+        """Checked whenever a config is built, not only by validate_config (CRL-214)."""
+        if self.groups_header is not None:
+            if self.mode != "trusted_header":
+                raise ValueError(
+                    "groups_header needs auth.mode: trusted_header (with mode: none any client "
+                    "could send the header)"
+                )
+            if self.groups_header.lower() == self.header.lower():
+                raise ValueError("groups_header must differ from auth.header")
+            secret = PRODUCT.header("Proxy-Secret")
+            if self.groups_header.lower() == secret.lower():
+                raise ValueError(f"groups_header must differ from {secret}")
+        elif self.admin_groups:
+            raise ValueError("admin_groups needs groups_header, the header that names them")
+        for name in self.admin_groups:
+            if (error := group_name_error(name, self.groups_delimiter)) is not None:
+                raise ValueError(f"admin_groups: {error}")
+        return self
 
     @field_validator("proxy_secret_env")
     @classmethod
@@ -656,6 +716,13 @@ def validate_config(cfg: CorelataConfig) -> list[ConfigIssue]:
     for var in [cfg.worker.kick_token_env, *cfg.worker.extra_headers_env.values()]:
         if var and not os.environ.get(var):
             add("error", f"worker: environment variable {var} is not set")
+    if cfg.audit.events and cfg.audit.sink == "file" and audit_file(cfg) is None:
+        add(
+            "error",
+            "audit.path: set it for audit.sink: file with S3 storage, which has no files volume",
+        )
+    if cfg.audit.path is not None and cfg.audit.sink != "file":
+        add("warning", "audit.path is set but audit.sink is stderr: nothing is written to it")
     return issues
 
 
@@ -702,6 +769,7 @@ def load_config(path: Path) -> tuple[CorelataConfig, list[ConfigIssue]]:
             ),
             "api": cfg.api.model_copy(update={"web_dir": _resolve(base, cfg.api.web_dir)}),
             "storage": storage,
+            "audit": cfg.audit.model_copy(update={"path": _resolve(base, cfg.audit.path)}),
         }
     )
     issues = validate_config(cfg)
@@ -717,6 +785,8 @@ _OPERATIONAL_SECTIONS = {"database", "storage", "worker", "api", "auth", "integr
 # What is kept of a model's reasoning is no output setting either (CRL-140), nor is whether a
 # reply arrives streamed (CRL-148).
 _HASH_EXCLUDE: dict[str, Any] = {section: True for section in _OPERATIONAL_SECTIONS} | {
+    # the access audit's settings (CRL-216); `store_llm_io` stays, as before
+    "audit": {"events", "sink", "path"},
     "models": {"__all__": {"store_reasoning", "reasoning_max_chars"}},
     "backends": {"__all__": {"stream", "total_timeout_s"}},
 }

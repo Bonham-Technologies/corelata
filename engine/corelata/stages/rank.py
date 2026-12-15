@@ -20,6 +20,7 @@ from corelata.llm.types import Backend, PermanentBackendError, ScoreRequest
 from corelata.schema import Source
 from corelata.schema.ranking import RankingOutput
 from corelata.stages.context import estimate_tokens
+from corelata.stages.together import first_failure, settle
 from corelata.text import key_terms
 
 # BM25's usual constants: term-frequency saturation and length normalisation.
@@ -174,8 +175,8 @@ async def rank_units(
             if tasks:
                 await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
         finally:
-            await _settle(tasks)
-        if (failure := _first_failure(tasks)) is not None:
+            await settle(tasks)
+        if (failure := first_failure(tasks)) is not None:
             raise failure
     except Exception as e:  # noqa: BLE001 - whatever the ranker did, the run goes on (CRL-171)
         return Ranking(
@@ -189,25 +190,3 @@ async def rank_units(
     for batch, task in zip(batches, tasks, strict=True):
         scores.update(zip(batch, task.result(), strict=True))
     return Ranking(model=model_id, kind=kind, method="ranker", scores=scores)
-
-
-async def _settle(tasks: list[asyncio.Task[list[float]]]) -> None:
-    """Cancel the batches still running and wait until every one has ended, through a cancel of
-    the run too, so no request outlives the stage; such a cancel is raised once they have ended."""
-    for task in tasks:
-        task.cancel()
-    cancelled: asyncio.CancelledError | None = None
-    while not all(task.done() for task in tasks):
-        try:
-            await asyncio.wait(tasks)
-        except asyncio.CancelledError as e:
-            cancelled = e
-    if cancelled is not None:
-        raise cancelled
-
-
-def _first_failure(tasks: list[asyncio.Task[list[float]]]) -> BaseException | None:
-    """The error of the first batch in document order that failed, if one did; every task has
-    ended, and those cancelled have none. Every error is read, so none is reported unretrieved."""
-    errors = [t.exception() for t in tasks if not t.cancelled()]
-    return next((e for e in errors if e is not None), None)

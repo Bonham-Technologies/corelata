@@ -409,6 +409,46 @@ def test_the_engine_fails_tc3_and_tc4_whatever_the_auditor_said(house_pack_resol
     assert engine_only_findings(draft, PACK, 0) == []
 
 
+def test_a_second_engine_check_names_no_problem_again(house_pack_resolved):
+    """CRL-231: a check of an edited report runs the engine's checks on the analyst's sentences
+    in the audit and again on the whole report. When the auditor failed icd203.tc.2, tc.3 and
+    tc.4 too, the second pass adds nothing the first already named."""
+    mixed = "We assess with high confidence that it is likely that traffic rises."
+    claims = [
+        {"id": "c1", "text": mixed, "kind": "judgment", "evidence": ["src1/u1"]},
+        {"id": "c2", "text": "f", "kind": "fact", "evidence": ["src1/u1"]},
+        {"id": "c3", "text": "a", "kind": "assumption", "evidence": ["src1/u1"]},
+    ]
+    draft = _body(claims=claims, assumptions=[], indicators=[])
+    rules = ("icd203.tc.2", "icd203.tc.3", "icd203.tc.4")
+    auditor = [_finding(rid, Verdict.FAIL, f"auditor on {rid}") for rid in rules]
+    once = apply_engine_checks(draft, auditor, house_pack_resolved)
+    assert [f.evidence for f in once] == [
+        f"auditor on icd203.tc.2; {ENGINE_CHECK}c1 puts a confidence level and a likelihood in "
+        "one sentence ('high confidence', 'likely')",
+        f"auditor on icd203.tc.3; {ENGINE_CHECK}assumption c3 has no entry in assumptions",
+        f"auditor on icd203.tc.4; {ENGINE_CHECK}key judgment 1 (moderate confidence) has no "
+        "indicator that would move it",
+    ]
+    assert apply_engine_checks(draft, once, house_pack_resolved) == once
+    # a problem the first pass did not see is still added
+    worse = _body(
+        claims=claims,
+        assumptions=[],
+        indicators=[],
+        key_judgments=[
+            {"text": "k1", "confidence": "moderate", "claim_ids": ["c1"]},
+            {"text": "k2", "confidence": "low", "claim_ids": ["c2"]},
+        ],
+    )
+    tc4 = apply_engine_checks(worse, once, house_pack_resolved)[2]
+    assert tc4.evidence == (
+        f"{once[2].evidence}; {ENGINE_CHECK}key judgment 2 (low confidence) has no indicator "
+        "that would move it"
+    )
+    assert tc4.claim_ids == ["c1", "c2"]
+
+
 async def test_a_run_with_an_assumption_and_no_if_wrong_fails_tc3_then_fixes_it(run, house):
     """Criterion 2: the synthetic writer leaves `if_wrong` empty while a source says NOIFWRONG;
     the engine fails icd203.tc.3 though the auditor passes it, and one revision clears it."""

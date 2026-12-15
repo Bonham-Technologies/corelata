@@ -82,7 +82,7 @@ export function ProcessTab({ runId }: { runId: string }) {
         </tbody>
       </table>
       <PriorReports reports={summary.prior_reports} />
-      <RankedPassages ranking={summary.ranking} />
+      <RankedPassages ranking={summary.ranking} sources={summary.sources} />
       <LikelihoodProbeTable probe={summary.likelihood_probe} />
       <h3>Drafts</h3>
       <ol aria-label="Drafts">

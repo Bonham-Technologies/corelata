@@ -598,6 +598,16 @@ earlier version still reads at iteration 0 only. The auditor's payload lists `ru
 `auditor/v6` with its input sentences in that order. Every earlier version renders byte for byte
 as before (R-CRL206-1 to 3, `docs/crl-206-followups.md`).
 
+CRL-247 amendment (cache-friendly order for the conveyor, and for every role under `json_object`
+and `none`): a server that does not enforce the schema gets it spelled out after the input, at the
+end of the user message, not at the end of the system prompt (`llm/agent.request_messages`, which
+`corelata doctor`'s probes share), so the auditor's by-rule schema, whose `UnitRef` and `ClaimId`
+enums name the draft's cited units and claims, no longer splits two audit passes inside the system
+prompt. The conveyor's payload lists `template`, `rules` and `tone` before `draft`, `findings` and
+`iteration`, and `conveyor/v6` is `conveyor/v5` with its input sentence in that order and its
+findings paragraph shown on every pass ("if any"), so it renders the same on every pass of a run.
+Every earlier conveyor version renders byte for byte as before.
+
 CRL-145 amendment (claim verification): `roles.verifier` (optional, unset by default) adds a
 role that reads one claim and the units it cites (with their quotes when `evidence_quotes` is on)
 and returns `ClaimSupport{verdict: supported | partly | not_supported, reason}`; it cannot edit.
@@ -721,7 +731,10 @@ the review screen's Claims tab; a check run records the same. By default it is a
 an engine check routed to the writer, for each claim with such a value (`engine check: figure not
 in cited evidence: 14,800 (c3)`), on a degraded audit too; the loop sends the draft back as for
 any engine finding, within `pipeline.max_iterations`. Soft values never fail a rule: every value
-of a `judgment` claim, and `derived_values`, a number the claim works out from two of its
+of a `judgment` claim, every value of an `assumption` claim (CRL-221: an assumption may state its
+own premise; the check cannot tell a premise from a misread figure, so a value its evidence does
+not give, or gives differently, is recorded with `assumption: true` and worded softly for the
+reviewer, never sent back to the writer), and `derived_values`, a number the claim works out from two of its
 evidence's figures (sum, difference, ratio as a percent, percent change) at the precision it
 writes, when the claim names the arithmetic ("fewer", "rose", "total", "percent", ...). The
 writer and auditor are sent nothing new, so their requests are unchanged.
@@ -805,7 +818,7 @@ veraPDF under both flavours (`make pdf-validate`).
 - `GET /packs`, `GET /packs/{name}/resolved?profile=`, `GET /packs/{name}/validate`
 - `GET /system/doctor`, `GET /api/openapi.json` (behind auth)
 
-Auth: `none` or `trusted_header` (`X-Remote-User`), as Coglossa. The API never calls models except `doctor`.
+Auth: `none` or `trusted_header` (`X-Remote-User`), as Coglossa; with `trusted_header`, project groups (CRL-214, below) may restrict who reads each project. The API never calls models except `doctor`.
 
 M4a amendments: every route is mounted under `/api` (`/api/projects`, …), as in Coglossa, so the
 SPA owns every other path. Added: `GET /api/system/info` (version, auth mode, caller, whether the
@@ -885,9 +898,23 @@ text, in the coverage's order. A run or source with no recorded coverage is a 40
 route names a list that does not exist, whatever the run's state. The engine computes the
 coverage at delivery with no model call (`docs/trace-format.md`, "Source coverage").
 
+CRL-214 amendment (project groups): with `auth.groups_header` set (`trusted_header` only), a
+project may name groups, and only a caller whose proxy-set groups header (split on
+`auth.groups_delimiter`, default `,`) names one of them, or one of `auth.admin_groups`, reads it.
+A project with none is open to every signed-in user, and every project existing before the
+setting is such a project (`project.groups`, migration 0014, add-only). Every route that names a
+project, source, run, report, trace, claim, mark, event stream or discovery, by path, query or
+body id, answers a caller who cannot read the project exactly as it answers an unknown id (404,
+the same text), before anything else the route checks; `GET /projects` leaves the project out.
+`POST /projects` takes `groups` (only the caller's own unless they are an admin; 422 while the
+setting is unset) and `ProjectView` carries them; `corelata project-groups` sets them for the
+operator. The checks sit in the API (`corelata_api/access.py`); the CLI is the operator's and is
+never filtered. A missing groups header means no groups, not 401. Unset, no route reads the
+header or looks an id up for it, and every answer is as before. Rulings: `docs/crl-214-followups.md`.
+
 ### §10.2 CLI
 
-`corelata ingest`, `discover`, `run`, `report`, `trace`, `review`, `pack validate|show|diff`, `profile extract`, `doctor`, `fake-openai`, `migrate`, `worker`. `corelata run` can execute in-process without Postgres for M1 (results written to a directory), and against the database from M3. With `--project NAME` (M3) `run` and `discover` ingest their inputs into the project and queue the work; `ingest`, `status`, `cancel`, `review`, `export`, `migrate`, `worker` and `doctor` complete the queued surface. `sources`, `delete-source` and `delete-project` (CRL-125) let an operator remove a source added by mistake, or a project; the web app and the API have no delete.
+`corelata ingest`, `discover`, `run`, `report`, `trace`, `review`, `pack validate|show|diff`, `profile extract`, `doctor`, `fake-openai`, `migrate`, `worker`. `corelata run` can execute in-process without Postgres for M1 (results written to a directory), and against the database from M3. With `--project NAME` (M3) `run` and `discover` ingest their inputs into the project and queue the work; `ingest`, `status`, `cancel`, `review`, `export`, `migrate`, `worker` and `doctor` complete the queued surface. `sources`, `delete-source` and `delete-project` (CRL-125) let an operator remove a source added by mistake, or a project; the web app and the API have no delete. `project-groups PROJECT [--set GROUP ... | --clear]` (CRL-214) prints, sets or clears the groups a project is restricted to.
 
 M12 amendment (CRL-27): `doctor`'s backend check reports how many models the server serves and,
 for each configured model on that backend, whether it is served; a missing model's fix names up
@@ -922,7 +949,12 @@ configured window carries fresh start, middle and end markers and asks for them 
 the stages' request builder with its own `max_tokens` (R-CRL211-1, `docs/m12-followups.md`); a
 missing marker with a low or absent prompt token count FAILs with the fix per server, one with
 about the whole prompt counted WARNs, an overflow FAILs, and any other error WARNs that the
-window was not checked. A run does not yet compare the counts it gets back (CRL-239).
+window was not checked. A run also compares the counts it gets back (CRL-239): at delivery, a
+model with two or more prompts estimated at 2048 tokens or more (4 bytes a token) whose reported
+counts sit within 5% of its largest count and under half their estimate gets one degradation
+line, `prompt cut by the model server: <model> ...` (R-CRL239-1, `docs/trace-format.md`). It
+fires only at a mismatch of roughly 3.5x or more, so the doctor's window check stays the check for
+the 2x case.
 
 ### §10.3 Web
 
@@ -1042,7 +1074,7 @@ database: {url_env: CORELATA_DATABASE_URL}
 storage: {kind: local, path: /data/files}
 worker: {concurrency: 2, stalled_after_s: 900, job_retention_days: 30, discovery_deadline_s: 600, discovery_start_deadline_s: 3600}
 api: {max_upload_mb: 200, progress_poll_s: 1.0, render_cache_mb: 64, web_dir: /app/web}
-auth: {mode: trusted_header, header: X-Remote-User}
+auth: {mode: trusted_header, header: X-Remote-User}   # CRL-214: groups_header, groups_delimiter, admin_groups
 integrations:
   coglossa: {base_url: http://coglossa-api:8080, api_key_env: CORELATA_COGLOSSA_KEY}   # optional
 ```
@@ -1185,7 +1217,9 @@ M6 may slip past the first customer deployment.
   ordering it: the engine sets the banner to the most restrictive marking of the run's sources,
   the earlier reports the writer reads and, on a return's rerun, the returned report (§6.4). Still out of scope: portion marks (CRL-169
   phase 2), derivative-classification reasoning, and combining dissemination controls.
-- User management, billing, cost estimation.
+- User management, billing, cost estimation. Narrowed by CRL-214 (owner's approval, 2026-12-10):
+  project groups read from the sign-in proxy's header restrict who reads a project (§10.1); Corelata
+  still stores no users, passwords, roles or per-user grants.
 - Live collection or search.
 - Bundled models.
 - ~~Extraction of the shared Coglossa/Corelata foundation package (after both products are
