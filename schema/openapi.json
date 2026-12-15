@@ -1532,7 +1532,7 @@
                 "type": "null"
               }
             ],
-            "description": "Its score; absent when the run had no ranker",
+            "description": "Its score; absent when the run had no ranker or the ranking did not score it",
             "title": "Score"
           },
           "text": {
