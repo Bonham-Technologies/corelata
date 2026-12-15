@@ -1071,6 +1071,8 @@ export interface components {
             high: number;
             /** Low */
             low: number;
+            /** Synonyms */
+            synonyms?: string[];
             /** Term */
             term: string;
         };

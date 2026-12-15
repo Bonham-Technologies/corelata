@@ -1,0 +1,15 @@
+# The same single report product as the ICD 203 base pack: only the standards change.
+section_order:
+  - title
+  - handling_marking
+  - key_judgments
+  - scope_note
+  - sources
+  - source_summary
+  - analysis
+  - alternatives
+  - gaps_and_indicators
+key_judgments: { min: 1, max: 5 }
+analysis_max_words: 1200
+alternatives_required_unless_all_high: true
+gaps_required: true

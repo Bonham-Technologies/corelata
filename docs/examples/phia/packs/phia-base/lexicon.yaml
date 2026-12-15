@@ -1,0 +1,85 @@
+# The PHIA Probability Yardstick, from Explaining Uncertainty in UK Intelligence Assessment
+# (published 24 March 2025):
+# https://www.gov.uk/government/publications/explaining-uncertainty-in-uk-intelligence-assessment/explaining-uncertainty-in-uk-intelligence-assessment
+#   >0% - ≈5%: Remote Chance          ≈10% - ≈20%: Highly Unlikely   ≈25% - ≈35%: Unlikely
+#   ≈40% - <50%: Realistic Possibility ≈55% - ≈75%: Likely or Probable
+#   ≈80% - ≈90%: Highly Likely         ≈95% - <100%: Almost Certain
+# The bands leave gaps between them, as the Yardstick does, and "Likely or Probable" is one band
+# with two accepted terms: `likely` is the term a claim records, `probable` another word for it.
+likelihood:
+  - { term: remote chance, low: 0, high: 5 }
+  - { term: highly unlikely, low: 10, high: 20 }
+  - { term: unlikely, low: 25, high: 35 }
+  - { term: realistic possibility, low: 40, high: 50 }
+  - { term: likely, low: 55, high: 75, synonyms: [probable] }
+  - { term: highly likely, low: 80, high: 90 }
+  - { term: almost certain, low: 95, high: 100 }
+# The Analytical Confidence Rating's three ratings. The definitions are this example's wording,
+# not PHIA's: the published framework names the ratings and the three categories a rating weighs
+# (Information Base, Analytical Rigour, Complexity & Volatility) but does not define each level.
+confidence_definitions:
+  high: >
+    The information base is strong and corroborated, the analysis is rigorous, and the topic is
+    stable enough that the judgement is unlikely to change soon.
+  moderate: >
+    The information base, the analytical rigour or the topic's stability has a limitation that
+    could change the judgement; the supporting statement names it.
+  low: >
+    The information base is thin or unreliable, or the topic is complex or volatile, so the
+    judgement could change readily; the supporting statement names what would raise confidence.
+source_descriptors:
+  - open-source report
+  - open-source media article
+  - official government publication
+  - commercial database record
+  - social media post
+  - translated document
+  - technical data extract
+  - analyst-provided material
+handling_markings:
+  - OFFICIAL
+source_access:
+  - direct
+  - indirect
+  - unknown
+# What the engine checks a judgement's wording against (corelata.wording). Matching ignores case,
+# takes whole words and the longest listed phrase, and lets a term, a synonym or an alternate
+# match its adverb ("probably"). The model is not sent these lists.
+likelihood_alternates:  # estimative terms of other scales, chiefly ICD 203's, not on the Yardstick
+  - almost no chance
+  - very unlikely
+  - roughly even chance
+  - roughly even odds
+  - very likely
+  - nearly certain
+  - highly improbable
+  - improbable
+  - highly probable
+  - remote possibility
+unlisted_probability_words:  # estimative wording on no scale
+  - possibly
+  - possible that
+  - perhaps
+  - maybe
+  - conceivably
+  - presumably
+  - plausibly
+  - doubtful
+  - certainly
+  - definitely
+  - undoubtedly
+  - in all likelihood
+  - chances are
+  - odds are
+  - even chance
+  - fifty-fifty
+  - good chance
+  - real chance
+  - fair chance
+  - slight chance
+  - strong chance
+  - may well
+  - might well
+  - could well
+# No confidence_phrases: the PHIA standards do not forbid a confidence rating and a likelihood in
+# one sentence, as ICD 203 D.6.e(2)(b) does, so the engine does not check for it under this pack.

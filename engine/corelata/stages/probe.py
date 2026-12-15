@@ -74,7 +74,7 @@ def probe_judgments(draft: ReportBody, lexicon: Lexicon) -> list[tuple[int, str,
     for n, kj in enumerate(draft.key_judgments, start=1):
         cited = [claims[cid] for cid in kj.claim_ids if cid in claims]
         refs = list(dict.fromkeys(r for c in cited for r in c.evidence))
-        found = [f.phrase for f in check.find(kj.text) if f.kind is WordKind.TERM]
+        found = [f.band for f in check.find(kj.text) if f.kind is WordKind.TERM]
         if found:
             text, term = kj.text, spelled[found[0]]
         else:

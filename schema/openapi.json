@@ -1265,6 +1265,13 @@
             "title": "Low",
             "type": "integer"
           },
+          "synonyms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Synonyms",
+            "type": "array"
+          },
           "term": {
             "title": "Term",
             "type": "string"
