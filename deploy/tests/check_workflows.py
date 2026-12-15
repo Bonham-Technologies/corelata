@@ -25,6 +25,9 @@
   these jobs installs from, cannot fail `apt-get update` (CRL-244).
 - The operator guide's section 3 names exactly the assets release.yml publishes, so an operator
   checking a download before carrying it into an air gap knows every file (CRL-188).
+- No test script under deploy/tests that sets `pipefail` pipes into `grep -q`: grep stops reading
+  at its first match, the writer can then die of SIGPIPE, and pipefail turns that match into a
+  failure on long output. Such a check greps a file or a here-string instead (CRL-257).
 
 Reads the workflow files as text, so it needs nothing beyond Python's standard library."""
 
@@ -36,6 +39,8 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 CHECKED = ("ci.yml", "hosted.yml", "release.yml")
 BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
 MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
+TEST_SCRIPTS = Path(__file__).resolve().parent
+PIPE_INTO_QUIET_GREP = re.compile(r"\|\s*grep\s+-[A-Za-z]*q")
 GUIDE = Path(__file__).resolve().parents[2] / "docs" / "operator-guide.md"
 VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
 # The release gate's query and its pick of the newest GitHub Actions ci-status run (CRL-191).
@@ -308,8 +313,25 @@ def check_release_docs(lines: list[str]) -> list[str]:
     return errors
 
 
+def check_script_pipes(scripts: list[Path]) -> list[str]:
+    """Name each line of a `pipefail` script that pipes into `grep -q` (CRL-257)."""
+    errors = []
+    for script in scripts:
+        lines = script.read_text().splitlines()
+        if not any(re.match(r"\s*set -\w*o pipefail", line) for line in lines):
+            continue
+        for number, line in enumerate(lines, 1):
+            if not line.lstrip().startswith("#") and PIPE_INTO_QUIET_GREP.search(line):
+                errors.append(
+                    f"deploy/tests/{script.name}:{number} pipes into grep -q under pipefail; "
+                    "grep a file or a here-string instead"
+                )
+    return errors
+
+
 def main() -> None:
     errors = [e for name in CHECKED for e in check(name)]
+    errors += check_script_pipes(sorted(TEST_SCRIPTS.glob("*.sh")))
     for e in errors:
         print(f"check_workflows: {e}", file=sys.stderr)
     if errors:
