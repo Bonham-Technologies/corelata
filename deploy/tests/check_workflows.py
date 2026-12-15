@@ -25,7 +25,8 @@
   these jobs installs from, cannot fail `apt-get update` (CRL-244).
 - The operator guide's section 3 names exactly the assets release.yml publishes, so an operator
   checking a download before carrying it into an air gap knows every file (CRL-188).
-- The airgap job installs the bundle under Docker, then the same bundle under Podman (CRL-215).
+- The airgap job installs the bundle under Docker, then the same bundle under Podman (CRL-215),
+  and an empty bundle path fails that step instead of letting the Podman test build its own.
 - No test script under deploy/tests that sets `pipefail` pipes into `grep -q`: grep stops reading
   at its first match, the writer can then die of SIGPIPE, and pipefail turns that match into a
   failure on long output. Such a check greps a file or a here-string instead (CRL-257).
@@ -256,6 +257,8 @@ def check_airgap_engines(lines: list[str]) -> list[str]:
         return ["ci.yml: the airgap job must run `make airgap-test`, then `make airgap-podman-test` (CRL-215)"]
     if "AIRGAP_KEEP_BUNDLE=" not in code[docker] or "BUNDLE=" not in code[podman]:
         return ["ci.yml: the Podman air-gap test must reuse the bundle airgap-test kept (CRL-215)"]
+    if not any('test -n "$BUNDLE"' in line for line in code[docker + 1 : podman]):
+        return ['ci.yml: the Podman air-gap step must fail on an empty bundle path (`test -n "$BUNDLE"`) (CRL-215)']
     return []
 
 
