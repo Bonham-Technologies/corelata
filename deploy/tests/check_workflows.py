@@ -40,7 +40,12 @@ CHECKED = ("ci.yml", "hosted.yml", "release.yml")
 BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
 MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
 TEST_SCRIPTS = Path(__file__).resolve().parent
-PIPE_INTO_QUIET_GREP = re.compile(r"\|\s*grep\s+-[A-Za-z]*q")
+# A pipe (`|` or `|&`, not `||`) into grep, with the option words that follow it.
+PIPE_INTO_GREP = re.compile(r"(?<!\|)\|(?!\|)&?\s*grep((?:\s+-\S+)*)")
+# Quoted strings and comments, blanked before looking for a pipe, so a die message or a
+# comment that names `| grep -q` is not one.
+SHELL_STRING_OR_COMMENT = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|(?:^|(?<=\s))#.*")
+SETS_PIPEFAIL = re.compile(r"\s*set\s[^#]*-\w*o\s+pipefail\b")
 GUIDE = Path(__file__).resolve().parents[2] / "docs" / "operator-guide.md"
 VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
 # The release gate's query and its pick of the newest GitHub Actions ci-status run (CRL-191).
@@ -313,15 +318,25 @@ def check_release_docs(lines: list[str]) -> list[str]:
     return errors
 
 
+def pipes_into_quiet_grep(line: str) -> bool:
+    """Whether a shell line pipes into `grep -q`, `-iq`, `-i -q` or `--quiet`/`--silent`."""
+    code = SHELL_STRING_OR_COMMENT.sub("''", line)
+    for match in PIPE_INTO_GREP.finditer(code):
+        for word in match.group(1).split():
+            if word in ("--quiet", "--silent") or (word[1:2] != "-" and "q" in word[1:]):
+                return True
+    return False
+
+
 def check_script_pipes(scripts: list[Path]) -> list[str]:
     """Name each line of a `pipefail` script that pipes into `grep -q` (CRL-257)."""
     errors = []
     for script in scripts:
         lines = script.read_text().splitlines()
-        if not any(re.match(r"\s*set -\w*o pipefail", line) for line in lines):
+        if not any(SETS_PIPEFAIL.match(line) for line in lines):
             continue
         for number, line in enumerate(lines, 1):
-            if not line.lstrip().startswith("#") and PIPE_INTO_QUIET_GREP.search(line):
+            if pipes_into_quiet_grep(line):
                 errors.append(
                     f"deploy/tests/{script.name}:{number} pipes into grep -q under pipefail; "
                     "grep a file or a here-string instead"
