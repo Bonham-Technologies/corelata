@@ -174,7 +174,7 @@ echo "ok - stop, database, files, up happen once and in that order"
 
 # The files step for real, on a directory standing in for the files volume (CRL-252): the access
 # audit's audit/ is neither deleted nor overwritten; everything else is replaced by the archive.
-if ! tar --version 2>/dev/null | head -n1 | grep -q "GNU tar"; then
+if ! grep -q "GNU tar" <<<"$(tar --version 2>/dev/null | head -n1)"; then
   echo "skip - the files-step cases need GNU tar (the image's tar); this tar is: $(tar --version 2>&1 | head -n1)"
 else
   vol="$work/vol"
