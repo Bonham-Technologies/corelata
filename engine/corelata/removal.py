@@ -383,15 +383,18 @@ def audit_event(
 
 
 @contextlib.asynccontextmanager
-async def _audited(action: str, source: uuid.UUID | None = None) -> AsyncIterator[_Progress]:
+async def _audited(
+    action: str, expected: Removal | None, source: uuid.UUID | None = None
+) -> AsyncIterator[_Progress]:
     """Yield the removal's progress; on a failure, write the failure's audit line (if any file
-    was touched) and its access-audit event, and re-raise."""
+    was touched) and its access-audit event, and re-raise. A removal refused before its rows
+    went (under the lock) names the project and source of the plan the operator confirmed."""
     progress = _Progress()
     try:
         yield progress
     except BaseException as e:
         _audit_failure(progress, e)
-        audit_event(action, failure_outcome(e), progress.removal, source=source)
+        audit_event(action, failure_outcome(e), progress.removal or expected, source=source)
         raise
 
 
@@ -406,7 +409,7 @@ async def delete_source(
     """Delete the source as the module says. `expected`: the plan the operator confirmed; if
     what would go differs from it now, nothing is deleted (ConflictError)."""
     async with (
-        _audited(SOURCE_ACTION, source_id) as progress,
+        _audited(SOURCE_ACTION, expected, source_id) as progress,
         _lost_a_lock(),
         db.session() as s,
         s.begin(),
@@ -428,7 +431,12 @@ async def delete_project(
     db: Database, storage: Storage, name: str, *, expected: Removal | None = None
 ) -> Removal:
     """Delete the project and everything in it, as the module says."""
-    async with _audited(PROJECT_ACTION) as progress, _lost_a_lock(), db.session() as s, s.begin():
+    async with (
+        _audited(PROJECT_ACTION, expected) as progress,
+        _lost_a_lock(),
+        db.session() as s,
+        s.begin(),
+    ):
         project = await runs.find_project(s, name)
         await _lock_project(s, project.id)
         removal = await _project_removal(s, project)

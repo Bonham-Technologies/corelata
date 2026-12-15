@@ -10,6 +10,7 @@ import pytest
 import yaml
 from docx import Document
 
+from corelata import removal, service
 from corelata.cli import main
 from corelata.cli_ops import _since
 from corelata.exports import FINDINGS_SHEET, OUTPUT_FILES
@@ -686,6 +687,42 @@ def test_removals_are_access_audit_events_with_their_outcome(setup, capsys, tmp_
         ("cli", "project.remove", "not_found", None, None),
     ]
     assert _events(events)[3]["runs"] == 1
+
+
+def test_a_removal_refused_under_the_lock_names_its_project(
+    setup, capsys, tmp_path, pg_url, monkeypatch
+):
+    """CRL-216: a removal the check refuses again under the lock, after the operator confirmed
+    it and before any row went, is recorded with the confirmed plan's project and source."""
+    config, doc = setup
+    events = tmp_path / "audit.jsonl"
+    _audit_config(config, events)
+    args = ["--config", str(config)]
+    [source_id] = _cli(capsys, "ingest", str(doc), "--project", "p", *args)[1].split()
+    with psycopg.connect(pg_url) as conn:
+        [(project_id,)] = conn.execute("SELECT id FROM project").fetchall()
+    real_check = removal.check
+    calls: list[int] = []
+
+    def check_then_refuse(found, **kwargs) -> None:
+        calls.append(1)
+        if len(calls) > 1:  # the check under the lock: something changed meanwhile
+            raise service.ConflictError("a run started meanwhile")
+        real_check(found, **kwargs)
+
+    monkeypatch.setattr(removal, "check", check_then_refuse)
+    code, _, err = _cli(capsys, "delete-project", "p", "--yes", *args)
+    assert code == 2 and "a run started meanwhile" in err
+    calls.clear()
+    code, _, err = _cli(capsys, "delete-source", source_id, "--yes", *args)
+    assert code == 2 and "a run started meanwhile" in err
+    seen = [(e["action"], e["outcome"], e["project"], e["source"]) for e in _events(events)]
+    assert seen == [
+        ("project.remove", "refused", str(project_id), None),
+        ("source.remove", "refused", str(project_id), source_id),
+    ]
+    with psycopg.connect(pg_url) as conn:
+        assert conn.execute("SELECT count(*) FROM source").fetchone() == (1,)
 
 
 def test_audit_prints_the_file_sinks_events(setup, capsys, tmp_path, pg_url):
