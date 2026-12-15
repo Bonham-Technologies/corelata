@@ -7,6 +7,7 @@ from corelata.service import ConflictError
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field
 
+from corelata_api.audit import AuditNote
 from corelata_api.auth import User
 from corelata_api.context import Ctx
 from corelata_api.routes.projects import ADDED_RESPONSES, SourceView, added_views
@@ -22,7 +23,12 @@ class FromCoglossa(BaseModel):
     "/projects/{project_id}/sources/from-coglossa", status_code=201, responses=ADDED_RESPONSES
 )
 async def source_from_coglossa(
-    project_id: uuid.UUID, body: FromCoglossa, ctx: Ctx, user: User, response: Response
+    project_id: uuid.UUID,
+    body: FromCoglossa,
+    ctx: Ctx,
+    user: User,
+    response: Response,
+    audit: AuditNote,
 ) -> list[SourceView]:
     """Fetch the run's export from Coglossa and add it like an uploaded export: the translation
     and, when it has one, its guide; 200 with those when the project has that export already
@@ -40,4 +46,4 @@ async def source_from_coglossa(
         coglossa_export=True,
         max_units=ctx.cfg.ingest.max_units_per_source,
     )
-    return await added_views(ctx, project_id, added, response)
+    return await added_views(ctx, project_id, added, response, audit)
