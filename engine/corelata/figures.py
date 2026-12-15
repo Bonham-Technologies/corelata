@@ -24,7 +24,10 @@ hyphen that follows a letter (COVID-19), or, in a claim, after a label word (sec
 read only there: "two sources agree" is no figure in a claim, "Six trains" is one in evidence.
 
 Soft values never fail a rule and are worded more gently on the Claims tab: every unmatched value
-of a `judgment` claim, and `derived` values, a number the claim works out from two of its
+of a `judgment` claim, every unmatched value of an `assumption` claim (CRL-221: an assumption may
+state its own premise, "assuming throughput stays near 3,000 a day", and a value at odds with its
+evidence is recorded for the reviewer like any other, since the check cannot tell a premise from
+a misread figure), and `derived` values, a number the claim works out from two of its
 evidence's numbers (sum, difference, ratio as a percent, percent change) at the precision it
 writes, when the claim says so with a word such as "fewer", "rose", "total" or "percent"."""
 
@@ -379,6 +382,7 @@ def check_claim(
         unmatched_values=unmatched,
         derived_values=derived,
         judgment=claim.kind is ClaimKind.JUDGMENT,
+        assumption=claim.kind is ClaimKind.ASSUMPTION,
     )
 
 
@@ -391,11 +395,11 @@ def figure_checks(draft: ReportBody, index: UnitIndex) -> list[FigureCheck]:
 
 def figure_problems(checks: list[FigureCheck]) -> dict[str, list[str]]:
     """With the profile's `figure_check: fail`, the engine's `icd203.tc.8` evidence for each
-    claim with a figure that is neither soft nor derived: "figure not in cited evidence: 14,800
-    (c3)"."""
+    claim with a figure that is neither soft (a judgment's or an assumption's) nor derived:
+    "figure not in cited evidence: 14,800 (c3)"."""
     out: dict[str, list[str]] = {}
     for c in checks:
         hard = [v for v in c.unmatched_values if v not in c.derived_values]
-        if hard and not c.judgment:
+        if hard and not (c.judgment or c.assumption):
             out[c.claim_id] = [f"figure not in cited evidence: {', '.join(hard)} ({c.claim_id})"]
     return out
