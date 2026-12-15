@@ -904,6 +904,12 @@ _CLIP_PATHS = frozenset({"clip-path", "-webkit-clip-path"})
 _BOX_SAMPLES = _PERCENT_SAMPLES[1:]
 _SIDES = ((0, 0, 0, 0), (0, 1, 0, 1), (0, 1, 2, 1), (0, 1, 2, 3))  # `inset()`'s 1 to 4 offsets
 _POLYGON_OPTIONS = frozenset({"nonzero", "evenodd", "round"})
+# What `auto` stands for in `rect()`, edge by edge: top, right, bottom, left.
+_PERCENT_AUTO = tuple(Token("percentage", "", n) for n in (0.0, 100.0, 100.0, 0.0))
+_RECTANGLES = frozenset({"inset", "rect", "xywh"})
+# Shapes Corelata does not work out, read as hiding like any value it cannot work out: an SVG
+# `<clipPath>` (`url()`) can be empty, and so can a path.
+_UNWORKED_SHAPES = frozenset({"url", "path", "shape"})
 # A polygon is checked at a few boxes, each its (width, height, px per `1vw`, line height as a
 # multiple of the font size), every one of them varied at once: points on one line whatever the
 # box are on one line at each, and a polygon whose points meet a line only for some boxes is
@@ -1021,22 +1027,56 @@ def _lengths(
     return measured
 
 
-def _empty_inset(content: list[Value], font_px: float, root_px: float) -> bool:
-    """`inset()` whose opposite offsets add up to the whole box, on either axis."""
-    rounded = [k for k, v in enumerate(content) if _is(v, "ident") and lower(v.text) == "round"]
-    offsets = content[: rounded[0]] if rounded else content
-    if not 1 <= len(offsets) <= 4:
-        return False
-    # One to four offsets, as `margin` takes them: top, right, bottom, left.
-    sides = [offsets[k] for k in _SIDES[len(offsets) - 1]]
-    measured = _lengths(sides, font_px, root_px)
+def _before_round(content: list[Value]) -> list[Value]:
+    """A shape's values before its `round <border-radius>`, which leaves its area as it is."""
+    for k, v in enumerate(content):
+        if _is(v, "ident") and lower(v.text) == "round":
+            return content[:k]
+    return content
+
+
+def _no_area(edges: list[Value], font_px: float, root_px: float, kind: str) -> bool:
+    """A rectangle that leaves no area of the box, for every box sampled: empty, or lying
+    outside the box. It is given as `inset()`'s offsets (top, right, bottom and left, each from
+    its own edge), `rect()`'s edges (top and bottom from the top, right and left from the left)
+    or `xywh()`'s x, y, width and height. A value Corelata cannot work out hides."""
+    measured = _lengths(edges, font_px, root_px)
     if measured is None:
         return False
     if any(isnan(v) for _, values in measured for v in values):
         return True
-    vertical = all(top + bottom >= base.percent_of for base, (top, _, bottom, _) in measured)
-    across = all(right + left >= base.percent_of for base, (_, right, _, left) in measured)
-    return vertical or across
+    for base, (a, b, c, d) in measured:
+        box = base.percent_of
+        if kind == "inset":
+            top, right, bottom, left = a, box - b, box - c, d
+        elif kind == "rect":
+            top, right, bottom, left = a, b, c, d
+        else:
+            top, right, bottom, left = b, a + c, b + d, a
+        if min(bottom, box) > max(top, 0.0) and min(right, box) > max(left, 0.0):
+            return False
+    return True
+
+
+def _empty_rectangle(block: Block, font_px: float, root_px: float) -> bool:
+    """`inset()`, `rect()` or `xywh()` that leaves no area of the box."""
+    values = _before_round(_parts(block.content))
+    if block.name == "inset":
+        if not 1 <= len(values) <= 4:
+            return False
+        # One to four offsets, as `margin` takes them: top, right, bottom, left.
+        return _no_area([values[k] for k in _SIDES[len(values) - 1]], font_px, root_px, "inset")
+    if len(values) != 4:
+        return False
+    if block.name == "rect":  # `auto` is the box's own edge
+        edges = [
+            _PERCENT_AUTO[k] if _is(v, "ident") and lower(v.text) == "auto" else v
+            for k, v in enumerate(values)
+        ]
+        return _no_area(edges, font_px, root_px, "rect")
+    if any(isinstance(v, Token) and v.number < 0 for v in values[2:]):
+        return False  # a negative width or height, which CSS drops
+    return _no_area(values, font_px, root_px, "xywh")
 
 
 def _zero_radii(content: list[Value], font_px: float, root_px: float, count: int) -> bool:
@@ -1090,15 +1130,20 @@ def _empty_polygon(block: Block, font_px: float, root_px: float) -> bool:
 
 
 def _clips_everything(parts: list[Value], font_px: float, root_px: float) -> bool:
-    """A `clip-path` basic shape that leaves no area: `inset()` whose opposite offsets cover the
-    box, `circle()` or `ellipse()` with a zero radius, or a `polygon()` whose points lie on one
-    line. `path()`, `rect()`, `xywh()`, `shape()` and `url()` are not worked out."""
+    """A `clip-path` basic shape that leaves no area of the box: `inset()`, `rect()` or `xywh()`
+    that is empty or outside the box, `circle()` or `ellipse()` with a zero radius, or a
+    `polygon()` whose points lie on one line. `url()`, `path()` and `shape()` are not worked
+    out, so they hide."""
     for part in parts:
+        if _is(part, "url"):
+            return True
         if not (isinstance(part, Block) and part.kind == "function"):
             continue
+        if part.name in _UNWORKED_SHAPES:
+            return True
+        if part.name in _RECTANGLES:
+            return _empty_rectangle(part, font_px, root_px)
         content = _parts(part.content)
-        if part.name == "inset":
-            return _empty_inset(content, font_px, root_px)
         if part.name in ("circle", "ellipse"):
             return _zero_radii(content, font_px, root_px, 1 if part.name == "circle" else 2)
         if part.name == "polygon":
