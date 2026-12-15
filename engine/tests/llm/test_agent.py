@@ -5,6 +5,8 @@ from pydantic import BaseModel
 
 from corelata.config import StructuredOutput
 from corelata.llm.agent import (
+    CallLog,
+    PromptSize,
     StructuredOutputError,
     _repair_message,
     build_request,
@@ -13,6 +15,8 @@ from corelata.llm.agent import (
 )
 from corelata.llm.payload import render_input
 from corelata.llm.types import PermanentBackendError, TransientBackendError
+from corelata.schema import LLMCallRecord
+from corelata.testing.synthetic import synthetic_prompt_tokens
 
 
 class Ping(BaseModel):
@@ -62,7 +66,8 @@ async def test_success_records_call(make_runner, fake_backend):
         "ping",
         1,
     )
-    assert rec.ok and rec.attempt == 1 and rec.tokens_in == 10
+    sent = [m.content for m in fake_backend.requests[0].messages]
+    assert rec.ok and rec.attempt == 1 and rec.tokens_in == synthetic_prompt_tokens(sent)
     assert rec.request["messages"][1]["content"].startswith("INPUT_JSON:")
     assert "Corelata" in rec.request["messages"][0]["content"]
     assert fake_backend.requests[0].schema_name == "Ping"
@@ -126,12 +131,15 @@ async def test_permanent_errors_propagate(make_runner, fake_backend):
         await _run(make_runner())
 
 
-async def test_usage_totals_by_role(make_runner):
+async def test_usage_totals_by_role(make_runner, fake_backend):
     runner = make_runner()
     await _run(runner)
     await _run(runner, role="writer")
     usage = runner.log.usage()
-    assert usage.calls == 2 and usage.tokens_in == 20
+    counted = [
+        synthetic_prompt_tokens([m.content for m in r.messages]) for r in fake_backend.requests
+    ]
+    assert usage.calls == 2 and usage.tokens_in == sum(counted)
     assert set(usage.by_role) == {"gate", "writer"}
 
 
@@ -215,3 +223,65 @@ async def test_run_sends_the_given_schema_and_parses_with_the_type(make_runner, 
         update={"structured_output": StructuredOutput.JSON_OBJECT}
     )
     assert json.dumps(stricter) in request_messages("s", PAYLOAD, loose, stricter)[0].content
+
+
+def _bytes(request) -> int:
+    return sum(len(m.content.encode("utf-8")) for m in request.messages)
+
+
+async def test_each_successful_call_records_its_prompt_size(make_runner, fake_backend):
+    """CRL-239: model, role, the UTF-8 bytes of every message sent and the server's count, kept
+    when the log keeps no request, for an invalid reply and its repair turn alike."""
+    fake_backend.script("ping", "garbage")
+    runner = make_runner(store_io=False)
+    await _run(runner, payload={"task": "ping", "note": "Варна é"})
+    first, repair = fake_backend.requests
+    counts = [r.tokens_in for r in runner.log.records]
+    assert runner.log.sizes == [
+        PromptSize("fake", "model-a", "gate", _bytes(first), counts[0]),
+        PromptSize("fake", "model-a", "gate", _bytes(repair), counts[1]),
+    ]
+    assert runner.log.records[0].ok is False and runner.log.records[0].request is None
+    user = first.messages[1].content
+    assert len(user.encode("utf-8")) - len(user) == 6  # bytes, not characters: "Варна é"
+    assert _bytes(repair) > _bytes(first)
+    assert counts == [
+        synthetic_prompt_tokens([m.content for m in r.messages]) for r in (first, repair)
+    ]
+
+
+async def test_a_failed_backend_call_records_no_prompt_size(make_runner, fake_backend):
+    fake_backend.script("ping", TransientBackendError("boom"))
+    runner = make_runner()
+    await _run(runner)
+    assert [r.ok for r in runner.log.records] == [False, True]
+    assert len(runner.log.sizes) == 1
+    fake_backend.script("ping", PermanentBackendError("nope"))
+    with pytest.raises(PermanentBackendError):
+        await _run(runner)
+    assert len(runner.log.sizes) == 1
+
+
+def _record(role: str) -> LLMCallRecord:
+    return LLMCallRecord(
+        role=role,
+        backend="b",
+        model="m",
+        prompt_id="p",
+        prompt_version=1,
+        attempt=1,
+        ok=True,
+        latency_ms=0,
+    )
+
+
+def test_merge_appends_records_and_sizes_in_order():
+    log = CallLog(records=[_record("a")], sizes=[PromptSize("b", "m", "a", 1, 1)])
+    other = CallLog(
+        records=[_record("b"), _record("c")],
+        sizes=[PromptSize("b", "m", "b", 2, 2), PromptSize("b", "m", "c", 3, None)],
+    )
+    log.merge(other)
+    assert [r.role for r in log.records] == ["a", "b", "c"]
+    assert [s.role for s in log.sizes] == ["a", "b", "c"]
+    assert CallLog(records=[_record("a")]).sizes == []

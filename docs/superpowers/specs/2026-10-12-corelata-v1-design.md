@@ -925,7 +925,12 @@ configured window carries fresh start, middle and end markers and asks for them 
 the stages' request builder with its own `max_tokens` (R-CRL211-1, `docs/m12-followups.md`); a
 missing marker with a low or absent prompt token count FAILs with the fix per server, one with
 about the whole prompt counted WARNs, an overflow FAILs, and any other error WARNs that the
-window was not checked. A run does not yet compare the counts it gets back (CRL-239).
+window was not checked. A run also compares the counts it gets back (CRL-239): at delivery, a
+model with two or more prompts estimated at 2048 tokens or more (4 bytes a token) whose reported
+counts sit within 5% of its largest count and under half their estimate gets one degradation
+line, `prompt cut by the model server: <model> ...` (R-CRL239-1, `docs/trace-format.md`). It
+fires only at a mismatch of roughly 3.5x or more, so the doctor's window check stays the check for
+the 2x case.
 
 ### §10.3 Web
 
