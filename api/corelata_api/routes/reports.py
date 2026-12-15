@@ -19,6 +19,7 @@ from corelata.store.runs import NotFoundError
 from corelata.trace import ClaimProvenance, RunTrace
 from fastapi import APIRouter, Path, Query, Response
 
+from corelata_api.audit import AuditNote
 from corelata_api.context import ApiContext, Ctx
 from corelata_api.headers import REPORT_CSP, REPORT_FRAME_OPTIONS
 from corelata_api.uploads import content_disposition
@@ -130,6 +131,7 @@ async def _re_render(
 async def get_report(
     run_id: uuid.UUID,
     ctx: Ctx,
+    audit: AuditNote,
     format: Format = "html",
     with_claim_ids: bool = False,
     download: bool = False,
@@ -140,6 +142,9 @@ async def get_report(
     completed before the PDF export existed has its PDF rendered from the stored record, once
     (CRL-172). 409 while the run has no report, or when the requested format's export failed (a
     failed PDF never blocks the DOCX, nor the reverse)."""
+    attachment = download or format in DOCUMENT_FORMATS
+    # the access audit tells a download, by format, from a view (CRL-216)
+    audit.update(action="report.download" if attachment else "report.view", format=format)
     progress = await service.run_progress(ctx.db, run_id)  # an unknown run is a plain 404
     if progress.state is not RunState.COMPLETED:
         raise InvalidRunStateError(f"run {run_id} has no report (state {progress.state.value})")
@@ -161,7 +166,7 @@ async def get_report(
         content,
         media=MEDIA[format],
         filename=f"report-{str(run_id)[:8]}.{format}",
-        attachment=download or format in DOCUMENT_FORMATS,
+        attachment=attachment,
     )
 
 

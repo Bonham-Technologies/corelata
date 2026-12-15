@@ -40,6 +40,7 @@ class NoticeCode(StrEnum):
     FORMULA_WITHOUT_VALUE = "formula_without_value"  # an XLSX formula cell with no saved value
     ATTACHMENTS_NOT_READ = "attachments_not_read"  # an EML's attached files
     PARTS_NOT_READ = "parts_not_read"  # an EML's pictures and other parts with nothing to read
+    UNREADABLE_CHARACTERS = "unreadable_characters"  # an EML text no charset could read (CRL-229)
     # CRL-208: a DOCX's or PPTX's pictures, charts, SmartArt, embedded objects, video and audio
     OBJECTS_NOT_READ = "objects_not_read"
     # CRL-208: a DOCX's headers, footers, footnotes, text boxes and body text ingest does not read

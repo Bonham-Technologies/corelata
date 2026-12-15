@@ -57,7 +57,11 @@ pipeline:                          # spec §7
 
 # ingest: { ocr: auto, ocr_languages: [eng] }  # read scanned PDF pages with Tesseract (default off)
 # retry: { max_attempts: 4, base_delay_s: 2, max_delay_s: 60 }
-# audit: { store_llm_io: true }    # keep every prompt and reply in the trace
+# audit:
+#   store_llm_io: true               # keep every prompt and reply in the trace
+#   events: true                     # one JSON line per access on the corelata.audit logger (CRL-216)
+#   sink: stderr                     # or file: appended to path (default audit/events.jsonl under storage.path)
+#   path: ./files/audit/events.jsonl # read it with `corelata audit --since 7d --user NAME --project NAME`
 # prompts_dir: ./prompts           # override templates: prompts/<id>/v<N>.j2
 
 # Queued deployment (corelata migrate / worker / run --project / status ...). `corelata run FILES`
