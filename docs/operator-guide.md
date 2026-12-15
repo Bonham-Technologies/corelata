@@ -63,6 +63,8 @@ The release's `SHA256SUMS` is not the bundle's own `SHA256SUMS` inside the tar (
 release's covers the other four downloads, the bundle's covers every file you unpack, and
 `./install.sh` checks only the bundle's.
 
+### Verify the release
+
 **Before you carry the files in**, on a machine with internet access and the GitHub CLI, check
 that GitHub Actions built each file from this repository. Every release asset has a signed build
 provenance attestation:
@@ -72,11 +74,15 @@ sha256sum -c SHA256SUMS
 gh attestation verify corelata-<version>-linux-amd64.tar --repo Bonham-Technologies/corelata
 ```
 
-Run the `gh attestation verify` line for each file you want to check. Inside the air gap you can
-still check the checksums (`sha256sum -c SHA256SUMS`, or the tar's `.sha256` in step 1), but they
-only prove the copy matches what you carried in. To check the attestation itself offline, save it
-and GitHub's trusted root on the connected machine and carry them in with the release (the
-machine inside the air gap needs the GitHub CLI too):
+Run the `gh attestation verify` line for each file you want to check.
+
+### Carry it across the air gap
+
+Inside the air gap you can still check the checksums (`sha256sum -c SHA256SUMS`, or the tar's
+`.sha256` in step 1 of "Install the bundle"), but they only prove the copy matches what you
+carried in. To check the attestation itself offline, save it and GitHub's trusted root on the
+connected machine and carry them in with the release (the machine inside the air gap needs the
+GitHub CLI too):
 
 ```sh
 gh attestation download corelata-<version>-linux-amd64.tar --repo Bonham-Technologies/corelata
@@ -85,6 +91,8 @@ gh attestation trusted-root > trusted_root.jsonl
 gh attestation verify corelata-<version>-linux-amd64.tar --repo Bonham-Technologies/corelata \
   --bundle sha256:<digest>.jsonl --custom-trusted-root trusted_root.jsonl
 ```
+
+### Install the bundle
 
 1. Check the copy, then unpack it:
 
@@ -1010,9 +1018,10 @@ setting.
   (`font-size:calc(13)`, which CSS drops) reads as hiding; `height:inherit` hides with an
   overflow that clips, and `overflow:inherit`, `revert` or `revert-layer` with a zero height; a
   style with a stray `}` or a nested `{}` rule never shows zero-size text; a style longer than
-  64 KiB is not read and hides its element; and text the CRL-184 reading hid stays hidden, so a
-  system font (`font:caption`), an escaped or `calc()` size, or a `<font size>` attribute next
-  to an invalid `font` declaration does not show text inside a `font-size:0` element.
+  64 KiB is not read and hides its element; and text the earlier, simpler reading of these rules
+  hid stays hidden, so a system font (`font:caption`), an escaped or `calc()` size, or a
+  `<font size>` attribute next to an invalid `font` declaration does not show text inside a
+  `font-size:0` element.
   Stylesheets and classes are not evaluated, and other tricks (white text, a tiny but non-zero
   font size, text off the page) are read as visible text.
   An email's plain-text alternative is hidden in the same way where it says what its HTML body
@@ -1336,6 +1345,8 @@ closed it, the worker's log says at INFO that the job "was closed before it coul
 skipped". A worker that is merely slow keeps sending its heartbeat and is never cancelled under
 its run.
 
+### Your first report
+
 **The web app.** Every screen has a header (the name, which leads to New report; the theme
 toggle ☾ / ☀; **Help**, also on `?`; **Settings**; the signed-in name and **Sign out** when the
 proxy provides them) and a sidebar: **+ New report**, then the projects, newest activity first,
@@ -1367,6 +1378,8 @@ Standards." (R-M18-27). **Settings** has the theme, the installation's status in
 from any browser, is shown again rather than repeated, CRL-112) and **Technical details** (version,
 sign-in mode, upload limit, default pack and team profile, the packs and their profiles, and every
 doctor check by name). The theme follows the computer until someone picks one, per browser.
+
+### Scripts, the bench and housekeeping
 
 **The HTTP API.** Everything the web app does goes through the HTTP API under `/api`, which a
 script can call as well (uploads, runs, reviews, exports). `GET /api/openapi.json` describes
@@ -1966,3 +1979,56 @@ without `-v`. If you ran the demo, remove it too:
   (`docker image inspect corelata/app:<version>`), `manifest.json`, `GET /api/health`, the foot of
   the web app's sidebar, Settings ▸ Technical details and `corelata --version` all carry the bundle's version. The Python package
   inside has its own version (`corelata --version` prints both when they differ).
+
+## 14. Common questions
+
+Short answers, each from the section it names.
+
+**Does Corelata need internet access?** No, not at install and not at run time. The whole stack
+runs on one Linux host under Docker, and the only servers it talks to are your own
+OpenAI-compatible model servers (sections 1 and 2).
+
+**Which model servers does it work with?** Anything that exposes an OpenAI-compatible `/v1` API:
+vLLM, Ollama, TGI, a llama.cpp server or LM Studio, on the same host or elsewhere on your network
+(section 2). Each role can use a different model ("Models and roles").
+
+**Can I try it without a model server?** Yes. The demo uses a synthetic model that answers every
+request with a placeholder, so its reports are structurally complete but say nothing true
+(section 4).
+
+**How do I check the files I carried in?** Check the checksums with `sha256sum -c`, and the
+signed build provenance with `gh attestation verify`, before you carry the files in or, with the
+saved attestation and trusted root, inside the air gap ("Verify the release", "Carry it across the
+air gap").
+
+**How do I know the configuration works?** Run `docker compose exec api corelata doctor`. It
+checks the configuration, the database, the files volume, the standards pack and each model
+server, and sends each model a small test completion; every check must pass or warn (section 3).
+
+**Should the auditor be a different model from the writer?** When you have one, yes: a model
+tends to favour its own drafts when it audits them, so give `roles.auditor` a second model,
+preferably from a different family. `corelata doctor` warns when they are the same; runs work
+either way ("Models and roles").
+
+**Which files can be sources?** `.docx`, `.pdf`, `.txt`, `.md`, `.html`, `.json`, `.csv`,
+`.xlsx`, `.pptx` and `.eml`, read entirely on the host; any other file type is refused ("Source
+formats"). A scanned PDF needs `ingest.ocr: auto`, which reads it with Tesseract inside the app
+image ("Scanned PDFs").
+
+**Can a source steer the model?** Every prompt tells the model that source text is data, hidden
+text is kept out of the models, and visible text that reads as an instruction to an AI is flagged
+("Instructions in sources").
+
+**What standard is a report held to?** The base pack's ICD 203 and ICD 206 rules. `config/packs/`
+is yours to change, and a team profile adapts a pack without editing it ("Standards packs").
+
+**What does a report export as?** DOCX, PDF (PDF/UA-1 and PDF/A-2a), HTML, Markdown and a JSON
+trace (section 1).
+
+**What happens to my data on an upgrade?** It stays in the two Docker volumes. `migrate` upgrades
+the database schema before the API and the worker start, and your packs are untouched. Take a
+backup first: migrations only go forward (section 10).
+
+**Who can use it?** With `auth: { mode: none }`, the default, anyone who can reach the port. For a
+team, put a reverse proxy in front that signs people in and passes the user name in a header
+(section 6).

@@ -1,6 +1,6 @@
 // Checks the static site in site/public: links and asset references, page metadata, the
-// sitemap, the home page's JSON-LD, the Vercel config, sizes, and axe (WCAG 2.0 A/AA, 2.1 AA) at
-// 1280 px and 360 px.
+// sitemap, the home page's JSON-LD, the docs built from the operator guide, the Vercel config,
+// sizes, and axe (WCAG 2.0 A/AA, 2.1 AA) at 1280 px and 360 px.
 // It serves site/public on a free local port with the headers vercel.json sets, so a
 // Content-Security-Policy violation or any request that leaves the site fails the check.
 //
@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, extname, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildDocs, committedDocs, readInputs } from "./tools/build-docs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "public");
@@ -309,6 +310,87 @@ function checkFormats() {
   if (!missing.length && !extra.length) log(`ok   source formats: ${formats.join(", ")}`);
 }
 
+// The docs (CRL-203): built from docs/operator-guide.md by site/tools/build-docs.mjs, each page
+// listed in docs.json with its own title, description, trailing-slash canonical and sitemap entry.
+const DOCS = JSON.parse(readFileSync(join(HERE, "docs.json"), "utf-8"));
+const DOC_PAGES = [{ ...DOCS.index, slug: "" }, ...DOCS.pages];
+const docPath = (page) => (page.slug ? `/docs/${page.slug}/` : "/docs/");
+const decode = (s) =>
+  (s ?? "")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+const headOf = (html) => ({
+  title: decode(html.match(/<title>([\s\S]*?)<\/title>/)?.[1]).trim(),
+  description: decode(html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1]).trim(),
+  canonical: html.match(/<link\s+rel="canonical"\s+href="([^"]*)"/)?.[1] ?? "",
+});
+
+function checkDocs() {
+  // The committed pages are exactly what the guide and the manifest produce.
+  let built;
+  try {
+    built = buildDocs(readInputs());
+  } catch (error) {
+    fail("site/tools/build-docs.mjs", error.message);
+    built = new Map();
+  }
+  const committed = committedDocs();
+  const rebuild = "run node site/tools/build-docs.mjs and commit the result";
+  for (const [path, html] of built) {
+    if (!committed.has(path)) fail(`public/${path}`, `missing: ${rebuild}`);
+    else if (committed.get(path) !== html)
+      fail(
+        `public/${path}`,
+        `is not what docs/operator-guide.md and docs.json produce: ${rebuild}`,
+      );
+  }
+  for (const path of committed.keys())
+    if (built.size && !built.has(path))
+      fail(`public/${path}`, `docs.json builds no such page: ${rebuild}`);
+
+  const sitemap = readFileSync(join(ROOT, "sitemap.xml"), "utf-8");
+  for (const page of DOC_PAGES) {
+    const path = docPath(page);
+    const file = fileFor(path);
+    if (!file) {
+      fail(path, "no page: docs.json lists it");
+      continue;
+    }
+    const { title, description, canonical } = headOf(readFileSync(file, "utf-8"));
+    if (title !== page.title) fail(path, `title is "${title}", not docs.json's "${page.title}"`);
+    if (title.length >= 60) fail(path, `title is ${title.length} characters, not under 60`);
+    if (!title.includes("Corelata")) fail(path, "title does not name Corelata");
+    if (description !== page.description) fail(path, "meta description is not docs.json's");
+    if (description.length < 150 || description.length > 160)
+      fail(path, `meta description is ${description.length} characters, not 150 to 160`);
+    if (canonical !== ORIGIN + path)
+      fail(path, `canonical is ${canonical || "missing"}, not ${ORIGIN + path}`);
+    if (!sitemap.includes(`<loc>${ORIGIN + path}</loc>`))
+      fail("sitemap.xml", `no entry for ${ORIGIN + path}`);
+  }
+
+  // Every page has its own title and description, and links to the docs from its nav and footer.
+  const seen = { title: new Map(), description: new Map() };
+  for (const file of pages.filter((f) => !EXPORTS.has(f))) {
+    const html = readFileSync(join(ROOT, file), "utf-8");
+    const meta = headOf(html);
+    for (const key of ["title", "description"]) {
+      const other = seen[key].get(meta[key]);
+      if (meta[key] && other) fail(file, `same ${key} as ${other}`);
+      seen[key].set(meta[key], file);
+    }
+    const nav = html.match(/<nav class="site-nav"[\s\S]*?<\/nav>/)?.[0] ?? "";
+    const footer = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? "";
+    if (!nav.includes('href="/docs/"')) fail(file, "the main nav has no link to /docs/");
+    if (!footer.includes('href="/docs/"')) fail(file, "the footer has no link to /docs/");
+  }
+  if (DOC_PAGES.every((page) => fileFor(docPath(page))))
+    log(`ok   docs: ${DOC_PAGES.length} pages built from docs/operator-guide.md`);
+}
+
 function serve() {
   const server = createServer((request, response) => {
     const { pathname } = new URL(request.url, "http://localhost");
@@ -485,6 +567,7 @@ checkVercel();
 checkStatic();
 checkJsonLd();
 checkSearchCopy();
+checkDocs();
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
 log(`serving site/public at ${base}`);

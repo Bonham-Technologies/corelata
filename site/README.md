@@ -1,7 +1,7 @@
 # corelata.tech
 
 The public site for Corelata (CRL-81): one static page with a writeup and a recorded walkthrough,
-a sample report page, and a 404 page. Plain HTML and CSS on the Bonham Technologies design system (below), with no
+a sample report page, the docs under `/docs/` (CRL-203, below), and a 404 page. Plain HTML and CSS on the Bonham Technologies design system (below), with no
 build step, no script and no third-party requests at run time. The fonts (Archivo and IBM Plex
 Mono, latin subsets) are self-hosted under the SIL Open Font License; their licences are next to
 them in `public/assets/fonts/`.
@@ -12,10 +12,13 @@ them in `public/assets/fonts/`.
 | `public/assets/site.css`       | the one stylesheet                                                                                                                         |
 | `public/assets/walkthrough/`   | the screenshots (WebP at 1280 and 720 px), `walkthrough.webm`, its poster and captions (`walkthrough.vtt`)                                 |
 | `public/sample/files/`         | a run's exports, copied verbatim: `report.html`, `report.md`, `report.docx`, `trace.json`                                                  |
+| `public/docs/`                 | the docs pages, generated from `docs/operator-guide.md` by `tools/build-docs.mjs` and committed: never edit them by hand                   |
+| `docs.json`                    | the docs manifest: each page's slug, nav label, `<h1>`, title, meta description and the guide sections it holds                            |
 | `vercel.json`                  | the Vercel project config: headers, CSP, `ignoreCommand`                                                                                   |
 | `check.mjs`                    | the site check (below)                                                                                                                     |
 | `tools/record-walkthrough.mjs` | records the walkthrough against a local dev stack                                                                                          |
 | `tools/og.html`                | the Open Graph card that `public/og.png` is rendered from                                                                                  |
+| `tools/build-docs.mjs`         | builds `public/docs/` from the operator guide; `tools/build-docs.test.mjs` is its fixture tests                                            |
 
 Every change under `site/` is merged by the owner (`ap-owner-merge`), and `.github/CODEOWNERS`
 names the owner for `site/`.
@@ -47,12 +50,62 @@ Corelata's own identity inside that system (owner, 2026-11-17):
 `og.png` is `tools/og.html` rendered in Chromium at 1200 × 630; `apple-touch-icon.png` and
 `favicon.ico` (16, 32 and 48 px) are `public/favicon.svg` rendered the same way.
 
+## Docs
+
+`/docs/` publishes the user sections of the operator guide, `docs/operator-guide.md`, so there is
+one source: `deploy/bundle.sh` copies the same file into every release bundle, and an air-gapped
+host that cannot reach the site still has it. To change a docs page, edit the guide (or
+`docs.json`), then run
+
+    node site/tools/build-docs.mjs      # Node 22, no dependencies; rewrites public/docs/
+
+and commit the result with the change. Vercel has no build step, so the generated HTML is
+committed, and `check.mjs` builds it again in memory and fails when the committed pages differ.
+
+- **The manifest.** `docs.json` names each page's guide sections by their heading line, exactly as
+  the guide writes it (`"## 2. Requirements"`, `"### Model servers"`), never by line number. A
+  section takes everything under its heading up to the next heading of its level or higher;
+  `{"heading": "## 3. Install", "subsections": false}` stops at the next heading of any level. A
+  heading the guide lacks or has twice, or a section two pages publish, stops the build. Each
+  page's top heading becomes an `<h2>` (the guide's section number is dropped) and the headings
+  under it shift with it. Each page has a title under 60 characters that names Corelata and a
+  meta description of 150 to 160 characters, both its own.
+- **What is published.** Requirements, install, the air gap, backups, restore and upgrades, model
+  servers and roles, the demo and a first report, source formats, standards packs,
+  troubleshooting, and the guide's "Common questions". Settings for the hosted demo, the reverse
+  proxy and Content-Security-Policy internals, "What is inside" and anything else
+  operator-internal stay in the guide only. Every page ends with a note that the whole guide
+  ships in every bundle and links the repository (`REPO_URL`).
+- **Cross-references.** The guide refers to sections in prose. A quoted heading name
+  (`"Applying changes"`, `section 5, "Scanned PDFs"`) links to the page that publishes that
+  heading, and `section N` to the page holding `## N.` when the site publishes all of section N
+  (every heading under it too); a reference to a section the site does not publish or publishes
+  only in part (section 5), a range (`sections 7 to 10`) and anything inside code stay plain
+  text. Repository paths stay code, never links.
+- **Ticket keys.** `CRL-123` and `R-M18-27` are left out of the published text by declared rules
+  (`stripTicketKeys`): a parenthesis holding only keys, or a pointer such as `(more: CRL-1)`,
+  goes with the space before it; a key with its separator at either end of a parenthesis goes
+  and the rest stays; one full stop survives where a sentence ended before the parenthesis. A key
+  in any other shape stops the build.
+- **The renderer** reads what the guide uses: headings, paragraphs, bold run-ins, code spans,
+  fenced code (no language, `sh`, `yaml`), bullet and ordered lists with nested lists, indented
+  fences and continuation paragraphs, and pipe tables; it escapes everything else literally
+  (`<version>`, `<think>`, `{{ }}`). Anything else (a link, emphasis, a blockquote, raw HTML, an
+  indented code block, a list line without its indent, an entity, a backslash escape, a hard
+  line break, a setext or closed heading) stops the build with the line, rather than reaching
+  the site rendered wrongly. Code and tables sit in a labelled, focusable region
+  that scrolls sideways (`.code`, `.table`), so a long line never widens the page at 360 px.
+- **Design.** The pages use the site's own header, footer and tokens: the article with the list
+  of docs pages beside it (below it under 960 px), hairline rules above each section, plum for
+  links and eyebrows, and no script or inline style, so the CSP is unchanged.
+
 ## Check
 
     make site-check        # or: node site/check.mjs
 
 Node 22, with Playwright and axe from `web/node_modules` (`cd web && pnpm install` first); no other
-dependency. It serves `public/` on a free local port with the headers `vercel.json` sets and fails
+dependency. `make site-check` first runs the docs generator's fixture tests
+(`node --test site/tools/build-docs.test.mjs`). It serves `public/` on a free local port with the headers `vercel.json` sets and fails
 on any of these:
 
 - an internal link, fragment, image, `srcset` candidate, poster, track, video, stylesheet or font
@@ -81,6 +134,14 @@ on any of these:
   on any page but `404.html`;
 - a file under `sample/files/` (a run's exports, copied verbatim) that `vercel.json` does not
   send with `X-Robots-Tag: noindex`, so the exports never compete with the sample page in search;
+- docs pages that are not what `docs/operator-guide.md` and `docs.json` produce (run
+  `node site/tools/build-docs.mjs`), a file under `public/docs/` the manifest does not build, or a
+  page `docs.json` lists without its file; a docs page whose title is not the manifest's, is 60
+  characters or more or does not name Corelata, whose meta description is not the manifest's or
+  is outside 150 to 160 characters, whose canonical is not its own URL with the trailing slash,
+  or that the sitemap does not list;
+- two pages with the same title or the same meta description, or a page whose main nav or
+  footer does not link to `/docs/`;
 - a sitemap that is not one `<urlset>` of `<url><loc>` entries, an entry without a page or for a
   `noindex` path, or a `<lastmod>` (there is no build step to keep one current);
 - `robots.txt` without the sitemap, an `og.png` that is not 1200x630, `public/` over 6 MB, or a
