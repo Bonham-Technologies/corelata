@@ -91,10 +91,10 @@ export function RankedPassages({
         <table aria-label={heading}>
           <thead>
             <tr>
-              <th>Read by</th>
-              <th>Rank</th>
-              <th>Passage</th>
-              <th>Score</th>
+              <th scope="col">Read by</th>
+              <th scope="col">Rank</th>
+              <th scope="col">Passage</th>
+              <th scope="col">Score</th>
             </tr>
           </thead>
           <tbody>
