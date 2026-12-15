@@ -12,8 +12,9 @@ hidden: one that uses `var()`, `env()` or `attr()`, a math function other than `
 browser drops). A declaration CSS drops as invalid (an unknown unit, a negative size, a `font`
 shorthand without a family) sets nothing, as in a browser."""
 
+from collections.abc import Sequence
 from functools import lru_cache
-from math import copysign, hypot, inf, isnan, nan
+from math import copysign, cos, hypot, inf, isnan, nan, pi, radians
 from typing import NamedTuple
 
 _MAX_DEPTH = 32  # brackets nested in a math function before it reads as unknown
@@ -967,6 +968,12 @@ def _single_values(block: Block) -> list[Value] | None:
     return [argument[0] for argument in arguments]
 
 
+_DEGREES = {"deg": 1.0, "grad": 0.9, "rad": 180 / pi, "turn": 360.0}
+# How near zero a rotated plane's determinant must be to count as edge-on: an angle in degrees
+# leaves rounding of about 1e-16 (`cos(90deg)` is not exactly zero in floating point).
+_EDGE_ON = 1e-9
+_AXIS_WORDS = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+_AXIS_ROTATIONS = {"rotatex": _AXIS_WORDS["x"], "rotatey": _AXIS_WORDS["y"]}
 _MATRIX3D_PLANE = (0, 1, 3, 4, 5, 7, 12, 13, 15)  # where the plane z=0 goes, homogeneously
 
 
@@ -974,13 +981,63 @@ def _flat(determinant: float) -> bool:
     return determinant == 0 or isnan(determinant)
 
 
+def _cosine(value: Value) -> float | None:
+    """The cosine of an angle (a bare `0` included), or None when CSS reads no angle in it. A
+    math function is NaN: Corelata does not work out angles in one, so it reads as hiding."""
+    if isinstance(value, Block):
+        return nan if value.kind == "function" and value.name in _MATH else None
+    if value.kind == "number" and value.number == 0:
+        return 1.0
+    if value.kind != "dimension" or value.text not in _DEGREES:
+        return None
+    return cos(radians(value.number * _DEGREES[value.text] % 360))
+
+
+def _edge_on(axis: Sequence[float | None], angle: Value) -> bool:
+    """A rotation by `angle` about `axis` that turns the element's plane edge-on to the page, so
+    it shows as a line: the plane's determinant after it, the cosine between its normal before
+    and after, is zero (to rounding; a value Corelata cannot work out is NaN, which hides). An
+    axis of zeros rotates nothing."""
+    c = _cosine(angle)
+    if c is None or None in axis:
+        return False
+    x, y, z = (v for v in axis if v is not None)
+    length = x * x + y * y + z * z
+    if length == 0:
+        return False
+    determinant = c + (1 - c) * z * z / length
+    return isnan(determinant) or abs(determinant) < _EDGE_ON
+
+
+def _edge_on_rotate(parts: list[Value]) -> bool:
+    """A `rotate` property that turns the element edge-on: an axis (`x`, `y`, `z` or three
+    numbers) and an angle, in either order. An angle alone turns it about `z`, in its plane."""
+    if len(parts) == 2:
+        word, angle = (parts[0], parts[1]) if _is(parts[0], "ident") else (parts[1], parts[0])
+        axis = _AXIS_WORDS.get(lower(word.text)) if _is(word, "ident") else None
+        return axis is not None and _edge_on(axis, angle)
+    if len(parts) != 4:
+        return False
+    if _is(parts[0], "number"):
+        return _edge_on([_signed(v, None) for v in parts[:3]], parts[3])
+    return _edge_on([_signed(v, None) for v in parts[1:]], parts[0])
+
+
 def _flattens(block: Block) -> bool:
     """A transform function that maps the plane of the element to a line or a point: its
-    determinant on that plane is zero (or NaN, for a value Corelata cannot work out). An unknown
-    function, or one with the wrong arguments, flattens nothing."""
+    determinant on that plane is zero (or NaN, for a value Corelata cannot work out), or a
+    rotation that turns it edge-on. An unknown function, or one with the wrong arguments,
+    flattens nothing."""
     values = _single_values(block)
     if values is None:
         return False
+    if block.name in _AXIS_ROTATIONS:
+        axis = _AXIS_ROTATIONS[block.name]
+        return len(values) == 1 and _edge_on(axis, values[0])
+    if block.name == "rotate3d":
+        if len(values) != 4:
+            return False
+        return _edge_on([_signed(v, None) for v in values[:3]], values[3])
     numbers = [_signed(v, None) for v in values]
     if None in numbers:
         return False
@@ -1001,9 +1058,12 @@ def _flattens(block: Block) -> bool:
 
 
 def _flat_transform(d: Declaration, parts: list[Value]) -> bool:
-    """A `transform` list with a function that flattens the element, or a `scale` property
-    whose x or y factor is zero. Composing a flattening function with others leaves it flat
-    (exactly so in 2D; in 3D a rotation after it can lift it again, which reads as hidden)."""
+    """A `transform` list with a function that flattens the element, a `scale` property whose
+    x or y factor is zero, or a `rotate` property that turns it edge-on. Composing a flattening
+    function with others leaves it flat (exactly so in 2D; in 3D a rotation after it can lift it
+    again, which reads as hidden)."""
+    if d.name == "rotate":
+        return _edge_on_rotate(parts)
     if d.name == "scale":
         if not 1 <= len(parts) <= 3:
             return False
@@ -1265,7 +1325,7 @@ def hides(style: Style, font_px: float, root_px: float, table_cell: bool = False
             return True
         if d.name == "content-visibility" and (unresolved or keyword == "hidden"):
             return True
-        if (d.name in _TRANSFORMS or d.name == "scale") and (
+        if (d.name in _TRANSFORMS or d.name in ("scale", "rotate")) and (
             unresolved or _flat_transform(d, parts)
         ):
             return True

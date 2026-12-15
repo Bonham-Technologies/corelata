@@ -12,9 +12,10 @@ HTML mail layouts that close the gaps between columns that way.
 A style is read as CSS reads it (`corelata.ingest.css`, CRL-210): escapes decoded, the last
 `font` or `font-size` declaration deciding the size, `calc()` worked out, and any overflow that
 clips counted; a value it cannot work out reads as hiding. So do (CRL-248) a zero
-`font-size-adjust`, `content-visibility:hidden`, a `transform` or `scale` that flattens the
-element (`scale(0)`, `scaleY(0)`, a singular `matrix()`), a `clip-path` that leaves no area
-(`inset(50%)`, `circle(0)`, a polygon on one line), and a zero width with an overflow that
+`font-size-adjust`, `content-visibility:hidden`, a `transform`, `scale` or `rotate` that
+flattens the element or turns it edge-on (`scale(0)`, a singular `matrix()`, `rotateX(90deg)`),
+a `clip-path` that leaves no area of the box (`inset(50%)`, `circle(at 0 0)`, a polygon on one
+line; `url()` and `path()`, which are not worked out), and a zero width with an overflow that
 clips, though not a zero `max-width` on a table cell, which browsers ignore. CRL-184's reading
 is kept as a floor: text is shown only where both readings show it.
 Stylesheets and classes are not evaluated, so text hidden only by a stylesheet stays visible."""
