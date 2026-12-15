@@ -19,17 +19,26 @@ async def calls_in_order[T](
     `model_key` backend's `max_concurrency` at a time (each holds its slot through its retries
     and its repair turn). Each records its calls into its own log; those records join the run's
     log in the order of `calls`, so the trace and the usage are those of one call at a time
-    whatever order the replies arrive in. A call that fails cancels the others. Returns, once
-    every call has ended, their tasks in the order of `calls`: each has a result, an error or
-    was cancelled (`first_failure`). Cancelling the caller cancels every outstanding call and is
-    raised once they have all ended, their records still in the run's log."""
+    whatever order the replies arrive in. A call that fails cancels the others, and those not
+    yet sent end cancelled without being sent. Returns, once every call has ended, their tasks
+    in the order of `calls`: each has a result, an error or was cancelled (`first_failure`).
+    Cancelling the caller cancels every outstanding call and is raised once they have all
+    ended, their records still in the run's log."""
     model = ctx.cfg.models[model_key]
     slots = asyncio.Semaphore(ctx.cfg.backends[model.backend].max_concurrency)
     logs = [CallLog(store_io=ctx.runner.log.store_io) for _ in calls]
+    failed = False
 
     async def request(i: int) -> T:
+        nonlocal failed
         async with slots:
-            return await calls[i](ctx.runner.with_log(logs[i]))
+            if failed:  # a call failed while this one waited for its slot: it is never sent
+                raise asyncio.CancelledError
+            try:
+                return await calls[i](ctx.runner.with_log(logs[i]))
+            except Exception:
+                failed = True
+                raise
 
     # Not a TaskGroup: on Python 3.12 a group whose child fails leaves this task's cancel count
     # raised, and a cancel of this task that comes while the group ends is lost to the child's

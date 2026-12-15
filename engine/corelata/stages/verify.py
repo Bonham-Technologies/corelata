@@ -112,6 +112,8 @@ async def run_verifier(
         )
     if (failure := first_failure(tasks)) is not None:
         raise failure
+    for task in tasks:  # a call that cancelled itself is raised, as one at a time would raise it
+        task.result()
     return [done[c.id] for c in draft.claims if c.id in done]
 
 

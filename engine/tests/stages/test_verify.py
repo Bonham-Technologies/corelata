@@ -263,3 +263,29 @@ async def test_a_cancelled_verifier_settles_every_outstanding_call():
     await asyncio.sleep(0.01)
     assert backend.peak == 3 and backend.in_flight == 0  # no request was started after
     assert ctx.read_refs == set()
+
+
+async def test_a_call_that_cancels_itself_is_raised_not_dropped():
+    """A call that ends cancelled with no failure and no cancel of the stage behind it (a
+    `CancelledError` raised inside the call) is raised, as one call at a time would raise it,
+    rather than returning every verdict but its claim's."""
+
+    def verdict(call):
+        if call == ("c3", 0):
+            raise asyncio.CancelledError
+        return _verdict(call)
+
+    ctx, backend = _verifier(max_concurrency=8)
+    backend.answer = verdict
+    done: dict = {}
+    with pytest.raises(asyncio.CancelledError):
+        await run_verifier(ctx, iteration=0, draft=_draft(**CLAIMS), done=done)
+    assert "c3" not in done and len(done) == 6
+
+
+async def test_no_queued_claim_is_sent_after_a_call_failed():
+    """c1 fails while c2 holds the other slot: the claims waiting for a slot are never sent."""
+    ctx, backend = _verifier(max_concurrency=2, fail={("c1", 0)}, hang={("c2", 0)})
+    with pytest.raises(PermanentBackendError, match="down at"):
+        await asyncio.wait_for(run_verifier(ctx, iteration=0, draft=_draft(**CLAIMS)), 5)
+    assert len(backend.requests) == 2 and backend.cancelled == 1 and backend.in_flight == 0

@@ -187,9 +187,7 @@ async def test_a_verifier_failure_degrades_the_run_and_the_report_is_delivered()
     """Acceptance 5: after its retry the stage is incomplete; the draft is still audited and the
     report delivered with a degradation line naming the stage."""
     backend = FakeBackend()
-    # CRL-228: the four claims are asked about together, so a server that is down fails each
-    # claim's call, in the first attempt and in the retry
-    backend.script("verifier", *[PermanentBackendError("verifier down")] * 8)
+    backend.script("verifier", *[PermanentBackendError("verifier down")] * 2)
     record, _ = await _run(build_config(**VERIFIER), backend=backend)
     assert record.state is RunState.COMPLETED
     assert record.status is ReportStatus.FINDINGS_OPEN
@@ -215,9 +213,7 @@ async def test_the_retry_asks_only_about_the_claims_still_open():
         for r in backend.requests
         if _task(r) == "verifier"
     ]
-    # CRL-228: the first attempt asks about every claim together and keeps the three answers;
-    # the retry asks only about c1
-    assert asked == ["c0", "c1", "c2", "c3", "c1"]
+    assert asked == ["c0", "c1", "c1", "c2", "c3"]
     verdicts = record.report.metadata.verifications
     assert [(v.claim_id, v.verdict) for v in verdicts][:1] == [("c0", SupportVerdict.SUPPORTED)]
     assert record.status is ReportStatus.CLEAN and record.report.metadata.degradations == []
