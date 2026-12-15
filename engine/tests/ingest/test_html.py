@@ -729,6 +729,24 @@ def test_further_hiding_lookalikes_stay_visible(tmp_path, style):
     assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [(P, "Shown", False)]
 
 
+def test_a_truncated_table_cell_stays_visible(tmp_path):
+    """CRL-248: `max-width:0` on a `td` or `th` is the truncated-cell pattern browsers show,
+    since they ignore `max-width` on table cells; a zero `width` on a cell, or `max-width:0` on
+    anything else, still hides."""
+    cut = "max-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+    html = (
+        f"<body><table><tr><th style='{cut}'>Head</th><td style='{cut}'>Cell</td>"
+        "<td style='width:0;overflow:hidden'>Narrow</td></tr></table>"
+        f"<div style='{cut}'>Clipped</div></body>"
+    )
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [
+        (TD, "Head", False),
+        (TD, "Cell", False),
+        (TD, "Narrow", True),
+        (P, "Clipped", True),
+    ]
+
+
 def test_a_relative_unit_under_a_zero_root_font_size_is_zero(tmp_path):
     """CRL-210: `rem` is the root element's size, so a zero root makes `1rem` zero too; text that
     sets an absolute size is still shown, and a zero height in the element's own `em` clips."""

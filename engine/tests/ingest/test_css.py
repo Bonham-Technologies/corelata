@@ -400,6 +400,24 @@ def test_crl_248_lookalikes_stay_visible(style):
 
 
 @pytest.mark.parametrize(
+    ("style", "hidden"),
+    [
+        ("max-width:0;overflow:hidden", False),
+        ("max-inline-size:0;overflow:hidden", False),
+        ("width:0;overflow:hidden", True),
+        ("inline-size:0;overflow-x:clip", True),
+        ("max-width:0;width:0;overflow:hidden", True),
+        ("max-height:0;overflow:hidden", True),
+    ],
+)
+def test_crl_248_a_table_cell_ignores_max_width(style, hidden):
+    """CRL-248: browsers ignore `max-width` on a table cell (the truncated-cell pattern
+    `max-width:0;overflow:hidden;text-overflow:ellipsis` shows its text), but a zero `width`
+    can still clip one in a fixed-layout table."""
+    assert hides(read_style(style), 16.0, 16.0, table_cell=True) is hidden
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "(" * 40_000,

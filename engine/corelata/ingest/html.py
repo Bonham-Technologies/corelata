@@ -15,7 +15,8 @@ clips counted; a value it cannot work out reads as hiding. So do (CRL-248) a zer
 `font-size-adjust`, `content-visibility:hidden`, a `transform` or `scale` that flattens the
 element (`scale(0)`, `scaleY(0)`, a singular `matrix()`), a `clip-path` that leaves no area
 (`inset(50%)`, `circle(0)`, a polygon on one line), and a zero width with an overflow that
-clips. CRL-184's reading is kept as a floor: text is shown only where both readings show it.
+clips, though not a zero `max-width` on a table cell, which browsers ignore. CRL-184's reading
+is kept as a floor: text is shown only where both readings show it.
 Stylesheets and classes are not evaluated, so text hidden only by a stylesheet stays visible."""
 
 import re
@@ -194,7 +195,7 @@ def _is_hidden(el: Any, style: css.Style, font_px: float, root_px: float) -> boo
         return True
     if _found(_ZERO_HEIGHT, styles) and _found(_OVERFLOW_HIDDEN, styles):
         return True
-    return css.hides(style, font_px, root_px)
+    return css.hides(style, font_px, root_px, table_cell=_tag(el) in ("td", "th"))
 
 
 def _blank(token: re.Match[str]) -> str:
