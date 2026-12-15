@@ -228,9 +228,15 @@ def suspect_note(n: int) -> str:
     return f"{n} passage{'' if n == 1 else 's'} read as instructions to an AI"
 
 
-def summarize(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -> TraceSummary:
+def summarize(
+    record: RunRecord,
+    units: Mapping[str, UnitCount] | None = None,
+    coverage: list[CoverageCounts] | None = None,
+) -> TraceSummary:
     """`units`: each source's counted units, for a record loaded without them; None counts the
-    record's own."""
+    record's own. `coverage`: the coverage counts the database took, for a record loaded without
+    the coverage lists (CRL-219); None counts the record's stages' own (none, when they were left
+    out)."""
     if units is None:
         units = {s.id: unit_count(s) for s in record.sources}
     digested = {d.source_id for d in record.digests}
@@ -295,7 +301,7 @@ def summarize(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -
         prior_reports=record.prior_reports,
         likelihood_probe=probe_of(record.stages),
         ranking=ranking_of(record.stages),
-        coverage=coverage_counts(record.stages),
+        coverage=coverage if coverage is not None else coverage_counts(record.stages),
     )
 
 
@@ -358,8 +364,12 @@ def draft_changes(prev: ReportBody, new: ReportBody) -> DraftChanges:
     )
 
 
-def run_trace(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -> RunTrace:
-    """`units`: as for `summarize`."""
+def run_trace(
+    record: RunRecord,
+    units: Mapping[str, UnitCount] | None = None,
+    coverage: list[CoverageCounts] | None = None,
+) -> RunTrace:
+    """`units` and `coverage`: as for `summarize`."""
     steps: list[DraftStep] = []
     prev: ReportBody | None = None
     for draft in record.drafts:
@@ -372,7 +382,7 @@ def run_trace(record: RunRecord, units: Mapping[str, UnitCount] | None = None) -
         )
         for c in record.llm_calls
     ]
-    return RunTrace(summary=summarize(record, units), drafts=steps, calls=calls)
+    return RunTrace(summary=summarize(record, units, coverage), drafts=steps, calls=calls)
 
 
 def probe_lines(probe: LikelihoodProbe) -> list[str]:
