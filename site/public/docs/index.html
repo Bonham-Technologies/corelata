@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Corelata docs: install and run it air-gapped</title>
+    <meta name="description" content="How to install Corelata on one air-gapped Linux host, connect your own model servers, write a first ICD 203 assessment and tune the standards it is held to." />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href="https://corelata.tech/docs/" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Corelata" />
+    <meta property="og:url" content="https://corelata.tech/docs/" />
+    <meta property="og:title" content="Corelata docs: install and run it air-gapped" />
+    <meta property="og:description" content="How to install Corelata on one air-gapped Linux host, connect your own model servers, write a first ICD 203 assessment and tune the standards it is held to." />
+    <meta property="og:image" content="https://corelata.tech/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Corelata docs: install and run it air-gapped" />
+    <meta name="twitter:description" content="How to install Corelata on one air-gapped Linux host, connect your own model servers, write a first ICD 203 assessment and tune the standards it is held to." />
+    <meta name="twitter:image" content="https://corelata.tech/og.png" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/assets/site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>CORELATA</b> <span>by Bonham Technologies</span></a>
+        <nav class="site-nav" aria-label="Main">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/sample/">Sample report</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/" aria-current="page">Docs</a></li>
+            <li><a href="/#licence">Licence</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="docs">
+      <div class="wrap">
+        <div class="docs-grid">
+          <article class="doc prose" aria-labelledby="docs-title">
+            <p class="eyebrow">Corelata</p>
+            <h1 id="docs-title">Corelata docs</h1>
+            <p class="lede">How to install Corelata on one air-gapped Linux host, connect your own model servers, write a first ICD 203 assessment and tune the standards it is held to.</p>
+<h2 id="what-corelata-is">What Corelata is</h2>
+<p>Corelata turns source documents and an analyst's value statement (what the report is for and why it matters) into an intelligence assessment shaped by ICD 203: key judgments with likelihood and confidence language, sourcing, alternatives and gaps. Every claim is traced back to the passages of the sources that support it, and the whole run (each model call, each rule check, each revision) is kept so a reviewer can see how the report came to be. Reports export as DOCX, PDF (accessible and archival: PDF/UA-1 and PDF/A-2a), HTML, Markdown and a JSON trace.</p>
+<p>It runs unattended. The web app and the command line queue a run in a Postgres job queue; a worker picks it up, writes, checks and revises the report, and stores the result. The whole stack runs on one Linux host under Docker and never needs the internet: the only servers it talks to are your own OpenAI-compatible model servers.</p>
+<h3 id="the-bundle">The bundle</h3>
+<div class="code" role="region" aria-label="Example 1" tabindex="0"><pre><code>corelata-&lt;version&gt;/
+  images/                              the Docker images
+  config/corelata.example.yaml         the template for your configuration
+  config/corelata.demo.yaml            the configuration the demo uses
+  config/packs.example/icd203-base/    the base standards pack (ICD 203 and ICD 206 rules)
+  examples/                            a sample source for the demo (varna-port.txt)
+  compose.yaml                         the services: database, migrate, worker, API with the web app
+  compose.demo.yaml                    adds a synthetic model server, to try the stack
+  install.sh  backup.sh  restore.sh    install or upgrade, back up, restore
+  operator-guide.md                    this guide
+  sbom/                                software bills of materials (CycloneDX)
+  wheels/                              the shared Python package inside the app image, for your records
+  manifest.json                        version, commit, platform, image ids, Postgres digest, packs, wheel
+  VERSION                              the bundle's version
+  SHA256SUMS                           checksums of every file in the bundle</code></pre></div>
+<h2 id="pages">The pages</h2>
+<ul class="doc-cards">
+<li><a href="/docs/install/">Install Corelata<span>What the host needs, the five release files, how to check their checksums and signed build provenance, and the five steps that install and check Corelata.</span></a></li>
+<li><a href="/docs/air-gapped-install/">Air-gapped install, upgrades and backups<span>Carry Corelata's release across the air gap and verify it offline, then back it up, restore it on a new host and upgrade it without any internet access.</span></a></li>
+<li><a href="/docs/model-servers/">Connect your own model servers<span>Point Corelata at your own OpenAI-compatible servers (vLLM, Ollama, TGI, llama.cpp, LM Studio), set context windows and structured output, and assign each role.</span></a></li>
+<li><a href="/docs/quickstart/">Quickstart: try it, then write a first report<span>Start the Corelata demo with its synthetic model and no model server, queue a run from the shell, then write, review and accept a first report in the web app.</span></a></li>
+<li><a href="/docs/source-formats/">Source formats<span>The source files Corelata reads offline (DOCX, PDF, text, HTML, JSON, CSV, XLSX, PPTX, EML), scanned PDFs read by OCR, and how planted instructions are handled.</span></a></li>
+<li><a href="/docs/standards-packs/">Standards packs and team profiles<span>How a Corelata standards pack holds the ICD 203 and ICD 206 rules a report is audited against, and how a team profile adds, disables or tightens those rules.</span></a></li>
+<li><a href="/docs/troubleshooting/">Troubleshooting a Corelata install<span>Symptoms and fixes for a Corelata install: failed migrations, doctor errors on a model or context window, ports, permissions, stuck runs and refused uploads.</span></a></li>
+<li><a href="/docs/faq/">Common questions about Corelata<span>Short answers on running Corelata offline: internet access, supported model servers, the demo, checking a release, source formats, standards packs and upgrades.</span></a></li>
+</ul>
+<div class="note">
+<p>These pages are the user sections of the Corelata operator guide. The whole guide, <code>operator-guide.md</code>, ships in every release bundle, so it is on the host even where this site cannot be reached; a section named here without a link is in it. The guide's source is in the <a href="https://github.com/Bonham-Technologies/corelata">Corelata repository</a>.</p>
+</div>
+          </article>
+          <nav class="docs-nav" aria-labelledby="docs-nav-title">
+            <p class="label" id="docs-nav-title">Docs</p>
+            <ul>
+              <li><a href="/docs/" aria-current="page">Overview</a></li>
+              <li><a href="/docs/install/">Install</a></li>
+              <li><a href="/docs/air-gapped-install/">Air-gapped install</a></li>
+              <li><a href="/docs/model-servers/">Model servers</a></li>
+              <li><a href="/docs/quickstart/">Quickstart</a></li>
+              <li><a href="/docs/source-formats/">Source formats</a></li>
+              <li><a href="/docs/standards-packs/">Standards packs</a></li>
+              <li><a href="/docs/troubleshooting/">Troubleshooting</a></li>
+              <li><a href="/docs/faq/">FAQ</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+    </main>
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>© 2026 <a href="https://bonham.tech/">Bonham Technologies, LLC</a></p>
+        <p><a href="/">corelata.tech</a> · <a href="/docs/">Docs</a></p>
+      </div>
+    </footer>
+  </body>
+</html>

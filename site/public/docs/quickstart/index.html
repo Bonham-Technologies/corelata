@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quickstart: your first Corelata assessment</title>
+    <meta name="description" content="Start the Corelata demo with its synthetic model and no model server, queue a run from the shell, then write, review and accept a first report in the web app." />
+    <meta name="theme-color" content="#f3f0e8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0f1113" media="(prefers-color-scheme: dark)" />
+    <link rel="canonical" href="https://corelata.tech/docs/quickstart/" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="Corelata" />
+    <meta property="og:url" content="https://corelata.tech/docs/quickstart/" />
+    <meta property="og:title" content="Quickstart: your first Corelata assessment" />
+    <meta property="og:description" content="Start the Corelata demo with its synthetic model and no model server, queue a run from the shell, then write, review and accept a first report in the web app." />
+    <meta property="og:image" content="https://corelata.tech/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Quickstart: your first Corelata assessment" />
+    <meta name="twitter:description" content="Start the Corelata demo with its synthetic model and no model server, queue a run from the shell, then write, review and accept a first report in the web app." />
+    <meta name="twitter:image" content="https://corelata.tech/og.png" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/assets/site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap">
+        <a class="logo" href="/"><b>CORELATA</b> <span>by Bonham Technologies</span></a>
+        <nav class="site-nav" aria-label="Main">
+          <ul>
+            <li><a href="/#how">How it works</a></li>
+            <li><a href="/#demo">Demo</a></li>
+            <li><a href="/sample/">Sample report</a></li>
+            <li><a href="/#run">Run it</a></li>
+            <li><a href="/docs/" aria-current="page">Docs</a></li>
+            <li><a href="/#licence">Licence</a></li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="docs">
+      <div class="wrap">
+        <div class="docs-grid">
+          <article class="doc prose" aria-labelledby="docs-title">
+            <p class="eyebrow">Docs</p>
+            <h1 id="docs-title">Quickstart: try it, then write a first report</h1>
+            <p class="lede">Start the Corelata demo with its synthetic model and no model server, queue a run from the shell, then write, review and accept a first report in the web app.</p>
+<h2 id="try-it-first-demo">Try it first (demo)</h2>
+<p>The demo needs no model server. It uses a synthetic model that answers every request with a placeholder, so the reports are structurally complete but say nothing true. It is for seeing the stack work.</p>
+<p>Compose needs the database password, and the demo needs the images. Run <code>./install.sh</code> first (it loads the images and creates <code>.env</code> with the password, which Compose reads from the current directory). To try the demo without installing, load the images yourself (<code>docker load -i images/app.tar</code> and <code>docker load -i images/postgres.tar</code>; <code>docker load</code> reads one archive per command) and <code>export CORELATA_DB_PASSWORD=demo</code> before the commands below. (<code>make demo</code> is a developer shortcut in the source repository, not in the bundle.)</p>
+<div class="code" role="region" aria-label="Shell example 1" tabindex="0"><pre><code>docker compose -f compose.yaml -f compose.demo.yaml up -d --wait</code></pre></div>
+<p>The overlay names its own project, <code>corelata-demo</code>, so the demo's data never mixes with a real installation's. Run a report from the shell, then open <code>http://&lt;host&gt;:8080</code> and find the project <code>demo</code>:</p>
+<div class="code" role="region" aria-label="Shell example 2" tabindex="0"><pre><code>docker compose -f compose.yaml -f compose.demo.yaml exec worker corelata run \
+  /opt/corelata/examples/varna-port.txt --project demo \
+  --statement "Varna port capacity expansion matters to shippers"</code></pre></div>
+<p>The command queues the run and returns; the worker does the rest. Follow it with <code>corelata status &lt;run-id&gt;</code> (the id is in the command's output) run the same way, or watch it in the web app.</p>
+<p>Remove the demo, its data included:</p>
+<div class="code" role="region" aria-label="Shell example 3" tabindex="0"><pre><code>docker compose -f compose.yaml -f compose.demo.yaml down -v</code></pre></div>
+<p><strong>Rehearsing an installation with the demo model.</strong> To try backups, an upgrade and a restore without a model server, make the overlay part of this directory's Compose setup instead of passing <code>-f</code> each time: after <code>./install.sh</code>, add one line to <code>.env</code>:</p>
+<div class="code" role="region" aria-label="Example 4" tabindex="0"><pre><code>COMPOSE_FILE=compose.yaml:compose.demo.yaml</code></pre></div>
+<p>Every plain <code>docker compose</code> command in this directory then acts on the demo stack, and so do <code>backup.sh</code> and <code>restore.sh</code>, which run them: sections 7 to 10 apply as written, and <a href="/docs/air-gapped-install/#upgrades">section 10</a> carries the line over when it copies <code>.env</code>. In section 12 the plain <code>docker compose down -v</code> removes only the demo stack (the <code>corelata-demo</code> project), so skip its <code>-f</code> form. Two differences: the stack reads <code>config/corelata.demo.yaml</code> (the overlay sets it), not <code>config/corelata.yaml</code>, so editing <code>config/corelata.yaml</code> changes nothing for this stack, and you should leave the demo file as shipped: it is listed in the bundle's <code>SHA256SUMS</code>, and running <code>./install.sh</code> again in this directory refuses an edited copy as a damaged bundle; and the Compose project is <code>corelata-demo</code>, so the volumes are <code>corelata-demo_pgdata</code> and <code>corelata-demo_files</code>, not the names section 7 gives (see "Where the data is"). To move to your model servers, run <code>docker compose down -v</code> (the demo's data goes with it), remove the line, edit <code>config/corelata.yaml</code> and start as in <a href="/docs/install/#install">section 3</a>.</p>
+<p>Stop the demo before you start the real installation: both publish port 8080 (or set <code>CORELATA_HTTP_PORT</code> for one of them).</p>
+<h2 id="your-first-report">Your first report</h2>
+<p><strong>The web app.</strong> Every screen has a header (the name, which leads to New report; the theme toggle ☾ / ☀; <strong>Help</strong>, also on <code>?</code>; <strong>Settings</strong>; the signed-in name and <strong>Sign out</strong> when the proxy provides them) and a sidebar: <strong>+ New report</strong>, then the projects, newest activity first, grouped Today, This week and Earlier, each with one status: "… writing", "● N waiting for review", "! needs attention" (its latest report could not be written), "⚠ not supported", "✓ accepted", "↺ returned", "■ stopped", or "no reports yet". The sidebar's foot shows the version. Below 900 px wide the sidebar opens from the header's <strong>Your projects</strong>. <strong>New report</strong> asks which project the report is for, or creates one. A project's page holds its <strong>Sources</strong> (drop files or click to choose; <strong>Add as</strong> documents or Coglossa exports; a file over <code>api.max_upload_mb</code> or of another type is marked and not sent; <strong>Upload</strong> sends the others one after another; a file whose source has hidden passages, or that held something Corelata did not read, keeps its chip saying so, such as "42 passages, 3 hidden and withheld from the models; 1 attachment was not read", and the source list repeats it), the <strong>Value statement</strong> with <strong>Suggest value</strong>, <strong>More options</strong> (team profile, revision rounds), <strong>Write the report</strong>, and the project's <strong>Reports</strong>. <strong>Writing the report</strong> lists the steps, each with ✓ done, ● now, ! failed or ○ not yet; <strong>Details</strong> holds each step's duration and error and the model usage; the page can be left while it writes. The review shows the report beside four tabs: <strong>Claims</strong> (a claim's passages and where the report cites it), <strong>Standards</strong> (each rule under Not met, Minor issues, Met and not applicable, or Advisory, with its severity, why and its history), <strong>Process</strong> and <strong>Sources</strong> (the stages, models and hashes, in the engine's words); <strong>Accept</strong>, <strong>Return with note…</strong> and <strong>Download</strong> are in its header. "Not met" is what the engine counts as open: a rule whose latest verdict is a fail at blocking or major severity, the rules the banner's and the writing page's "N standards not met" count and a revision round tries to fix. A fail at minor severity does not keep a report open, so it is listed under <strong>Minor issues</strong>; a report with only minor issues is clean, its pill says "✓ Meets the standards", and the banner reads "Every blocking and major standard that could be checked was met. 1 minor issue is listed under Standards." <strong>Settings</strong> has the theme, the installation's status in one plain sentence (<strong>Run a full check</strong> sends a test completion to each model; a check run within the last 30 s, from any browser, is shown again rather than repeated) and <strong>Technical details</strong> (version, sign-in mode, upload limit, default pack and team profile, the packs and their profiles, and every doctor check by name). The theme follows the computer until someone picks one, per browser.</p>
+<div class="note">
+<p>These pages are the user sections of the Corelata operator guide. The whole guide, <code>operator-guide.md</code>, ships in every release bundle, so it is on the host even where this site cannot be reached; a section named here without a link is in it. The guide's source is in the <a href="https://github.com/Bonham-Technologies/corelata">Corelata repository</a>.</p>
+</div>
+          </article>
+          <nav class="docs-nav" aria-labelledby="docs-nav-title">
+            <p class="label" id="docs-nav-title">Docs</p>
+            <ul>
+              <li><a href="/docs/">Overview</a></li>
+              <li><a href="/docs/install/">Install</a></li>
+              <li><a href="/docs/air-gapped-install/">Air-gapped install</a></li>
+              <li><a href="/docs/model-servers/">Model servers</a></li>
+              <li><a href="/docs/quickstart/" aria-current="page">Quickstart</a></li>
+              <li><a href="/docs/source-formats/">Source formats</a></li>
+              <li><a href="/docs/standards-packs/">Standards packs</a></li>
+              <li><a href="/docs/troubleshooting/">Troubleshooting</a></li>
+              <li><a href="/docs/faq/">FAQ</a></li>
+            </ul>
+          </nav>
+        </div>
+      </div>
+    </main>
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>© 2026 <a href="https://bonham.tech/">Bonham Technologies, LLC</a></p>
+        <p><a href="/">corelata.tech</a> · <a href="/docs/">Docs</a></p>
+      </div>
+    </footer>
+  </body>
+</html>

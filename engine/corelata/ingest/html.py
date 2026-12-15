@@ -9,6 +9,10 @@ of its own marked hidden (CRL-137): the trace keeps them and no model reads them
 `font-size:0`, text whose own element sets a size again in an absolute unit (`13px`) or keyword
 (`medium`), in `font-size`, the `font` shorthand or a `<font size>` attribute, is visible, as in
 HTML mail layouts that close the gaps between columns that way.
+A style is read as CSS reads it (`corelata.ingest.css`, CRL-210): escapes decoded, the last
+`font` or `font-size` declaration deciding the size, `calc()` worked out, and any overflow that
+clips counted; a value it cannot work out reads as hiding. CRL-184's reading is kept as a floor:
+text is shown only where both readings show it.
 Stylesheets and classes are not evaluated, so text hidden only by a stylesheet stays visible."""
 
 import re
@@ -18,6 +22,7 @@ from typing import Any
 import lxml.html
 from lxml import etree
 
+from corelata.ingest import css
 from corelata.ingest.base import file_sha256, is_scene_break, make_blocks, source_meta, strip_nul
 from corelata.schema import BlockKind, SourceDocument
 
@@ -91,6 +96,9 @@ _NOTEREF_TYPES = frozenset({"noteref"})
 _LINE_BREAK = "\ue000"  # private-use char standing for <br> until whitespace is normalized
 _WHITESPACE = re.compile(r"\s+")
 _XML_DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
+_MEDIUM_PX = 16.0  # the initial font size, and the root's when the page sets none
+# CRL-184's reading of an inline style, kept as a floor under the CSS reading (CRL-210): text it
+# hides stays hidden.
 _NUMBER = r"(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?"  # an unsigned CSS number, `1e3` included
 # A zero length or number, any unit, `0e0` included (CRL-184)
 _ZERO = r"[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?(?:%|[a-z]+)?"
@@ -170,8 +178,10 @@ def _is_noteref(el: Any) -> bool:
     return bool(_epub_types(el) & _NOTEREF_TYPES) or el.get("role") == "doc-noteref"
 
 
-def _is_hidden(el: Any) -> bool:
-    """The element hides its content from the page's reader (CRL-137)."""
+def _is_hidden(el: Any, style: css.Style, font_px: float, root_px: float) -> bool:
+    """The element hides its content from the page's reader (CRL-137): by an attribute, by its
+    style as CRL-184 read it, or by its style as CSS reads it (CRL-210, `style`, read once by
+    the caller), where a zero height in `em` is the element's own font size, `font_px`."""
     if el.get("hidden") is not None:
         return True
     if (el.get("aria-hidden") or "").strip().casefold() == "true":
@@ -179,7 +189,9 @@ def _is_hidden(el: Any) -> bool:
     styles = _styles(el)
     if _found(_HIDDEN_STYLE, styles):
         return True
-    return _found(_ZERO_HEIGHT, styles) and _found(_OVERFLOW_HIDDEN, styles)
+    if _found(_ZERO_HEIGHT, styles) and _found(_OVERFLOW_HIDDEN, styles):
+        return True
+    return css.hides(style, font_px, root_px)
 
 
 def _blank(token: re.Match[str]) -> str:
@@ -203,8 +215,8 @@ def _found(pattern: re.Pattern[str], styles: tuple[str, str]) -> bool:
     return any(pattern.search(style) for style in styles)
 
 
-def _zero_font(el: Any, inherited: bool) -> bool:
-    """The element's own text is set in a zero font size (CRL-184): `font-size:0` makes it so; a
+def _zero_font_crl184(el: Any, inherited: bool) -> bool:
+    """CRL-184's reading, the floor under `_font_px`: `font-size:0` makes it so; a
     size in an absolute unit or keyword, in `font-size` or the `font` shorthand, or a `<font
     size>` attribute undoes it; any other size keeps the parent's. Only the style as CSS reads it
     can undo it, so a size quoted in a string does not."""
@@ -219,6 +231,28 @@ def _zero_font(el: Any, inherited: bool) -> bool:
     if _tag(el) == "font" and _FONT_SIZE_ATTRIBUTE.match(el.get("size") or ""):
         return False
     return inherited
+
+
+def _font_px(el: Any, style: css.Style, parent_px: float, root_px: float) -> float:
+    """The element's font size in px as CSS computes it from its inline style (CRL-210), or
+    zero when its text is hidden by size. The last `font` or `font-size` declaration CSS keeps
+    decides (the last `!important` one first), so a relative size under a zero one stays zero;
+    with none, a `<font size>` attribute sets a size and otherwise the parent's carries on.
+    Fail-closed choices: a declaration whose size is zero whatever its parent's (`font-size:0`,
+    `calc(0px)`, `var()`) hides even when a later one sets a size, as in CRL-184; a style CSS
+    parsers disagree on (a stray `}`, a nested rule) never shows zero-size text; and text
+    CRL-184's reading hides stays hidden."""
+    if _zero_font_crl184(el, parent_px <= 0):
+        return 0.0
+    nominal = parent_px if parent_px > 0 else _MEDIUM_PX
+    if any(px <= 0 for px, _ in css.font_sizes(style, nominal, root_px)):
+        return 0.0
+    px = css.cascade(css.font_sizes(style, parent_px, root_px))
+    if px is None:
+        if _tag(el) == "font" and _FONT_SIZE_ATTRIBUTE.match(el.get("size") or ""):
+            return _MEDIUM_PX
+        return parent_px
+    return 0.0 if style.ambiguous and parent_px <= 0 else px
 
 
 def _clean(text: str) -> str:
@@ -241,11 +275,12 @@ class _Collector:
         self._kinds: list[BlockKind] = [kind]
         self._hiding = hiding  # collecting a hidden element's text
         self._pending: list[Item] = []  # hidden inline text, placed after its block
-        self._zero = False  # the text being read is in a zero font size (CRL-184)
+        self._px = _MEDIUM_PX  # the font size of the text being read; zero hides it (CRL-184)
+        self._root_px = _MEDIUM_PX  # the root element's, which `rem` is measured in (CRL-210)
         self._zero_buffer: list[str] = []  # a run of such text, kept as one hidden item
 
     def _append(self, text: str) -> None:
-        if self._zero and not self._hiding:
+        if self._px <= 0 and not self._hiding:
             self._zero_buffer.append(text)
         else:
             self._close_zero()
@@ -298,16 +333,22 @@ class _Collector:
         inner.flush()
         return inner.items
 
-    def _pre_text(self, el: Any) -> str:
+    def _pre_text(self, el: Any, px: float) -> str:
         """A `<pre>` element's text, as `text_content()` reads it but without the text of a
-        hidden element inside it, which is held for after the block (CRL-137)."""
+        hidden element inside it, which is held for after the block (CRL-137). `px` is the
+        element's font size; under a zero-size `<pre>` its children are measured against
+        `medium`, since all of its text is hidden anyway."""
         parts = [el.text or ""]
         for child in el:
             if isinstance(child.tag, str):
-                if not self._hiding and (_is_hidden(child) or _zero_font(child, False)):
+                style = css.read_style(child.get("style") or "")
+                child_px = _font_px(child, style, px if px > 0 else _MEDIUM_PX, self._root_px)
+                if not self._hiding and (
+                    _is_hidden(child, style, child_px, self._root_px) or child_px <= 0
+                ):
                     self._pending.extend(self._hidden_items(child))
                 else:
-                    parts.append(self._pre_text(child))
+                    parts.append(self._pre_text(child, child_px))
             parts.append(child.tail or "")
         return "".join(parts)
 
@@ -315,7 +356,11 @@ class _Collector:
         tag = _tag(el)
         if tag is None or tag in _SKIP or _is_noteref(el):
             return  # the caller keeps the element's tail text
-        if not self._hiding and _is_hidden(el):
+        style = css.read_style(el.get("style") or "")
+        px = _font_px(el, style, self._px, self._root_px)
+        if el.getparent() is None:
+            self._root_px = px
+        if not self._hiding and _is_hidden(el, style, px, self._root_px):
             self._hide(el, tag)
             return
         if tag == "br":
@@ -335,10 +380,10 @@ class _Collector:
             else:
                 kind = BlockKind.FOOTNOTE if footnote else _KIND_OF_TAG.get(tag, outer)
             self._kinds.append(kind)
-        outer_zero = self._zero
-        self._zero = _zero_font(el, outer_zero)
+        outer_px = self._px
+        self._px = px
         if tag == "pre":
-            self._append(_clean(self._pre_text(el)).replace("\n", _LINE_BREAK))
+            self._append(_clean(self._pre_text(el, px)).replace("\n", _LINE_BREAK))
         else:
             if el.text:
                 self._append(_clean(el.text))
@@ -349,7 +394,7 @@ class _Collector:
         if block:
             self.flush()
             self._kinds.pop()
-        self._zero = outer_zero
+        self._px = outer_px
 
 
 def parse_html(data: bytes) -> Any | None:

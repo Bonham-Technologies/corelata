@@ -1,7 +1,7 @@
 # corelata.tech
 
 The public site for Corelata (CRL-81): one static page with a writeup and a recorded walkthrough,
-a sample report page, and a 404 page. Plain HTML and CSS on the Bonham Technologies design system (below), with no
+a sample report page, the docs under `/docs/` (CRL-203, below), and a 404 page. Plain HTML and CSS on the Bonham Technologies design system (below), with no
 build step, no script and no third-party requests at run time. The fonts (Archivo and IBM Plex
 Mono, latin subsets) are self-hosted under the SIL Open Font License; their licences are next to
 them in `public/assets/fonts/`.
@@ -12,10 +12,13 @@ them in `public/assets/fonts/`.
 | `public/assets/site.css`       | the one stylesheet                                                                                                                         |
 | `public/assets/walkthrough/`   | the screenshots (WebP at 1280 and 720 px), `walkthrough.webm`, its poster and captions (`walkthrough.vtt`)                                 |
 | `public/sample/files/`         | a run's exports, copied verbatim: `report.html`, `report.md`, `report.docx`, `trace.json`                                                  |
+| `public/docs/`                 | the docs pages, generated from `docs/operator-guide.md` by `tools/build-docs.mjs` and committed: never edit them by hand                   |
+| `docs.json`                    | the docs manifest: each page's slug, nav label, `<h1>`, title, meta description and the guide sections it holds                            |
 | `vercel.json`                  | the Vercel project config: headers, CSP, `ignoreCommand`                                                                                   |
 | `check.mjs`                    | the site check (below)                                                                                                                     |
 | `tools/record-walkthrough.mjs` | records the walkthrough against a local dev stack                                                                                          |
 | `tools/og.html`                | the Open Graph card that `public/og.png` is rendered from                                                                                  |
+| `tools/build-docs.mjs`         | builds `public/docs/` from the operator guide; `tools/build-docs.test.mjs` is its fixture tests                                            |
 
 Every change under `site/` is merged by the owner (`ap-owner-merge`), and `.github/CODEOWNERS`
 names the owner for `site/`.
@@ -47,12 +50,62 @@ Corelata's own identity inside that system (owner, 2026-11-17):
 `og.png` is `tools/og.html` rendered in Chromium at 1200 × 630; `apple-touch-icon.png` and
 `favicon.ico` (16, 32 and 48 px) are `public/favicon.svg` rendered the same way.
 
+## Docs
+
+`/docs/` publishes the user sections of the operator guide, `docs/operator-guide.md`, so there is
+one source: `deploy/bundle.sh` copies the same file into every release bundle, and an air-gapped
+host that cannot reach the site still has it. To change a docs page, edit the guide (or
+`docs.json`), then run
+
+    node site/tools/build-docs.mjs      # Node 22, no dependencies; rewrites public/docs/
+
+and commit the result with the change. Vercel has no build step, so the generated HTML is
+committed, and `check.mjs` builds it again in memory and fails when the committed pages differ.
+
+- **The manifest.** `docs.json` names each page's guide sections by their heading line, exactly as
+  the guide writes it (`"## 2. Requirements"`, `"### Model servers"`), never by line number. A
+  section takes everything under its heading up to the next heading of its level or higher;
+  `{"heading": "## 3. Install", "subsections": false}` stops at the next heading of any level. A
+  heading the guide lacks or has twice, or a section two pages publish, stops the build. Each
+  page's top heading becomes an `<h2>` (the guide's section number is dropped) and the headings
+  under it shift with it. Each page has a title under 60 characters that names Corelata and a
+  meta description of 150 to 160 characters, both its own.
+- **What is published.** Requirements, install, the air gap, backups, restore and upgrades, model
+  servers and roles, the demo and a first report, source formats, standards packs,
+  troubleshooting, and the guide's "Common questions". Settings for the hosted demo, the reverse
+  proxy and Content-Security-Policy internals, "What is inside" and anything else
+  operator-internal stay in the guide only. Every page ends with a note that the whole guide
+  ships in every bundle and links the repository (`REPO_URL`).
+- **Cross-references.** The guide refers to sections in prose. A quoted heading name
+  (`"Applying changes"`, `section 5, "Scanned PDFs"`) links to the page that publishes that
+  heading, and `section N` to the page holding `## N.` when the site publishes all of section N
+  (every heading under it too); a reference to a section the site does not publish or publishes
+  only in part (section 5), a range (`sections 7 to 10`) and anything inside code stay plain
+  text. Repository paths stay code, never links.
+- **Ticket keys.** `CRL-123` and `R-M18-27` are left out of the published text by declared rules
+  (`stripTicketKeys`): a parenthesis holding only keys, or a pointer such as `(more: CRL-1)`,
+  goes with the space before it; a key with its separator at either end of a parenthesis goes
+  and the rest stays; one full stop survives where a sentence ended before the parenthesis. A key
+  in any other shape stops the build.
+- **The renderer** reads what the guide uses: headings, paragraphs, bold run-ins, code spans,
+  fenced code (no language, `sh`, `yaml`), bullet and ordered lists with nested lists, indented
+  fences and continuation paragraphs, and pipe tables; it escapes everything else literally
+  (`<version>`, `<think>`, `{{ }}`). Anything else (a link, emphasis, a blockquote, raw HTML, an
+  indented code block, a list line without its indent, an entity, a backslash escape, a hard
+  line break, a setext or closed heading) stops the build with the line, rather than reaching
+  the site rendered wrongly. Code and tables sit in a labelled, focusable region
+  that scrolls sideways (`.code`, `.table`), so a long line never widens the page at 360 px.
+- **Design.** The pages use the site's own header, footer and tokens: the article with the list
+  of docs pages beside it (below it under 960 px), hairline rules above each section, plum for
+  links and eyebrows, and no script or inline style, so the CSP is unchanged.
+
 ## Check
 
     make site-check        # or: node site/check.mjs
 
 Node 22, with Playwright and axe from `web/node_modules` (`cd web && pnpm install` first); no other
-dependency. It serves `public/` on a free local port with the headers `vercel.json` sets and fails
+dependency. `make site-check` first runs the docs generator's fixture tests
+(`node --test site/tools/build-docs.test.mjs`). It serves `public/` on a free local port with the headers `vercel.json` sets and fails
 on any of these:
 
 - an internal link, fragment, image, `srcset` candidate, poster, track, video, stylesheet or font
@@ -81,6 +134,14 @@ on any of these:
   on any page but `404.html`;
 - a file under `sample/files/` (a run's exports, copied verbatim) that `vercel.json` does not
   send with `X-Robots-Tag: noindex`, so the exports never compete with the sample page in search;
+- docs pages that are not what `docs/operator-guide.md` and `docs.json` produce (run
+  `node site/tools/build-docs.mjs`), a file under `public/docs/` the manifest does not build, or a
+  page `docs.json` lists without its file; a docs page whose title is not the manifest's, is 60
+  characters or more or does not name Corelata, whose meta description is not the manifest's or
+  is outside 150 to 160 characters, whose canonical is not its own URL with the trailing slash,
+  or that the sitemap does not list;
+- two pages with the same title or the same meta description, or a page whose main nav or
+  footer does not link to `/docs/`;
 - a sitemap that is not one `<urlset>` of `<url><loc>` entries, an entry without a page or for a
   `noindex` path, or a `<lastmod>` (there is no build step to keep one current);
 - `robots.txt` without the sitemap, an `og.png` that is not 1200x630, `public/` over 6 MB, or a
@@ -125,29 +186,37 @@ changed `report.css`, update the hash in `vercel.json`; `check.mjs` reports the 
 
 ## How the demo and the sample were made
 
-Both are real product output from Corelata 0.1.8 running locally with its synthetic test model
-(`corelata fake-openai`), which `api/devstack.py` starts. No language model is involved; the pages
-say so. The hosted demo's seeded example (a real-model run) was not used: this session has no
-access to the hosted demo.
+Both are real product output from Corelata 0.1.9 running locally against real language models
+through OpenRouter, recorded on 2026-12-09 during the release rehearsal: `openai/gpt-4.1-mini` for the gate, the writer and
+the conveyor, and `google/gemini-3.5-flash-lite` for the auditor. These are the hosted demo's
+models (`deploy/hosted/corelata.hosted.yaml`), except the auditor: OpenRouter no longer serves
+`google/gemini-2.5-flash`. The pages name the models and say it was a real run. Earlier versions
+of both were made with the synthetic test model (`corelata fake-openai`).
 
-1. Start a throwaway stack on a free port:
-   `cd api && uv run python devstack.py --host 127.0.0.1 --port <free port> --web-dir ../web/dist`
-   (after `cd web && pnpm build`; it needs `CORELATA_TEST_DATABASE_URL`).
+1. Start a throwaway stack on a free port with the models, a worker and the API serving the
+   built web app (after `cd web && pnpm build`). `api/devstack.py` starts the synthetic model
+   instead; the rehearsal used a copy of it that writes the OpenRouter `backends`, `models` and
+   `roles` into the stack's config and starts no model server, with `pipeline.evidence_quotes:
+   required` as devstack sets it and the key in `CORELATA_OPENROUTER_KEY` (never in the repository).
 2. Record the walkthrough with the hosted demo's seed (the source `docs/examples/varna-port.txt`
    and the statement in `deploy/hosted/modal/settings.py`):
    `node site/tools/record-walkthrough.mjs http://127.0.0.1:<port> <out> docs/examples/varna-port.txt "<statement>"`.
-   Playwright's `recordVideo` needs the ffmpeg build its version expects; where only an older one
-   is installed, point `PLAYWRIGHT_BROWSERS_PATH` at a directory whose `ffmpeg-<n>/ffmpeg-linux`
-   links to a system ffmpeg with libvpx. The script prints each step's time, which the captions
-   in `walkthrough.vtt` follow. The writing step takes under a second on the synthetic model, so
-   the in-progress screenshot is sometimes missed; run it again on a fresh stack.
-3. Convert: `convert <png> -quality 82 -define webp:method=6 <name>-1280.webp` (and
-   `-resize 720x -quality 80` for `-720`), and
-   `ffmpeg -i walkthrough-raw.webm -vf scale=960:750:flags=lanczos -c:v libvpx-vp9 -b:v 0 -crf 34 -an walkthrough.webm`.
+   Set `CHROMIUM_PATH` to a Chromium when Playwright's own revision is not installed. The script
+   prints each step's time. Writing took about 90 seconds (one revision), so the WebM shows the
+   writing stretch at eight times speed and the captions in `walkthrough.vtt` follow the printed
+   times mapped onto the cut (step 3).
+3. Convert: `cwebp -q 82 -m 6 <png> -o <name>-1280.webp` and
+   `cwebp -q 80 -m 6 -resize 720 0 <png> -o <name>-720.webp`; the poster is `04-claims` at
+   960x750. The video keeps the steps before and after writing at normal speed:
+   `ffmpeg -i walkthrough-raw.webm -filter_complex "[0:v]trim=0:23.7,setpts=PTS-STARTPTS[a];[0:v]trim=23.7:106.7,setpts=(PTS-STARTPTS)/8[b];[0:v]trim=start=106.7,setpts=PTS-STARTPTS[c];[a][b][c]concat=n=3:v=1:a=0,scale=960:750:flags=lanczos[v]" -map "[v]" -c:v libvpx-vp9 -b:v 0 -crf 34 -an walkthrough.webm`
+   (the cut points come from the printed `write` and `ready` times).
 4. The sample run, on a stack whose config adds `audit: {store_llm_io: false}` so the trace
-   carries no prompts or model replies (the samples are published): a second project with `varna-port.txt` and a `trade-note.txt` whose text ends
-   with the synthetic model's `UNSOURCED` marker, started through the API with the same
-   statement. Its exports come from `GET /api/runs/{id}/exports/{name}`, the findings from
-   `GET /api/runs/{id}/findings` (iteration 0, verdict `fail`), and the printed trace from
-   `corelata trace <dir>` and `corelata trace <dir> --claim c0` on the exported directory. The
-   Process screenshot (`07-process`) is that run's review screen.
+   carries no prompts or model replies (the samples are published): a second project with
+   `varna-port.txt` and a one-line `trade-note.txt` (a trade newsletter repeating an unsourced
+   forecast), started through the API with the same statement. Its exports come from
+   `GET /api/runs/{id}/exports/{name}` (`report.html` gets the canonical tag, its one added
+   line), the findings from `GET /api/runs/{id}/findings` (iteration 0, verdict `fail`), and the
+   printed trace from `corelata trace <dir>` and `corelata trace <dir> --claim c5` on the exported
+   directory. The Process screenshot (`07-process`) is that run's review screen. A real model
+   decides what the first draft gets wrong, so the page describes what this run's findings were;
+   a new recording needs its prose checked against the new findings.
