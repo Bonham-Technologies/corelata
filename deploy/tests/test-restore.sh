@@ -69,7 +69,7 @@ grep -q "^compose stop api worker" "$work/log" || fail "good restore: no stop"
 # transaction as the restore (the air-gap test restores over a newer schema for real)
 grep -q "BEGIN; DROP SCHEMA public CASCADE;" "$work/log" || fail "good restore: the schema is not emptied first"
 grep -q 'pg_restore --no-owner -f - && echo "COMMIT;"' "$work/log" || fail "good restore: COMMIT does not wait for pg_restore"
-tr '\n' ' ' <"$work/log" | grep -q "compose exec -T postgres sh -c .*DROP SCHEMA public CASCADE.*pg_restore --no-owner" \
+grep -q "compose exec -T postgres sh -c .*DROP SCHEMA public CASCADE.*pg_restore --no-owner" <<<"$(tr '\n' ' ' <"$work/log")" \
   || fail "good restore: DROP SCHEMA and pg_restore are not in one exec call"
 grep -q "^compose run --rm --no-deps -T --entrypoint sh worker" "$work/log" || fail "good restore: no files restore"
 [ "$(tail -n1 "$work/log")" = "compose up -d --wait" ] || fail "good restore: not restarted: $(cat "$work/log")"
