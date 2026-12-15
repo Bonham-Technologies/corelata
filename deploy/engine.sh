@@ -87,7 +87,7 @@ files_run() {
   if [ "$engine" = docker ]; then
     docker compose run --rm --no-deps -T --entrypoint "$entrypoint" worker "$@"
   else
-    podman run --rm -i --network none -v corelata_files:/data/files \
+    podman run --rm -i --pull never --network none -v corelata_files:/data/files \
       --entrypoint "$entrypoint" "docker.io/corelata/app:$(cat VERSION)" "$@"
   fi
 }

@@ -209,7 +209,7 @@ grep -q "^podman exec corelata-postgres pg_isready" "$work/log" || fail "podman 
 grep -q "^podman exec -i corelata-postgres pg_restore -l" "$work/log" || fail "podman restore: the dump was not checked"
 tr '\n' ' ' <"$work/log" | grep -q "podman exec -i corelata-postgres sh -c .*DROP SCHEMA public CASCADE.*pg_restore --no-owner" \
   || fail "podman restore: DROP SCHEMA and pg_restore are not in one exec call"
-grep -q "^podman run --rm -i --network none -v corelata_files:/data/files --entrypoint sh docker.io/corelata/app:0.0.0-test -c" "$work/log" \
+grep -q "^podman run --rm -i --pull never --network none -v corelata_files:/data/files --entrypoint sh docker.io/corelata/app:0.0.0-test -c" "$work/log" \
   || fail "podman restore: the files were not restored through the app image: $(cat "$work/log")"
 steps=$(sed -n -e 's/^systemctl --user stop corelata-api corelata-worker corelata-migrate$/stop/p' \
   -e 's/^podman exec -i corelata-postgres sh -c.*/db/p' -e 's/^podman run --rm .*--entrypoint sh .*/files/p' \
@@ -242,7 +242,7 @@ PATH="$work/pbin:$PATH" CORELATA_PODMAN_SCOPE=user STUB_EMPTY="$work/empty" DOCK
   "$work/inst/backup.sh" "$work/pbackups" >"$work/out" 2>&1 || fail "podman backup: $(cat "$work/out")"
 grep -qx "podman exec -i corelata-postgres pg_dump -U corelata -d corelata --format=custom" "$work/log" \
   || fail "podman backup: no pg_dump through podman exec: $(cat "$work/log")"
-grep -qx "podman run --rm -i --network none -v corelata_files:/data/files --entrypoint tar docker.io/corelata/app:0.0.0-test -C /data/files -czf - ." "$work/log" \
+grep -qx "podman run --rm -i --pull never --network none -v corelata_files:/data/files --entrypoint tar docker.io/corelata/app:0.0.0-test -C /data/files -czf - ." "$work/log" \
   || fail "podman backup: the files were not read through the app image: $(cat "$work/log")"
 if ! { ls "$work/pbackups"/corelata-db-*.dump && ls "$work/pbackups"/corelata-files-*.tar.gz; } >/dev/null; then
   fail "podman backup: the two files are missing: $(ls "$work/pbackups")"
