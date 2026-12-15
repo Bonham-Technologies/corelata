@@ -28,6 +28,8 @@ mode=""          # rootless or root, chosen in step 2
 version=""
 site=""
 sealed_rule=""   # the iptables rule to remove, when the seal is a firewall rule
+netavark_conf=/etc/containers/containers.conf.d/50-corelata-airgap-netavark.conf
+added_conf=false # whether step 2 wrote $netavark_conf, which cleanup removes
 UNITS=(corelata-api corelata-worker corelata-migrate corelata-postgres corelata-fake-openai)
 
 # The service user's view: rootless runs as this user, root through sudo.
@@ -77,6 +79,7 @@ cleanup() {
     # shellcheck disable=SC2086  # the rule is words
     sudo iptables -D FORWARD $sealed_rule
   fi
+  if $added_conf; then sudo rm -f "$netavark_conf"; fi
   sudo rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -118,12 +121,23 @@ fi
 note "mode: $mode (podman $(pm --version | awk '{print $NF}'))"
 
 # netavark and aardvark-dns let the containers find each other by name; install them if the
-# runner lacks them (dropping Microsoft's apt source first, as ci.yml's jobs do: CRL-244)
-if [ "$(pm info --format '{{.Host.NetworkBackend}}')" != netavark ] \
-  || [ -z "$(pm info --format '{{.Host.NetworkBackendInfo.DNS.Path}}' 2>/dev/null)" ]; then
-  note "installing netavark and aardvark-dns"
+# runner lacks them (dropping Microsoft's apt source first, as ci.yml's jobs do: CRL-244). The
+# first podman call without netavark records CNI as the default in the store, so installing it
+# is not enough: a containers.conf drop-in (read by root and rootless Podman) names netavark.
+# Both root and the user are checked, since step 3 may move a rootless run to root.
+backend_ok() { # backend_ok PODMAN...: that podman uses netavark with aardvark-dns
+  [ "$("$@" info --format '{{.Host.NetworkBackend}}' 2>/dev/null)" = netavark ] \
+    && [ -n "$("$@" info --format '{{.Host.NetworkBackendInfo.DNS.Path}}' 2>/dev/null)" ]
+}
+backends_ok() { backend_ok sudo podman && { [ "$mode" != rootless ] || backend_ok podman; }; }
+if ! backends_ok; then
+  note "installing netavark and aardvark-dns, and naming netavark in $netavark_conf"
   sudo find /etc/apt/sources.list.d -type f -exec grep -q packages.microsoft.com {} ';' -print -delete
   sudo apt-get update -q && sudo apt-get install -y -q netavark aardvark-dns
+  sudo mkdir -p "$(dirname "$netavark_conf")"
+  printf '%s\n' '[network]' 'network_backend = "netavark"' | sudo tee "$netavark_conf" >/dev/null
+  added_conf=true
+  backends_ok || die "Podman still does not use netavark with aardvark-dns: $(pm info --format '{{.Host.NetworkBackend}}')"
 fi
 
 step "3. spike: what podman load names the images, and names on an internal network"
