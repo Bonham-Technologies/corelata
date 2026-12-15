@@ -7,6 +7,7 @@ from corelata.schema import DiscoveryView
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from corelata_api.access import ReadableDiscovery, Who, require_project
 from corelata_api.audit import AuditNote
 from corelata_api.context import ApiContext, Ctx
 
@@ -22,8 +23,11 @@ class CreateDiscovery(BaseModel):
 
 
 @router.post("/discoveries", status_code=202)
-async def create_discovery(body: CreateDiscovery, ctx: Ctx, audit: AuditNote) -> DiscoveryView:
+async def create_discovery(
+    body: CreateDiscovery, ctx: Ctx, who: Who, audit: AuditNote
+) -> DiscoveryView:
     audit["project"] = str(body.project_id)
+    await require_project(ctx, who, body.project_id)  # before anything else (CRL-214)
     discovery_id = await service.start_discovery(
         ctx.db, ctx.queue, body.project_id, body.source_ids, body.audience_hint
     )
@@ -32,7 +36,7 @@ async def create_discovery(body: CreateDiscovery, ctx: Ctx, audit: AuditNote) ->
 
 
 @router.get("/discoveries/{discovery_id}")
-async def get_discovery(discovery_id: uuid.UUID, ctx: Ctx) -> DiscoveryView:
+async def get_discovery(discovery_id: ReadableDiscovery, ctx: Ctx) -> DiscoveryView:
     return await _read(ctx, discovery_id)
 
 
