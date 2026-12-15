@@ -42,6 +42,14 @@ it("lists each passage read in full with its rank and score", () => {
   expect(screen.getByText(/scored the run's 42 passages/)).toHaveTextContent("beside its digest");
 });
 
+it("marks its column headers with a column scope", () => {
+  render(<RankedPassages ranking={ranking} />);
+  const table = screen.getByRole("table", { name: "Passages chosen by bge-reranker" });
+  const cols = within(table).getAllByRole("columnheader");
+  expect(cols.map((c) => c.textContent)).toEqual(["Read by", "Rank", "Passage", "Score"]);
+  cols.forEach((c) => expect(c).toHaveAttribute("scope", "col"));
+});
+
 it("names each passage by its first line and its source, and keeps its ref (CRL-233)", () => {
   render(<RankedPassages ranking={ranking} sources={sources} />);
   const table = screen.getByRole("table", { name: "Passages chosen by bge-reranker" });

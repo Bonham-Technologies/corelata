@@ -1,12 +1,11 @@
 """Spec §5.3: import a Coglossa run by id when integrations.coglossa is configured."""
 
-import uuid
-
 from corelata import service
 from corelata.service import ConflictError
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field
 
+from corelata_api.access import ReadableProject
 from corelata_api.audit import AuditNote
 from corelata_api.auth import User
 from corelata_api.context import Ctx
@@ -23,7 +22,7 @@ class FromCoglossa(BaseModel):
     "/projects/{project_id}/sources/from-coglossa", status_code=201, responses=ADDED_RESPONSES
 )
 async def source_from_coglossa(
-    project_id: uuid.UUID,
+    project_id: ReadableProject,
     body: FromCoglossa,
     ctx: Ctx,
     user: User,
