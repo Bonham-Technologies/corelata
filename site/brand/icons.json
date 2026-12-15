@@ -1,0 +1,35 @@
+{
+  "comment": "Written by site/tools/generate-icons.mjs; site/check.mjs fails when it is stale.",
+  "source": {
+    "path": "brand/corelata-mark.svg",
+    "sha256": "b4cd7a7da6fe5946031ca51df843dbc28023f485f6b6b2f11b081e99e59972d2"
+  },
+  "outputs": {
+    "favicon.svg": {
+      "sha256": "7137afeb5d1b024f30291d893653d55aac89f3701d37f2f5bd9481cca5e51bd7"
+    },
+    "favicon.ico": {
+      "sha256": "90cc28d65ae4173b5bb8f83ba341f9961ad6a64bacdaa0e374e1087fc8791a1f",
+      "sizes": ["16x16", "32x32", "48x48"]
+    },
+    "apple-touch-icon.png": {
+      "sha256": "6145e02cb4b5882bd35c411f706bbbb3d81ff54796d004b80370ff3b9c61b350",
+      "sizes": ["180x180"]
+    },
+    "icon-192.png": {
+      "sha256": "55afbf1476e7bfb85376b90248e6d65c396fbf92713c510ae78f69a3af04daf1",
+      "sizes": ["192x192"]
+    },
+    "icon-512.png": {
+      "sha256": "525cb644a5c0d75249a824aded679758dc2111752e999fe66dde81c428774ae9",
+      "sizes": ["512x512"]
+    },
+    "icon-maskable-512.png": {
+      "sha256": "356d423ecbdb6aa4cf3d1958cb59e7290fe908d332fe3d0c79969d5ab7f69a92",
+      "sizes": ["512x512"]
+    },
+    "site.webmanifest": {
+      "sha256": "4d5da8781af10613f594963086e2ce9bba55dea88a175a7d5b498ef11105b5c6"
+    }
+  }
+}

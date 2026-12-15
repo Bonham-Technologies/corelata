@@ -214,7 +214,8 @@ dialog::backdrop {
 }
 
 .menu-list > a,
-.menu-list > button {
+.menu-list > button,
+.menu-group > button {
   justify-content: flex-start;
   border: 0;
   border-radius: var(--radius-1);
@@ -228,6 +229,12 @@ dialog::backdrop {
 .menu-list > a:hover,
 .menu-list > button:hover {
   background: var(--surface-2);
+}
+
+/* An unavailable item and the reason under it (CRL-230); no hover, as it does nothing. */
+.menu-group {
+  display: flex;
+  flex-direction: column;
 }
 
 .menu-heading {
