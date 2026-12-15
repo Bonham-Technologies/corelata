@@ -20,6 +20,9 @@
   so the PDF/A-2a and PDF/UA-1 check always runs the same validator (CRL-172).
 - Every ci.yml job that renders PDFs in its tests (engine, api, e2e) installs Pango and HarfBuzz's
   font subsetter, since under CI the PDF tests fail rather than skip without them (CRL-224).
+- Every ci.yml job that uses apt (`apt-get`, or `playwright install --with-deps`) first drops the
+  runner image's packages.microsoft.com source, so an error from that repository, which none of
+  these jobs installs from, cannot fail `apt-get update` (CRL-244).
 - The operator guide's section 3 names exactly the assets release.yml publishes, so an operator
   checking a download before carrying it into an air gap knows every file (CRL-188).
 
@@ -46,6 +49,12 @@ SBOM_COVERS = "lists every package locked in api/uv.lock and web/pnpm-lock.yaml 
 SBOM_PURLS = ("pkg:pypi/fastapi@", "pkg:npm/react@")
 PDF_JOBS = ("engine", "api", "e2e")
 PDF_PACKAGES = ("libpango-1.0-0", "libpangoft2-1.0-0", "libharfbuzz-subset0")
+# Deletes every apt source file that names Microsoft's repository, printing each one (CRL-244).
+DROP_MICROSOFT_SOURCE = (
+    "sudo find /etc/apt/sources.list.d -type f"
+    " -exec grep -q packages.microsoft.com {} ';' -print -delete"
+)
+APT_USE = re.compile(r"apt-get|playwright install --with-deps")
 FORK_GUARD = "!github.event.pull_request.head.repo.fork"
 # The install, then once more after a pause and a fresh apt index if it failed.
 PLAYWRIGHT_RETRY = (
@@ -223,6 +232,7 @@ def check(name: str) -> list[str]:
     if name == "ci.yml":
         errors += check_pdf_validation(lines)
         errors += check_pdf_libraries(lines)
+        errors += check_apt_sources(lines)
     return errors
 
 
@@ -248,6 +258,22 @@ def check_pdf_libraries(lines: list[str]) -> list[str]:
         for package in PDF_PACKAGES:
             if not any(re.search(rf"(?<!\S){re.escape(package)}(?!\S)", line) for line in installs):
                 errors.append(f"ci.yml: job {job} does not apt-get install {package} (CRL-224)")
+    return errors
+
+
+def check_apt_sources(lines: list[str]) -> list[str]:
+    errors = []
+    for job, body in jobs(lines).items():
+        code = [re.sub(r"(^|\s)#.*", "", line) for line in body]
+        first_apt = next((i for i, line in enumerate(code) if APT_USE.search(line)), None)
+        if first_apt is None:
+            continue
+        drop = next((i for i, line in enumerate(code) if DROP_MICROSOFT_SOURCE in line), None)
+        if drop is None or drop > first_apt:
+            errors.append(
+                f"ci.yml: job {job} uses apt before dropping the packages.microsoft.com source"
+                " (CRL-244)"
+            )
     return errors
 
 

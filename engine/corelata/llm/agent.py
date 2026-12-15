@@ -103,13 +103,17 @@ def request_messages(
     system: str, payload: dict[str, Any], model: ModelConfig, schema: dict[str, Any]
 ) -> list[ChatMessage]:
     """The first turn of a structured call: the system prompt and the input. A server that does
-    not enforce the schema (`json_object`, `none`) gets it spelled out in the system prompt."""
+    not enforce the schema (`json_object`, `none`) gets it spelled out after the input, in the
+    same user message: a schema built per call (the auditor's names the draft's claims and cited
+    units) then changes only the end of the request, and a server that caches prompt prefixes
+    reuses the system prompt and the input's stable keys from one call to the next (CRL-247)."""
+    user = render_input(payload)
     if model.structured_output is not StructuredOutput.JSON_SCHEMA:
         spelled = json.dumps(schema, ensure_ascii=False)
-        system += f"\n\nRespond with one JSON object that matches this JSON Schema:\n{spelled}"
+        user += f"\n\nRespond with one JSON object that matches this JSON Schema:\n{spelled}"
     return [
         ChatMessage(role="system", content=system),
-        ChatMessage(role="user", content=render_input(payload)),
+        ChatMessage(role="user", content=user),
     ]
 
 
@@ -139,13 +143,36 @@ def build_request(
     )
 
 
+def prompt_bytes(messages: list[ChatMessage]) -> int:
+    """The UTF-8 bytes of every message of a request: what the server tokenizes (CRL-239)."""
+    return sum(len(m.content.encode("utf-8")) for m in messages)
+
+
+@dataclass(frozen=True)
+class PromptSize:
+    """CRL-239: one successful call's prompt as sent, in bytes, and the server's count of it.
+    Kept in the run's in-memory log only, never in the trace (R-CRL239-2)."""
+
+    backend: str
+    model: str
+    role: str
+    prompt_bytes: int
+    tokens_in: int | None
+
+
 @dataclass
 class CallLog:
     store_io: bool = True
     records: list[LLMCallRecord] = field(default_factory=list)
+    sizes: list[PromptSize] = field(default_factory=list)
 
     def add(self, record: LLMCallRecord) -> None:
         self.records.append(record)
+
+    def merge(self, other: "CallLog") -> None:
+        """Append `other`'s records and prompt sizes after this log's, in their order."""
+        self.records.extend(other.records)
+        self.sizes.extend(other.sizes)
 
     def usage(self) -> Usage:
         by_role: dict[str, dict[str, int]] = {}
@@ -202,7 +229,8 @@ class AgentRunner:
         schema: dict[str, Any] | None = None,
     ) -> M:
         """A caller may send a stricter schema than the type it parses with (the writer's unit
-        enum, R-M12-8): `schema` replaces `output_type`'s in the request and the system prompt."""
+        enum, R-M12-8): `schema` replaces `output_type`'s in the request and, for a server that
+        does not enforce it, in the user message."""
         model = self.cfg.models[model_key]
         backend = self._backends[model.backend]
         prompt = self.prompts.render(prompt_id, **prompt_vars)
@@ -258,6 +286,11 @@ class AgentRunner:
                 response=resp.content,
                 reasoning=reply_reasoning(resp) if model.store_reasoning else None,
                 reasoning_max_chars=model.reasoning_max_chars,
+            )
+            # CRL-239: every call the server answered, whether or not its reply parses
+            size = prompt_bytes(request.messages)
+            self.log.sizes.append(
+                PromptSize(backend.name, request.model, role, size, resp.tokens_in)
             )
             return resp.content
 

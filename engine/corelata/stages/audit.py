@@ -230,20 +230,24 @@ def _tc4_problems(pack: ResolvedPack, draft: ReportBody) -> tuple[Problems, str]
 def _own_finding(f: Finding, found: Problems, order: list[str], fix: str) -> Finding:
     """A rule with the engine's own problems: icd203.tc.2 with its wording problems (CRL-136),
     icd203.tc.3 and tc.4 with its assumption and indicator problems (CRL-147). Failed with them
-    as its evidence, or, when the auditor already failed it, its finding with them appended."""
+    as its evidence, or, when the auditor already failed it, its finding with them appended. A
+    check of an edited report (CRL-168) runs these checks twice, on the analyst's sentences and
+    then on the whole report: a problem the finding already names is not named again (CRL-231)."""
     problems, ids = found.problems, found.claim_ids
-    text = "; ".join(problems)
     if f.verdict is not Verdict.FAIL:
         return f.model_copy(
             update={
                 "verdict": Verdict.FAIL,
-                "evidence": f"{ENGINE_CHECK}{text}",
+                "evidence": f"{ENGINE_CHECK}{'; '.join(problems)}",
                 "claim_ids": [cid for cid in order if cid in ids],
                 "recommendation": fix,
             }
         )
     named = set(f.claim_ids) | set(ids)
-    evidence = f"{f.evidence}; {ENGINE_CHECK}{text}" if f.evidence else f"{ENGINE_CHECK}{text}"
+    text = "; ".join(p for p in problems if p not in f.evidence)
+    evidence = f.evidence
+    if text:
+        evidence = f"{evidence}; {ENGINE_CHECK}{text}" if evidence else f"{ENGINE_CHECK}{text}"
     return f.model_copy(
         update={"evidence": evidence, "claim_ids": [cid for cid in order if cid in named]}
     )

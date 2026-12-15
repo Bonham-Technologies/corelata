@@ -1,5 +1,6 @@
 """EML ingestion (CRL-142): the body as text, Date and From as hints, attachments named only."""
 
+import base64
 import time
 from email.message import EmailMessage
 
@@ -232,10 +233,163 @@ def test_a_latin1_body_is_still_read_by_its_declared_charset(tmp_path):
     assert ingest_file(path).blocks[1].text == "Le général Müller a quitté Köln."
 
 
-def test_a_body_that_is_neither_its_charset_nor_utf8_keeps_its_replacement_marks(tmp_path):
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        b"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n",
+        b"",
+    ],
+    ids=["utf-8", "no charset"],
+)
+def test_latin1_bytes_under_utf8_or_no_charset_are_read_as_windows_1252(tmp_path, content_type):
     path = tmp_path / "b.eml"
-    path.write_bytes(b"From: a@example.org\r\nSubject: s\r\n\r\nLe g\xe9n\xe9ral, K\xf6ln.\r\n")
-    assert ingest_file(path).blocks[1].text == "Le g\ufffdn\ufffdral, K\ufffdln."
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\n"
+        + content_type
+        + b"\r\ncaf\xe9 r\xe9sum\xe9 \x93q\x94\r\n"
+    )
+    doc = ingest_file(path)
+    assert doc.blocks[1].text == "caf\u00e9 r\u00e9sum\u00e9 \u201cq\u201d"
+    assert doc.notices == []
+
+
+def test_bytes_no_charset_can_read_keep_their_marks_and_are_counted(tmp_path):
+    path = tmp_path / "b.eml"
+    path.write_bytes(b"From: a@example.org\r\nSubject: s\r\n\r\nLe g\x81n\xe9ral, K\x8dln.\r\n")
+    doc = ingest_file(path)
+    assert doc.blocks[1].text == "Le g\ufffdn\ufffdral, K\ufffdln."
+    assert doc.notices == [
+        SourceNotice(
+            code=NoticeCode.UNREADABLE_CHARACTERS,
+            count=3,
+            text="3 characters could not be read and show as a replacement mark (the text does "
+            "not match its declared charset)",
+        )
+    ]
+
+
+def test_one_unreadable_character_is_counted_in_the_singular(tmp_path):
+    path = tmp_path / "b.eml"
+    path.write_bytes(b"From: a@example.org\r\nSubject: s\r\n\r\ng\x81n\r\n")
+    assert ingest_file(path).notices[0].text.startswith("1 character could not be read and shows")
+
+
+@pytest.mark.parametrize("tail", [b"", b"\x81"], ids=["valid utf-8", "mixed with other bytes"])
+def test_a_literal_replacement_character_is_not_re_decoded(tmp_path, tail):
+    path = tmp_path / "b.eml"
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        b"Content-Transfer-Encoding: 8bit\r\n\r\nbad \xef\xbf\xbd mark \xc3\xa9" + tail + b"\r\n"
+    )
+    doc = ingest_file(path)
+    if tail:
+        assert doc.blocks[1].text == "bad \ufffd mark \u00e9\ufffd"
+        # the literal U+FFFD the message held is counted with the unreadable byte
+        assert doc.notices[0].count == 2
+    else:
+        assert doc.blocks[1].text == "bad \ufffd mark \u00e9"
+        assert doc.notices == []
+
+
+@pytest.mark.parametrize(
+    "charset", [b"x-nonesuch", b"us-ascii", b"UTF8"], ids=["unknown", "us-ascii", "utf-8 alias"]
+)
+def test_latin1_bytes_under_a_label_that_can_hide_them_are_read_as_windows_1252(tmp_path, charset):
+    path = tmp_path / "b.eml"
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\nContent-Type: text/plain; charset="
+        + charset
+        + b"\r\nContent-Transfer-Encoding: 8bit\r\n\r\ncaf\xe9 opens at nine.\r\n"
+    )
+    doc = ingest_file(path)
+    assert doc.blocks[1].text == "caf\u00e9 opens at nine."
+    assert doc.notices == []
+
+
+def test_a_stray_byte_under_another_declared_charset_keeps_that_charsets_reading(tmp_path):
+    path = tmp_path / "j.eml"
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\nContent-Type: text/plain; charset=shift_jis\r\n"
+        b"Content-Transfer-Encoding: 8bit\r\n\r\n"
+        + "\u65e5\u672c\u8a9e\u306e\u30c6\u30ad\u30b9\u30c8".encode("shift_jis")
+        + b"\xff\r\n"
+    )
+    doc = ingest_file(path)
+    assert doc.blocks[1].text == "\u65e5\u672c\u8a9e\u306e\u30c6\u30ad\u30b9\u30c8\ufffd"
+    assert [(n.code, n.count) for n in doc.notices] == [(NoticeCode.UNREADABLE_CHARACTERS, 1)]
+
+
+def test_unreadable_characters_of_a_hidden_alternative_are_not_counted_again(tmp_path):
+    path = tmp_path / "a.eml"
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\nMIME-Version: 1.0\r\n"
+        b'Content-Type: multipart/alternative; boundary="X"\r\n\r\n'
+        b"--X\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n"
+        b"\r\ng\x81n \x8d\r\n"
+        b"--X\r\nContent-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n"
+        b"\r\n<p>g\x81n \x8d</p>\r\n--X--\r\n"
+    )
+    doc = ingest_file(path)
+    assert doc.blocks[1].text == "g\ufffdn \ufffd"
+    assert [(n.code, n.count) for n in doc.notices] == [(NoticeCode.UNREADABLE_CHARACTERS, 2)]
+
+
+_UTF8_HEADERS = b"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n"
+
+
+@pytest.mark.parametrize(
+    "headers, body, text",
+    [
+        (_UTF8_HEADERS, "Le général".encode() + b"\xc3", "Le général\ufffd"),
+        (b"", "Le général".encode() + b"\xc3", "Le général\ufffd"),
+        (_UTF8_HEADERS, "Le général au caf".encode() + b"\xe9.", "Le général au caf\ufffd."),
+        (_UTF8_HEADERS, "Генерал".encode() + b"\xe9" + " ушёл.".encode(), "Генерал\ufffd ушёл."),
+    ],
+    ids=["truncated", "truncated, no charset", "one latin-1 byte", "cyrillic, stray byte"],
+)
+def test_utf8_text_with_a_bad_byte_keeps_its_utf8_reading_and_counts_it(
+    tmp_path, headers, body, text
+):
+    path = tmp_path / "u.eml"
+    path.write_bytes(b"From: a@example.org\r\nSubject: s\r\n" + headers + b"\r\n" + body + b"\r\n")
+    doc = ingest_file(path)
+    assert doc.blocks[1].text == text
+    assert [(n.code, n.count) for n in doc.notices] == [(NoticeCode.UNREADABLE_CHARACTERS, 1)]
+
+
+def test_quoted_printable_latin1_under_utf8_is_read_as_windows_1252(tmp_path):
+    path = tmp_path / "q.eml"
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        b"Content-Transfer-Encoding: quoted-printable\r\n\r\ncaf=E9 r=E9sum=E9\r\n"
+    )
+    doc = ingest_file(path)
+    assert doc.blocks[1].text == "caf\u00e9 r\u00e9sum\u00e9"
+    assert doc.notices == []
+
+
+def test_an_html_part_counts_the_marks_its_text_shows_not_its_markups(tmp_path):
+    path = tmp_path / "h.eml"
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\nContent-Type: text/html; charset=utf-8\r\n"
+        b'Content-Transfer-Encoding: 8bit\r\n\r\n<p title="x\x81\x81">g\x81n</p>\r\n'
+    )
+    doc = ingest_file(path)
+    assert doc.blocks[1].text == "g\ufffdn"
+    assert [(n.code, n.count) for n in doc.notices] == [(NoticeCode.UNREADABLE_CHARACTERS, 1)]
+
+
+def test_a_literal_replacement_character_in_another_declared_charset_is_not_counted(tmp_path):
+    path = tmp_path / "w.eml"
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\nContent-Type: text/plain; charset=utf-16le\r\n"
+        b"Content-Transfer-Encoding: base64\r\n\r\n"
+        + base64.b64encode("a \ufffd b".encode("utf-16le"))
+        + b"\r\n"
+    )
+    doc = ingest_file(path)
+    assert doc.blocks[1].text == "a \ufffd b"
+    assert doc.notices == []
 
 
 def test_an_attachment_without_a_name_is_counted(tmp_path):

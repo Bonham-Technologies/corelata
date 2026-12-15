@@ -11,8 +11,12 @@ def render_input(payload: dict[str, Any]) -> str:
 
 
 def parse_input(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    """The input of the first user message that has one. The JSON object after the marker may be
+    followed by text: the schema spelled out for a `json_object` or `none` server (CRL-247)."""
     for message in messages:
         content = message.get("content") or ""
         if message.get("role") == "user" and INPUT_MARKER in content:
-            return json.loads(content.split(INPUT_MARKER, 1)[1])
+            text = content.split(INPUT_MARKER, 1)[1].lstrip()
+            payload, _ = json.JSONDecoder().raw_decode(text)
+            return payload
     raise ValueError(f"no {INPUT_MARKER} block in messages")
