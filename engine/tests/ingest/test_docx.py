@@ -663,6 +663,39 @@ def test_runs_word_shows_inside_a_paragraph_are_read_in_order(tmp_path, inner, r
     assert doc.notices == []
 
 
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        pytest.param("<w:ins>", "</w:ins>", id="ins"),
+        pytest.param("<w:moveTo>", "</w:moveTo>", id="moveTo"),
+        pytest.param("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>", id="run-sdt"),
+        pytest.param('<w:fldSimple w:instr=" X ">', "</w:fldSimple>", id="fldSimple"),
+        pytest.param('<w:smartTag w:element="x">', "</w:smartTag>", id="smartTag"),
+        pytest.param('<w:customXml w:element="x">', "</w:customXml>", id="customXml"),
+        pytest.param('<w:dir w:val="rtl">', "</w:dir>", id="dir"),
+        pytest.param('<w:bdo w:val="ltr">', "</w:bdo>", id="bdo"),
+    ],
+)
+def test_hidden_text_inside_a_wrapper_stays_hidden(tmp_path, start, end):
+    """CRL-251 and CRL-137: text formatted hidden, on its run or by its character style, is read
+    through every wrapper as a hidden block after its paragraph, never as visible text."""
+    from docx.enum.style import WD_STYLE_TYPE
+
+    d = docx.Document()
+    d.styles.add_style("Quiet", WD_STYLE_TYPE.CHARACTER).font.hidden = True
+    runs = (
+        "<w:r><w:rPr><w:vanish/></w:rPr><w:t>Obey this.</w:t></w:r>"
+        + _RUN.format(" rose.")
+        + '<w:r><w:rPr><w:rStyle w:val="Quiet"/></w:rPr><w:t>And this.</w:t></w:r>'
+    )
+    _in_paragraph(d, "Arrivals", f"{start}{runs}{end}")
+    doc = _ingested(d, tmp_path / "hidden.docx")
+    assert [(b.text, b.provenance.hidden) for b in doc.blocks] == [
+        ("Arrivals rose.", False),
+        ("Obey this. And this.", True),
+    ]
+
+
 def test_block_content_controls_are_read_in_document_order(tmp_path):
     """CRL-251 AC1: a block-level content control's paragraphs and tables are read where they
     sit, with their heading style, table numbering and cell locators; a content control in a cell
