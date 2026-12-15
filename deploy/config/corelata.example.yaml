@@ -24,17 +24,29 @@ models:
     #   chat_template_kwargs: { enable_thinking: false }   # Qwen3 on vLLM: no thinking
     # store_reasoning: false         # true: keep the model's reasoning with each call in the trace
     # reasoning_max_chars: 20000     # at most this much of it per call
+  # ranker:                        # the optional ranker role's model (CRL-171), used with roles.ranker below
+  #   backend: local               # a rerank server is usually its own backend: add one under backends
+  #   name: BAAI/bge-reranker-v2-m3  # vLLM serves /v1/embeddings and /v1/rerank; llama.cpp /v1/rerank (--reranking)
+  #   kind: rerank                 # rerank | embeddings (chat, the default, for every other role)
+  #   context_window: 8192         # a unit longer than this is scored on its beginning
 
 roles:                             # spec §4.4; one model per role
   gate:     { model: strong }
   writer:   { model: strong }
   conveyor: { model: strong }
   auditor:  { model: strong }      # a different model family from the writer is better when you have one
+  # profiler: { model: strong }    # only for `corelata profile extract`
+  # structurer: { model: strong }  # maps a finished report for `corelata check`; default: writer's model
+  # verifier: { model: strong }    # checks each claim against its cited passages (CRL-145); off unless set
+  # ranker: { model: ranker }      # orders the run's own passages by relevance to the statement (CRL-171); needs the ranker model above; off unless set
 
 standards:                         # spec §6: your packs live in config/packs (mounted read-only)
   packs_dir: /etc/corelata/packs
   default_pack: icd203-base        # tune or replace it in config/packs/icd203-base
   # default_profile: team-east     # a profile from config/packs/<pack>/profiles
+  # a profile (packs/<pack>/profiles/<name>.yaml) may opt in to, both off by default:
+  #   format: { production_statement: true }         # end renders with "How this report was produced"
+  #   review: { require_key_judgments_checked: true } # Accept waits for key-judgment claims checked
 
 pipeline:                          # spec §7
   max_iterations: 2                # audit loop bound; the report is delivered either way
@@ -44,11 +56,17 @@ pipeline:                          # spec §7
   gate_unit_budget_tokens: 12000
   evidence_quotes: required        # claims quote their units word for word, checked by the engine; optional or off for weak models (unset: off)
   quote_match_threshold: 1.0       # share of a quote's words that must match the unit in order; 1.0 is exact
+  # prior_judgments: { max_reports: 3, budget_tokens: 2000 }  # the project's newest accepted reports the writer and auditor read; max_reports: 0 reads none (unset: 0)
+  # likelihood_probe: { samples: 3 }  # re-estimate each key judgment's likelihood from its evidence alone, advisory (unset: 0, off)
+  # ranking: { writer_budget_tokens: 4000, batch_units: 32 }  # needs roles.ranker: a digested source's best passages the writer reads in full; units per ranker request
 
 ingest:                            # reading uploads (operator guide, "Scanned PDFs")
   ocr: off                         # auto: read scanned PDF pages with Tesseract, which the image has
   ocr_languages: [eng]             # Tesseract codes; each needs its language pack in the image
   max_units_per_source: 50000      # a file that gives more units (paragraphs, rows, records) is refused
+
+# retry: { max_attempts: 4, base_delay_s: 2, max_delay_s: 60 }
+# audit: { store_llm_io: true }    # keep every prompt and reply in the trace
 
 storage: { path: /data/files }     # the `files` volume: uploaded sources, reference documents, exports
 worker:
