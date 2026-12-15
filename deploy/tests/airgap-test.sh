@@ -31,6 +31,8 @@ shipped_name() { # the project name compose.yaml in directory $1 gives, without 
 api_py() { compose exec -T api python3 -c "$1"; }
 sql() { compose exec -T postgres psql -X -q -t -A -U corelata -d corelata -c "$1"; }
 smoke() { compose exec -T worker python3 - "http://api:8080" "$@" <"$tests/smoke.py"; }
+# a shell in a one-off worker container on the files volume, the way backup.sh and restore.sh reach it
+files_sh() { compose run --rm --no-deps -T --entrypoint sh worker -c "$1"; }
 
 step "1. build the bundle"
 "$repo/deploy/bundle.sh" --version "$version" --out "$tmp/dist" --allow-dirty
@@ -140,9 +142,12 @@ compose up -d --wait --wait-timeout 300 --force-recreate migrate api worker
 smoke check airgap
 
 step "9. back up"
+# an access-audit file (audit.sink: file's default path) for step 11: the backup holds this one
+echo '{"event":"in-the-backup"}' | files_sh 'mkdir -p /data/files/audit && cat >/data/files/audit/events.jsonl'
 ./backup.sh "$tmp/backups"
 db=$(ls "$tmp/backups"/corelata-db-*.dump)
 files=$(ls "$tmp/backups"/corelata-files-*.tar.gz)
+tar -tzf "$files" | grep -qx './audit/events.jsonl' || die "the files backup holds no ./audit/events.jsonl; step 11 would prove nothing"
 
 step "10. upgrade: the same bundle installed as a second site keeps the data and the pack edit"
 compose down
@@ -167,9 +172,16 @@ compose down -v
 compose up -d --wait --wait-timeout 300
 if smoke check airgap >/dev/null 2>&1; then die "the data survived down -v; the restore test proves nothing"; fi
 sql "CREATE TABLE newer_feature (id int); UPDATE alembic_version SET version_num = '9999_newer';"
-./restore.sh --yes "$db" "$files"
+# audit events logged since the backup: the image's find and tar must keep them, not the backup's copy
+live_audit='{"event":"after-the-backup"}'
+echo "$live_audit" | files_sh 'mkdir -p /data/files/audit && cat >/data/files/audit/events.jsonl'
+./restore.sh --yes "$db" "$files" | tee "$tmp/restore.log"
 [ "$(sql "SELECT count(*) FROM information_schema.tables WHERE table_name = 'newer_feature'")" = 0 ] || die "the newer table survived the restore"
 [ "$(sql "SELECT version_num FROM alembic_version")" != "9999_newer" ] || die "alembic_version was not restored"
+audit_after=$(files_sh 'cat /data/files/audit/events.jsonl') || die "the live audit file is gone after the restore"
+[ "$audit_after" = "$live_audit" ] || die "the restore changed the live audit file: '$audit_after', expected '$live_audit'"
+grep -q "audit/ on the files volume was left as it was" "$tmp/restore.log" || die "restore.sh did not say audit/ was kept: $(cat "$tmp/restore.log")"
+echo "the live audit file survived the restore"
 smoke check airgap
 
 echo
