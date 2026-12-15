@@ -2041,6 +2041,26 @@ async def test_a_none_model_whose_test_completion_is_cut_gets_the_reasoning_room
     assert _window_request(backend).max_tokens == 4096
 
 
+async def test_reasoning_dropped_under_structured_output_still_gets_the_reasoning_room(tmp_path):
+    """A server may drop the reasoning under json_schema while the model still thinks (CRL-140):
+    the test completion's reasoning is the sign then."""
+
+    class Dropped(FakeBackend):
+        async def chat(self, request):
+            reply = await super().chat(request)
+            if request.schema_name == "Ping":
+                return reply.model_copy(update={"reasoning": "weighing the input"})
+            return reply
+
+    backend = Dropped()
+    path = _window_config(tmp_path, "http://unused.test/v1", 16384)
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    assert _by_name(report)["model fake-model"].message.endswith(
+        "reasoning: absent under json_schema"
+    )
+    assert _window_request(backend).max_tokens == 4096
+
+
 @pytest.mark.parametrize(("cap", "raise_it"), [(None, False), (2048, True)])
 async def test_a_reasoning_model_cut_even_so_says_what_helps(tmp_path, cap, raise_it):
     backend = Reasons(thinks=100000)

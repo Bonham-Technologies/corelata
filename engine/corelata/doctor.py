@@ -663,8 +663,9 @@ async def _model(
 ) -> tuple[DoctorCheck, bool, bool]:
     """The `model <key>` check, whether the model answered the test completion, which is what
     decides if the model can take a further probe (the auditor's schema line), and whether it
-    reasons, which gives its window probe more room (CRL-240): its reply in the configured mode
-    carried reasoning, or, with no such reply, its test completion was cut at 50 tokens, as a
+    reasons, which gives its window probe more room (CRL-240): its test completion or its reply
+    in the configured mode carried reasoning (a server may drop it under structured output while
+    the model still spends tokens on it), or its test completion was cut at 50 tokens, as a
     reasoning model's often is."""
     label = f"model {key}"
     model_id = model.name or key
@@ -691,9 +692,11 @@ async def _model(
         return await _ranker(label, key, model, backend), False, False
     parts: list[DoctorCheck] = []
     reply: ChatResponse | None = None  # the reply in the configured mode, for the reasoning part
+    pinged_reply: ChatResponse | None = None  # the test completion's, for the window probe
     cut = False
     try:
         reply = await backend.chat(_ping(model_id, StructuredOutput.NONE, model.request_extra))
+        pinged_reply = reply
         parts.append(_check(label, CheckStatus.PASS, PING_OK))
     except OutputTruncatedError:  # cut at max_tokens: the model answered
         cut = True
@@ -722,7 +725,7 @@ async def _model(
         )
     worst = max(parts, key=lambda c: _ORDER[c.status])
     fix = next((c.fix for c in parts if c.status is not CheckStatus.PASS), "")
-    reasons = cut if reply is None else reply_reasoning(reply) is not None
+    reasons = cut or any(r is not None and reply_reasoning(r) for r in (pinged_reply, reply))
     return _check(label, worst.status, "; ".join(c.message for c in parts), fix), pinged, reasons
 
 
