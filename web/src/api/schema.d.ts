@@ -1300,6 +1300,11 @@ export interface components {
         /** RankedUnit */
         RankedUnit: {
             /**
+             * First Line
+             * @description The trace summary's only: the unit's first line of text, cut at 160 characters (CRL-233); absent from a stage's output, and when the unit is not found
+             */
+            first_line?: string | null;
+            /**
              * Rank
              * @description Its place among the units it was chosen from, from 1
              */

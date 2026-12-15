@@ -1703,6 +1703,18 @@
       },
       "RankedUnit": {
         "properties": {
+          "first_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The trace summary's only: the unit's first line of text, cut at 160 characters (CRL-233); absent from a stage's output, and when the unit is not found",
+            "title": "First Line"
+          },
           "rank": {
             "description": "Its place among the units it was chosen from, from 1",
             "title": "Rank",

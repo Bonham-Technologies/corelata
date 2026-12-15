@@ -32,7 +32,13 @@ from corelata.pipeline import (
 )
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import CheckStatus, ReportStatus, RunRecord, RunState
-from corelata.schema.ranking import RankedUnit
+from corelata.schema.ranking import (
+    FIRST_LINE_MAX,
+    RankedUnit,
+    first_line,
+    ranking_of,
+    with_first_lines,
+)
 from corelata.stages.context import StageContext, estimate_tokens
 from corelata.stages.rank import (
     MIN_DOCUMENT_BYTES,
@@ -267,11 +273,35 @@ async def test_the_trace_records_the_ranker_and_each_chosen_unit():
     summary = summarize(record).ranking
     assert summary is not None and summary.model == "rerank-m"
     assert summary.gate_units and summary.writer_units[0].ref == "src2/u24"
+    # CRL-233: each with its passage's first line; the stage outputs carry none
+    assert summary.writer_units[0].first_line == LONG[23]
+    assert all(u.first_line for u in summary.gate_units)
+    gating = next(s for s in record.stages if s.stage == "gating")
+    assert all(set(u) == {"ref", "score", "rank"} for u in gating.output["ranked_units"])
     assert "ranking" not in summarize((await _run(build_config(pipeline=PIPELINE)))[0]).model_dump()
     text = format_summary(summarize(record))
     assert "passages chosen by rerank-m (rerank, 42 units scored):" in text
     assert "  writer: #1 src2/u24 (" in text
     assert record.report is not None and record.report.metadata.degradations == []
+
+
+def test_a_ranked_units_first_line_is_its_first_text_cut_short():
+    """CRL-233: the first non-blank line, its whitespace collapsed, cut with an ellipsis."""
+    assert first_line("\n  \n  Varna   port\tcapacity \nsecond line") == "Varna port capacity"
+    assert first_line("   \n") == ""
+    long = first_line("word " * 100)
+    assert len(long) == FIRST_LINE_MAX and long.endswith("word…")
+    assert first_line("x" * FIRST_LINE_MAX) == "x" * FIRST_LINE_MAX
+
+
+async def test_first_lines_leave_a_unit_whose_text_is_missing_or_blank_alone():
+    record, _ = await _run(ranked_config())
+    ranking = ranking_of(record.stages)
+    assert ranking is not None and with_first_lines(None, {}) is None
+    ref = ranking.gate_units[0].ref
+    lined = with_first_lines(ranking, {ref: "  \n"})
+    assert lined is not None and all(u.first_line is None for u in lined.gate_units)
+    assert "first_line" not in lined.model_dump()["gate_units"][0]
 
 
 @pytest.mark.parametrize(
