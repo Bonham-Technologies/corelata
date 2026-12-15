@@ -56,7 +56,8 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   `{"ocr": true, "ocr_confidence": <0-100>}` (Tesseract's mean word confidence), and its source's
   `provenance` names `ocr_pages` and `ocr_languages` (`ingest.ocr: auto`, CRL-95). A unit whose
   text the document hides from its reader (HTML `hidden`, `aria-hidden="true"`, an inline
-  hiding style such as `display:none`, `visibility:hidden` or `font-size:0`, listed in the
+  hiding style such as `display:none`, `visibility:hidden` or `font-size:0`, read as CSS reads
+  it, escapes, `calc()` and the last `font-size` declaration included, and listed in the
   operator guide's "Instructions in sources"; DOCX `w:vanish`) has `"hidden": true`: it is kept
   here and no model request contains it. A unit whose text reads as an instruction to an AI system
   has `"suspect": true` and reaches the models flagged the same way (CRL-137, operator guide
