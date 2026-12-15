@@ -312,7 +312,8 @@ function checkIcons() {
         'the header lockup has not exactly one <img class="logo-mark" src="/favicon.svg" alt="" aria-hidden="true">',
       );
     const text = logo
-      .replace(/<[^>]*>/g, "")
+      .split(/<[^>]*>/)
+      .join("")
       .replace(/\s+/g, " ")
       .trim();
     if (text !== LOGO_TEXT) fail(page, `the header lockup reads "${text}", not "${LOGO_TEXT}"`);
