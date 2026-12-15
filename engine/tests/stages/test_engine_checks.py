@@ -15,6 +15,7 @@ from corelata.stages.audit import (
     run_auditor,
 )
 from corelata.stages.convey import run_conveyor
+from corelata.stages.edits import CARRIED_CHECK_ONLY, merge_findings
 from corelata.stages.write import run_writer
 from corelata.standards.loader import load_pack, pack_hash
 from corelata.standards.schema import ResolvedPack, Rule
@@ -384,3 +385,32 @@ def test_a_problem_found_twice_is_named_once():
         ["section 'Rail' uses 'may' in \"Rail may lag.\""],
         ["c1"],
     )
+
+
+def _edited_check(draft: ReportBody, pack: ResolvedPack, audited: list[Finding] | None):
+    """The edited report's findings as the pipeline makes them (CRL-168): the delivered audit
+    merged with any audit of the analyst's sentences, then the engine's checks."""
+    delivered = engine_only_findings(_draft(), pack, 0)
+    merged = merge_findings(pack, audited, delivered, carried={"c0", "c1"})
+    findings = apply_engine_checks(draft, merged, pack)
+    have = {f.rule_id for f in findings}
+    findings += [f for f in engine_only_findings(draft, pack, 0) if f.rule_id not in have]
+    return {f.rule_id: f for f in findings}["test.c.1"]
+
+
+@pytest.mark.parametrize("audited", [False, True])
+def test_an_edited_report_drops_a_check_failure_the_analyst_fixed(audited):
+    """A delivered failure only the check made, naming no claim, is the engine's to repeat:
+    an edit that adds the missing section clears it, and one that does not fails it again."""
+    pack = _pack({"kind": "section_required", "scope": {"section": "Rail"}})
+    fresh = [_seed(pack, "test.c.1", Verdict.PASS, "ok")] if audited else None
+    rail = {"heading": "Rail", "paragraphs": [{"text": "Rail lags.", "claim_ids": []}]}
+    fixed = _edited_check(_draft(analysis=[*_draft().model_dump()["analysis"], rail]), pack, fresh)
+    if audited:
+        assert fixed.verdict is Verdict.PASS and fixed.evidence == "ok"
+    else:
+        assert fixed.verdict is Verdict.NOT_APPLICABLE
+        assert fixed.evidence == CARRIED_CHECK_ONLY
+    again = _edited_check(_draft(), pack, fresh)
+    assert again.verdict is Verdict.FAIL
+    assert again.evidence == f"{ENGINE_CHECK}the analysis has no section headed 'Rail'"
