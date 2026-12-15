@@ -12,16 +12,21 @@ tried); "11 percent", "11 per cent" and "11%" are 11. "2 May 2026", "May 2, 2026
 "2026-05-02" are one date, "July 2026" a month, a bare 1900-2100 integer a year. In the evidence
 the number words zero to twenty count too ("Six trains"), and a month named without its year
 ("July") matches the claim's month when the year appears anywhere in the cited sources or their
-date. A hedge ("about 15,000") or a magnitude word lets the evidence round to the claim's
-significant figures; "more than"/"over" and "less than"/"under" take any value on that side. A
-year of the evidence is never such a value ("about 2,000" is not "In 2024").
+date. A hedge ("about 15,000") lets the evidence round to the claim's significant figures, and a
+magnitude word to every digit it writes ("10 million" is 10.4 million, not 14 million);
+"more than"/"over" and "less than"/"under" take any value on that side. A year of the evidence is
+never such a value ("about 2,000" is not "In 2024"). Both texts are read under NFKC (CRL-222), so
+full-width "１４，８００" is 14,800; superscripts, fractions and circled numbers stay as written.
 
 Not read, so never flagged: a number touching a letter, "_" or "/" (src2/u14, c3, icd203, 1st),
 part of a dotted chain or a time (3.2.1, tc.8, 14:00), cut by a comma (a truncated "14,8"), after a
-hyphen that follows a letter (COVID-19), or, in a claim, after a label word (section 3, No. 5, ICD
-203, Table 2; "source 2" and "report 3" only for a plain number of two digits at most, since
-"reports 14,800" is a figure). The evidence is read without the label rule, and number words are
-read only there: "two sources agree" is no figure in a claim, "Six trains" is one in evidence.
+hyphen that follows a word other than "mid", "pre", "post", "early", "late" or "end" (COVID-19, but
+"mid-2025" is read), or, in a claim, after a label word (section 3, No. 5, ICD 203, Table 2;
+"source 2", "report 3", "claim 4" and "figure 5" only for a plain number of two digits at most and
+only as a noun: at the start, after punctuation or after a word such as "the", "in" or "see", since
+"they report 12 deaths" and "reports 14,800" are figures). The evidence is read without the label
+rule, and number words are read only there: "two sources agree" is no figure in a claim, "Six
+trains" is one in evidence.
 
 Soft values never fail a rule and are worded more gently on the Claims tab: every unmatched value
 of a `judgment` claim, every unmatched value of an `assumption` claim (CRL-221: an assumption may
@@ -32,6 +37,7 @@ evidence's numbers (sum, difference, ratio as a percent, percent change) at the 
 writes, when the claim says so with a word such as "fewer", "rose", "total" or "percent"."""
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import permutations
@@ -92,6 +98,18 @@ _LABELS = frozenset(_LABEL_WORDS.split())
 # Also verbs ("they claim 300", "the operator reports ..."): a label only before a plain number
 # of at most two digits ("source 2", "report 3", "claim 4", "figure 5").
 _SHORT_LABELS = frozenset(["claim", "figure", "report", "source"])
+# ... and only where it is a noun: at the start, after punctuation ("source 2, report 3") or
+# after one of these words ("in source 2", "see figure 5"). After any other word it is taken for
+# a verb ("they report 12 deaths", "officials claim 40") and its number is read (CRL-222).
+_NOUN_CONTEXT_WORDS = (
+    "a an the this that these those its their his her our your my in of on at to from by per"
+    " see as and or with under via cf for into than"
+)
+_NOUN_CONTEXT = frozenset(_NOUN_CONTEXT_WORDS.split())
+_LAST_WORD = re.compile(r"[^\W\d_]+$")
+# A number after a hyphen that follows one of these is read ("mid-2025", "pre-2020"); after any
+# other letter it is part of a name (COVID-19, F-16) (CRL-222).
+_HYPHEN_PREFIXES = frozenset(["mid", "pre", "post", "early", "late", "end"])
 # How far back a number's label, hedge or hyphen is looked for (keeps a parse linear).
 _LOOKBACK = 60
 _APPROX_WORDS = "about around roughly approximately approx nearly almost some circa c estimated"
@@ -132,6 +150,19 @@ class Value:
     date: tuple[int | None, int | None, int | None] = (None, None, None)  # year, month, day
 
 
+def _normal(text: str) -> str:
+    """`text` under NFKC, so full-width "１４，８００" reads as "14,800" (CRL-222). A numeric
+    character that is no decimal digit (a superscript, a fraction, a circled number) is kept as
+    written: NFKC would make "10²" read as 102 and a footnote "14,800¹" as 14,8001."""
+    if text.isascii():
+        return text
+    keep = "".join(c for c in set(text) if c.isnumeric() and not c.isdecimal())
+    if not keep:
+        return unicodedata.normalize("NFKC", text)
+    parts = re.split(f"([{re.escape(keep)}])", text)
+    return "".join(p if i % 2 else unicodedata.normalize("NFKC", p) for i, p in enumerate(parts))
+
+
 def _previous_words(head: str, n: int = 3) -> list[str]:
     return [w.casefold() for w in _WORD.findall(head)][-n:]
 
@@ -155,9 +186,11 @@ def _dates(text: str) -> tuple[list[tuple[int, Value]], str]:
     return found, "".join(chars)
 
 
-def _significant(digits: str, decimals: str) -> int:
+def _significant(digits: str, decimals: str, *, zeros: bool = False) -> int:
+    """The significant figures written; `zeros` counts an integer's trailing zeros too, as in
+    "10 million", which is not "14 million" (CRL-222)."""
     whole = (digits + decimals).lstrip("0")
-    if not decimals:
+    if not decimals and not zeros:
         whole = whole.rstrip("0")
     return max(1, len(whole))
 
@@ -169,7 +202,13 @@ def _labelled(words: list[str], head: str, digits: str, plain: bool) -> bool:
         return False
     if words[-1] in _LABELS:
         return True
-    return words[-1] in _SHORT_LABELS and plain and len(digits) <= 2
+    if words[-1] not in _SHORT_LABELS or not plain or len(digits) > 2:
+        return False
+    # the text before the label word: nothing, punctuation or a function word makes it a noun
+    before = _LAST_WORD.sub("", head.rstrip(" .")).rstrip()
+    if not before[-1:].isalpha():
+        return True
+    return _previous_words(before, 1)[0] in _NOUN_CONTEXT
 
 
 def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
@@ -178,8 +217,9 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
         start, end = m.span()
         head = blanked[max(0, start - _LOOKBACK) : start]
         before = head.rstrip()
-        if before[-1:] in "-–" and before[-2:-1].isalpha():  # COVID-19, F-16
-            continue
+        hyphenated = before[-1:] in "-–" and before[-2:-1].isalpha()
+        if hyphenated and _previous_words(before, 1)[0] not in _HYPHEN_PREFIXES:
+            continue  # COVID-19, F-16; "mid-2025" is read
         words = _previous_words(head)
         digits, dec, suffix = (
             m.group("int").replace(",", ""),
@@ -188,7 +228,7 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
         )
         value = float(f"{digits}.{dec}" if dec else digits)
         scales: tuple[float, ...] = (1.0,)
-        rounded = False
+        rounded = False  # a magnitude rounds to the digits written ("10 million": 2 figures)
         written = m.group()
         if suffix:
             scales, rounded = _SUFFIX[suffix.casefold()], True
@@ -202,7 +242,7 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
             continue
         lead = " " + " ".join(words[-2:])  # whole words: "turnover 5,000" is not "over 5,000"
         side = 1 if lead.endswith(_AT_LEAST) else -1 if lead.endswith(_AT_MOST) else 0
-        rounded = rounded or bool(words and words[-1] in _APPROX)
+        hedged = bool(words and words[-1] in _APPROX)
         year = plain and len(digits) == 4 and 1900 <= int(digits) <= 2100
         found.append(
             (
@@ -212,7 +252,9 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
                     kind="year" if year else "number",
                     numbers=tuple(value * s for s in scales),
                     decimals=len(dec),
-                    sig=_significant(digits, dec) if rounded else None,
+                    sig=(
+                        _significant(digits, dec, zeros=not hedged) if rounded or hedged else None
+                    ),
                     side=side,
                 ),
             )
@@ -223,7 +265,7 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
 def claim_values(text: str, *, labels: bool = True) -> list[Value]:
     """The figures a claim states, in order (module docstring). `labels=False` (the evidence)
     reads a number after a label word too: an extra evidence value can only clear a flag."""
-    dates, blanked = _dates(text)
+    dates, blanked = _dates(_normal(text))
     return [v for _, v in sorted(dates + _numbers(blanked, labels), key=lambda p: p[0])]
 
 
@@ -243,6 +285,7 @@ class _Evidence:
         return self.counted + self.words
 
     def add(self, text: str) -> None:
+        text = _normal(text)
         values = claim_values(text, labels=False)
         for v in values:
             self.numbers += v.numbers
@@ -323,7 +366,7 @@ def _derived(v: Value, ev: _Evidence, cued: bool) -> bool:
 def _source_years(s: Source) -> set[int]:
     texts = [u.text for u in s.units]
     texts += [str(s.provenance.get("date") or ""), s.stated.date_of_information]
-    return {int(y) for t in texts for y in _ANY_YEAR.findall(t)}
+    return {int(y) for t in texts for y in _ANY_YEAR.findall(_normal(t))}
 
 
 def _evidence(claim: Claim, index: UnitIndex, years: dict[str, set[int]]) -> _Evidence | None:
@@ -365,8 +408,9 @@ def check_claim(
     ev = _evidence(claim, index, {} if years is None else years)
     if ev is None:
         return None
-    words = {w.casefold() for w in _WORD.findall(claim.text)}
-    cued = bool(words & _CUES) or "%" in claim.text
+    text = _normal(claim.text)
+    words = {w.casefold() for w in _WORD.findall(text)}
+    cued = bool(words & _CUES) or "%" in text
     unmatched: list[str] = []
     derived: list[str] = []
     for v in claim_values(claim.text):
