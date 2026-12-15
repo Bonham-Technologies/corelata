@@ -147,7 +147,9 @@ echo '{"event":"in-the-backup"}' | files_sh 'mkdir -p /data/files/audit && cat >
 ./backup.sh "$tmp/backups"
 db=$(ls "$tmp/backups"/corelata-db-*.dump)
 files=$(ls "$tmp/backups"/corelata-files-*.tar.gz)
-tar -tzf "$files" | grep -qx './audit/events.jsonl' || die "the files backup holds no ./audit/events.jsonl; step 11 would prove nothing"
+# listed to a file first: under pipefail, grep -q quitting early could SIGPIPE tar and fail the check
+tar -tzf "$files" >"$tmp/files.list"
+grep -qx './audit/events.jsonl' "$tmp/files.list" || die "the files backup holds no ./audit/events.jsonl; step 11 would prove nothing"
 
 step "10. upgrade: the same bundle installed as a second site keeps the data and the pack edit"
 compose down
