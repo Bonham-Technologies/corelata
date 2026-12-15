@@ -1,6 +1,7 @@
 """CRL-146: each key judgment's likelihood re-estimated from its cited evidence alone, as an
 advisory display in the trace and the review screen."""
 
+import asyncio
 import json
 
 import pytest
@@ -25,6 +26,8 @@ from corelata.standards.loader import load_pack
 from corelata.standards.schema import Lexicon, ResolvedPack
 from corelata.testing.synthetic import synthetic_response
 from corelata.trace import format_summary, summarize
+from tests.conftest import BASE_CONFIG, build_config
+from tests.stages.conftest import Gauged, call_trace, gauged_ctx
 
 PROBE_ON = {"likelihood_probe": {"samples": 3}}
 SPREAD = ('{"term": "likely"}', '{"term": "roughly even chance"}', '{"term": "unlikely"}')
@@ -361,3 +364,111 @@ def test_synthetic_probe_answers_likely_or_the_middle_term():
     assert synthetic_response({"task": "likelihood_probe", "likelihood_terms": terms}) == {
         "term": "even"
     }
+
+
+# --- CRL-228: the samples are requested concurrently, within the auditor's max_concurrency -------
+
+ESTIMATES = ("likely", "roughly even chance", "unlikely", "very likely")
+
+
+def _two_judgments() -> ReportBody:
+    body = _body("It is likely that Varna will expand", "c")
+    return ReportBody.model_validate(
+        body.model_dump()
+        | {
+            "key_judgments": [
+                *[kj.model_dump() for kj in body.key_judgments],
+                {
+                    "text": "Traffic will very likely keep rising",
+                    "confidence": "low",
+                    "claim_ids": ["c1"],
+                },
+            ],
+            "claims": [
+                *[c.model_dump() for c in body.claims],
+                {"id": "c1", "text": "t", "kind": "fact", "evidence": ["src1/u3"]},
+            ],
+        }
+    )
+
+
+def _estimate(call) -> str:
+    """The n-th sample of a judgment estimates ESTIMATES[n]."""
+    return json.dumps({"term": ESTIMATES[call[1]]})
+
+
+def _prober(samples=3, max_concurrency=4, answer=_estimate, **kw) -> tuple:
+    backend = Gauged("likelihood_probe", lambda p: p["judgment"], answer, **kw)
+    cfg = build_config(
+        backends={
+            "fake": {"base_url": "http://127.0.0.1:9/v1", "max_concurrency": max_concurrency}
+        },
+        pipeline={"likelihood_probe": {"samples": samples}},
+    )
+    return gauged_ctx(cfg, backend), backend
+
+
+def _masked(n: int) -> str:
+    return probe_judgments(_two_judgments(), load_pack("icd203-base").lexicon)[n][2]
+
+
+async def test_the_probe_samples_concurrently_within_the_auditors_max_concurrency():
+    ctx, backend = _prober(max_concurrency=2, delay=lambda call: 0.01)
+    probe = await run_likelihood_probe(ctx, _two_judgments())
+    assert [len(j.samples) for j in probe.judgments] == [3, 3]
+    assert len(backend.requests) == 6 and backend.peak == 2
+    assert BASE_CONFIG["roles"]["auditor"]["model"] == "model-b" == probe.model
+
+
+async def test_the_probe_matches_the_sequential_run_whatever_order_replies_arrive():
+    """Later samples answer first and one fails: the samples, the errors, the trace (its entries
+    and their order) and the usage are those of one call at a time in judgment order."""
+    fail = {(_masked(0), 1)}
+    seen = []
+    for slots, delay in ((1, lambda call: 0.0), (6, lambda call: 0.01 * (4 - call[1]))):
+        ctx, backend = _prober(max_concurrency=slots, delay=delay, fail=fail)
+        probe = await run_likelihood_probe(ctx, _two_judgments())
+        seen.append((probe, call_trace(ctx), ctx.runner.log.usage()))
+        assert (backend.peak == 1) is (slots == 1)
+    assert seen[0] == seen[1]
+    probe = seen[1][0]
+    assert [(j.key_judgment, j.samples, j.errors) for j in probe.judgments] == [
+        (1, ["likely", "unlikely"], [f"down at {(_masked(0), 1)}"]),
+        (2, ["likely", "roughly even chance", "unlikely"], []),
+    ]
+    assert [r["ok"] for r in seen[1][1]] == [True, False, True, True, True, True]
+
+
+async def test_an_unexpected_error_fails_the_probe_and_cancels_the_other_samples():
+    """Only a model call's failure is recorded and the probe goes on; anything else (a fault of
+    the engine) cancels the outstanding samples and is raised."""
+
+    def estimate(call):
+        if call == (_masked(0), 1):
+            raise RuntimeError("broken")
+        return _estimate(call)
+
+    hang = {(_masked(1), n) for n in range(3)}
+    ctx, backend = _prober(max_concurrency=6, answer=estimate, hang=hang)
+    with pytest.raises(RuntimeError, match="broken"):
+        await asyncio.wait_for(run_likelihood_probe(ctx, _two_judgments()), 5)
+    assert backend.cancelled == 3 and backend.in_flight == 0
+    assert asyncio.current_task().cancelling() == 0  # the failure leaves no cancel behind
+
+
+async def test_a_cancelled_probe_settles_every_outstanding_call():
+    ctx, backend = _prober(
+        max_concurrency=4, hang={(_masked(j), n) for j in range(2) for n in range(3)}
+    )
+    task = asyncio.create_task(run_likelihood_probe(ctx, _two_judgments()))
+    for _ in range(1000):
+        if backend.in_flight == 4 or task.done():
+            break
+        await asyncio.sleep(0.001)
+    assert backend.in_flight == 4  # four requests outstanding at once
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert backend.cancelled == 4 and backend.in_flight == 0
+    await asyncio.sleep(0.01)
+    assert backend.peak == 4 and backend.in_flight == 0  # no request was started after

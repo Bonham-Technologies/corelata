@@ -563,7 +563,10 @@ async def test_with_a_streamed_backend_a_cancel_cuts_the_likelihood_probe(
     started = time.monotonic()
     rec = await asyncio.wait_for(run(cfg=cfg, observer=observer), 5)
     assert time.monotonic() - started < 2
-    assert rec.state is RunState.CANCELLED and seen["cancelled"] and seen["calls"] == 1
+    assert rec.state is RunState.CANCELLED and seen["cancelled"]
+    # CRL-228: the samples are requested together, the backend's max_concurrency (4) at a time,
+    # and the cancel cuts every one of them
+    assert seen["calls"] == seen["cut"] == 4
     last = rec.stages[-1]
     assert (last.stage, last.ok, last.error) == (PROBE_STAGE, False, pipeline.CANCELLED_IN_STAGE)
     assert probe_of(rec.stages) is None

@@ -33,7 +33,7 @@ no MiniCheck prompt mode and no folding into the auditor.
 - A check run (CRL-94) has no verifier: its report is someone else's and is not revised, so a
   verdict could only be shown. Adding the stage there needs its own ruling on whether a
   `not_supported` verdict becomes a finding.
-- Calls are made one claim after another, as digests are. Running them side by side (the
-  backend's `max_concurrency` bounds them) would cut a long report's wall time.
+- Done (CRL-228): the claims are asked about together, up to the verifier backend's
+  `max_concurrency` at a time.
 - The renders (Markdown, HTML, DOCX) do not show verdicts; the Claims tab and `trace.json` do.
 - The Help dialog's list of steps does not describe the verifier's step.
