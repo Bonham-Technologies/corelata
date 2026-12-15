@@ -835,9 +835,6 @@ def cascade(sizes: list[tuple[float, bool]]) -> float | None:
 
 _HEIGHTS = frozenset({"height", "max-height", "block-size", "max-block-size"})
 _WIDTHS = frozenset({"width", "max-width", "inline-size", "max-inline-size"})
-# Browsers ignore a table cell's `max-width`, so `max-width:0;overflow:hidden` truncates a cell's
-# text with `text-overflow` rather than hiding it (CRL-248).
-_CELL_WIDTHS = frozenset({"width", "inline-size"})
 _Y_OVERFLOWS = frozenset({"overflow-y", "overflow-block"})
 _X_OVERFLOWS = frozenset({"overflow-x", "overflow-inline"})
 _OVERFLOW_PROPERTIES = _Y_OVERFLOWS | _X_OVERFLOWS | {"overflow"}
@@ -1297,17 +1294,17 @@ def _clips_everything(parts: list[Value], font_px: float, root_px: float) -> boo
     return False
 
 
-def hides(style: Style, font_px: float, root_px: float, table_cell: bool = False) -> bool:
+def hides(style: Style, font_px: float, root_px: float) -> bool:
     """A declaration hides the element and everything in it: `display:none`,
     `visibility:hidden` or `collapse`, an opacity of zero or below, `mso-hide:all`, a zero
     height or width with an overflow that clips on that axis; and (CRL-248) a zero
     `font-size-adjust`, `content-visibility:hidden`, a `transform` or `scale` that flattens the
     element to a line or a point, or a `clip-path` that leaves no area. A hiding property whose
-    value uses `var()` hides, and so does a style too long to read. On a table cell
-    (`table_cell`) a zero `max-width` hides nothing, since browsers ignore it there."""
+    value uses `var()` hides, and so does a style too long to read. A zero width hides a table
+    cell as any element: its used width depends on the table, which is not read, so this fails
+    closed (the truncated-cell idiom `max-width:0;overflow:hidden` can show its text)."""
     if style.overlong:
         return True
-    widths = _CELL_WIDTHS if table_cell else _WIDTHS
     zero_height = zero_width = clipped_x = clipped_y = False
     for d in style.declarations:
         parts = _parts(d.value)
@@ -1332,7 +1329,7 @@ def hides(style: Style, font_px: float, root_px: float, table_cell: bool = False
         if d.name in _CLIP_PATHS and (unresolved or _clips_everything(parts, font_px, root_px)):
             return True
         zero_height = zero_height or (d.name in _HEIGHTS and _zero_size(d, font_px, root_px))
-        zero_width = zero_width or (d.name in widths and _zero_size(d, font_px, root_px))
+        zero_width = zero_width or (d.name in _WIDTHS and _zero_size(d, font_px, root_px))
         if d.name in _OVERFLOW_PROPERTIES:
             x, y = _clips(d)
             clipped_x, clipped_y = clipped_x or x, clipped_y or y
