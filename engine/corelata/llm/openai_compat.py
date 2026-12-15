@@ -26,6 +26,9 @@ _OVERFLOW_MARKERS = (
     "context window",
     "too many tokens",
     "prompt is too long",
+    # CRL-240: llama.cpp's "the request exceeds the available context size", which it also sends
+    # inside a stream once it has answered 200
+    "context size",
 )
 
 

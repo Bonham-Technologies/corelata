@@ -204,6 +204,20 @@ async def test_a_streamed_request_fails_as_a_whole_one_does(response, error):
             ContextOverflowError,
             "maximum context",
         ),
+        (  # CRL-240: llama.cpp's wording, sent inside the stream once it has answered 200
+            _sse(
+                {
+                    "error": {
+                        "code": 400,
+                        "message": "the request exceeds the available context size, try "
+                        "increasing it",
+                        "type": "exceed_context_size_error",
+                    }
+                }
+            ),
+            ContextOverflowError,
+            "available context size",
+        ),
     ],
 )
 async def test_malformed_or_broken_streams(body, error, match):
