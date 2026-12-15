@@ -22,7 +22,7 @@ Corelata reads these source files (by file extension):
 <!-- source-formats -->
 - Documents: Word `.docx`, PDF `.pdf` (scanned pages too, where OCR is switched on), PowerPoint `.pptx`
 - Spreadsheets and data: Excel `.xlsx`, `.csv`, `.json`
-- Web and email: HTML `.html` `.htm` `.xhtml`, saved email `.eml`
+- Web and email: HTML `.html` `.htm` `.xhtml`, saved email `.eml`, Outlook message `.msg`
 - Text: plain text `.txt`, Markdown `.md` `.markdown`
 <!-- /source-formats -->
 

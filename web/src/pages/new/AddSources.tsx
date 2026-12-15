@@ -22,13 +22,13 @@ export const ACCEPTED = [
   ".xlsx",
   ".pptx",
   ".eml",
+  ".msg",
 ];
 
 /** A file type Corelata does not read, and the one to save it as (CRL-185). The engine keeps the
  * same table (`SAVE_AS` in engine/corelata/ingest/registry.py), and
  * engine/tests/ingest/test_registry.py reads this declaration and pins it to that one, so keep
- * it a const object literal of double-quoted pairs. Drop ".msg" when the
- * engine reads it (CRL-164). */
+ * it a const object literal of double-quoted pairs. */
 export const SAVE_AS: Readonly<Record<string, string | undefined>> = {
   ".xls": ".xlsx",
   ".xlsm": ".xlsx",
@@ -36,7 +36,6 @@ export const SAVE_AS: Readonly<Record<string, string | undefined>> = {
   ".rtf": ".docx",
   ".ppt": ".pptx",
   ".pptm": ".pptx",
-  ".msg": ".eml",
 };
 
 const MB = 1024 * 1024;
