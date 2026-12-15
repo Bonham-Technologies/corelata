@@ -550,6 +550,54 @@ function checkDocs() {
     log(`ok   docs: ${DOC_PAGES.length} pages built from docs/operator-guide.md`);
 }
 
+// The other Bonham Technologies sites, in the footer's "More from Bonham Technologies" row (CRL-202).
+// The row is a one-off until the design-system footer (CRL-122) replaces it.
+const SIBLINGS = [
+  "https://unvarnish.tech/",
+  "https://coglossa.tech/",
+  "https://escapesuite.tech/",
+  "https://bonham.tech/",
+];
+// The site never names or links Utah Neat.
+// Run together, or split by spaces, a no-break space (raw or as an entity), %20, "-" or "_";
+// not "Utah neatly" or "Utah neatness".
+const UTAH_NEAT = /utah(?:[\s_-]|&nbsp;|&#160;|&#x0*a0;|%20)*neat(?!ly|ness)/i;
+
+function checkSiblingLinks() {
+  const before = failures.length;
+  const hrefs = (html) => [...html.matchAll(/\shref="([^"]*)"/g)].map((m) => m[1]);
+  for (const file of pages) {
+    const html = readFileSync(join(ROOT, file), "utf-8");
+    if (UTAH_NEAT.test(html)) fail(file, "names or links Utah Neat");
+    if (EXPORTS.has(file)) continue;
+    const footer = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? "";
+    const row = footer.match(/<p class="site-footer-more">[\s\S]*?<\/p>/)?.[0];
+    if (!row) {
+      fail(file, 'the footer has no "More from Bonham Technologies" row');
+      continue;
+    }
+    if (!row.includes("More from Bonham Technologies"))
+      fail(file, 'the footer row does not read "More from Bonham Technologies"');
+    const got = hrefs(row);
+    if (got.join(" ") !== SIBLINGS.join(" "))
+      fail(file, `the footer row links ${got.join(", ") || "nothing"}, not ${SIBLINGS.join(", ")}`);
+    const offsite = new Set(hrefs(footer).filter((href) => /^https?:/.test(href)));
+    if ([...offsite].sort().join(" ") !== [...SIBLINGS].sort().join(" "))
+      fail(file, `the footer links ${[...offsite].join(", ")}, not exactly ${SIBLINGS.join(", ")}`);
+  }
+  // The home page's first mention of Coglossa is a link to it.
+  const home = readFileSync(join(ROOT, "index.html"), "utf-8");
+  const body = home.slice(home.indexOf("<body"));
+  const at = body.indexOf("Coglossa");
+  const open = body.lastIndexOf("<a ", at);
+  const anchor =
+    open > body.lastIndexOf("</a>", at) ? body.slice(open, body.indexOf(">", open)) : "";
+  if (at < 0 || !anchor.includes('href="https://coglossa.tech/"'))
+    fail("index.html", "the first mention of Coglossa does not link https://coglossa.tech/");
+  if (failures.length === before)
+    log(`ok   sibling links: ${SIBLINGS.length} in every page's footer, no Utah Neat`);
+}
+
 function serve() {
   const server = createServer((request, response) => {
     const { pathname } = new URL(request.url, "http://localhost");
@@ -728,6 +776,7 @@ checkIcons();
 checkJsonLd();
 checkSearchCopy();
 checkDocs();
+checkSiblingLinks();
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
 log(`serving site/public at ${base}`);
