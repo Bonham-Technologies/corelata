@@ -1137,7 +1137,7 @@ export interface components {
             ref: string;
             /**
              * Score
-             * @description Its score; absent when the run had no ranker
+             * @description Its score; absent when the run had no ranker or the ranking did not score it
              */
             score?: number | null;
             /**

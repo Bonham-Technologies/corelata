@@ -693,7 +693,7 @@ class _Run:
             self.record.sources,  # every unit, the hidden ones included
             cited={ref for claim in report.claims for ref in claim.evidence},
             read=self.ctx.read_refs,
-            digested=self.ctx.digests.keys(),
+            digested=self.ctx.writer_digested,  # CRL-220: those the delivered draft's writer had
             scores=None if ranking is None else ranking.scores,
             method="ranker" if ranking is None else ranking.method,
         )
