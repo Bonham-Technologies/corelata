@@ -18,7 +18,9 @@ Every rule's `text` quotes one of two publications, both published 24 March 2025
   Analytical Confidence Rating framework):
   <https://www.gov.uk/government/publications/explaining-uncertainty-in-uk-intelligence-assessment/explaining-uncertainty-in-uk-intelligence-assessment>
 
-Contains public sector information licensed under the Open Government Licence v3.0.
+The quoted text is from the two gov.uk publications above, © Crown copyright 2025. Contains
+public sector information licensed under the Open Government Licence v3.0:
+<https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/>
 
 ## Layout
 

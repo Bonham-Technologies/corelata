@@ -81,7 +81,10 @@ cp "$repo/deploy/config/corelata.example.yaml" "$repo/deploy/config/corelata.dem
 mkdir -p "$stage/config/packs.example"
 cp -R "$repo/engine/corelata/standards/packs/icd203-base" "$stage/config/packs.example/"
 find "$stage/config/packs.example" -name '__pycache__' -prune -exec rm -rf {} +
-cp "$repo/docs/examples/"* "$stage/examples/"
+# the files only: docs/examples/phia/ is an unsupported worked example, not shipped (CRL-173)
+for f in "$repo/docs/examples/"*; do
+  if [ -f "$f" ]; then cp "$f" "$stage/examples/"; fi
+done
 cp "$repo/deploy/install.sh" "$repo/deploy/backup.sh" "$repo/deploy/restore.sh" "$stage/"
 chmod 755 "$stage"/*.sh
 cp "$repo/docs/operator-guide.md" "$stage/operator-guide.md"
