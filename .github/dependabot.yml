@@ -48,6 +48,10 @@ updates:
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # web/src/fonts.test.ts pins this font to the version Coglossa ships, and the two products
+      # move it together by hand, so Dependabot proposes no bump. With no update-types here, this
+      # rule also stops security updates for the package; it is a font with no runtime code.
+      - dependency-name: "@fontsource/noto-sans"
 
   - package-ecosystem: "docker"
     directory: "/deploy/docker"

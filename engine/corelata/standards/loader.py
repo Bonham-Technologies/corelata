@@ -255,12 +255,20 @@ def resolve(chain: list[RawPack], profile: Profile | None) -> ResolvedPack:
             base, origin = rules[ov.id]
             changes: dict[str, object] = {
                 k: v
-                for k, v in ov.model_dump(exclude={"id", "with_prior_reports"}).items()
+                for k, v in ov.model_dump(
+                    exclude={"id", "with_prior_reports", "engine_check"}
+                ).items()
                 if v is not None
             }
             if ov.with_prior_reports is not None:  # CRL-121: a block sets it, `false` clears it
                 changes["with_prior_reports"] = ov.with_prior_reports or None
-            rules[ov.id] = (base.model_copy(update=changes), origin)
+            if ov.engine_check is not None:  # CRL-217: a check sets it, `false` clears it
+                changes["engine_check"] = ov.engine_check or None
+            rule = base.model_copy(update=changes)
+            problem = rule.engine_check_problem()  # an override that made a checked rule advisory
+            if problem is not None:
+                raise PackError(f"profile '{profile.name}' overrides rule '{ov.id}': {problem}")
+            rules[ov.id] = (rule, origin)
         for r in profile.rules.add:
             if r.id in rules:
                 raise PackError(f"profile '{profile.name}' adds rule '{r.id}' that already exists")
