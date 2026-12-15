@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import TypeAdapter
-from sqlalchemy import Integer, Text, bindparam, func, literal_column, select
+from sqlalchemy import Integer, Text, bindparam, func, literal_column, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from corelata.llm.agent import CallLog
@@ -25,7 +25,13 @@ from corelata.schema import (
     Source,
     SourceKind,
 )
-from corelata.schema.coverage import CoveredPassage, Ordering, UnreadPassage
+from corelata.schema.coverage import (
+    COVERAGE,
+    CoverageCounts,
+    CoveredPassage,
+    Ordering,
+    UnreadPassage,
+)
 from corelata.schema.source import lowest_tier
 from corelata.stages.structure import REPORT_ID
 from corelata.store import runs
@@ -160,6 +166,57 @@ async def coverage_page(
     return CoveragePage(ordered_by=ordered_by, total=total, items=adapter.validate_json(page))
 
 
+# CRL-219: the trace summary's coverage counts, taken from the latest `rendering` stage output
+# that records coverage (as `coverage_of` picks it) in the database: the lists' lengths, and the
+# `not_read` entries summarised, come back as numbers, so Python neither decodes nor validates
+# lists of up to `ingest.max_units_per_source` entries a source. A run whose coverage lists no
+# source answers one row of NULLs; a run with no coverage answers none.
+_COVERAGE_COUNTS = text(
+    """
+    SELECT e ->> 'source_id' AS source_id,
+           jsonb_array_length(e -> 'cited') AS cited,
+           jsonb_array_length(e -> 'read') AS read,
+           jsonb_array_length(e -> 'not_read') AS not_read,
+           (SELECT count(*) FROM jsonb_array_elements(e -> 'not_read') AS p
+             WHERE p ->> 'why' = 'summarised') AS summarised,
+           (e ->> 'hidden')::integer AS hidden,
+           (e ->> 'suspect_uncited')::integer AS suspect_uncited,
+           e ->> 'ordered_by' AS ordered_by
+      FROM (SELECT output -> :key AS listed
+              FROM stage_result
+             WHERE run_id = :run_id AND stage = :stage AND output ? :key
+             ORDER BY ordinal DESC
+             LIMIT 1) AS latest
+      LEFT JOIN LATERAL jsonb_array_elements(latest.listed) WITH ORDINALITY AS c(e, n) ON true
+     ORDER BY c.n
+    """
+).bindparams(bindparam("key", COVERAGE, type_=Text), bindparam("stage", RunState.RENDERING.value))
+
+
+async def coverage_counts(s: AsyncSession, run_id: uuid.UUID) -> list[CoverageCounts] | None:
+    """`schema.coverage.coverage_counts` of the run's stored stages, counted in the database
+    (CRL-219); None when the run recorded no coverage (a check, a run that delivered no report,
+    every run before CRL-213)."""
+    rows = (await s.execute(_COVERAGE_COUNTS, {"run_id": run_id})).all()
+    if not rows:
+        return None
+    return [
+        CoverageCounts(
+            source_id=r.source_id,
+            passages=r.cited + r.read + r.not_read,
+            cited=r.cited,
+            read=r.read,
+            not_read_summarised=r.summarised,
+            not_read_withheld=r.not_read - r.summarised,
+            hidden=r.hidden,
+            suspect_uncited=r.suspect_uncited,
+            ordered_by=r.ordered_by,
+        )
+        for r in rows
+        if r.source_id is not None
+    ]
+
+
 async def load_report(s: AsyncSession, run_id: uuid.UUID) -> tuple[RunState, Report | None]:
     """The run's state and delivered report, and nothing else of the run row (CRL-103)."""
     row = (await s.execute(select(Run.state, Run.report).where(Run.id == run_id))).one_or_none()
@@ -169,11 +226,19 @@ async def load_report(s: AsyncSession, run_id: uuid.UUID) -> tuple[RunState, Rep
 
 
 async def load_record(
-    s: AsyncSession, run_id: uuid.UUID, *, with_io: bool = True, with_units: bool = True
+    s: AsyncSession,
+    run_id: uuid.UUID,
+    *,
+    with_io: bool = True,
+    with_units: bool = True,
+    with_coverage: bool = True,
 ) -> RunRecord:
     """`with_io=False`: the model calls without their stored request and response
     (`runs.load_llm_calls`), for readers that do not show them (CRL-103). `with_units=False`: the
-    sources without their units, for the trace, which counts them (`unit_counts`, CRL-124)."""
+    sources without their units, for the trace, which counts them (`unit_counts`, CRL-124).
+    `with_coverage=False`: the stages without the `rendering` output's coverage lists, for the
+    trace, which counts them (`coverage_counts`, CRL-219), and the re-renders, which never read
+    them."""
     run = await runs.get_run(s, run_id)
     calls = await runs.load_llm_calls(s, run_id, with_io=with_io)
     return RunRecord(
@@ -198,7 +263,7 @@ async def load_record(
         digests=[Digest.model_validate(d) for d in run.digests],
         prior_reports=[PriorReport.model_validate(p) for p in run.prior_reports or []],
         gate=GateVerdict.model_validate(run.gate) if run.gate else None,
-        stages=await runs.load_stages(s, run_id),
+        stages=await runs.load_stages(s, run_id, with_coverage=with_coverage),
         drafts=await runs.load_drafts(s, run_id),
         findings=await runs.load_findings(s, run_id),
         report=Report.model_validate(run.report) if run.report else None,

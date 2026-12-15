@@ -28,18 +28,18 @@ export function LikelihoodProbeTable({ probe }: { probe: LikelihoodProbe | null 
         <table aria-label="Likelihood stability">
           <thead>
             <tr>
-              <th>Key judgment</th>
-              <th>Writer&apos;s term</th>
-              <th>Re-estimated</th>
-              <th>Result</th>
+              <th scope="col">Key judgment</th>
+              <th scope="col">Writer&apos;s term</th>
+              <th scope="col">Re-estimated</th>
+              <th scope="col">Result</th>
             </tr>
           </thead>
           <tbody>
             {probe.judgments.map((j) => (
               <tr key={j.key_judgment}>
-                <td dir="auto">
+                <th scope="row" dir="auto">
                   {j.key_judgment}. {j.masked_text}
-                </td>
+                </th>
                 <td>{j.writer_term}</td>
                 <td>{describeSamples(j)}</td>
                 <td>{j.flagged ? <strong>Flagged</strong> : "Stable"}</td>

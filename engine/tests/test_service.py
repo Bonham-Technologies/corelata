@@ -1017,3 +1017,18 @@ async def test_chained_returns_stop_at_the_guidance_cap(svc):
     async with svc.db.session() as s:
         assert len(await runs.load_review_events(s, run_id)) == 0
         assert (await runs.get_run(s, run_id)).review_state is None
+
+
+async def test_project_of_a_run_or_a_discovery(svc):
+    """CRL-216: the access audit names the project of the run or discovery a request touched."""
+    pid = await svc.project()
+    sid = await svc.source(pid)
+    run_id = await svc.run(pid, [sid])
+    discovery_id = await service.start_discovery(svc.db, svc.queue, pid, [sid])
+    assert await service.project_of(svc.db, run_id=run_id) == pid
+    assert await service.project_of(svc.db, discovery_id=discovery_id) == pid
+    assert await service.project_of(svc.db, run_id=uuid.uuid4()) is None
+    assert await service.project_of(svc.db) is None
+    assert await service.project_id_by_name(svc.db, "p") == pid
+    with pytest.raises(runs.NotFoundError):
+        await service.project_id_by_name(svc.db, "q")

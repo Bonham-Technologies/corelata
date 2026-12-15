@@ -926,6 +926,23 @@ export interface components {
             severity: string;
             verdict: components["schemas"]["Verdict"];
         };
+        /**
+         * ForbiddenTerms
+         * @description A sentence in the scope may not use any of `terms` (whole words, ignoring case).
+         */
+        ForbiddenTerms: {
+            /** Fix */
+            fix?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "forbidden_terms";
+            /** Scope */
+            scope: ("key_judgments" | "report") | components["schemas"]["SectionScope"];
+            /** Terms */
+            terms: string[];
+        };
         /** FromCoglossa */
         FromCoglossa: {
             /** Run Id */
@@ -1089,11 +1106,28 @@ export interface components {
             mark: components["schemas"]["ClaimMark"];
         };
         /**
+         * MaxSentenceWords
+         * @description No sentence in the scope has more than `max` words.
+         */
+        MaxSentenceWords: {
+            /** Fix */
+            fix?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "max_sentence_words";
+            /** Max */
+            max: number;
+            /** Scope */
+            scope: ("key_judgments" | "report") | components["schemas"]["SectionScope"];
+        };
+        /**
          * NoticeCode
          * @description What an upload's file held that was not read (CRL-182).
          * @enum {string}
          */
-        NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read";
+        NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read" | "unreadable_characters" | "objects_not_read" | "text_parts_not_read" | "comments_not_read";
         /**
          * PackSummary
          * @description One entry of `GET /api/packs` (spec §10.1): a pack directory as found, built-in packs
@@ -1152,6 +1186,29 @@ export interface components {
              * @description Why no model read it in full; on `not_read` only
              */
             why?: ("summarised" | "withheld") | null;
+        };
+        /**
+         * PatternCheck
+         * @description A sentence in the scope may not match `pattern`, a bounded, linear-time regular
+         *     expression (`corelata.standards.patterns`).
+         */
+        PatternCheck: {
+            /**
+             * Case Sensitive
+             * @default false
+             */
+            case_sensitive: boolean;
+            /** Fix */
+            fix?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "pattern";
+            /** Pattern */
+            pattern: string;
+            /** Scope */
+            scope: ("key_judgments" | "report") | components["schemas"]["SectionScope"];
         };
         /** PriorJudgment */
         PriorJudgment: {
@@ -1302,6 +1359,11 @@ export interface components {
         /** RankedUnit */
         RankedUnit: {
             /**
+             * First Line
+             * @description The trace summary's only: the unit's first line of text, cut at 160 characters (CRL-233); absent from a stage's output, and when the unit is not found
+             */
+            first_line?: string | null;
+            /**
              * Rank
              * @description Its place among the units it was chosen from, from 1
              */
@@ -1365,6 +1427,24 @@ export interface components {
          * @enum {string}
          */
         ReportStatus: "clean" | "findings_open";
+        /**
+         * RequiredTerms
+         * @description Each key judgment, each section with the heading, or the report as a whole uses every
+         *     one of `terms` (whole words, ignoring case).
+         */
+        RequiredTerms: {
+            /** Fix */
+            fix?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "required_terms";
+            /** Scope */
+            scope: ("key_judgments" | "report") | components["schemas"]["SectionScope"];
+            /** Terms */
+            terms: string[];
+        };
         /**
          * ResolvedPack
          * @description What a run snapshots (spec §6.6). Rules are sorted by id so the hash is stable.
@@ -1520,6 +1600,8 @@ export interface components {
             /** Applies To */
             applies_to: ("gate" | "writer" | "conveyor" | "auditor")[];
             checkability: components["schemas"]["Checkability"];
+            /** Engine Check */
+            engine_check?: (components["schemas"]["ForbiddenTerms"] | components["schemas"]["RequiredTerms"] | components["schemas"]["PatternCheck"] | components["schemas"]["MaxSentenceWords"] | components["schemas"]["SectionRequired"]) | null;
             /** Evidence Required */
             evidence_required: string;
             /** Id */
@@ -1698,6 +1780,28 @@ export interface components {
             /** Drafts */
             drafts: components["schemas"]["DraftStep"][];
             summary: components["schemas"]["TraceSummary"];
+        };
+        /**
+         * SectionRequired
+         * @description The analysis has a section with the scope's heading, and it has text.
+         */
+        SectionRequired: {
+            /** Fix */
+            fix?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "section_required";
+            scope: components["schemas"]["SectionScope"];
+        };
+        /**
+         * SectionScope
+         * @description An analysis section, named by its heading (matched ignoring case and spacing).
+         */
+        SectionScope: {
+            /** Section */
+            section: string;
         };
         /**
          * Severity

@@ -6,7 +6,14 @@ import sys
 from pathlib import Path
 
 import uvicorn
-from corelata.config import ConfigError, default_config_path, load_config
+from corelata.audit_log import check_audit_file
+from corelata.config import (
+    ConfigError,
+    CorelataConfig,
+    audit_file,
+    default_config_path,
+    load_config,
+)
 from corelata.logs import configure_json_logging, remove_json_logging
 from corelata.prompts.check import validate_prompts
 from corelata.prompts.library import PromptLibrary
@@ -27,6 +34,16 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_audit_file(cfg: CorelataConfig) -> None:
+    """The access audit's file sink must take a line before the API serves (CRL-216)."""
+    path = audit_file(cfg)
+    assert path is not None  # validate_config refused a file sink without one
+    try:
+        check_audit_file(path)
+    except OSError as e:
+        raise ConfigError(f"audit.path: cannot append to {path}: {e}") from e
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -45,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"warning: {e}", file=sys.stderr)
         if cfg.api.web_dir is not None and (problem := missing_index(cfg.api.web_dir)):
             raise ConfigError(problem)
+        if cfg.audit.events and cfg.audit.sink == "file":
+            _check_audit_file(cfg)
     except (ConfigError, StorageError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

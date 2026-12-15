@@ -915,6 +915,60 @@
         "title": "Finding",
         "type": "object"
       },
+      "ForbiddenTerms": {
+        "additionalProperties": false,
+        "description": "A sentence in the scope may not use any of `terms` (whole words, ignoring case).",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "forbidden_terms",
+            "title": "Kind",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key_judgments",
+                  "report"
+                ],
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/SectionScope"
+              }
+            ],
+            "title": "Scope"
+          },
+          "terms": {
+            "items": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scope",
+          "kind",
+          "terms"
+        ],
+        "title": "ForbiddenTerms",
+        "type": "object"
+      },
       "FromCoglossa": {
         "properties": {
           "run_id": {
@@ -1304,12 +1358,65 @@
         "title": "MarkRequest",
         "type": "object"
       },
+      "MaxSentenceWords": {
+        "additionalProperties": false,
+        "description": "No sentence in the scope has more than `max` words.",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "max_sentence_words",
+            "title": "Kind",
+            "type": "string"
+          },
+          "max": {
+            "minimum": 1.0,
+            "title": "Max",
+            "type": "integer"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key_judgments",
+                  "report"
+                ],
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/SectionScope"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "scope",
+          "kind",
+          "max"
+        ],
+        "title": "MaxSentenceWords",
+        "type": "object"
+      },
       "NoticeCode": {
         "description": "What an upload's file held that was not read (CRL-182).",
         "enum": [
           "formula_without_value",
           "attachments_not_read",
-          "parts_not_read"
+          "parts_not_read",
+          "unreadable_characters",
+          "objects_not_read",
+          "text_parts_not_read",
+          "comments_not_read"
         ],
         "title": "NoticeCode",
         "type": "string"
@@ -1448,6 +1555,59 @@
           "text"
         ],
         "title": "PassageView",
+        "type": "object"
+      },
+      "PatternCheck": {
+        "additionalProperties": false,
+        "description": "A sentence in the scope may not match `pattern`, a bounded, linear-time regular\nexpression (`corelata.standards.patterns`).",
+        "properties": {
+          "case_sensitive": {
+            "default": false,
+            "title": "Case Sensitive",
+            "type": "boolean"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "pattern",
+            "title": "Kind",
+            "type": "string"
+          },
+          "pattern": {
+            "title": "Pattern",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key_judgments",
+                  "report"
+                ],
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/SectionScope"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "scope",
+          "kind",
+          "pattern"
+        ],
+        "title": "PatternCheck",
         "type": "object"
       },
       "PriorJudgment": {
@@ -1706,6 +1866,18 @@
       },
       "RankedUnit": {
         "properties": {
+          "first_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The trace summary's only: the unit's first line of text, cut at 160 characters (CRL-233); absent from a stage's output, and when the unit is not found",
+            "title": "First Line"
+          },
           "rank": {
             "description": "Its place among the units it was chosen from, from 1",
             "title": "Rank",
@@ -1808,6 +1980,60 @@
         ],
         "title": "ReportStatus",
         "type": "string"
+      },
+      "RequiredTerms": {
+        "additionalProperties": false,
+        "description": "Each key judgment, each section with the heading, or the report as a whole uses every\none of `terms` (whole words, ignoring case).",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "required_terms",
+            "title": "Kind",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "key_judgments",
+                  "report"
+                ],
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/SectionScope"
+              }
+            ],
+            "title": "Scope"
+          },
+          "terms": {
+            "items": {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Terms",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scope",
+          "kind",
+          "terms"
+        ],
+        "title": "RequiredTerms",
+        "type": "object"
       },
       "ResolvedPack": {
         "description": "What a run snapshots (spec §6.6). Rules are sorted by id so the hash is stable.",
@@ -2138,6 +2364,43 @@
           },
           "checkability": {
             "$ref": "#/components/schemas/Checkability"
+          },
+          "engine_check": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "forbidden_terms": "#/components/schemas/ForbiddenTerms",
+                    "max_sentence_words": "#/components/schemas/MaxSentenceWords",
+                    "pattern": "#/components/schemas/PatternCheck",
+                    "required_terms": "#/components/schemas/RequiredTerms",
+                    "section_required": "#/components/schemas/SectionRequired"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ForbiddenTerms"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RequiredTerms"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PatternCheck"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MaxSentenceWords"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SectionRequired"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Check"
           },
           "evidence_required": {
             "title": "Evidence Required",
@@ -2602,6 +2865,53 @@
           "calls"
         ],
         "title": "RunTrace",
+        "type": "object"
+      },
+      "SectionRequired": {
+        "additionalProperties": false,
+        "description": "The analysis has a section with the scope's heading, and it has text.",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "section_required",
+            "title": "Kind",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/SectionScope"
+          }
+        },
+        "required": [
+          "scope",
+          "kind"
+        ],
+        "title": "SectionRequired",
+        "type": "object"
+      },
+      "SectionScope": {
+        "additionalProperties": false,
+        "description": "An analysis section, named by its heading (matched ignoring case and spacing).",
+        "properties": {
+          "section": {
+            "minLength": 1,
+            "title": "Section",
+            "type": "string"
+          }
+        },
+        "required": [
+          "section"
+        ],
+        "title": "SectionScope",
         "type": "object"
       },
       "Severity": {
