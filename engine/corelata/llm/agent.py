@@ -143,13 +143,36 @@ def build_request(
     )
 
 
+def prompt_bytes(messages: list[ChatMessage]) -> int:
+    """The UTF-8 bytes of every message of a request: what the server tokenizes (CRL-239)."""
+    return sum(len(m.content.encode("utf-8")) for m in messages)
+
+
+@dataclass(frozen=True)
+class PromptSize:
+    """CRL-239: one successful call's prompt as sent, in bytes, and the server's count of it.
+    Kept in the run's in-memory log only, never in the trace (R-CRL239-2)."""
+
+    backend: str
+    model: str
+    role: str
+    prompt_bytes: int
+    tokens_in: int | None
+
+
 @dataclass
 class CallLog:
     store_io: bool = True
     records: list[LLMCallRecord] = field(default_factory=list)
+    sizes: list[PromptSize] = field(default_factory=list)
 
     def add(self, record: LLMCallRecord) -> None:
         self.records.append(record)
+
+    def merge(self, other: "CallLog") -> None:
+        """Append `other`'s records and prompt sizes after this log's, in their order."""
+        self.records.extend(other.records)
+        self.sizes.extend(other.sizes)
 
     def usage(self) -> Usage:
         by_role: dict[str, dict[str, int]] = {}
@@ -263,6 +286,11 @@ class AgentRunner:
                 response=resp.content,
                 reasoning=reply_reasoning(resp) if model.store_reasoning else None,
                 reasoning_max_chars=model.reasoning_max_chars,
+            )
+            # CRL-239: every call the server answered, whether or not its reply parses
+            size = prompt_bytes(request.messages)
+            self.log.sizes.append(
+                PromptSize(backend.name, request.model, role, size, resp.tokens_in)
             )
             return resp.content
 

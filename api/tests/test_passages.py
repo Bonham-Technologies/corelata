@@ -3,6 +3,7 @@
 import json
 import re
 import uuid
+from collections.abc import Callable
 
 from sqlalchemy import text
 
@@ -191,31 +192,47 @@ async def test_a_check_run_has_no_coverage(api):
     assert "coverage" not in (await api.client.get(f"/api/runs/{run_id}/trace")).json()["summary"]
 
 
-async def test_a_page_of_a_50000_passage_list_leaves_the_loop_free(api):
-    """A source at `ingest.max_units_per_source` lists ~3 MB of coverage: a page selects its
-    slice of that source's list in the database, so Python validates 50 entries, not 50,000."""
-    run_id = await _run(api)
-    rows = [
-        {"ref": f"src2/u{i}", "score": round(1 / i, 6), "why": "summarised"}
-        for i in range(1, 50_001)
-    ]
-    big = {
-        "source_id": "src2",
+MAX_UNITS = 50_000  # `ingest.max_units_per_source`'s default
+
+
+async def _store_coverage(api, run_id: str, index: int, entry: dict) -> None:
+    """Overwrite the run's recorded coverage entry `index` (its source `src<index + 1>`)."""
+    async with api.db.session() as s, s.begin():
+        await s.execute(
+            text(
+                "UPDATE stage_result SET output = jsonb_set(output, CAST(:path AS text[]), "
+                "CAST(:entry AS jsonb)) WHERE run_id = :run AND stage = 'rendering'"
+            ),
+            {"path": f"{{coverage,{index}}}", "entry": json.dumps(entry), "run": uuid.UUID(run_id)},
+        )
+
+
+def _maximal(source_id: str, why: Callable[[int], str] | None = None) -> dict:
+    """A source at `ingest.max_units_per_source` whose passages no model read (`summarised`
+    unless `why` says otherwise): ~3 MB of JSON."""
+    return {
+        "source_id": source_id,
         "cited": [],
         "read": [],
-        "not_read": rows,
+        "not_read": [
+            {
+                "ref": f"{source_id}/u{i}",
+                "score": round(1 / i, 6),
+                "why": why(i) if why else "summarised",
+            }
+            for i in range(1, MAX_UNITS + 1)
+        ],
         "hidden": 0,
         "suspect_uncited": 0,
         "ordered_by": "ranker",
     }
-    async with api.db.session() as s, s.begin():
-        await s.execute(
-            text(
-                "UPDATE stage_result SET output = jsonb_set(output, '{coverage,1}', "
-                "CAST(:big AS jsonb)) WHERE run_id = :run AND stage = 'rendering'"
-            ),
-            {"big": json.dumps(big), "run": uuid.UUID(run_id)},
-        )
+
+
+async def test_a_page_of_a_50000_passage_list_leaves_the_loop_free(api):
+    """A source at `ingest.max_units_per_source` lists ~3 MB of coverage: a page selects its
+    slice of that source's list in the database, so Python validates 50 entries, not 50,000."""
+    run_id = await _run(api)
+    await _store_coverage(api, run_id, 1, _maximal("src2"))
     path = f"{_passages(run_id, 'src2')}?which=not_read&offset=100&limit=50"
     response, slowest = await _with_health_probes(api, path)
     assert response.status_code == 200, response.text
@@ -223,3 +240,40 @@ async def test_a_page_of_a_50000_passage_list_leaves_the_loop_free(api):
     assert body["total"] == 50_000 and body["ordered_by"] == "ranker"
     assert [p["ref"] for p in body["items"]] == [f"src2/u{i}" for i in range(101, 151)]
     assert slowest < 0.1, f"a page held /api/health for {slowest:.3f} s"
+
+
+async def test_the_trace_and_progress_of_50000_passage_lists_leave_the_loop_free(api):
+    """CRL-219: the trace summary's coverage counts come from the database and the progress
+    page's stages leave the coverage out, so neither decodes nor validates lists of
+    `ingest.max_units_per_source` entries on the event loop (or in a thread holding the GIL).
+    Four sources at the cap (~12 MB of coverage; the last two entries stand for sources the test
+    run does not have, which the counts never look up) held /api/health for well over 0.1 s."""
+    run_id = await _run(api)
+    for i in range(4):
+        why = (lambda n: "withheld" if n % 4 == 0 else "summarised") if i == 1 else None
+        await _store_coverage(api, run_id, i, _maximal(f"src{i + 1}", why=why))
+    trace, progress = f"/api/runs/{run_id}/trace", f"/api/runs/{run_id}"
+    for path in (trace, progress):  # the first requests warm caches and the thread pool
+        assert (await api.client.get(path)).status_code == 200
+    response, slowest = await _with_health_probes(api, trace)
+    assert response.status_code == 200, response.text
+    assert [(c["source_id"], c["passages"]) for c in response.json()["summary"]["coverage"]] == [
+        (f"src{i}", MAX_UNITS) for i in range(1, 5)
+    ]
+    assert response.json()["summary"]["coverage"][1] == {
+        "source_id": "src2",
+        "passages": MAX_UNITS,
+        "cited": 0,
+        "read": 0,
+        "not_read_summarised": MAX_UNITS * 3 // 4,
+        "not_read_withheld": MAX_UNITS // 4,
+        "hidden": 0,
+        "suspect_uncited": 0,
+        "ordered_by": "ranker",
+    }
+    assert slowest < 0.1, f"the trace held /api/health for {slowest:.3f} s"
+    response, slowest = await _with_health_probes(api, progress)
+    assert response.status_code == 200, response.text
+    [rendering] = [st for st in response.json()["stages"] if st["stage"] == "rendering"]
+    assert rendering["output"] == {"status": response.json()["status"]}
+    assert slowest < 0.1, f"the progress page held /api/health for {slowest:.3f} s"

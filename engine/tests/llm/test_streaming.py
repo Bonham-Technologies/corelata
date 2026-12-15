@@ -27,6 +27,7 @@ from corelata.llm.types import (
     TransientBackendError,
 )
 from corelata.testing.fake_openai import FAKE_REASONING, FakeOpenAIServer
+from corelata.testing.synthetic import synthetic_prompt_tokens
 from tests.conftest import BASE_CONFIG, build_config
 
 
@@ -323,7 +324,8 @@ async def test_the_synthetic_model_sends_usage_only_when_asked():
             )
     assert plain.headers["content-type"] == "text/event-stream"
     assert '"usage"' not in plain.text and plain.text.endswith("data: [DONE]\n\n")
-    assert '"usage": {"prompt_tokens": 10' in usage.text
+    counted = synthetic_prompt_tokens([m.content for m in _req().messages])
+    assert f'"usage": {{"prompt_tokens": {counted},' in usage.text
 
 
 async def test_a_streamed_ping_cut_at_max_tokens_is_truncated():
