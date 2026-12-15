@@ -105,9 +105,13 @@ mismatches; `scenarios-real/` holds one scenario written for it.
 The engine's own checks, which a lenient model cannot waive, report as findings on rules with
 fixed ICD 203 ids: unsourced claims, misquotes, claims the verifier finds unsupported and figures
 the evidence does not give on `icd203.tc.8` and `icd206.src.2`, uncertainty wording on
-`icd203.tc.2`, missing assumption entries and indicators on `icd203.tc.3` and `icd203.tc.4`. This
-pack has none of those ids, so under it those checks raise no finding: the auditor's reading of
-`phia.auditable` and `phia.clear.3` is all that holds a draft to them. The built-in auditor
-prompt also names those ICD 203 ids as examples. Until a pack can say which of its rules carries
-each engine check, treat this pack as a demonstration of what a pack can express, not as a
+`icd203.tc.2`, missing assumption entries, indicators and untested alternatives on `icd203.tc.3`
+and `icd203.tc.4`. This pack has none of those ids, so under it those checks raise no finding:
+the auditor's reading of `phia.auditable`, `phia.clear.3` and `phia.rigorous` is all that holds
+a draft to them. The built-in auditor prompt also names those ICD 203 ids as examples. A rule's
+own `engine_check` does run under any rule id, so a `forbidden_terms` check on `phia.yardstick`
+could hold the report's prose to the Yardstick without the auditor; it matches only the words
+listed (no "-ly" forms) and does not read claims, so it is narrower than the built-in wording
+check, and this example leaves it out. Until a pack can say which of its rules carries each
+engine check, treat this pack as a demonstration of what a pack can express, not as a
 replacement with the base pack's guarantees.
