@@ -69,7 +69,7 @@ grep -q "^compose stop api worker" "$work/log" || fail "good restore: no stop"
 # transaction as the restore (the air-gap test restores over a newer schema for real)
 grep -q "BEGIN; DROP SCHEMA public CASCADE;" "$work/log" || fail "good restore: the schema is not emptied first"
 grep -q 'pg_restore --no-owner -f - && echo "COMMIT;"' "$work/log" || fail "good restore: COMMIT does not wait for pg_restore"
-tr '\n' ' ' <"$work/log" | grep -q "compose exec -T postgres sh -c .*DROP SCHEMA public CASCADE.*pg_restore --no-owner" \
+grep -q "compose exec -T postgres sh -c .*DROP SCHEMA public CASCADE.*pg_restore --no-owner" <<<"$(tr '\n' ' ' <"$work/log")" \
   || fail "good restore: DROP SCHEMA and pg_restore are not in one exec call"
 grep -q "^compose run --rm --no-deps -T --entrypoint sh worker" "$work/log" || fail "good restore: no files restore"
 [ "$(tail -n1 "$work/log")" = "compose up -d --wait" ] || fail "good restore: not restarted: $(cat "$work/log")"
@@ -207,7 +207,7 @@ if grep -q "^compose" "$work/log"; then fail "podman restore called docker compo
 grep -qx "systemctl --user start corelata-postgres" "$work/log" || fail "podman restore: the database was not started"
 grep -q "^podman exec corelata-postgres pg_isready" "$work/log" || fail "podman restore: no wait for the database"
 grep -q "^podman exec -i corelata-postgres pg_restore -l" "$work/log" || fail "podman restore: the dump was not checked"
-tr '\n' ' ' <"$work/log" | grep -q "podman exec -i corelata-postgres sh -c .*DROP SCHEMA public CASCADE.*pg_restore --no-owner" \
+grep -q "podman exec -i corelata-postgres sh -c .*DROP SCHEMA public CASCADE.*pg_restore --no-owner" <<<"$(tr '\n' ' ' <"$work/log")" \
   || fail "podman restore: DROP SCHEMA and pg_restore are not in one exec call"
 grep -q "^podman run --rm -i --pull never --network none -v corelata_files:/data/files --entrypoint sh docker.io/corelata/app:0.0.0-test -c" "$work/log" \
   || fail "podman restore: the files were not restored through the app image: $(cat "$work/log")"
