@@ -72,17 +72,19 @@ PIPELINE = {"digest_threshold_tokens": 500, "gate_unit_budget_tokens": 500}
 # conveyor (4 -> 5) prompt versions that CRL-149 bumped. Re-pinned for CRL-206, whose writer
 # (9 -> 10) and auditor (6 -> 7) versions change those two roles' requests (the writer's prompt
 # text, the auditor's payload order) and the trace's prompt versions; config_hash and every other
-# request are unchanged.
+# request are unchanged. Re-pinned for CRL-247, whose conveyor version (5 -> 6) changes the
+# conveyor's requests (its prompt text and payload order) and the trace's prompt versions, and
+# nothing else.
 PINNED = {
     "off": (
         "ae2aeddabb9d6d24",
-        "f2ebdc73df083e1e947bf44debd4636b39b16c07287879a37e61acec5ef592dd",
-        "18daeef8256bbd1606fae50f7913bb4f667e067e04320bc4a72f544884261b1f",
+        "f2d1cf1034713ae86b7b249555b48cf88314f59e6493d163bd652fd45d71e378",
+        "dd54d666ef3957ad70ed7c9d8cd5bd461118ade42c8772d266f896813a517b1b",
     ),
     "required": (
         "2bbc4479e681a7c5",
-        "b85a0d7a4ae9f79eec4e2741b450b3e915ffbbd1a7d4e0603afa5aa1a1dea862",
-        "8f1f5f082a05b60e7be37e26f1e8189583c117aee0c997801848d1264e6f84db",
+        "a1cb622dc356e49063ef6ce4a0d7ba47881e7ede24b10f279b33cc6e51218d89",
+        "1560b7eacfa7f82ef68c4bf82260789a99b3c06a82cd7a496955b636c552ebc8",
     ),
 }
 
