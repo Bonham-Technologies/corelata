@@ -133,6 +133,17 @@ class _Reads:
         self.left -= entry.size
 
 
+class _Ole(olefile.OleFileIO):
+    """olefile checks each stream's first sector against a list of every stream seen so far,
+    while it reads the directory: quadratic in the entries, so a hostile file of small streams
+    holds a worker for hours (1.5 million entries fit in the upload limit). Two entries sharing a
+    chain cost nothing here, since each read is checked against the file's size and the shared
+    budget (`_Reads`)."""
+
+    def _check_duplicate_stream(self, first_sect: int, minifat: bool = False) -> None:
+        return None
+
+
 class _Object:
     """One property object of the file, the message or one of its attachments: its storage's
     streams by name and its fixed-size properties by tag."""
@@ -368,7 +379,7 @@ class MsgIngestor:
         if fat > sectors // (sector // 4) + 1 or mini_fat > sectors or difat > sectors:
             raise IngestError(bad)
         try:
-            with olefile.OleFileIO(io.BytesIO(data)) as ole:
+            with _Ole(io.BytesIO(data)) as ole:
                 reads = _Reads(len(data))
                 reads.take(ole.root)  # the mini stream, which olefile reads whole
                 msg = _Object(ole, reads, ole.root, _MESSAGE_HEADER, None)

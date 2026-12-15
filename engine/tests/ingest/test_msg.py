@@ -235,7 +235,7 @@ def test_a_compound_file_nested_too_deeply_is_refused(tmp_path, monkeypatch):
     def deep(*args, **kwargs):
         raise RecursionError
 
-    monkeypatch.setattr(msg_module.olefile, "OleFileIO", deep)
+    monkeypatch.setattr(msg_module, "_Ole", deep)
     with pytest.raises(IngestError, match=r"^m\.msg is nested too deeply to read$"):
         ingest_file(_write(tmp_path, m.message({m.BODY: "x"})))
 
@@ -431,3 +431,16 @@ def test_an_attachment_name_is_cut_to_the_length_of_a_header(tmp_path):
     data = m.message({m.BODY: "Text."}, [{m.ATTACH_LONG_FILENAME: "a" * 10_000 + ".pdf"}])
     text = ingest_file(_write(tmp_path, data)).blocks[-1].text
     assert text == "Attachments (not read): " + "a" * HEADER_MAX_CHARS
+
+
+def test_the_directory_is_read_without_olefiles_duplicate_stream_search(tmp_path, monkeypatch):
+    """olefile searches a list of every stream seen so far for each entry: a directory of 200,000
+    one-byte streams, 26 MB, held a worker for three minutes. The reader skips that search."""
+
+    def search(self, first_sect, minifat=False):
+        raise AssertionError("olefile's quadratic duplicate-stream search ran")
+
+    monkeypatch.setattr(msg_module.olefile.OleFileIO, "_check_duplicate_stream", search)
+    extra = {f"__substg1.0_8{n:03X}001F": b"x\0" for n in range(200)}
+    data = m.message({m.SUBJECT: "S", m.BODY: "Text."}, extra=extra)
+    assert _texts(_write(tmp_path, data)) == [("S", "subject"), ("Text.", "para:1")]
