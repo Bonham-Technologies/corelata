@@ -13,7 +13,7 @@ browser drops). A declaration CSS drops as invalid (an unknown unit, a negative 
 shorthand without a family) sets nothing, as in a browser."""
 
 from functools import lru_cache
-from math import copysign, inf, isnan, nan
+from math import copysign, hypot, inf, isnan, nan
 from typing import NamedTuple
 
 _MAX_DEPTH = 32  # brackets nested in a math function before it reads as unknown
@@ -907,6 +907,14 @@ _POLYGON_OPTIONS = frozenset({"nonzero", "evenodd", "round"})
 # What `auto` stands for in `rect()`, edge by edge: top, right, bottom, left.
 _PERCENT_AUTO = tuple(Token("percentage", "", n) for n in (0.0, 100.0, 100.0, 0.0))
 _RECTANGLES = frozenset({"inset", "rect", "xywh"})
+_SIDE_EXTENTS = frozenset({None, "closest-side", "farthest-side"})
+_EXTENTS = _SIDE_EXTENTS | {"closest-corner", "farthest-corner"}
+_CLOSEST_SIDE = Token("ident", "closest-side")
+_CENTRE = Token("percentage", "", 50.0)
+_X_KEYWORDS = {"left": 0.0, "center": 50.0, "right": 100.0}
+_Y_KEYWORDS = {"top": 0.0, "center": 50.0, "bottom": 100.0}
+_X_ONLY = frozenset({"left", "right"})
+_Y_ONLY = frozenset({"top", "bottom"})
 # Shapes Corelata does not work out, read as hiding like any value it cannot work out: an SVG
 # `<clipPath>` (`url()`) can be empty, and so can a path.
 _UNWORKED_SHAPES = frozenset({"url", "path", "shape"})
@@ -1079,19 +1087,94 @@ def _empty_rectangle(block: Block, font_px: float, root_px: float) -> bool:
     return _no_area(values, font_px, root_px, "xywh")
 
 
-def _zero_radii(content: list[Value], font_px: float, root_px: float, count: int) -> bool:
-    """`circle()` or `ellipse()` with a radius that is zero for every box size (a math result
-    below zero is clamped to zero). Keywords, a negative radius and no radius at all are not."""
+def _axis(value: Value, keywords: dict[str, float]) -> Value | None:
+    """One coordinate of a `<position>`: a keyword as the percentage it stands for, or the
+    value itself (a length or percentage, checked when it is measured)."""
+    if not _is(value, "ident"):
+        return value
+    percent = keywords.get(lower(value.text))
+    return None if percent is None else Token("percentage", "", percent)
+
+
+def _position(values: list[Value]) -> tuple[Value, bool, Value, bool] | None:
+    """The centre `at` gives a `circle()` or `ellipse()`: its x and y, each with whether it is
+    measured from the right or bottom edge, from a `<position>` of one, two or four values; or
+    None when CSS reads none in it."""
+    words = [lower(v.text) if _is(v, "ident") else "" for v in values]
+    if len(values) == 1:
+        if words[0] in ("top", "bottom"):
+            values, words = [_CENTRE, values[0]], ["center", words[0]]
+        else:
+            values, words = [values[0], _CENTRE], [words[0], "center"]
+    if len(values) == 2:
+        if words[0] and words[1] and (words[0] in _Y_ONLY or words[1] in _X_ONLY):
+            values = values[::-1]  # two keywords, in either order
+        x, y = _axis(values[0], _X_KEYWORDS), _axis(values[1], _Y_KEYWORDS)
+        return None if x is None or y is None else (x, False, y, False)
+    if len(values) == 4 and not words[1] and not words[3]:
+        if words[0] in _Y_ONLY:
+            values, words = values[2:] + values[:2], words[2:] + words[:2]
+        if words[0] in _X_ONLY and words[2] in _Y_ONLY:
+            return values[1], words[0] == "right", values[3], words[2] == "bottom"
+    return None
+
+
+def _radius(radius: str | float, centre: tuple[float, ...], box: float, axes: int) -> float:
+    """A radius in px: a length, or an extent keyword measured from the centre (x and y) to the
+    sides or corners of a square box; `axes` says which distances count (1 for x, 2 for y, 3 for
+    both, as a circle measures)."""
+    if not isinstance(radius, str):
+        return radius
+    x, y = centre
+    sides = [abs(x), abs(box - x)] * (axes & 1 > 0) + [abs(y), abs(box - y)] * (axes & 2 > 0)
+    if radius.endswith("side"):
+        return (min if radius == "closest-side" else max)(sides)
+    corners = [hypot(dx, dy) for dx in (x, box - x) for dy in (y, box - y)]
+    return (min if radius == "closest-corner" else max)(corners)
+
+
+def _empty_round(content: list[Value], font_px: float, root_px: float, count: int) -> bool:
+    """`circle()` (`count` 1) or `ellipse()` (2) that leaves no area of the box, for every box
+    sampled: a zero radius (a math result below zero is clamped to zero), or one that does not
+    reach the box from its centre. The radius is `closest-side` unless given, so a circle
+    centred on the box's edge (`circle(at 0 0)`) has none. A negative radius, and an ellipse's
+    corner keyword, are dropped by CSS and hide nothing; a value Corelata cannot work out
+    hides."""
     at = [k for k, v in enumerate(content) if _is(v, "ident") and lower(v.text) == "at"]
     radii = content[: at[0]] if at else content
-    if len(radii) != count or any(_is(r, "ident") for r in radii):
+    position = _position(content[at[0] + 1 :]) if at else (_CENTRE, False, _CENTRE, False)
+    extents = _EXTENTS if count == 1 else _SIDE_EXTENTS
+    if not radii:
+        radii = [_CLOSEST_SIDE] * count
+    elif count == 2 and len(radii) == 1 and _is(radii[0], "ident"):
+        radii = radii * 2  # one extent for both axes
+    keywords = [lower(r.text) if _is(r, "ident") else None for r in radii]
+    if position is None or len(radii) != count or any(k not in extents for k in keywords):
         return False
-    if any(isinstance(r, Token) and r.number < 0 for r in radii):
+    if any(isinstance(r, Token) and r.kind != "ident" and r.number < 0 for r in radii):
         return False
-    measured = _lengths(radii, font_px, root_px)
+    x, x_from_end, y, y_from_end = position
+    lengths = [r for r, k in zip(radii, keywords, strict=True) if k is None]
+    measured = _lengths([x, y, *lengths], font_px, root_px)
     if measured is None:
         return False
-    return any(all(not values[k] > 0 for _, values in measured) for k in range(count))
+    for base, values in measured:
+        if any(isnan(v) for v in values):
+            return True
+        box = base.percent_of
+        cx = box - values[0] if x_from_end else values[0]
+        cy = box - values[1] if y_from_end else values[1]
+        sizes = iter(values[2:])
+        given = [next(sizes) if k is None else k for k in keywords]
+        rx = _radius(given[0], (cx, cy), box, 3 if count == 1 else 1)
+        ry = _radius(given[-1], (cx, cy), box, 3 if count == 1 else 2)
+        if rx > 0 and ry > 0:
+            # Scaled to a unit circle, the box must come nearer the centre than 1.
+            dx = max(-cx, 0.0, cx - box) / rx
+            dy = max(-cy, 0.0, cy - box) / ry
+            if dx * dx + dy * dy < 1:
+                return False
+    return True
 
 
 def _collinear(points: list[tuple[float, float]]) -> bool:
@@ -1105,8 +1188,9 @@ def _collinear(points: list[tuple[float, float]]) -> bool:
 
 
 def _empty_polygon(block: Block, font_px: float, root_px: float) -> bool:
-    """`polygon()` whose points lie on one line, so it has no area: fewer than three points, or
-    all on one line for each box sampled. A coordinate Corelata cannot work out hides."""
+    """`polygon()` that leaves no area of the box: fewer than three points, or, for each box
+    sampled, all on one line or all beyond one of the box's sides. A coordinate Corelata cannot
+    work out hides."""
     arguments = [_parts(argument) for argument in _arguments(block.content)]
     first = arguments[0][:1]
     if first and _is(first[0], "ident") and lower(first[0].text) in _POLYGON_OPTIONS:
@@ -1124,7 +1208,9 @@ def _empty_polygon(block: Block, font_px: float, root_px: float) -> bool:
         coordinates = [c for c in measured if c is not None]
         if any(isnan(c) for c in coordinates):
             return True
-        if not _collinear(list(zip(coordinates[0::2], coordinates[1::2], strict=True))):
+        xs, ys = coordinates[0::2], coordinates[1::2]
+        outside = max(xs) <= 0 or min(xs) >= width or max(ys) <= 0 or min(ys) >= height
+        if not outside and not _collinear(list(zip(xs, ys, strict=True))):
             return False
     return True
 
@@ -1145,7 +1231,7 @@ def _clips_everything(parts: list[Value], font_px: float, root_px: float) -> boo
             return _empty_rectangle(part, font_px, root_px)
         content = _parts(part.content)
         if part.name in ("circle", "ellipse"):
-            return _zero_radii(content, font_px, root_px, 1 if part.name == "circle" else 2)
+            return _empty_round(content, font_px, root_px, 1 if part.name == "circle" else 2)
         if part.name == "polygon":
             return _empty_polygon(part, font_px, root_px)
     return False
