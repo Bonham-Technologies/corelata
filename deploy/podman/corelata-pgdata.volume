@@ -1,0 +1,4 @@
+# The database's volume (CRL-215), with the name Docker Compose gives it: corelata_pgdata.
+# Stopping or removing the units never removes it; `podman volume rm corelata_pgdata` does.
+[Volume]
+VolumeName=corelata_pgdata
