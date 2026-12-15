@@ -310,6 +310,11 @@
     "FigureCheck": {
       "description": "CRL-212: the figures and dates a claim states that its cited evidence does not give\n(`corelata.figures`), on the delivered report's `metadata.figures`.",
       "properties": {
+        "assumption": {
+          "default": false,
+          "title": "Assumption",
+          "type": "boolean"
+        },
         "claim_id": {
           "title": "Claim Id",
           "type": "string"

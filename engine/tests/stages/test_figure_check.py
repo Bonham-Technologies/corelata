@@ -18,7 +18,9 @@ from corelata.stages.audit import (
 from corelata.standards.loader import BUILTIN_PACKS_DIR, load_pack, pack_hash
 from corelata.standards.schema import FigureCheckMode, ResolvedPack
 from corelata.testing.sources import text_source
+from corelata.testing.synthetic import ASSUMED_FIGURE_CLAIM
 from tests.stages.conftest import PORT
+from tests.stages.test_assumptions_indicators import house_pack
 from tests.stages.test_structure import report
 from tests.test_check import check  # noqa: F401 - fixture
 from tests.test_edited_report import C3, edit, edited_check  # noqa: F401 - fixture
@@ -56,6 +58,9 @@ DRIFT = _draft(
     ("c1", "Container traffic through Varna rose 55 percent.", "fact"),
     ("c2", "It is likely that traffic reaches 90 percent more.", "judgment"),
 )
+# CRL-221: an assumption that states its own figure, at odds with the unit's 40 percent
+ASSUMPTION = ("c3", "Assuming traffic through Varna keeps rising 30 percent a year.", "assumption")
+ASSUMED = _draft(("c1", "Container traffic through Varna rose 55 percent.", "fact"), ASSUMPTION)
 
 
 def _seed(rule_id: str, verdict: Verdict, evidence: str = "", claim_ids=()) -> Finding:
@@ -99,6 +104,30 @@ def test_with_fail_a_fact_claims_figure_fails_tc8_and_a_judgments_never_does(mak
     assert tc8.claim_ids == ["c1"] and tc8.recommendation == FIGURES_FIX
     # the key judgments' rule is about sourcing alone
     assert [f.rule_id for f in open_findings([tc8])] == ["icd203.tc.8"]
+
+
+def test_an_assumptions_own_figure_is_recorded_and_fails_nothing_under_flag(make_ctx, pack):
+    """CRL-221 under the default `flag`: recorded softly, as a judgment's figure is."""
+    ctx = make_ctx()
+    [c1, c3] = ctx.figure_checks(ASSUMED)
+    assert (c3.claim_id, c3.unmatched_values, c3.assumption) == ("c3", ["30 percent"], True)
+    assert not c3.judgment and not c1.assumption
+    assert ctx.figure_problems(ASSUMED) == {}
+    assert engine_only_findings(ASSUMED, pack, 0, figures=ctx.figure_problems(ASSUMED)) == []
+
+
+def test_with_fail_an_assumptions_own_figure_still_fails_nothing(make_ctx, pack):
+    """CRL-221 under `fail`: the assumption's figure, though at odds with its evidence, stays a
+    note for the reviewer; the fact claim beside it still fails tc.8."""
+    ctx = _ctx(make_ctx, _failing(pack))
+    assert [c.claim_id for c in ctx.figure_checks(ASSUMED)] == ["c1", "c3"]
+    problems = ctx.figure_problems(ASSUMED)
+    assert problems == {"c1": ["figure not in cited evidence: 55 percent (c1)"]}
+    [tc8] = engine_only_findings(ASSUMED, ctx.pack, 0, figures=problems)
+    assert tc8.claim_ids == ["c1"]
+    only = _draft(ASSUMPTION)
+    assert ctx.figure_problems(only) == {}
+    assert engine_only_findings(only, ctx.pack, 0, figures=ctx.figure_problems(only)) == []
 
 
 def test_figures_join_the_verifiers_problems_and_an_auditors_failure(pack):
@@ -243,3 +272,71 @@ async def test_a_check_of_an_edited_report_runs_the_same_figure_check(
         tc8.evidence
         == f"{ENGINE_CHECK}figure not in cited evidence: 55 percent ({figure.claim_id})"
     )
+
+
+# --- CRL-221: an assumption's own figure, in report runs and check runs ----------------------
+
+
+def _house(make_config, tmp_path, mode: str | None):
+    """The base pack with an `assumptions` section (CRL-147), under a profile with `mode`."""
+    packs = house_pack(tmp_path / "packs")
+    (packs / "house" / "profiles").mkdir()
+    (packs / "house" / "profiles" / "strict.yaml").write_text(
+        yaml.safe_dump(
+            {"name": "strict", "extends": "house"}
+            | ({} if mode is None else {"figure_check": mode})
+        )
+    )
+    return make_config(
+        standards={"packs_dir": str(packs), "default_pack": "house", "default_profile": "strict"}
+    )
+
+
+@pytest.mark.parametrize("mode", [None, "fail"])
+async def test_a_run_delivers_an_assumptions_own_figure_without_a_revision(
+    run, make_config, tmp_path, mode
+):
+    """The synthetic writer keeps its assumption's figure whatever the findings say (the only
+    fix would be to delete it); under `fail` as under `flag` the run is clean at once and the
+    figure is recorded for the reviewer."""
+    cfg = _house(make_config, tmp_path, mode)
+    rec = await run(text_source("src1", *PORT, "ASSUMEDFIGURE detail on Varna."), cfg=cfg)
+    assert rec.pack_snapshot.get("figure_check") == mode
+    assert rec.status is ReportStatus.CLEAN and rec.iterations == 0
+    assert next(c for c in rec.report.claims if c.id == "c97").text == ASSUMED_FIGURE_CLAIM
+    [figure] = rec.report.metadata.figures
+    assert (figure.claim_id, figure.unmatched_values) == ("c97", ["3,000"])
+    assert figure.assumption and not figure.judgment
+    assert not [f for f in rec.findings if f.rule_id == "icd203.tc.8" and f.verdict is Verdict.FAIL]
+
+
+async def test_a_check_records_an_assumptions_own_figure_and_fails_nothing(
+    check,  # noqa: F811
+    strict,
+):
+    """CRL-94: a checked report's assumption ("Assuming ...") is checked as the writer's is."""
+    checked = report(
+        ("heading", "Varna"),
+        ("paragraph", "Assuming the port of Varna keeps handling 3,000 containers a day."),
+    )
+    for cfg in (None, strict):
+        rec = await check(checked, cfg=cfg)
+        assert rec.status is ReportStatus.CLEAN, cfg
+        [figure] = rec.report.metadata.figures
+        assert figure.unmatched_values == ["3,000"] and figure.assumption
+        assert "icd203.tc.8@0" not in rec.report.metadata.open_findings
+
+
+async def test_an_edited_assumption_keeps_its_own_figure_without_a_failure(
+    edited_check,  # noqa: F811
+    make_config,
+):
+    """CRL-168: an analyst's sentence that assumes a figure is recorded and fails nothing."""
+    pack = _failing(load_run_pack(make_config(), None))
+    assumed = "Assuming container traffic through Varna holds at 3,000 a day."
+    _, rec = await edited_check(edit(C3, assumed), pack=pack)
+    [figure] = rec.report.metadata.figures
+    claim = next(c for c in rec.report.claims if c.id == figure.claim_id)
+    assert claim.text == assumed and claim.kind.value == "assumption"
+    assert figure.unmatched_values == ["3,000"] and figure.assumption
+    assert "icd203.tc.8@0" not in rec.report.metadata.open_findings

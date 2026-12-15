@@ -347,6 +347,7 @@ each claim that states one its evidence does not give, in claim order:
 | `unmatched_values` | every figure or date found nowhere in the claim's evidence, as the claim writes it, in order |
 | `derived_values` | those of `unmatched_values` the claim works out from two figures of its evidence (worded softly; never a failure) |
 | `judgment` | the claim is a `judgment`: all its values are estimates (worded softly; never a failure) |
+| `assumption` | the claim is an `assumption`: all its values are its own premise (worded softly; never a failure; CRL-221); absent unless true |
 
 A check run (CRL-94, CRL-168) records the same. The key is absent when no claim has such a
 figure, as in every report made before the check. With the profile's `figure_check: fail` (in the

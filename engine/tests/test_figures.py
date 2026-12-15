@@ -189,6 +189,28 @@ def test_judgments_and_derived_figures_are_soft():
     }
 
 
+def test_an_assumptions_own_figures_are_soft_even_against_its_evidence():
+    """CRL-221: an assumption may state its premise's figure; one absent from its evidence and
+    one at odds with it (July's 3,000 containers over the log's 2,950) are both recorded, and
+    neither is a problem, while a fact stating the same figure is."""
+    claims = [
+        _fact(
+            "c1", "Assuming July's 3,000 containers hold into 2027.", "src2/u1", kind="assumption"
+        ),
+        _fact("c2", "Assuming a third daily path adds 120 trains.", "src1/u2", kind="assumption"),
+        _fact("c3", "July had 3,000 containers.", "src2/u1"),
+    ]
+    checks = {c.claim_id: c for c in figure_checks(_draft(*claims), UnitIndex.from_sources(RAIL))}
+    assert checks["c1"].unmatched_values == ["3,000", "2027"]
+    assert checks["c2"].unmatched_values == ["120"]
+    assert checks["c1"].assumption and checks["c2"].assumption and not checks["c1"].judgment
+    assert not checks["c3"].assumption
+    assert "assumption" not in checks["c3"].model_dump()  # serialised as before the change
+    assert figure_problems(list(checks.values())) == {
+        "c3": ["figure not in cited evidence: 3,000 (c3)"]
+    }
+
+
 def test_years_are_no_operands_and_a_long_unit_is_not_searched_for_derived_values():
     src = text_source("src1", "Between 2020 and 2026 it rose.")
     assert _unmatched(_fact("c1", "It rose by 6 in total.", "src1/u1"), sources=[src]) == {
