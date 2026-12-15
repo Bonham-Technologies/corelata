@@ -119,7 +119,15 @@ def _fingerprint(cfg, record: RunRecord, backend: FakeBackend) -> tuple[str, str
         else s
         for s in record.stages
     ]
-    trace = record.model_copy(update={"corelata_version": "-", "stages": stages}).model_dump_json()
+    # CRL-239 made the fake count prompts realistically; put back the flat 10 tokens a call it
+    # counted when the pin was taken, so the pin still proves that nothing else changed
+    calls = [c.model_copy(update={"tokens_in": 10}) for c in record.llm_calls]
+    by_role = {
+        role: {**d, "tokens_in": 10 * d["calls"]} for role, d in record.usage.by_role.items()
+    }
+    usage = record.usage.model_copy(update={"tokens_in": 10 * len(calls), "by_role": by_role})
+    flat = {"corelata_version": "-", "stages": stages, "llm_calls": calls, "usage": usage}
+    trace = record.model_copy(update=flat).model_dump_json()
     return config_hash(cfg), _digest(requests), _digest(trace)
 
 

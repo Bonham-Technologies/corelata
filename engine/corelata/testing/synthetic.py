@@ -54,7 +54,11 @@ term), else the middle term; a test scripts other answers to spread them.
 
 The window probe (CRL-211) gets its three markers back. `synthetic_window` is the fakes' answer to
 it: a server that counts a prompt's tokens in words and, with `truncate_at`, keeps only its last
-`truncate_at` words, without an error, as Ollama does past its window."""
+`truncate_at` words, without an error, as Ollama does past its window.
+
+Every other prompt is counted realistically (CRL-239): `synthetic_prompt_tokens`, about four
+UTF-8 bytes a token, as English text tokenizes. A fake with `cap_prompt_tokens` reports at most
+that many, as a server that cuts a longer prompt without an error does."""
 
 import math
 import re
@@ -569,7 +573,21 @@ def synthetic_rerank(query: str, documents: list[str]) -> list[float]:
     ]
 
 
-def chat_completion(content: str, *, finish_reason: str = "stop") -> dict[str, Any]:
+def synthetic_prompt_tokens(texts: list[str]) -> int:
+    """CRL-239: a prompt's token count as a server reports it, from its messages' texts: about
+    four UTF-8 bytes a token, rounded up."""
+    return math.ceil(sum(len(t.encode("utf-8")) for t in texts) / 4)
+
+
+def capped_prompt_tokens(texts: list[str], cap: int | None) -> int:
+    """`synthetic_prompt_tokens`, at most `cap` when it is set (CRL-239)."""
+    counted = synthetic_prompt_tokens(texts)
+    return counted if cap is None else min(counted, cap)
+
+
+def chat_completion(
+    content: str, *, finish_reason: str = "stop", prompt_tokens: int = 10
+) -> dict[str, Any]:
     return {
         "id": "chatcmpl-fake",
         "object": "chat.completion",
@@ -580,5 +598,5 @@ def chat_completion(content: str, *, finish_reason: str = "stop") -> dict[str, A
                 "finish_reason": finish_reason,
             }
         ],
-        "usage": {"prompt_tokens": 10, "completion_tokens": 10},
+        "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": 10},
     }
