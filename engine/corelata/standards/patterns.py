@@ -13,7 +13,9 @@ an alternation its longest branch's, and `x{m,n}` n times `x`'s. At each positio
 times length; a pattern whose paths exceed `MAX_PATHS` (`(?:a{0,50}){0,50}`, `(?:a?){30}`) or
 whose paths times length exceed `MAX_WORK` (`(?:\\w?){13}(?:\\w{50}){10}Z`) is refused. Matching
 one sentence then takes at most `MAX_WORK` steps per character, linear in its length. A pattern
-whose length is 0 (`^`, `\\b`, `a{0}`) can only match empty text, finds nothing, and is refused.
+whose length is 0 (`^`, `\\b`, `a{0}`) can only match empty text, finds nothing, and is refused, as
+is a repeat of a part whose length is 0 (`(?:\\b){50}`, `(?:a{0}){50}`): `re` runs each of its
+rounds, which the bound would not count.
 
 The check is an allow-list parser, not `re`'s own: whatever it does not recognise is refused, so
 it is never more lenient than `re`, and every pattern it accepts is compiled by `re` before it is
@@ -136,9 +138,11 @@ class _Parser:
             return atom
         if not repeatable:
             raise self._refuse("nothing to repeat")
+        paths, length = atom
+        if length == 0:  # `re` runs each round, but the bound would count none of them
+            raise self._refuse("the pattern repeats something that matches no text")
         if self._peek() in ("?", "+", "*", "{"):
             raise self._refuse("a repeat may not follow another (no lazy or possessive repeats)")
-        paths, length = atom
         return _repeat(paths, low, high), min(length * high, _LONG)
 
     def _braces(self) -> tuple[int, int]:

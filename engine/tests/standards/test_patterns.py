@@ -68,7 +68,14 @@ def test_an_accepted_pattern_has_its_path_bound_and_compiles(pattern, paths):
         (r"\b", "can only match empty text"),
         (r"a{0}", "can only match empty text"),
         (r"(?:)", "can only match empty text"),
-        (r"^(?:\b|$){3}", "can only match empty text"),
+        (r"^(?:\b|$){3}", "repeats something that matches no text"),
+        (r"(?:(?:(?:\b){50}){50}){50}Z", "repeats something that matches no text"),
+        (r"(?:(?:(?:(?:\b){50}){50}){50}){50}Z", "repeats something that matches no text"),
+        (r"(?:(?:(?:(?:){50}){50}){50}){50}Z", "repeats something that matches no text"),
+        (r"(?:(?:(?:(?:a{0}){50}){50}){50}){50}Z", "repeats something that matches no text"),
+        (r"(?:a(?:(?:(?:\b){50}){50}){50}){2}Z", "repeats something that matches no text"),
+        (r"(?:^)?a", "repeats something that matches no text"),
+        (r"(?:\b$){2}a", "repeats something that matches no text"),
         (r"(a+)+$", "capturing groups are not allowed"),
         (r".*", "'*' repeats without a bound"),
         (r"a+", "'+' repeats without a bound"),
@@ -171,13 +178,15 @@ def test_a_pattern_re_refuses_is_refused_whatever_the_parser_says(monkeypatch, e
         r"(?:\w?){8}(?:\w{19})Z",  # many paths of middling length
         r"\w{0,49}(?:\w{50}){3}Z",  # at the bound exactly
         r"(?:\w?){9}Z",  # many short paths
+        r"(?:\b\w\b){50}Z",  # zero-width steps between the characters it matches
     ],
 )
 def test_the_worst_accepted_patterns_match_a_long_sentence_quickly(worst):
     """Paths times the longest match bounds the work at each position of the sentence, so
     matching stays linear in its length (CRL-217)."""
     check_pattern(worst)
-    sentence = "a" * 10_000
-    started = time.perf_counter()
-    assert re.search(worst, sentence, re.IGNORECASE) is None
-    assert time.perf_counter() - started < 2
+    pattern = re.compile(worst, re.IGNORECASE)  # as the check matches (`corelata.checks`)
+    for sentence in ("a" * 10_000, "a " * 5_000):
+        started = time.perf_counter()
+        assert next((m for m in pattern.finditer(sentence) if m.group()), None) is None
+        assert time.perf_counter() - started < 2
