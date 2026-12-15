@@ -97,10 +97,17 @@ class OpenAICompatBackend:
                 if resp.status_code >= 400:
                     await resp.aread()
                     _raise_for_status(self.name, resp)
-                if resp.headers.get("content-type", "").startswith("application/json"):
+                kind = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+                if kind == "application/json":
                     raise PermanentBackendError(
                         f"{self.name}: the server answered a streamed request with one JSON "
                         "body, not server-sent events: it does not stream; set stream: false"
+                    )
+                if kind and kind != "text/event-stream":
+                    # CRL-227: a gateway's error page on a 200; a proxy problem, so worth a retry
+                    raise TransientBackendError(
+                        f"{self.name}: the server answered a streamed request with content type "
+                        f"{kind!r}, not text/event-stream (a proxy or gateway in the way?)"
                     )
                 async for line in resp.aiter_lines():
                     if reply.read_line(self.name, line):
@@ -305,6 +312,10 @@ class _Assembled:
     def response(self, name: str, latency_ms: int) -> ChatResponse:
         """What `_parse_chat` makes of a whole reply, from the chunks."""
         if not self.choice_seen:
+            if not self.done:  # CRL-227: cut before any choice, as a proxy does; worth a retry
+                raise TransientBackendError(
+                    f"{name}: the streamed reply ended early, before its first chunk"
+                )
             raise PermanentBackendError(f"{name}: chat completion has no text content")
         if self.finish_reason == "length":
             raise OutputTruncatedError(f"{name}: output truncated (finish_reason=length)")

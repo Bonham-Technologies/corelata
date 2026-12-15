@@ -4,6 +4,7 @@ import csv
 import datetime as dt
 import io
 import json
+import math
 import re
 import threading
 from bisect import bisect_right
@@ -199,14 +200,37 @@ def _elapsed(value: dt.timedelta) -> str:
     return f"{sign}{hours}:{minutes:02}:{rest.seconds:02}{fraction}"
 
 
+# The magnitudes a number reads without an exponent (CRL-226).
+_PLAIN_FROM = Decimal("1e-9")
+_PLAIN_BELOW = Decimal("1e15")
+
+
+def _number(value: float) -> str:
+    """A float as Excel's General format shows it (CRL-226): at most 15 significant digits, so a
+    value saved with 17 (0.30000000000000004) reads as 0.3, and no exponent for a magnitude from
+    1e-9 up to 1e15 (5e-05 reads as 0.00005). Beyond that range the exponent stays. The rounded
+    digits stay decimal, never a float again: near a float's largest value they would round up to
+    an infinity."""
+    if not math.isfinite(value):
+        return str(value)
+    text = f"{value:.15g}"
+    rounded = Decimal(text)
+    if rounded == 0:
+        return "0"
+    if not _PLAIN_FROM <= abs(rounded) < _PLAIN_BELOW:
+        return text
+    plain = format(rounded, "f")
+    return plain.rstrip("0").rstrip(".") if "." in plain else plain
+
+
 def _cell_text(value: object, percent_places: int | None = None, time_of_day: bool = False) -> str:
     """A cell's cached value as text, never what a formula would compute. Of its number format
     only these are applied (CRL-183): a percentage shows as the sheet shows it, to the format's
     decimal places; a date reads as YYYY-MM-DD, a date and time as YYYY-MM-DDTHH:MM:SS, a time
     of day (`time_of_day`: a format showing only a time, whatever the cell's whole days) as
     HH:MM:SS and an elapsed time (`[h]`, `[m]` or `[s]` formats) as hours:mm:ss. Any
-    other number reads as its stored value: no thousands separator, currency, fixed decimals or
-    other format text is applied."""
+    other number reads as its stored value, as Excel's General format shows it (`_number`,
+    CRL-226): no thousands separator, currency, fixed decimals or other format text is applied."""
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -219,6 +243,8 @@ def _cell_text(value: object, percent_places: int | None = None, time_of_day: bo
         return _elapsed(value)
     if percent_places is not None and isinstance(value, (int, float)):
         return _percent(value, percent_places)
+    if isinstance(value, float):
+        return _number(value)
     return strip_nul(str(value)).strip()
 
 
