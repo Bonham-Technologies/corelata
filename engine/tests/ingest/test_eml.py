@@ -456,6 +456,86 @@ def test_a_body_that_is_just_an_armoured_block_is_refused(tmp_path, body):
         ingest_file(_write(tmp_path, msg))
 
 
+_BLOCK = (
+    "-----BEGIN PGP MESSAGE-----\n\n"
+    + "hQEMA8xQ3pZ0abcdAQf/Wq0aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789+/abcdEFGH\n" * 4
+    + "=Ab12\n-----END PGP MESSAGE-----\n"
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Hi,\n\n" + _BLOCK + "\nThanks\n",
+        _BLOCK + "\n" + _BLOCK,
+        "Can't open this, resend?\n\nOn Tue, Ina wrote:\n"
+        + "".join("> " + line + "\n" for line in _BLOCK.splitlines()),
+        "---------- Forwarded message ---------\nFrom: Ina Berg <ina@example.org>\n"
+        "Date: Tue, 1 Dec 2026\nSubject: Varna\n\n" + _BLOCK,
+    ],
+    ids=["greeting", "two blocks", "quoted in a reply", "forwarded inline"],
+)
+def test_a_body_that_is_essentially_armoured_blocks_is_refused(tmp_path, body):
+    # Every block is over the other-text limit on its own: what counts is the text outside them.
+    assert len("".join(_BLOCK.split())) > eml.PGP_OTHER_TEXT_MAX_CHARS
+    msg = _message()
+    msg.set_content(body)
+    with pytest.raises(IngestError, match=r"m\.eml is encrypted"):
+        ingest_file(_write(tmp_path, msg))
+
+
+def test_an_armoured_body_with_crlf_line_ends_is_refused(tmp_path):
+    path = tmp_path / "m.eml"
+    path.write_bytes(
+        ("From: a@example.org\nSubject: s\n\nHi,\n" + _BLOCK).replace("\n", "\r\n").encode()
+    )
+    with pytest.raises(IngestError, match=r"m\.eml is encrypted"):
+        ingest_file(path)
+
+
+def test_an_html_block_with_br_line_breaks_is_refused(tmp_path):
+    msg = _message()
+    msg.set_content("<p>" + _BLOCK.replace("\n", "<br>") + "</p>", subtype="html")
+    with pytest.raises(IngestError, match=r"m\.eml is encrypted"):
+        ingest_file(_write(tmp_path, msg))
+
+
+@pytest.mark.parametrize("inner", [False, True], ids=["second text part", "forwarded message"])
+def test_an_armoured_block_in_another_part_is_refused(tmp_path, inner):
+    msg = _message()
+    msg.set_content("The file is below.\n")
+    if inner:
+        fwd = _message()
+        fwd.set_content(_BLOCK)
+        msg.add_attachment(fwd, disposition="inline")
+    else:
+        msg.add_attachment(_BLOCK, subtype="plain", disposition="inline")
+    with pytest.raises(IngestError, match=r"m\.eml is encrypted"):
+        ingest_file(_write(tmp_path, msg))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "-----BEGIN PGP MESSAGE----- is the line every lure opened with; no key was involved.\n",
+        "-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\nThe lure opened every message.\n"
+        "-----BEGIN PGP SIGNATURE-----\n\niQEzBAEBCAAdFiEE\n-----END PGP SIGNATURE-----\n",
+    ],
+    ids=["armour line in a sentence", "signed message"],
+)
+def test_a_body_that_starts_with_other_armour_text_is_read(tmp_path, body):
+    msg = _message()
+    msg.set_content(body)
+    assert any("lure" in b.text for b in ingest_file(_write(tmp_path, msg)).blocks)
+
+
+def test_the_armour_check_is_linear_in_hostile_text():
+    started = time.monotonic()
+    assert eml._is_armoured("-----BEGIN PGP MESSAGE-----\n" * 20_000, html=False)
+    assert not eml._is_armoured("a<" * 100_000, html=True)
+    assert time.monotonic() - started < 5
+
+
 def test_a_message_with_nothing_but_attachments_has_no_usable_text(tmp_path):
     msg = EmailMessage()
     msg.add_attachment(b"%PDF", maintype="application", subtype="pdf", filename="a.pdf")
