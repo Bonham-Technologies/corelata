@@ -253,4 +253,22 @@ grep -q "^error: the files backup failed" "$work/out" || fail "podman backup fai
 [ -z "$(ls -A "$work/pbackups2")" ] || fail "podman backup failure kept a file: $(ls -A "$work/pbackups2")"
 echo "ok - backup.sh under Podman uses podman exec and a one-shot podman run"
 
+# .podman-scope: restore.sh and backup.sh run only as the user (or root) the install runs as
+echo "user:$(id -u)" >"$work/inst/.podman-scope"
+prestore "$work/db.dump" "$work/files.tar.gz" || fail "podman restore in its own scope: $(cat "$work/out")"
+echo system >"$work/inst/.podman-scope"
+if prestore "$work/db.dump" "$work/files.tar.gz"; then fail "podman: a rootless restore of a root install was accepted"; fi
+grep -q "^error: this install runs as root (system units) (.podman-scope).*run it as root (sudo)" "$work/out" \
+  || fail "podman restore, wrong scope: $(cat "$work/out")"
+[ ! -s "$work/log" ] || fail "podman restore, wrong scope: something ran: $(cat "$work/log")"
+echo "user:4242424" >"$work/inst/.podman-scope"
+: >"$work/log"
+if PATH="$work/pbin:$PATH" CORELATA_PODMAN_SCOPE=user STUB_EMPTY="$work/empty" DOCKER_LOG="$work/log" \
+  "$work/inst/backup.sh" "$work/pbackups3" >"$work/out" 2>&1; then fail "podman: a backup as another user was accepted"; fi
+grep -q "^error: this install runs as the user with uid 4242424" "$work/out" || fail "podman backup, wrong scope: $(cat "$work/out")"
+[ ! -s "$work/log" ] || fail "podman backup, wrong scope: something ran: $(cat "$work/log")"
+[ -z "$(ls -A "$work/pbackups3")" ] || fail "podman backup, wrong scope: kept a file"
+rm "$work/inst/.podman-scope"
+echo "ok - backup.sh and restore.sh on Podman stop when .podman-scope names another user or root"
+
 echo "restore.sh: all tests passed"

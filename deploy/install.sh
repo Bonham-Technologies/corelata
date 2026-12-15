@@ -2,7 +2,8 @@
 # Install or upgrade Corelata from this bundle (operator guide, "Install"). It checks the
 # bundle's checksums, loads its images into Docker or Podman, and creates config/corelata.yaml,
 # config/packs/ and .env when they do not exist yet; it never overwrites them. On Podman it also
-# writes podman.env and the Quadlet units; --units-only does only that, after a change to .env.
+# writes podman.env, .podman-scope and the Quadlet units; --units-only does only that, after a
+# change to .env.
 # Usage: ./install.sh [--units-only]    (CORELATA_ENGINE=docker or podman picks the engine)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,7 +21,7 @@ version_ok() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$1" ];
 units_only=false
 for arg in "$@"; do
   case $arg in
-    -h | --help) sed -n '2,6s/^# \{0,1\}//p' "$self"; exit 0 ;;
+    -h | --help) sed -n '2,7s/^# \{0,1\}//p' "$self"; exit 0 ;;
     --units-only) units_only=true ;;
     *) echo "error: unknown option $arg (usage: ./install.sh [--units-only])" >&2; exit 2 ;;
   esac
@@ -34,7 +35,7 @@ done
 # Corelata's database volume; else Podman when installed.
 
 quadlet_units_exist() {
-  local d dirs=("${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/containers/systemd" /etc/containers/systemd)
+  local d dirs=("${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/containers/systemd" "${CORELATA_SYSTEM_UNIT_DIR:-/etc/containers/systemd}")
   if [ -n "${CORELATA_UNIT_DIR:-}" ]; then dirs=("$CORELATA_UNIT_DIR"); fi
   for d in "${dirs[@]}"; do
     if [ -f "$d/corelata-api.container" ]; then return 0; fi
@@ -140,6 +141,7 @@ podman_units() {
 
   if [ "$(podman_scope)" = user ]; then wanted=default.target; else wanted=multi-user.target; fi
   target=$(unit_dir)
+  scope_id >.podman-scope # checked by check_scope: the units, volumes and images are this scope's
   mkdir -p "$target" || die "could not create $target"
   # An upgrade unpacks a new directory: the units of the old one stop before they are replaced.
   if [ -f "$target/corelata-api.container" ]; then
@@ -165,9 +167,11 @@ if $units_only; then
   engine=$(choose_engine)
   [ "$engine" = podman ] \
     || die "--units-only is for an install on Podman; this one runs on Docker Compose: apply a change with docker compose up -d --wait --force-recreate migrate api worker"
-  [ -f .env ] || die ".env is missing, so there is no database password: run ./install.sh first, or on an upgrade copy the old directory's .env here"
   # shellcheck disable=SC1091  # engine.sh: beside this script, in the bundle and in deploy/
   . ./engine.sh
+  check_scope
+  check_other_scope
+  [ -f .env ] || die ".env is missing, so there is no database password: run ./install.sh first, or on an upgrade copy the old directory's .env here"
   podman_units
   cat <<EOF
 Apply it:
@@ -199,6 +203,9 @@ if [ "$engine" = docker ]; then
 else
   # shellcheck disable=SC1091  # engine.sh: beside this script, in the bundle and in deploy/
   . ./engine.sh
+  # the scope this install runs in (.podman-scope) and the other scope's units, before anything loads
+  check_scope
+  check_other_scope
   command -v podman >/dev/null || die "podman is not installed (operator guide, Requirements)"
   podman_version=$(podman --version 2>/dev/null | awk '{print $NF}')
   podman_version=${podman_version#v}

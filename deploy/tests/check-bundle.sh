@@ -36,7 +36,7 @@ for f in compose.yaml compose.demo.yaml config/corelata.example.yaml config/core
   [ -s "$b/$f" ] || fail "$f is missing or empty"
 done
 # the files install.sh creates and the operator edits are not shipped, so SHA256SUMS never names them
-for f in config/corelata.yaml config/packs .env .engine podman.env; do [ ! -e "$b/$f" ] || fail "$f must not be in the bundle"; done
+for f in config/corelata.yaml config/packs .env .engine .podman-scope podman.env; do [ ! -e "$b/$f" ] || fail "$f must not be in the bundle"; done
 # CRL-215: the Podman units run the images the bundle loads (the app's tag is rendered at install)
 grep -qx "Image=docker.io/library/postgres:16-alpine" "$b/podman/corelata-postgres.container" \
   || fail "podman/corelata-postgres.container does not run docker.io/library/postgres:16-alpine"

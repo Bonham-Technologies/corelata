@@ -25,6 +25,7 @@ cd "$(dirname "$0")"
 . ./engine.sh
 # shellcheck disable=SC2034  # read by engine.sh's helpers
 engine=$(engine_recorded)
+if [ "$engine" = podman ]; then check_scope; fi # as the user (or root) .podman-scope names
 
 # 1. Check both inputs before anything is stopped or changed.
 { gzip -t "$archive" && tar -tzf "$archive" >/dev/null; } 2>/dev/null \

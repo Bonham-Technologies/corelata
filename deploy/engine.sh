@@ -39,8 +39,82 @@ unit_dir() {
   elif [ "$(podman_scope)" = user ]; then
     echo "${XDG_CONFIG_HOME:-${HOME:?HOME is not set}/.config}/containers/systemd"
   else
-    echo /etc/containers/systemd
+    echo "${CORELATA_SYSTEM_UNIT_DIR:-/etc/containers/systemd}"
   fi
+}
+
+# --- The scope an install runs in -----------------------------------------------------------------
+# A rootless install's units, volumes and images belong to its service user; root's are separate
+# and empty. install.sh records the scope beside .engine, in .podman-scope: user:<uid> or system.
+# Every later install.sh, backup.sh and restore.sh run on Podman checks it first, so `sudo` on a
+# rootless install (or the wrong user) stops instead of starting Corelata on empty volumes.
+
+scope_id() { # this run's scope, as .podman-scope records it
+  if [ "$(podman_scope)" = user ]; then echo "user:$(id -u)"; else echo system; fi
+}
+
+scope_text() { # scope_text user:<uid>|system: how an operator names that scope
+  local uid name
+  case $1 in
+    system) echo "root (system units)" ;;
+    user:*)
+      uid=${1#user:}
+      name=$(id -un "$uid" 2>/dev/null) || name=""
+      echo "the user ${name:-with uid $uid} (uid $uid, rootless)"
+      ;;
+  esac
+}
+
+# check_scope: dies when .podman-scope names another scope than this run's; no file, no check
+# (install.sh writes it).
+check_scope() {
+  local recorded current
+  [ -f .podman-scope ] || return 0
+  recorded=$(tr -d '[:space:]' <.podman-scope)
+  [[ "$recorded" =~ ^(system|user:[0-9]+)$ ]] \
+    || die ".podman-scope says '$recorded'; it must say system or user:<uid>, the scope this install runs in"
+  current=$(scope_id)
+  [ "$recorded" = "$current" ] && return 0
+  if [ "$recorded" = system ]; then
+    die "this install runs as $(scope_text system) (.podman-scope), and its data is in root's volumes; run it as root (sudo), not as $(scope_text "$current")"
+  fi
+  die "this install runs as $(scope_text "$recorded") (.podman-scope), and its data is in that user's volumes; as $(scope_text "$current") it would start with none of it: log in as that user (ssh or the console, not sudo or su) and run it there"
+}
+
+# other_scope_unit: prints Corelata's API unit in the other scope's directory, if there is one:
+# as a user, the system directory; as root, the service users' directories (sudo's user's, and
+# every home under /home). CORELATA_SYSTEM_UNIT_DIR and CORELATA_HOMES override both, for the tests.
+other_scope_unit() {
+  local f h homes=()
+  if [ "$(podman_scope)" = user ]; then
+    f=${CORELATA_SYSTEM_UNIT_DIR:-/etc/containers/systemd}/corelata-api.container
+    if [ -f "$f" ]; then echo "$f"; fi
+    return 0
+  fi
+  if [ -n "${CORELATA_HOMES:-}" ]; then
+    homes=("$CORELATA_HOMES"/*)
+  else
+    if [ -n "${SUDO_USER:-}" ] && h=$(getent passwd "$SUDO_USER" | cut -d: -f6) && [ -n "$h" ]; then homes+=("$h"); fi
+    homes+=(/home/*)
+  fi
+  for h in "${homes[@]}"; do
+    f=$h/.config/containers/systemd/corelata-api.container
+    if [ -f "$f" ]; then
+      echo "$f"
+      return 0
+    fi
+  done
+}
+
+# check_other_scope: dies when Corelata's units already exist in the other scope's directory.
+check_other_scope() {
+  local f
+  f=$(other_scope_unit)
+  [ -z "$f" ] && return 0
+  if [ "$(podman_scope)" = user ]; then
+    die "Corelata already runs as root on this host ($f); a second, rootless install would start with none of its data. Run ./install.sh as root (sudo), or remove the system units first (operator guide, Uninstall)"
+  fi
+  die "Corelata already runs rootless on this host ($f); as root this would start on root's empty volumes. Log in as that service user and run ./install.sh there, not with sudo, or remove that user's units first (operator guide, Uninstall)"
 }
 
 units_ctl() { # systemctl in the units' scope

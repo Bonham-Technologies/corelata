@@ -15,6 +15,7 @@ die() { echo "error: $*" >&2; exit 1; }
 . ./engine.sh
 # shellcheck disable=SC2034  # read by engine.sh's helpers
 engine=$(engine_recorded)
+if [ "$engine" = podman ]; then check_scope; fi # as the user (or root) .podman-scope names
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 db="$dir/corelata-db-$stamp.dump"

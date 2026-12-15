@@ -152,7 +152,10 @@ echo "ok - unknown options are refused"
 # Stubs for podman, systemctl and loginctl record their calls in the same log, prefixed with
 # their name; they come first on PATH only in these cases. The units go to a temporary
 # XDG_CONFIG_HOME, and CORELATA_PODMAN_SCOPE=user makes the run rootless whoever runs the test.
-mkdir -p "$work/pbin" "$work/shim"
+# CORELATA_SYSTEM_UNIT_DIR and CORELATA_HOMES point the other scope's units at empty directories,
+# so the host's own Corelata units (if any) never count.
+mkdir -p "$work/pbin" "$work/shim" "$work/sysunits" "$work/homes"
+export CORELATA_SYSTEM_UNIT_DIR="$work/sysunits" CORELATA_HOMES="$work/homes"
 cat >"$work/pbin/podman" <<'EOF'
 #!/usr/bin/env bash
 echo "podman $*" >>"$DOCKER_LOG"
@@ -246,6 +249,7 @@ grep -qx "loginctl show-user -p Linger $(id -un)" "$work/log" || fail "podman in
 grep -q "systemctl --user restart corelata-postgres corelata-migrate corelata-api corelata-worker" "$work/out" \
   || fail "podman install: the Podman next steps are not printed: $(cat "$work/out")"
 grep -q "podman exec corelata-api corelata doctor" "$work/out" || fail "podman install: doctor step not printed"
+[ "$(cat "$b/.podman-scope")" = "user:$(id -u)" ] || fail "podman install: .podman-scope is '$(cat "$b/.podman-scope")', not user:$(id -u)"
 if grep -q "docker compose" "$work/out"; then fail "podman install: Docker next steps printed: $(cat "$work/out")"; fi
 echo "ok - a Podman install loads with podman load, writes .engine, podman.env and the units"
 
@@ -417,7 +421,63 @@ grep -qx "WantedBy=multi-user.target" "$xdg/system/corelata-api.container" || fa
 grep -qx "systemctl daemon-reload" "$work/log" || fail "rootful: no system daemon-reload: $(cat "$work/log")"
 if grep -q -- "--user" "$work/log"; then fail "rootful: a --user call: $(cat "$work/log")"; fi
 grep -q "^  2. systemctl restart corelata-postgres" "$work/out" || fail "rootful: next steps: $(cat "$work/out")"
+[ "$(cat "$b/.podman-scope")" = system ] || fail "rootful: .podman-scope is '$(cat "$b/.podman-scope")', not system"
 echo "ok - a rootful install writes system units"
+
+# .podman-scope keeps a re-run in its scope: sudo on a rootless install, a rootless run on a root
+# install, or another user stops before anything is loaded or written (CRL-215)
+scope_refused() {  # scope_refused WHAT EXPECTED-ERROR-START [ARG...]: install.sh in $b, rootless
+  local what=$1 expected=$2 before
+  shift 2
+  before=$(cat "$b/.podman-scope")
+  rm -f "$b/podman.env"
+  if pinstall "$b" "$@"; then fail "$what was accepted"; fi
+  grep -q "^error: $expected" "$work/out" || fail "$what: $(cat "$work/out")"
+  if grep -Eq "^podman load|daemon-reload" "$work/log"; then fail "$what: loaded or rendered: $(cat "$work/log")"; fi
+  [ ! -e "$b/podman.env" ] || fail "$what: podman.env was written"
+  [ "$(cat "$b/.podman-scope")" = "$before" ] || fail "$what: .podman-scope changed to $(cat "$b/.podman-scope")"
+}
+scope_refused "a rootless run on a root install" "this install runs as root (system units) (.podman-scope).*run it as root (sudo)"
+scope_refused "--units-only, rootless, on a root install" "this install runs as root" --units-only
+echo "user:4242424" >"$b/.podman-scope"
+scope_refused "another user's install" "this install runs as the user with uid 4242424 (uid 4242424, rootless) (.podman-scope).*log in as that user"
+scope_refused "--units-only for another user's install" "this install runs as the user with uid 4242424" --units-only
+id -u >"$b/.podman-scope"
+scope_refused "a .podman-scope without a scope" ".podman-scope says '$(id -u)'; it must say system or user:<uid>"
+echo "user:$(id -u)" >"$b/.podman-scope"
+: >"$work/log"
+PATH="$work/pbin:$PATH" CORELATA_PODMAN_SCOPE=system CORELATA_UNIT_DIR="$xdg/system" DOCKER_LOG="$work/log" \
+  "$b/install.sh" >"$work/out" 2>&1 && fail "sudo on a rootless install was accepted"
+grep -q "^error: this install runs as the user .* (uid $(id -u), rootless) (.podman-scope).*not sudo" "$work/out" \
+  || fail "sudo on a rootless install: $(cat "$work/out")"
+if grep -Eq "^podman load|daemon-reload" "$work/log"; then fail "sudo on a rootless install: loaded or rendered: $(cat "$work/log")"; fi
+echo "ok - .podman-scope stops a run as another user, or as root on a rootless install, before anything happens"
+
+# a new directory (an upgrade, or a first install) never starts a second Corelata in the other
+# scope: rootless beside root's units, or as root beside a service user's
+xdg=$(mktemp -d "$work/xdg-XXXXXX")
+b=$(new_podman_bundle)
+touch "$work/sysunits/corelata-api.container"
+if CORELATA_ENGINE=podman pinstall "$b"; then fail "a rootless install beside root's units was accepted"; fi
+grep -q "^error: Corelata already runs as root on this host ($work/sysunits/corelata-api.container)" "$work/out" \
+  || fail "rootless beside root's units: $(cat "$work/out")"
+if grep -q "^podman load" "$work/log"; then fail "rootless beside root's units: an image was loaded"; fi
+[ ! -e "$b/.podman-scope" ] || fail "rootless beside root's units: .podman-scope was written"
+rm "$work/sysunits/corelata-api.container"
+mkdir -p "$work/homes/svc/.config/containers/systemd"
+touch "$work/homes/svc/.config/containers/systemd/corelata-api.container"
+: >"$work/log"
+PATH="$work/pbin:$PATH" CORELATA_ENGINE=podman CORELATA_PODMAN_SCOPE=system CORELATA_UNIT_DIR="$xdg/system" \
+  DOCKER_LOG="$work/log" "$b/install.sh" >"$work/out" 2>&1 && fail "a root install beside a user's units was accepted"
+grep -q "^error: Corelata already runs rootless on this host ($work/homes/svc/.config/containers/systemd/corelata-api.container)" "$work/out" \
+  || fail "root beside a user's units: $(cat "$work/out")"
+if grep -q "^podman load" "$work/log"; then fail "root beside a user's units: an image was loaded"; fi
+: >"$work/log"
+PATH="$work/pbin:$PATH" CORELATA_ENGINE=podman CORELATA_PODMAN_SCOPE=system CORELATA_UNIT_DIR="$xdg/system" \
+  DOCKER_LOG="$work/log" "$b/install.sh" --units-only >"$work/out" 2>&1 && fail "--units-only as root beside a user's units was accepted"
+grep -q "^error: Corelata already runs rootless on this host" "$work/out" || fail "--units-only as root beside a user's units: $(cat "$work/out")"
+rm -r "$work/homes/svc"
+echo "ok - an install stops when Corelata's units exist in the other scope's directory"
 
 # an existing config is never rewritten for Podman
 xdg=$(mktemp -d "$work/xdg-XXXXXX")

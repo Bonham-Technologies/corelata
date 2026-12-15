@@ -182,6 +182,14 @@ with `CORELATA_ENGINE` set and restore there. A new directory on a host whose Do
 Corelata's database stays on Docker, even without Compose. The demo (section 4) runs on Docker
 only.
 
+On Podman, `install.sh` also records who the install runs as in `.podman-scope`: `user:<uid>`
+(rootless) or `system` (root). Each user's units, volumes and images are their own, and root's are
+separate again, so a later `install.sh`, `backup.sh` or `restore.sh` run as anyone else (`sudo` on
+a rootless install, for one) stops and names the user to run it as, instead of starting Corelata
+with none of its data. For the same reason `install.sh` stops when Corelata's units already exist
+in the other scope (in `/etc/containers/systemd/` for a rootless run, in a user's
+`~/.config/containers/systemd/` for a run as root).
+
 Rootless is the usual setup: an ordinary account, the service user, owns the bundle directory and
 runs everything, and the containers run in that user's own systemd and start at boot without a
 login. Run as root, the units are system services instead: everywhere below, drop `--user` from
@@ -2073,6 +2081,7 @@ with the state before the upgrade and starts the old version.
 | `doctor` cannot reach a model server on the host (`host.containers.internal`, Podman) | `host.docker.internal` does not resolve on Podman before 5.3: use `host.containers.internal`. The server must listen on an address the containers reach (0.0.0.0, not 127.0.0.1 only), and firewalld must let the traffic in (for example `sudo firewall-cmd --add-port=11434/tcp --permanent` and `sudo firewall-cmd --reload` for Ollama's port). |
 | A value in `.env` keeps its quotes (Podman) | Podman's `--env-file` reads `KEY="value"` as the value `"value"`, quotes included. Remove the quotes, then run `./install.sh --units-only` and restart the services. |
 | `corelata-migrate` failed with "the database did not accept connections within 300 s" (Podman) | The database was slow to start, often at boot on a busy host. Start it again: `systemctl --user restart corelata-migrate corelata-api corelata-worker`. |
+| `install.sh`, `backup.sh` or `restore.sh` says "this install runs as ..." (Podman) | `.podman-scope` names the user the install runs as, or `system` for root, and the run came from someone else: often `sudo` on a rootless install. Run it as that user, logged in directly (not with `sudo -u` or `su`), or as root for `system`. |
 | `corelata-api` or `corelata-worker` did not start (Podman) | They need `corelata-migrate` to succeed: `journalctl --user -u corelata-migrate` names the problem; fix it and run `systemctl --user restart corelata-migrate corelata-api corelata-worker`. |
 | `./install.sh --units-only` says ".env is missing" | It never creates a password, since the database already has one. Run `./install.sh` for a new install, or copy the old directory's `.env` on an upgrade, then run it again. |
 | Clicking a claim does not highlight it in the report, or the report shows without its layout; the console shows "Refused to execute inline script" or "Refused to apply inline style" | A proxy `Content-Security-Policy` whose `script-src` or `style-src` lacks `'unsafe-inline'`, or lists a nonce or hash, reaches the report frame. Start from the sample policy in section 6, "Content-Security-Policy": the end-to-end tests run behind it. |
@@ -2090,7 +2099,8 @@ without `-v`. If you ran the demo, remove it too:
 `docker compose -f compose.yaml -f compose.demo.yaml down -v` (the project `corelata-demo`).
 
 On Podman, as the service user: stop the services, remove the units and the data, then the
-images and the bundle directory (as root, the units are in `/etc/containers/systemd/`):
+images and the bundle directory, with its `.engine` and `.podman-scope` (as root, the units are in
+`/etc/containers/systemd/`):
 
 ```sh
 systemctl --user stop corelata-api corelata-worker corelata-migrate corelata-postgres
