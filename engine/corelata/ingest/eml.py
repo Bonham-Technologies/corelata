@@ -48,13 +48,17 @@ _PGP_MESSAGE = "-----BEGIN PGP MESSAGE-----"
 _OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 _ZIP_MAGIC = b"PK\x03\x04"
 _UTF16_BOMS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
-_HEADER_LINE_RE = re.compile(rb"[\x21-\x39\x3b-\x7e]+[ \t]*:")
+# The parser's own test for a header line: no space before the colon, or it reads the whole file as
+# the body, headers included.
+_HEADER_LINE_RE = re.compile(rb"[\x21-\x39\x3b-\x7e]+:")
 _MBOX_LINE_RE = re.compile(rb"From \S[^\r\n]*\r?\n")
 
 
 def _sniff(path: Path, data: bytes) -> bytes:
     """The message's bytes, or a refusal when the file is not a message (CRL-193). A UTF-16 file
-    with a byte-order mark is decoded to UTF-8; an empty one is left for the empty-text refusal."""
+    with a byte-order mark is decoded to UTF-8; a UTF-8 byte-order mark and blank lines or spaces
+    before the first header are dropped, or the parser reads the headers as body text; an empty
+    file is left for the empty-text refusal."""
     name = path.name
     if data.startswith(_OLE_MAGIC):
         raise IngestError(
@@ -73,7 +77,8 @@ def _sniff(path: Path, data: bytes) -> bytes:
             raise IngestError(
                 f"{name} is a UTF-16 file that cannot be read; re-save it as UTF-8 and retry"
             ) from e
-    head = data.removeprefix(codecs.BOM_UTF8).lstrip(b"\r\n")
+    data = data.removeprefix(codecs.BOM_UTF8).lstrip(b" \t\r\n")
+    head = data
     mbox = _MBOX_LINE_RE.match(head)
     if mbox:
         head = head[mbox.end() :]

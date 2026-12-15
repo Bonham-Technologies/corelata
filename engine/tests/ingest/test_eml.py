@@ -433,8 +433,9 @@ def test_an_inline_pgp_message_is_refused(tmp_path):
         (b"PK\x03\x04" + b"\x00" * 64, r"looks like a Word, Excel or other zip-based"),
         (b"The analyst met the source on Tuesday.\nNothing else happened.\n", "does not start"),
         (b"\x00\x01binary", "does not start"),
+        (b"Subject : spaced colon\n\nBody.\n", "does not start"),
     ],
-    ids=["utf16-odd-length", "ole", "zip", "prose", "binary"],
+    ids=["utf16-odd-length", "ole", "zip", "prose", "binary", "space-before-colon"],
 )
 def test_a_file_that_is_not_a_message_is_refused(tmp_path, data, match):
     path = tmp_path / "not.eml"
@@ -460,15 +461,28 @@ def test_a_utf16_message_with_a_byte_order_mark_is_decoded(tmp_path, codec):
     [
         b"From sender@example.org Sat Aug  1 09:14:00 2026\nFrom: a@x.org\nSubject: s\n\nBody.\n",
         b"\xef\xbb\xbf\r\nFrom: a@x.org\r\nSubject: s\r\n\r\nBody.\r\n",
-        b"X-Custom-Header: 1\nSubject: a long\n  folded subject\n\nBody.\n",
-        b"Subject : spaced colon\n\nBody.\n",
+        b"X-Custom-Header: 1\nSubject: s\n  folded\n\nBody.\n",
+        b"\xef\xbb\xbfFrom: a@x.org\r\nSubject: s\r\n\r\nBody.\r\n",
+        b"\n\n  From: a@x.org\nSubject: s\n\nBody.\n",
+        b"\xef\xbb\xbfFrom sender@example.org Sat Aug  1 2026\r\nSubject: s\r\n\r\nBody.\r\n",
     ],
-    ids=["mbox-line", "bom-crlf", "continuation-and-x-header", "space-before-colon"],
+    ids=[
+        "mbox-line",
+        "bom-crlf",
+        "continuation-and-x-header",
+        "bom",
+        "blank-lines-spaces",
+        "bom-mbox",
+    ],
 )
 def test_unusual_but_valid_messages_are_still_read(tmp_path, raw):
+    """The headers are read as headers, not as the first paragraph of the body."""
     path = tmp_path / "ok.eml"
     path.write_bytes(raw)
-    assert any(b.text == "Body." for b in ingest_file(path).blocks)
+    blocks = ingest_file(path).blocks
+    assert blocks[0].kind is BlockKind.HEADING
+    assert blocks[0].text.startswith("s")
+    assert [b.text for b in blocks[1:]] == ["Body."]
 
 
 def test_a_message_with_nothing_but_attachments_has_no_usable_text(tmp_path):
