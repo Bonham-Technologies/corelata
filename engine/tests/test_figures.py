@@ -318,6 +318,9 @@ def test_a_long_unit_of_numbers_parses_in_linear_time():
         ("They report 12 deaths.", "It counted 9 deaths.", {"c1": ["12"]}),
         ("Officials claim 40 died.", "Officials put the toll at 40.", {}),
         ("Officials claim 40 died.", "Officials put the toll at 30.", {"c1": ["40"]}),
+        ("Reuters report 12 deaths.", "It counted 9 deaths.", {"c1": ["12"]}),
+        ("They also report 12 deaths.", "It counted 9 deaths.", {"c1": ["12"]}),
+        ("They did not report 12 deaths.", "It counted 9 deaths.", {"c1": ["12"]}),
         # a magnitude keeps every digit written: "10 million" is not "14 million"
         ("10 million people", "14 million people", {"c1": ["10 million"]}),
         ("a $500m loan", "a loan of 520 million dollars", {"c1": ["500m"]}),
@@ -341,6 +344,22 @@ def test_hyphenated_years_full_width_digits_verbs_and_magnitudes_are_checked(
         "in report 3 and see figure 5",
         "(claim 4)",
         "per source 12, and the report 3",
+        # a noun after a conjunction, an adverb or an adjective is still a label
+        "but source 2 disputes this",
+        "while source 3 says so",
+        "both source 2 and source 3 agree",
+        "the earlier report 3 says",
+        "the latest report 3",
+        "the police report 2 states",
+        "which figure 5 shows",
+        "unlike source 2, it",
+        "only source 2 gives it",
+        "because source 2 is weak",
+        "if report 3 holds",
+        "also source 2",
+        "the UN's report 3",
+        # "mid-" and its like before a number that is no year: part of a name
+        "the mid-1 phase",
         # NFKC keeps superscripts, fractions and circled numbers as written: no "102" or "14,8001"
         "10² km² and a footnote 14,800¹",
         "½ and ① and ⑵",

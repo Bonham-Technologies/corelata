@@ -20,13 +20,13 @@ full-width "１４，８００" is 14,800; superscripts, fractions and circled n
 
 Not read, so never flagged: a number touching a letter, "_" or "/" (src2/u14, c3, icd203, 1st),
 part of a dotted chain or a time (3.2.1, tc.8, 14:00), cut by a comma (a truncated "14,8"), after a
-hyphen that follows a word other than "mid", "pre", "post", "early", "late" or "end" (COVID-19, but
-"mid-2025" is read), or, in a claim, after a label word (section 3, No. 5, ICD 203, Table 2;
-"source 2", "report 3", "claim 4" and "figure 5" only for a plain number of two digits at most and
-only as a noun: at the start, after punctuation or after a word such as "the", "in" or "see", since
-"they report 12 deaths" and "reports 14,800" are figures). The evidence is read without the label
-rule, and number words are read only there: "two sources agree" is no figure in a claim, "Six
-trains" is one in evidence.
+hyphen that follows a letter (COVID-19, F-16, mid-1), except a year after "mid", "pre", "post",
+"early", "late" or "end" ("mid-2025" is read), or, in a claim, after a label word (section 3, No. 5,
+ICD 203, Table 2; "source 2", "report 3", "claim 4" and "figure 5" only for a plain number of two
+digits at most and only as a noun, which is anywhere but after a subject: "they report 12 deaths",
+"officials also claim 40" and "reports 14,800" are figures, while "but source 2" and "the latest
+report 3" are labels). The evidence is read without the label rule, and number words are read
+only there: "two sources agree" is no figure in a claim, "Six trains" is one in evidence.
 
 Soft values never fail a rule and are worded more gently on the Claims tab: every unmatched value
 of a `judgment` claim, every unmatched value of an `assumption` claim (CRL-221: an assumption may
@@ -98,17 +98,26 @@ _LABELS = frozenset(_LABEL_WORDS.split())
 # Also verbs ("they claim 300", "the operator reports ..."): a label only before a plain number
 # of at most two digits ("source 2", "report 3", "claim 4", "figure 5").
 _SHORT_LABELS = frozenset(["claim", "figure", "report", "source"])
-# ... and only where it is a noun: at the start, after punctuation ("source 2, report 3") or
-# after one of these words ("in source 2", "see figure 5"). After any other word it is taken for
-# a verb ("they report 12 deaths", "officials claim 40") and its number is read (CRL-222).
-_NOUN_CONTEXT_WORDS = (
-    "a an the this that these those its their his her our your my in of on at to from by per"
-    " see as and or with under via cf for into than"
+# ... and only where it is a noun. It is a verb, and its number is read, only after a subject:
+# a pronoun or an auxiliary from the list below ("they report 12 deaths", "did not report 12")
+# or a plural ("officials claim 40", "Reuters report 12"), with an adverb between them allowed
+# ("they also report 12"). Anywhere else ("but source 2", "also source 2", "the latest report 3",
+# "the UN's report 3") it stays a label (CRL-222).
+_VERB_CONTEXT_WORDS = "i we you they who did do does may might can could will would should must"
+_VERB_CONTEXT = frozenset(_VERB_CONTEXT_WORDS.split())
+# Adverbs between a subject and its verb: the subject is the word before them ("they also
+# report 12"; "also source 2" has none)
+_ADVERB_WORDS = "also still now often not never"
+_ADVERBS = frozenset(_ADVERB_WORDS.split())
+# Words ending in "s" that are no plural subject
+_S_WORDS_TEXT = (
+    "as has was is its his this thus plus perhaps unless whereas across besides always"
+    " sometimes ours yours theirs hers"
 )
-_NOUN_CONTEXT = frozenset(_NOUN_CONTEXT_WORDS.split())
+_S_WORDS = frozenset(_S_WORDS_TEXT.split())
 _LAST_WORD = re.compile(r"[^\W\d_]+$")
-# A number after a hyphen that follows one of these is read ("mid-2025", "pre-2020"); after any
-# other letter it is part of a name (COVID-19, F-16) (CRL-222).
+# A year after a hyphen that follows one of these is read ("mid-2025", "pre-2020"); any other
+# number after a hyphen that follows a letter is part of a name (COVID-19, F-16, mid-1) (CRL-222).
 _HYPHEN_PREFIXES = frozenset(["mid", "pre", "post", "early", "late", "end"])
 # How far back a number's label, hedge or hyphen is looked for (keeps a parse linear).
 _LOOKBACK = 60
@@ -204,11 +213,18 @@ def _labelled(words: list[str], head: str, digits: str, plain: bool) -> bool:
         return True
     if words[-1] not in _SHORT_LABELS or not plain or len(digits) > 2:
         return False
-    # the text before the label word: nothing, punctuation or a function word makes it a noun
+    # the text before the label word: only a subject makes it a verb
     before = _LAST_WORD.sub("", head.rstrip(" .")).rstrip()
-    if not before[-1:].isalpha():
+    if not before[-1:].isalpha() or before.endswith(("'s", "’s")):
         return True
-    return _previous_words(before, 1)[0] in _NOUN_CONTEXT
+    ws = _previous_words(before, 2)
+    if ws[-1] in _ADVERBS:
+        ws = ws[:-1]
+    if not ws:
+        return True
+    w = ws[-1]
+    plural = w.endswith("s") and not w.endswith(("ss", "us", "is")) and w not in _S_WORDS
+    return not (w in _VERB_CONTEXT or plural)
 
 
 def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
@@ -217,15 +233,13 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
         start, end = m.span()
         head = blanked[max(0, start - _LOOKBACK) : start]
         before = head.rstrip()
-        hyphenated = before[-1:] in "-–" and before[-2:-1].isalpha()
-        if hyphenated and _previous_words(before, 1)[0] not in _HYPHEN_PREFIXES:
-            continue  # COVID-19, F-16; "mid-2025" is read
-        words = _previous_words(head)
         digits, dec, suffix = (
             m.group("int").replace(",", ""),
             m.group("dec") or "",
             m.group("suffix"),
         )
+        hyphenated = before[-1:] in "-–" and before[-2:-1].isalpha()
+        words = _previous_words(head)
         value = float(f"{digits}.{dec}" if dec else digits)
         scales: tuple[float, ...] = (1.0,)
         rounded = False  # a magnitude rounds to the digits written ("10 million": 2 figures)
@@ -238,6 +252,10 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
         elif pct := _PERCENT.match(blanked, end):
             written += pct.group()
         plain = written == m.group() and "," not in digits and not dec and not suffix
+        if hyphenated and not (
+            plain and len(digits) == 4 and _previous_words(before, 1)[0] in _HYPHEN_PREFIXES
+        ):
+            continue  # COVID-19, F-16, mid-1; "mid-2025" is read
         if labels and _labelled(words, head, digits, plain):
             continue
         lead = " " + " ".join(words[-2:])  # whole words: "turnover 5,000" is not "over 5,000"
