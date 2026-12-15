@@ -229,6 +229,45 @@ async def test_a_server_that_answers_a_streamed_request_whole_is_named_in_the_er
         await backend.chat(_req())
 
 
+@pytest.mark.parametrize(
+    "body", [b"", b": keep-alive\n\n: keep-alive\n\n", _sse({"usage": {}}, done=False)]
+)
+async def test_a_stream_that_ends_before_its_first_chunk_is_transient(body):
+    """CRL-227: a proxy closing early is a retryable failure, not a reply with no text."""
+    backend = _streamed(lambda r: httpx.Response(200, content=body))
+    with pytest.raises(TransientBackendError, match="ended early"):
+        await backend.chat(_req())
+
+
+async def test_a_200_that_is_not_an_event_stream_names_its_content_type():
+    page = httpx.Response(
+        200, content=b"<html>bad gateway</html>", headers={"content-type": "text/html"}
+    )
+    with pytest.raises(TransientBackendError, match="text/html"):
+        await _streamed(lambda r: page).chat(_req())
+
+
+@pytest.mark.parametrize("kind", ["Application/JSON", "application/json; charset=utf-8"])
+async def test_a_json_answer_is_named_whatever_its_content_type_spelling(kind):
+    whole = b'{"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}'
+    page = httpx.Response(200, content=whole, headers={"content-type": kind})
+    with pytest.raises(PermanentBackendError, match="answered a streamed request with one JSON"):
+        await _streamed(lambda r: page).chat(_req())
+
+
+async def test_an_event_stream_with_parameters_and_capitals_is_read():
+    body = _sse(_delta(content="{}"), _delta("stop"))
+    sse = {"content-type": "Text/Event-Stream; charset=utf-8"}
+    resp = await _streamed(lambda r: httpx.Response(200, content=body, headers=sse)).chat(_req())
+    assert resp.content == "{}"
+
+
+async def test_done_without_any_choice_stays_permanent():
+    backend = _streamed(lambda r: httpx.Response(200, content=_sse()))
+    with pytest.raises(PermanentBackendError, match="no text content"):
+        await backend.chat(_req())
+
+
 async def test_a_timeout_error_that_is_not_the_total_timeout_is_not_renamed():
     def handler(request: httpx.Request) -> httpx.Response:
         raise TimeoutError("from somewhere else")
