@@ -676,6 +676,59 @@ def test_non_hiding_css_spellings_stay_visible(tmp_path, style):
     assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [(P, "Shown", False)]
 
 
+@pytest.mark.parametrize(
+    "style",
+    [
+        "font-size-adjust:0",
+        "content-visibility:hidden",
+        "transform:scale(0)",
+        "transform:scaleY(0)",
+        "transform:matrix(0, 0, 0, 0, 0, 0)",
+        "scale:1 0",
+        "clip-path:inset(50%)",
+        "clip-path:circle(0)",
+        "clip-path:polygon(0 0, 100% 0, 50% 0)",
+        "width:0;overflow:hidden",
+        "max-width:0;overflow-x:clip",
+    ],
+)
+def test_further_hiding_tricks_are_hidden(tmp_path, style):
+    """CRL-248: an inline style that scales, clips or skips the element to nothing, a zero
+    `font-size-adjust`, or a zero width with an overflow that clips, hides its text."""
+    css = escape(style, quote=True)
+    html = (
+        f'<body><div style="{css}">The source is <b style="font-size:13px">unreliable</b>.</div>'
+        f'<p>Seen <span style="{css}">unseen</span> here</p></body>'
+    )
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [
+        (P, "The source is unreliable.", True),
+        (P, "Seen here", False),
+        (P, "unseen", True),
+    ]
+
+
+@pytest.mark.parametrize(
+    "style",
+    [
+        "font-size-adjust:0.5",
+        "content-visibility:auto",
+        "transform:scale(0.5)",
+        "transform:scale(-1)",
+        "scale:1 1 0",
+        "clip-path:none",
+        "clip-path:inset(0)",
+        "clip-path:circle(50%)",
+        "width:0",
+        "width:0;overflow-y:clip",
+    ],
+)
+def test_further_hiding_lookalikes_stay_visible(tmp_path, style):
+    """CRL-248: text that overflows a zero width visibly, or is scaled or clipped to something,
+    is seen."""
+    html = f'<body><p style="{escape(style, quote=True)}">Shown</p></body>'
+    assert _hidden(HtmlIngestor().ingest(_write(tmp_path, html))) == [(P, "Shown", False)]
+
+
 def test_a_relative_unit_under_a_zero_root_font_size_is_zero(tmp_path):
     """CRL-210: `rem` is the root element's size, so a zero root makes `1rem` zero too; text that
     sets an absolute size is still shown, and a zero height in the element's own `em` clips."""
