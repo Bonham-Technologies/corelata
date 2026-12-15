@@ -131,6 +131,14 @@ present only when the run had `pipeline.evidence_quotes` set to `required` or `o
 the claim quotes something; an empty list is left out, so a run with `off` (and every older
 trace) has no `quotes` key at all. Read a missing key as empty.
 
+`derived` (CRL-232) is the writer's answer to whether the claim states a figure it worked out
+from figures in its cited units (a sum, a difference, a share or a percent change): `true` or
+`false` on every claim a writer (`writer` prompt version 11 and later) wrote, kept as the writer
+gave it through the conveyor's passes. A writer reply that left it out (a server that does not
+enforce the schema) is recorded as `false`. It is absent from a claim with no answer: every claim
+of an older trace, every claim the structurer of a check run mapped, and every sentence an
+analyst added or rewrote in an edited report. The figure check reads it (below).
+
 The engine checks every quote against its unit's `text` in `sources[]`, comparing words (case,
 whitespace, quote marks and other punctuation set aside; `pipeline.quote_match_threshold` below
 1.0 allows a fuzzy match). A failure is an engine finding on `icd203.tc.8`, and on `icd206.src.2`
@@ -352,7 +360,7 @@ each claim that states one its evidence does not give, in claim order:
 |---|---|
 | `claim_id` | the claim |
 | `unmatched_values` | every figure or date found nowhere in the claim's evidence, as the claim writes it, in order |
-| `derived_values` | those of `unmatched_values` the claim works out from two figures of its evidence (worded softly; never a failure) |
+| `derived_values` | those of `unmatched_values` the claim works out from two figures of its evidence (worded softly; never a failure): only on a claim whose `derived` is `true`, and only when the arithmetic checks out at the precision written; on a claim without `derived`, when its wording says so ("fewer", "rose", "total", "percent" and the like), as before CRL-232; never on a claim whose `derived` is `false` |
 | `judgment` | the claim is a `judgment`: all its values are estimates (worded softly; never a failure) |
 | `assumption` | the claim is an `assumption`: all its values are its own premise (worded softly; never a failure; CRL-221); absent unless true |
 

@@ -52,13 +52,36 @@ class ClaimCore(BaseModel):
     )
 
 
-class Claim(ClaimCore):
+class QuotedClaim(ClaimCore):
+    """`Claim` without its `derived` marker (CRL-232): the per-call schema a run with quotes sends
+    to the conveyor and the structurer is built on it, so theirs is the one sent before the
+    marker existed; only the writer is asked for it."""
+
     # An empty list is left out of every dump, so a draft without quotes serialises exactly as
     # it did before quotes existed (a trace, a payload, report.json).
     quotes: list[Quote] = Field(
         default_factory=list,
         description="Verbatim spans of the cited units that support the claim",
         exclude_if=_no_quotes,
+    )
+
+
+def _none(value: object) -> bool:
+    return value is None
+
+
+class Claim(QuotedClaim):
+    # CRL-232: the writer's answer to whether the claim states a figure it worked out from figures
+    # in its cited units; the figure check takes such a figure as derived only when the
+    # arithmetic checks out (`corelata.figures`). None is no answer: a record from before the
+    # marker, a claim the structurer mapped or an edited sentence, for which the check infers
+    # derivation from the claim's wording as it did before. None is left out of every dump, so
+    # such a claim serialises exactly as it did before the marker existed.
+    derived: bool | None = Field(
+        None,
+        description="true only when the claim states a figure computed from figures in its "
+        "cited units (a sum, difference, share or percent change); false otherwise",
+        exclude_if=_none,
     )
 
 
@@ -206,10 +229,6 @@ class JudgmentChange(BaseModel):
 
 def _empty(items: list | dict) -> bool:
     return not items
-
-
-def _none(value: object) -> bool:
-    return value is None
 
 
 class ReportBodyCore(BaseModel):

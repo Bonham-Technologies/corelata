@@ -1,7 +1,7 @@
-"""Every built-in writer and auditor version before CRL-206, and every conveyor version before
-CRL-247, renders, byte for byte, what it rendered before (a trace names the version it ran with,
-so the old text stays the record). The digests were taken on main before the cache-friendly
-versions were added."""
+"""Every built-in writer version before the latest (CRL-232's), every auditor version before
+CRL-206's and every conveyor version before CRL-247's renders, byte for byte, what it rendered
+before (a trace names the version it ran with, so the old text stays the record). Each digest
+was taken on main before the version after it was added."""
 
 import hashlib
 import itertools
@@ -68,7 +68,7 @@ _CONVEYOR_OPTIONS: list[dict[str, object]] = [
         "hypotheses_matrix": True,
     },
 ]
-OLD_VERSIONS = {"writer": 9, "auditor": 6, "conveyor": 5}
+OLD_VERSIONS = {"writer": 10, "auditor": 6, "conveyor": 5}
 
 
 def _variables(prompt_id: str) -> list[dict[str, object]]:
@@ -104,6 +104,7 @@ DIGESTS = {
     ("writer", 7): "7ee6205d1ac125d790a3dfa0b9acbd014d65d7f79001fcc99278f36d84781f12",
     ("writer", 8): "f779ee399136daabaf4680ed508dfbf2c0d47e797a5a0a54c1a2f095ec3b1210",
     ("writer", 9): "3bb8a81b1e6213a990fc102bc99303ee3979899474839e1748230eb55c4e7c79",
+    ("writer", 10): "ff91a02e6ca26373bb7f684b5c5bddeb15e006872076e85e723e25646ba97af1",
     ("auditor", 1): "81ffab242d7ed62322925d219ef8c711ce1a75a957b15610b83288c63413550d",
     ("auditor", 2): "800428d2627aca064b4910dff996c338b863581819d81dbe5f8dfd7e76d566d4",
     ("auditor", 3): "d64d40a419824c613d7a241c076a671cc912a68d5f26f4d2abcc770a9cc5db29",

@@ -42,6 +42,20 @@ def test_valid_body():
     assert b.unsourced_claims() == []
 
 
+def test_a_claim_without_the_derived_marker_loads_and_dumps_as_before():
+    """CRL-232: a stored claim (from before the marker) loads with no answer and dumps without
+    the key, so stored runs and report.json read as they did; an answer is kept."""
+    stored = {"id": "c1", "text": "t", "kind": "fact", "evidence": ["src1/u1"]}
+    old = Claim.model_validate(stored)
+    assert old.derived is None
+    assert old.model_dump() == {**stored, "likelihood_term": None}
+    assert "derived" not in old.model_dump_json()
+    for answer in (True, False):
+        marked = Claim.model_validate(stored | {"derived": answer})
+        assert marked.model_dump()["derived"] is answer
+        assert Claim.model_validate(marked.model_dump()).derived is answer
+
+
 def test_unknown_claim_id_rejected():
     with pytest.raises(ValidationError, match="unknown claim id 'c9'"):
         body(key_judgments=[KeyJudgment(text="x", confidence=Confidence.LOW, claim_ids=["c9"])])
