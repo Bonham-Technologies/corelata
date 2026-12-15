@@ -378,6 +378,26 @@ class IngestConfig(_Strict):
 
 class AuditConfig(_Strict):
     store_llm_io: bool = True
+    # CRL-216: one JSON line per access on the `corelata.audit` logger (corelata.audit_log): who
+    # opened, downloaded and decided on what. `sink: file` appends them to `path`, by default
+    # audit/events.jsonl on the files volume. Operational: config_hash leaves all three out.
+    events: bool = True
+    sink: Literal["stderr", "file"] = "stderr"
+    path: Path | None = None
+
+
+AUDIT_FILE = Path("audit") / "events.jsonl"  # under a local storage.path (CRL-216)
+
+
+def audit_file(cfg: "CorelataConfig") -> Path | None:
+    """Where `audit.sink: file` appends: `audit.path`, else audit/events.jsonl on the files
+    volume; None with S3 storage and no `audit.path` (validate_config refuses that with the
+    file sink)."""
+    if cfg.audit.path is not None:
+        return cfg.audit.path
+    if isinstance(cfg.storage, StorageConfig):
+        return cfg.storage.path / AUDIT_FILE
+    return None
 
 
 class DatabaseConfig(_Strict):
@@ -656,6 +676,13 @@ def validate_config(cfg: CorelataConfig) -> list[ConfigIssue]:
     for var in [cfg.worker.kick_token_env, *cfg.worker.extra_headers_env.values()]:
         if var and not os.environ.get(var):
             add("error", f"worker: environment variable {var} is not set")
+    if cfg.audit.events and cfg.audit.sink == "file" and audit_file(cfg) is None:
+        add(
+            "error",
+            "audit.path: set it for audit.sink: file with S3 storage, which has no files volume",
+        )
+    if cfg.audit.path is not None and cfg.audit.sink != "file":
+        add("warning", "audit.path is set but audit.sink is stderr: nothing is written to it")
     return issues
 
 
@@ -702,6 +729,7 @@ def load_config(path: Path) -> tuple[CorelataConfig, list[ConfigIssue]]:
             ),
             "api": cfg.api.model_copy(update={"web_dir": _resolve(base, cfg.api.web_dir)}),
             "storage": storage,
+            "audit": cfg.audit.model_copy(update={"path": _resolve(base, cfg.audit.path)}),
         }
     )
     issues = validate_config(cfg)
@@ -717,6 +745,8 @@ _OPERATIONAL_SECTIONS = {"database", "storage", "worker", "api", "auth", "integr
 # What is kept of a model's reasoning is no output setting either (CRL-140), nor is whether a
 # reply arrives streamed (CRL-148).
 _HASH_EXCLUDE: dict[str, Any] = {section: True for section in _OPERATIONAL_SECTIONS} | {
+    # the access audit's settings (CRL-216); `store_llm_io` stays, as before
+    "audit": {"events", "sink", "path"},
     "models": {"__all__": {"store_reasoning", "reasoning_max_chars"}},
     "backends": {"__all__": {"stream", "total_timeout_s"}},
 }
