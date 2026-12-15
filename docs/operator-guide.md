@@ -1018,9 +1018,10 @@ setting.
   (`font-size:calc(13)`, which CSS drops) reads as hiding; `height:inherit` hides with an
   overflow that clips, and `overflow:inherit`, `revert` or `revert-layer` with a zero height; a
   style with a stray `}` or a nested `{}` rule never shows zero-size text; a style longer than
-  64 KiB is not read and hides its element; and text the CRL-184 reading hid stays hidden, so a
-  system font (`font:caption`), an escaped or `calc()` size, or a `<font size>` attribute next
-  to an invalid `font` declaration does not show text inside a `font-size:0` element.
+  64 KiB is not read and hides its element; and text the earlier, simpler reading of these rules
+  hid stays hidden, so a system font (`font:caption`), an escaped or `calc()` size, or a
+  `<font size>` attribute next to an invalid `font` declaration does not show text inside a
+  `font-size:0` element.
   Stylesheets and classes are not evaluated, and other tricks (white text, a tiny but non-zero
   font size, text off the page) are read as visible text.
   An email's plain-text alternative is hidden in the same way where it says what its HTML body
