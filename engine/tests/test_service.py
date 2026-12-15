@@ -1017,3 +1017,67 @@ async def test_chained_returns_stop_at_the_guidance_cap(svc):
     async with svc.db.session() as s:
         assert len(await runs.load_review_events(s, run_id)) == 0
         assert (await runs.get_run(s, run_id)).review_state is None
+
+
+async def test_project_of_a_run_or_a_discovery(svc):
+    """CRL-216: the access audit names the project of the run or discovery a request touched."""
+    pid = await svc.project()
+    sid = await svc.source(pid)
+    run_id = await svc.run(pid, [sid])
+    discovery_id = await service.start_discovery(svc.db, svc.queue, pid, [sid])
+    assert await service.project_of(svc.db, run_id=run_id) == pid
+    assert await service.project_of(svc.db, discovery_id=discovery_id) == pid
+    assert await service.project_of(svc.db, run_id=uuid.uuid4()) is None
+    assert await service.project_of(svc.db) is None
+    assert await service.project_id_by_name(svc.db, "p") == pid
+    with pytest.raises(runs.NotFoundError):
+        await service.project_id_by_name(svc.db, "q")
+
+
+# CRL-214: project groups
+
+
+async def test_a_project_keeps_its_groups_and_each_id_leads_to_them(svc):
+    red = await service.new_project(svc.db, "red", groups=["red", "ops"])
+    open_ = await service.new_project(svc.db, "open")
+    assert (red.groups, open_.groups) == (["red", "ops"], None)
+    sid = await svc.source(red.id)
+    run_id = await svc.run(red.id, [sid])
+    discovery_id = await service.start_discovery(svc.db, svc.queue, red.id, [sid])
+    expected = runs.ProjectAccess(red.id, ["red", "ops"])
+    assert await service.access_of(svc.db, project_id=red.id) == expected
+    assert await service.access_of(svc.db, run_id=run_id) == expected
+    assert await service.access_of(svc.db, discovery_id=discovery_id) == expected
+    assert await service.access_of(svc.db, project_id=open_.id) == (open_.id, None)
+    for key in ("project_id", "run_id", "discovery_id"):
+        assert await service.access_of(svc.db, **{key: uuid.uuid4()}) is None
+    # set by name, the operator's way; an empty list opens the project again
+    assert await service.set_project_groups(svc.db, "open", ["blue "], ",") == ["blue"]
+    assert await service.set_project_groups(svc.db, "open", None, ",") == ["blue"]
+    assert await service.set_project_groups(svc.db, "open", [], ",") == []
+    assert await service.access_of(svc.db, project_id=open_.id) == (open_.id, None)
+    with pytest.raises(service.InvalidRequestError, match="contains the delimiter"):
+        service.clean_project_groups(["a,b"], ",")
+    with pytest.raises(runs.NotFoundError, match="project 'nope' not found"):
+        await service.set_project_groups(svc.db, "nope", ["red"], ",")
+
+
+async def test_a_source_of_another_project_answers_as_an_unknown_one_when_asked_to(svc):
+    """`PATCH .../sources/{sid}` with project groups on: an unknown source and another project's
+    source answer the same, so a readable project's route never confirms a hidden source."""
+    mine, theirs = await svc.project("mine"), await svc.project("theirs")
+    their_source = await svc.source(theirs)
+    unknown = uuid.uuid4()
+    stated = {"origin": "Varna Daily"}
+
+    async def answer(source_id, **kw) -> str:
+        with pytest.raises(runs.NotFoundError) as e:
+            await service.edit_source(svc.db, svc.cfg, mine, source_id, stated, **kw)
+        return str(e.value).replace(str(source_id), "<id>")
+
+    # off: today's two answers
+    assert await answer(unknown) == "source <id> not found"
+    assert await answer(their_source) == f"source <id> not in project {mine}"
+    # on: one answer
+    hidden = {"hide_other_projects": True}
+    assert await answer(unknown, **hidden) == await answer(their_source, **hidden)

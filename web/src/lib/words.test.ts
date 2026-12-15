@@ -76,6 +76,26 @@ it("words a degradation in both forms, keeps the engine's error, and keeps any o
   expect(degradationText("audit incomplete")).toEqual({ text: "audit incomplete", detail: null });
 });
 
+it("words a prompt cut by the model server, and keeps a line cut before its count", () => {
+  const rest =
+    "counted ~1024 tokens on 2 prompts of 4411+ tokens; raise the server's context length";
+  expect(
+    degradationText(`prompt cut by the model server: hf.co/org/Qwen-GGUF:Q4_K_M ${rest}`),
+  ).toEqual({
+    text: "The model server cut the prompts sent to hf.co/org/Qwen-GGUF:Q4_K_M, so it read only part of the sources.",
+    detail: rest,
+  });
+  // cut to 200 characters after the count: the advice is lost, the count is kept
+  const long = `prompt cut by the model server: ${"m".repeat(100)} counted ~1024 tokens on 2 prompts of 4411+ tok…`;
+  expect(degradationText(long)).toEqual({
+    text: `The model server cut the prompts sent to ${"m".repeat(100)}, so it read only part of the sources.`,
+    detail: "counted ~1024 tokens on 2 prompts of 4411+ tok…",
+  });
+  // cut before " counted": shown as it is
+  const cut = `prompt cut by the model server: ${"m".repeat(167)}…`;
+  expect(degradationText(cut)).toEqual({ text: cut, detail: null });
+});
+
 it("words a report's status", () => {
   expect(reportStatusText("clean", 0)).toBe("Meets the standards");
   expect(reportStatusText("findings_open", 1)).toBe("1 standard not met");
