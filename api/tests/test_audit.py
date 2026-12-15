@@ -2,6 +2,7 @@
 who, what, which project, run and source, and the outcome; never a report's, a source's or a
 statement's text."""
 
+import asyncio
 import json
 import logging
 import re
@@ -12,6 +13,7 @@ import pytest
 from corelata.audit_log import LOGGER_NAME
 from corelata.config import AuthConfig
 from fastapi import APIRouter
+from fastapi.routing import iter_route_contexts
 
 from corelata_api import audit
 from corelata_api.audit import (
@@ -29,6 +31,11 @@ from tests.conftest import STATEMENT, complete_queued, set_run_state, start_run
 # it, must record an event.
 EXEMPT = {
     ("GET", "/api/health"),  # liveness, for load balancers: no user, no project
+}
+# Routes left out of the OpenAPI document, exempt for the same reasons.
+UNPUBLISHED = {
+    ("HEAD", "/api/health"),  # liveness again, for uptime monitors
+    ("GET", "/api/openapi.json"),  # the API's own description: no project
 }
 
 
@@ -66,9 +73,22 @@ def _value(param: re.Match[str]) -> str:
     return "trace.json" if param[0] == "{name}" else str(uuid.uuid4())
 
 
+def _api_routes(api) -> set[tuple[str, str]]:
+    """Every /api route the app serves, in the OpenAPI document or not."""
+    found = set()
+    for context in iter_route_contexts(api.app.routes):
+        path = context.path or ""
+        if path == "/api" or path.startswith("/api/"):
+            methods = getattr(context.original_route, "methods", None) or set()
+            found |= {(method, path) for method in methods}
+    return found
+
+
 async def test_every_route_records_an_event(api, events):
     operations = _operations(api)
     assert set(ACTIONS) == set(operations) - EXEMPT, "a route without its audit action"
+    # a route left out of the OpenAPI document is no way around the audit
+    assert _api_routes(api) - UNPUBLISHED == set(operations)
     for method, path in operations:
         before = len(events.lines)
         url = re.sub(r"\{[a-z_]+\}", _value, path)
@@ -331,3 +351,90 @@ async def test_a_stream_that_fails_after_it_started_is_recorded_once(events):
         await middleware(scope, None, send)
     [event] = events.events
     assert (event["action"], event["outcome"]) == ("run.watch", "allowed") and len(sent) == 1
+
+
+async def test_a_request_answered_before_the_dependencies_run_is_recorded(make_api, events):
+    """An upload over the limit (413) and a body that does not parse (422) are answered before
+    FastAPI solves the dependencies; the router's record of the route stands in."""
+    async with make_api(api={"max_upload_mb": 1, "progress_poll_s": 0.02}) as api:
+        project = (await api.client.post("/api/projects", json={"name": "big"})).json()
+        over = await api.client.post(
+            f"/api/projects/{project['id']}/sources",
+            files={"file": ("big.txt", b"x" * (2 * 1024 * 1024), "text/plain")},
+        )
+        assert over.status_code == 413
+        broken = await api.client.post(
+            "/api/runs", content=b"{not json", headers={"Content-Type": "application/json"}
+        )
+        assert broken.status_code == 422
+    _, upload, start = events.events
+    assert (upload["action"], upload["outcome"], upload["status"]) == (
+        "source.upload",
+        "refused",
+        413,
+    )
+    assert upload["project"] == project["id"] and upload["user"] == "anonymous"
+    assert (start["action"], start["outcome"], start["status"]) == ("run.start", "refused", 422)
+
+
+async def test_an_unparsed_body_without_a_signed_in_user_keeps_its_status(make_api, events):
+    """The status is the one the API gave before CRL-216 (the body is read before the user is
+    checked); the event has no user."""
+    async with make_api(auth={"mode": "trusted_header"}) as api:
+        broken = await api.client.post(
+            "/api/runs", content=b"{not json", headers={"Content-Type": "application/json"}
+        )
+        assert broken.status_code == 422
+        bad_form = await api.client.post(
+            f"/api/projects/{uuid.uuid4()}/sources",
+            content=b"--x\r\nnot a part",
+            headers={"Content-Type": "multipart/form-data; boundary=x"},
+        )
+    start, upload = events.events
+    assert (start["action"], start["user"], start["outcome"]) == ("run.start", None, "refused")
+    assert (upload["action"], upload["user"], upload["status"]) == (
+        "source.upload",
+        None,
+        bad_form.status_code,
+    )
+
+
+async def test_a_client_that_goes_away_is_recorded_as_cancelled(events):
+    async def app(scope, receive, send):
+        scope[NOTE_KEY][ROUTE_KEY] = (endpoint, {"run_id": "nope"})
+        raise asyncio.CancelledError
+
+    async def endpoint() -> None: ...
+
+    middleware = AuditMiddleware(app, AuthConfig(), {(endpoint, "GET"): ("/api/x", "trace.view")})
+    scope = {"type": "http", "method": "GET", "path": "/api/x", "headers": [], "app": None}
+    with pytest.raises(asyncio.CancelledError):
+        await middleware(scope, None, None)
+    [event] = events.events
+    assert (event["action"], event["outcome"]) == ("trace.view", "cancelled")
+    assert "status" not in event
+
+    async def streaming(scope, receive, send):  # a progress stream the client closes
+        scope[NOTE_KEY][ROUTE_KEY] = (endpoint, {})
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise asyncio.CancelledError
+
+    async def sink(message): ...
+
+    watched = AuditMiddleware(streaming, AuthConfig(), {(endpoint, "GET"): ("/api/x", "run.watch")})
+    with pytest.raises(asyncio.CancelledError):
+        await watched(dict(scope), None, sink)
+    assert [e["outcome"] for e in events.events] == ["cancelled", "allowed"]
+
+
+async def test_a_slow_project_lookup_lets_the_event_go_without_it(api, events, monkeypatch):
+    run = await start_run(api)
+
+    async def slow(*args, **kwargs):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr("corelata.service.project_of", slow)
+    monkeypatch.setattr(audit, "LOOKUP_TIMEOUT_S", 0.05)
+    assert (await api.client.get(f"/api/runs/{run['run_id']}")).status_code == 200
+    event = events.events[-1]
+    assert (event["action"], event["run"], event["project"]) == ("run.view", run["run_id"], None)

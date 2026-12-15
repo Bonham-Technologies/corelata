@@ -164,6 +164,7 @@ def test_the_file_sink_appends_one_line_per_event_from_a_thread(make_config, tmp
     lines = path.read_text(encoding="utf-8").splitlines()
     assert [json.loads(line)["action"] for line in lines] == ["project.create", "auth.refused"]
     assert path.stat().st_mode & 0o777 == 0o640
+    assert path.parent.stat().st_mode & 0o777 == 0o750  # with the usual umask 022
 
 
 def test_the_stderr_sink_and_replacing_an_earlier_one(make_config, stop_audit, tmp_path):

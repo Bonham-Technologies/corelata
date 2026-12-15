@@ -11,6 +11,7 @@ status, and the project, run and source ids from the path, from what the route n
 (`AuditNote`), or, for a run or a discovery, from the database. No body, query text or header
 but the user name is ever read into it."""
 
+import asyncio
 import logging
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
@@ -64,6 +65,7 @@ ACTIONS: dict[tuple[str, str], str] = {
 REFUSED = "auth.refused"  # a 401: no signed-in user (or no proxy secret); `attempted` names what
 
 NOTE_KEY = "corelata.audit"
+LOOKUP_TIMEOUT_S = 2.0  # a slow database never holds a response back for longer
 _IDS = ("project", "run", "source", "discovery")
 
 
@@ -121,7 +123,10 @@ class ProjectCache:
             return None
         ids = {"run_id" if kind == "run" else "discovery_id": uuid_or_none(key)}
         try:
-            project = await service.project_of(ctx.db, **ids)  # type: ignore[arg-type]
+            project = await asyncio.wait_for(
+                service.project_of(ctx.db, **ids),  # type: ignore[arg-type]
+                LOOKUP_TIMEOUT_S,
+            )
         except Exception as e:  # noqa: BLE001 - the event goes out without its project
             log.warning("audit: the project of %s %s was not looked up: %s", kind, key, e)
             return None
@@ -157,6 +162,11 @@ class AuditMiddleware:
 
         try:
             await self.app(scope, receive, send_and_record)
+        except asyncio.CancelledError:
+            if not recorded:  # the client went away: no answer, and no server error
+                recorded = True
+                await self._record(scope, None, lookup=False)
+            raise
         except BaseException:
             if not recorded:  # ServerErrorMiddleware, outside, answers 500
                 recorded = True
@@ -168,16 +178,26 @@ class AuditMiddleware:
             return ANONYMOUS
         return header_user(Headers(scope=scope).get(self.auth.header)) or None
 
-    async def _record(self, scope: Scope, status: int, *, lookup: bool) -> None:
+    async def _record(self, scope: Scope, status: int | None, *, lookup: bool) -> None:
         """Log the request's event; never raises."""
         try:
             await self._emit(scope, status, lookup=lookup)
         except Exception:  # noqa: BLE001 - the audit never fails a request
             log.warning("audit event not recorded", exc_info=True)
 
-    async def _emit(self, scope: Scope, status: int, *, lookup: bool) -> None:
+    async def _emit(self, scope: Scope, status: int | None, *, lookup: bool) -> None:
+        """`status` None: the client went away before an answer started."""
         note: dict[str, Any] = dict(scope.get(NOTE_KEY) or {})
-        endpoint, params = note.pop(ROUTE_KEY, (None, {}))
+        # A request answered before the dependencies run (an upload's 413, a body that does not
+        # parse) has no note of its route: the router's own record of it stands in.
+        routed = scope.get("route")
+        endpoint, params = note.pop(
+            ROUTE_KEY,
+            (
+                getattr(routed, "endpoint", None) or scope.get("endpoint"),
+                scope.get("path_params") or {},
+            ),
+        )
         route_path, action = self.routes.get((endpoint, scope["method"]), (None, None))
         if action is not None:
             action = note.pop("action", action)
@@ -198,7 +218,7 @@ class AuditMiddleware:
             on_packs = route_path is not None and route_path.startswith("/api/packs")
             fields["pack" if on_packs else "format"] = token(params["name"])
         fields |= note
-        outcome = outcome_of(status)
+        outcome = Outcome.CANCELLED if status is None else outcome_of(status)
         if refused:
             fields["attempted"] = action
         elif lookup and ids["project"] is None and outcome is not Outcome.ERROR:

@@ -3,7 +3,8 @@
 
 A line carries `ts` (UTC), `logger`, `user` (the trusted-header user; `anonymous` with
 `auth.mode: none`; `cli` for an operator's command; null when a request was refused before
-anyone was signed in), `action`, `outcome` (`allowed`, `refused`, `not_found` or `error`), the
+anyone was signed in), `action`, `outcome` (`allowed`, `refused`, `not_found`, `error`, or
+`cancelled` for a client that went away before the answer started), the
 `project`, `run` and `source` ids it touched (null when none), and, for some actions, a few more
 ids or names: an HTTP `status`, a download's `format`, a `claim` id, a review's `decision`, a
 mark's `mark`. Never a report's, a source's or a statement's text: every value is an id, a user
@@ -44,7 +45,8 @@ _sink_log = logging.getLogger("corelata.audit_sink")
 ANONYMOUS = "anonymous"  # who, with auth.mode none
 CLI_USER = "cli"  # who, for an operator's command
 INVALID = "invalid"  # a value that is not an id or a short token
-FILE_MODE = 0o640
+FILE_MODE = 0o640  # before the umask
+DIR_MODE = 0o750  # the directory a missing file is created in, before the umask
 
 # The fixed fields of every line, in this order; the others follow in the order given.
 FIXED = ("ts", "logger", "user", "action", "outcome", "project", "run", "source")
@@ -57,6 +59,7 @@ class Outcome(StrEnum):
     REFUSED = "refused"
     NOT_FOUND = "not_found"
     ERROR = "error"
+    CANCELLED = "cancelled"  # the client went away before an answer started
 
 
 def outcome_of(status: int) -> Outcome:
@@ -144,7 +147,7 @@ def append_line(path: Path, data: bytes) -> None:
     try:
         fd = os.open(path, flags, FILE_MODE)
     except FileNotFoundError:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=DIR_MODE, parents=True, exist_ok=True)
         fd = os.open(path, flags, FILE_MODE)
     try:
         view = memoryview(data)
