@@ -329,7 +329,7 @@ async def run_writer(
             "task": "writer",
             "value_statement": ctx.value_statement,
             "template": ctx.pack.template.model_dump(),
-            "rules": [r.model_dump() for r in ctx.pack.rules_for("writer")],
+            "rules": [r.model_view() for r in ctx.pack.rules_for("writer")],
             "lexicon": ctx.pack.lexicon.model_view(),
             "digests": ctx.digest_payload(),
             "units": ctx.unit_payload(units),
