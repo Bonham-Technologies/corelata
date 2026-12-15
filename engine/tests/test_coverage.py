@@ -105,9 +105,23 @@ def test_with_scores_uncited_passages_go_highest_first_document_order_on_ties():
     assert [(p.ref, p.score) for p in cov.not_read] == [
         ("src1/u6", 0.7),
         ("src1/u4", 0.5),
-        ("src1/u5", 0.0),  # unscored reads as 0
+        ("src1/u5", None),  # CRL-220: unscored has no score, and goes after the scored ones
     ]
     assert cov.ordered_by == "lexical"
+    assert "score" not in cov.model_dump(mode="json")["not_read"][2]
+
+
+def test_an_unscored_passage_goes_after_one_scored_below_zero():
+    """CRL-220: a rerank score can be negative; a passage the ranking did not score is not
+    ranked above it as though it scored 0."""
+    source = _source("src1", _unit("u1"), _unit("u2"), _unit("u3"))
+    scores = {"src1/u2": -0.25, "src1/u3": 0.0}
+    [cov] = source_coverage([source], cited=set(), read=set(), digested=(), scores=scores)
+    assert [(p.ref, p.score) for p in cov.not_read] == [
+        ("src1/u3", 0.0),
+        ("src1/u2", -0.25),
+        ("src1/u1", None),
+    ]
 
 
 def test_a_source_at_the_unit_limit_stays_a_few_megabytes():
@@ -211,6 +225,37 @@ async def test_an_overflow_on_the_second_draft_keeps_what_the_first_writer_read(
     assert first - third  # the halved budget no longer reaches them
     cov = _coverage(rec)["src1"]
     assert first <= set(cov.cited) | {p.ref for p in cov.read}
+
+
+async def test_an_auditor_overflow_leaves_the_why_of_what_the_delivered_drafts_writer_had(
+    run, make_config, fake_backend
+):
+    """CRL-220: the auditor's first request overflows, so the run halves its budgets and
+    digests src1, which the writer of the delivered draft read without a digest. Its passages
+    that writer's budget left out stay `withheld`: that writer never had src1's summary."""
+    cfg = make_config(
+        pipeline={
+            "digest_threshold_tokens": 1000,
+            "digest_chunk_tokens": 500,
+            "writer_unit_budget_tokens": 1000,
+            "gate_unit_budget_tokens": 500,
+        }
+    )
+    fake_backend.script("auditor", ContextOverflowError("too long"))
+    rail = [f"Rail note {i} on regional timetables and freight wagons." for i in range(35)]
+    a = text_source("src1", *TERMS[:2], *rail)  # under the threshold until it is halved
+    # over the threshold from the start; the gate cites its digest's sections, whose units
+    # spend the writer's budget before src1's rail notes
+    b = text_source("src2", *[f"Varna port capacity brief {i}: {'w' * 950}" for i in range(3)])
+    rec = await run(a, b, cfg=cfg)
+    assert rec.state is RunState.COMPLETED and rec.iterations == 0
+    assert [d.source_id for d in rec.digests] == ["src1", "src2"]  # src1 since the overflow
+    assert not [p for p in _payloads(fake_backend, "writer") if "src1" in str(p["digests"])]
+    drafting = next(s for s in rec.stages if s.stage == "drafting")
+    assert drafting.output["withheld_units"]
+    cov = _coverage(rec)["src1"]
+    assert cov.not_read and {p.why for p in cov.not_read} == {"withheld"}
+    assert {p.why for p in _coverage(rec)["src2"].not_read} <= {"summarised"}
 
 
 async def test_the_gate_reads_a_forced_digest_source_and_the_rest_is_known_from_its_summary(

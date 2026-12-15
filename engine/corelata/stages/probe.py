@@ -4,25 +4,28 @@ re-estimated from the evidence alone.
 The writer picks a word of estimative probability ("likely") for each judgment; the engine checks
 that the word is valid ICD 203 wording (CRL-136), not that the cited evidence warrants it. With
 `pipeline.likelihood_probe.samples` above 0, after the last audit each key judgment is sent that
-many times, in independent calls to the auditor's model, as its text with every estimative word
-masked, plus the units its claims cite, and each call picks one term from an enum of the pack
-lexicon's likelihood terms. The trace records the terms next to the writer's and flags a
-judgment whose terms lie more than one row of the likelihood table apart. Advisory only: no
-finding, no revision, no degradation; a failed call is recorded and the run goes on.
+many times, in independent calls to the auditor's model (made together, up to its backend's
+`max_concurrency` at a time, CRL-228), as its text with every estimative word masked, plus the
+units its claims cite, and each call picks one term from an enum of the pack lexicon's likelihood
+terms. The trace records the terms next to the writer's and flags a judgment whose terms lie
+more than one row of the likelihood table apart. Advisory only: no finding, no revision, no
+degradation; a failed call is recorded and the run goes on.
 
 The writer's term is the first likelihood term in the key judgment's text, else the
 `likelihood_term` of the first `judgment` claim it rests on, whose text is then the one sent. A
 key judgment with neither, or whose claims cite no unit, is not probed."""
 
+import itertools
 import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, create_model
 
-from corelata.llm.agent import AGENT_FAILURES
+from corelata.llm.agent import AGENT_FAILURES, AgentRunner
 from corelata.schema import ClaimKind, ReportBody
 from corelata.schema.probe import JudgmentProbe, LikelihoodProbe
 from corelata.stages.context import StageContext, unit_flags
+from corelata.stages.together import Call, calls_in_order, first_failure
 from corelata.standards.schema import Lexicon
 from corelata.wording import WordingCheck, WordKind
 
@@ -103,7 +106,11 @@ def spread_flagged(lexicon: Lexicon, writer_term: str, samples: list[str]) -> bo
 
 
 async def run_likelihood_probe(ctx: StageContext, draft: ReportBody) -> LikelihoodProbe:
-    """`samples` calls per key judgment, one after another; never raises for a failed call."""
+    """`samples` calls per key judgment; never raises for a failed call. CRL-228: every sample of
+    every judgment is requested together, at most the auditor backend's `max_concurrency` at a
+    time, and read back in judgment and sample order (`calls_in_order`), so the samples, the
+    errors, the trace and the usage are those of one call at a time. Any other error (an
+    engine fault) cancels the outstanding calls and is raised."""
     lexicon = ctx.pack.lexicon
     samples = ctx.cfg.pipeline.likelihood_probe.samples
     model_key = ctx.model_key("auditor")
@@ -113,6 +120,7 @@ async def run_likelihood_probe(ctx: StageContext, draft: ReportBody) -> Likeliho
         return LikelihoodProbe(model=model.name or model_key, samples=samples, judgments=judgments)
     output_type = estimate_type(lexicon)
     terms = [t.model_dump() for t in lexicon.likelihood]
+    probed: list[tuple[int, str, str, dict[str, Any]]] = []
     for n, term, text, refs in probe_judgments(draft, lexicon):
         known = [r for r in refs if ctx.index.has(r)]
         if not known:
@@ -126,11 +134,14 @@ async def run_likelihood_probe(ctx: StageContext, draft: ReportBody) -> Likeliho
                 for r in known
             ],
         }
-        picked: list[str] = []
-        errors: list[str] = []
-        for _ in range(samples):
+        probed.append((n, term, text, payload))
+
+    def sample(payload: dict[str, Any]) -> Call[str | Exception]:
+        """One call: the term picked, or the model call's failure."""
+
+        async def call(runner: AgentRunner) -> str | Exception:
             try:
-                estimate = await ctx.runner.run(
+                estimate = await runner.run(
                     role=PROMPT_ID,
                     model_key=model_key,
                     prompt_id=PROMPT_ID,
@@ -139,9 +150,25 @@ async def run_likelihood_probe(ctx: StageContext, draft: ReportBody) -> Likeliho
                     output_type=output_type,
                 )
             except AGENT_FAILURES as e:
-                errors.append(str(e))
+                return e
+            return estimate.term  # type: ignore[attr-defined]
+
+        return call
+
+    tasks = await calls_in_order(
+        ctx, model_key, [sample(payload) for *_, payload in probed for _ in range(samples)]
+    )
+    if (failure := first_failure(tasks)) is not None:
+        raise failure
+    outcomes = iter(task.result() for task in tasks)
+    for n, term, text, _ in probed:
+        picked: list[str] = []
+        errors: list[str] = []
+        for outcome in itertools.islice(outcomes, samples):
+            if isinstance(outcome, str):
+                picked.append(outcome)
             else:
-                picked.append(estimate.term)  # type: ignore[attr-defined]
+                errors.append(str(outcome))
         judgments.append(
             JudgmentProbe(
                 key_judgment=n,

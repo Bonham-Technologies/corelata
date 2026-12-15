@@ -5,13 +5,16 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from corelata import service
+from corelata.groups import stored_groups
 from corelata.schema import LatestRun, ProjectSummary, SourceKind, SourceNotice, SourceStatement
 from corelata.schema.source import STATED_MAX_LENGTH
+from corelata.service import InvalidRequestError
 from corelata.store.models import Project, SourceRow
 from corelata.store.runs import stored_notices
 from fastapi import APIRouter, Form, Response, UploadFile
 from pydantic import BaseModel, Field
 
+from corelata_api.access import Caller, ReadableProject, Who, can_read
 from corelata_api.audit import AuditNote
 from corelata_api.context import Ctx
 from corelata_api.uploads import UploadRoute, read_upload
@@ -21,6 +24,15 @@ router = APIRouter(tags=["projects"])
 
 class CreateProject(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+    groups: list[str] | None = Field(
+        None,
+        description=(
+            "Restrict the project to these groups, as the sign-in proxy names them in "
+            "`auth.groups_header` (CRL-214); left out or null, it is open to every signed-in user. "
+            "422 while `auth.groups_header` is not set, and for a group the caller is not in, "
+            "unless the caller is in one of `auth.admin_groups`."
+        ),
+    )
 
 
 _SUMMARY = {name: str(f.description) for name, f in ProjectSummary.model_fields.items()}
@@ -36,6 +48,14 @@ class ProjectView(BaseModel):
     reports_writing: int = Field(description=_SUMMARY["reports_writing"])
     reports_to_review: int = Field(description=_SUMMARY["reports_to_review"])
     latest_run: LatestRun | None = Field(description=_SUMMARY["latest_run"])
+    groups: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The groups the project is restricted to when `auth.groups_header` is set "
+            "(CRL-214). Left out when it has none: open to every signed-in user."
+        ),
+        exclude_if=lambda groups: not groups,
+    )
 
     @classmethod
     def of(cls, project: Project, summary: ProjectSummary) -> "ProjectView":
@@ -44,6 +64,7 @@ class ProjectView(BaseModel):
             name=project.name,
             created_at=project.created_at,
             **summary.model_dump(),
+            groups=sorted(stored_groups(project.groups) or []),
         )
 
 
@@ -154,24 +175,47 @@ async def added_views(
 
 
 @router.get("/projects")
-async def list_projects(ctx: Ctx) -> list[ProjectView]:
-    return [ProjectView.of(p, s) for p, s in await service.list_project_summaries(ctx.db)]
+async def list_projects(ctx: Ctx, who: Who) -> list[ProjectView]:
+    """Every project the caller may read (CRL-214), with what the sidebar shows for it."""
+    return [
+        ProjectView.of(p, s)
+        for p, s in await service.list_project_summaries(ctx.db)
+        if can_read(who, p.groups)
+    ]
+
+
+def _new_groups(ctx: Ctx, who: Caller, given: list[str] | None) -> list[str] | None:
+    """The groups a new project is restricted to (CRL-214): none unless given; refused while
+    project groups are off (nothing would enforce them), and a caller who is not an admin names
+    only groups they are in, so nobody creates a project they cannot open."""
+    if given is None:
+        return None
+    auth = ctx.cfg.auth
+    if who.groups is None:
+        raise InvalidRequestError(
+            "groups: auth.groups_header is not set, so a project's groups would not be enforced"
+        )
+    groups = service.clean_project_groups(given, auth.groups_delimiter)
+    if not who.admin and (others := [g for g in groups if g not in who.groups]):
+        raise InvalidRequestError(f"groups: you are not in {', '.join(others)}")
+    return groups
 
 
 @router.post("/projects", status_code=201)
-async def create_project(body: CreateProject, ctx: Ctx, audit: AuditNote) -> ProjectView:
-    project = await service.new_project(ctx.db, body.name)
+async def create_project(body: CreateProject, ctx: Ctx, who: Who, audit: AuditNote) -> ProjectView:
+    groups = _new_groups(ctx, who, body.groups)
+    project = await service.new_project(ctx.db, body.name, groups=groups)
     audit["project"] = str(project.id)
     return ProjectView.of(project, service.new_project_summary(project))
 
 
 @router.get("/projects/{project_id}")
-async def get_project(project_id: uuid.UUID, ctx: Ctx) -> ProjectView:
+async def get_project(project_id: ReadableProject, ctx: Ctx) -> ProjectView:
     return ProjectView.of(*await service.get_project_summary(ctx.db, project_id))
 
 
 @router.get("/projects/{project_id}/sources")
-async def list_sources(project_id: uuid.UUID, ctx: Ctx) -> list[SourceView]:
+async def list_sources(project_id: ReadableProject, ctx: Ctx) -> list[SourceView]:
     return await source_views(ctx, await service.list_sources(ctx.db, project_id))
 
 
@@ -206,12 +250,20 @@ class SourceEdit(BaseModel):
 
 @router.patch("/projects/{project_id}/sources/{source_id}")
 async def edit_source(
-    project_id: uuid.UUID, source_id: uuid.UUID, body: SourceEdit, ctx: Ctx
+    project_id: ReadableProject, source_id: uuid.UUID, body: SourceEdit, ctx: Ctx, who: Who
 ) -> SourceView:
     """Set what the analyst states about a source (CRL-138): its descriptor, access and handling
     marking (CRL-169) are checked against the default pack's lexicon, and a run checks them again
     against its own. A run already queued keeps the values it was queued with."""
-    row = await service.edit_source(ctx.db, ctx.cfg, project_id, source_id, body.changes())
+    row = await service.edit_source(
+        ctx.db,
+        ctx.cfg,
+        project_id,
+        source_id,
+        body.changes(),
+        # project groups on: another project's source answers as an unknown one (CRL-214)
+        hide_other_projects=who.enforced,
+    )
     [view] = await source_views(ctx, [row])
     return view
 
@@ -221,7 +273,7 @@ def _form(name: str) -> Any:
 
 
 async def upload_source(
-    project_id: uuid.UUID,
+    project_id: ReadableProject,
     ctx: Ctx,
     response: Response,
     audit: AuditNote,

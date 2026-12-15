@@ -204,6 +204,20 @@ async def test_a_streamed_request_fails_as_a_whole_one_does(response, error):
             ContextOverflowError,
             "maximum context",
         ),
+        (  # CRL-240: llama.cpp's wording, sent inside the stream once it has answered 200
+            _sse(
+                {
+                    "error": {
+                        "code": 400,
+                        "message": "the request exceeds the available context size, try "
+                        "increasing it",
+                        "type": "exceed_context_size_error",
+                    }
+                }
+            ),
+            ContextOverflowError,
+            "available context size",
+        ),
     ],
 )
 async def test_malformed_or_broken_streams(body, error, match):
@@ -563,7 +577,10 @@ async def test_with_a_streamed_backend_a_cancel_cuts_the_likelihood_probe(
     started = time.monotonic()
     rec = await asyncio.wait_for(run(cfg=cfg, observer=observer), 5)
     assert time.monotonic() - started < 2
-    assert rec.state is RunState.CANCELLED and seen["cancelled"] and seen["calls"] == 1
+    assert rec.state is RunState.CANCELLED and seen["cancelled"]
+    # CRL-228: the samples are requested together, the backend's max_concurrency (4) at a time,
+    # and the cancel cuts every one of them
+    assert seen["calls"] == seen["cut"] == 4
     last = rec.stages[-1]
     assert (last.stage, last.ok, last.error) == (PROBE_STAGE, False, pipeline.CANCELLED_IN_STAGE)
     assert probe_of(rec.stages) is None
