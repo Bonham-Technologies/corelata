@@ -424,6 +424,38 @@ def test_an_inline_pgp_message_is_refused(tmp_path):
         ingest_file(_write(tmp_path, msg))
 
 
+def test_a_message_that_quotes_a_pgp_header_is_read(tmp_path):
+    msg = _message()
+    msg.set_content(
+        "The actor signs mail with PGP. Victims saw a body that opens with the line\n"
+        "-----BEGIN PGP MESSAGE-----\nbut it is a lure; no key was involved.\n"
+    )
+    doc = ingest_file(_write(tmp_path, msg))
+    assert any("lure" in b.text for b in doc.blocks)
+
+
+def test_a_block_with_a_long_text_after_it_is_read(tmp_path):
+    msg = _message()
+    msg.set_content(
+        "-----BEGIN PGP MESSAGE-----\nhQEMA8\n-----END PGP MESSAGE-----\n" + "word " * 100
+    )
+    assert ingest_file(_write(tmp_path, msg)).blocks
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\n  -----BEGIN PGP MESSAGE-----\nhQEMA8\n-----END PGP MESSAGE-----\n-- \nIna\n",
+        "-----BEGIN PGP MESSAGE-----\nhQEMA8 cut off\n",
+    ],
+)
+def test_a_body_that_is_just_an_armoured_block_is_refused(tmp_path, body):
+    msg = _message()
+    msg.set_content(body)
+    with pytest.raises(IngestError, match=r"m\.eml is encrypted"):
+        ingest_file(_write(tmp_path, msg))
+
+
 def test_a_message_with_nothing_but_attachments_has_no_usable_text(tmp_path):
     msg = EmailMessage()
     msg.add_attachment(b"%PDF", maintype="application", subtype="pdf", filename="a.pdf")

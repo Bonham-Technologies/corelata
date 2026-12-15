@@ -9,8 +9,9 @@ inline forwarded message with its own subject, sender and date, located under `f
 Attachments, pictures (inline ones, and those beside a multipart/related's root) and other parts
 with nothing to read are named in one unit (`attachments`) and never read; notices count the
 attachments and the other parts apart (CRL-182), and the characters no charset could read
-(CRL-229). `Date` and `From` become the source's date and
-origin hints (CRL-96). An encrypted message (S/MIME, PGP) is refused."""
+(CRL-229). `Date` and `From` become the source's date and origin hints (CRL-96). An encrypted
+message (S/MIME, PGP) is refused; a message that only quotes the PGP armour line is read
+(CRL-192)."""
 
 import codecs
 import email
@@ -21,6 +22,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from email.message import EmailMessage
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +42,13 @@ Item = tuple[BlockKind, str, str | None]
 _ENCRYPTED_TYPES = frozenset(
     {"multipart/encrypted", "application/pkcs7-mime", "application/x-pkcs7-mime"}
 )
-_PGP_MESSAGE = "-----BEGIN PGP MESSAGE-----"
+_PGP_BEGIN = "-----BEGIN PGP MESSAGE-----"
+_PGP_END = "-----END PGP MESSAGE-----"
+# A body is an encrypted message when it is the armoured block (CRL-192): the armour line starts it,
+# after whitespace, and fewer than this many non-whitespace characters (a signature, a footer)
+# follow the block's END line. A report that only quotes the armour line is read normally.
+PGP_TRAILER_MAX_CHARS = 200
+_TAG_RE = re.compile(r"<[^>]*>")
 
 # The most of one header the structured parser reads: it parses some address headers in
 # quadratic time, so a hostile 100 KB `From` would hold a worker for most of a minute. A hint is
@@ -147,9 +155,22 @@ def _flat(text: str) -> str:
     return " ".join(_URL_RE.sub(" ", _LINE_MARK_RE.sub("", text)).split())
 
 
+def _is_armoured(text: str, html: bool) -> bool:
+    """Whether a text part is essentially one PGP-armoured block (CRL-192). An HTML part is
+    judged on its text with the tags dropped."""
+    if html:
+        text = unescape(_TAG_RE.sub(" ", text))
+    text = text.lstrip()
+    if not text.startswith(_PGP_BEGIN):
+        return False
+    _, end, trailer = text.partition(_PGP_END)
+    # no END line: a cut-off block, everything after the armour line is the block
+    return not end or len("".join(trailer.split())) < PGP_TRAILER_MAX_CHARS
+
+
 def _part_text(part: EmailMessage, path: Path) -> tuple[str, int]:
     text, unreadable = _text(part)
-    if _PGP_MESSAGE in text:
+    if _is_armoured(text, part.get_content_type() == "text/html"):
         raise IngestError(f"{path.name} is encrypted; decrypt it and retry")
     return text, unreadable
 
