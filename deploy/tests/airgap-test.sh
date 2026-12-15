@@ -133,7 +133,8 @@ echo "nonsense: 1" >>config/corelata.yaml
 if compose up -d --wait --wait-timeout 300 --force-recreate migrate api worker >"$tmp/bad.log" 2>&1; then
   die "the stack started with an invalid config"
 fi
-compose logs migrate | grep -qi "nonsense" || die "migrate's log does not name the bad key: $(compose logs migrate | tail -5)"
+compose logs migrate >"$tmp/migrate.log" || die "could not read migrate's log"
+grep -qi "nonsense" "$tmp/migrate.log" || die "migrate's log does not name the bad key: $(tail -5 "$tmp/migrate.log")"
 [ -z "$(compose ps -q --status running api worker)" ] || die "api or worker kept running with an invalid config"
 cp "$tmp/good.yaml" config/corelata.yaml
 compose up -d --wait --wait-timeout 300 --force-recreate migrate api worker
