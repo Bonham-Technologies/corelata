@@ -175,7 +175,12 @@ Podman's Quadlet generator makes from unit files: no compose tool is needed. It 
 itself when Docker Compose is missing or `docker` is Podman's `podman-docker` stand-in, and when
 the host already runs Corelata's units. To choose, set `CORELATA_ENGINE`:
 `CORELATA_ENGINE=podman ./install.sh` (or `docker`). It records the choice in `.engine`, which
-`backup.sh` and `restore.sh` read. The demo (section 4) runs on Docker only.
+`backup.sh` and `restore.sh` read. A later run in the same directory keeps that engine, and stops
+if `CORELATA_ENGINE` names the other one: each engine keeps its own volumes, so the other would
+start with none of the data. To move, back up (section 8), install the bundle in a new directory
+with `CORELATA_ENGINE` set and restore there. A new directory on a host whose Docker already holds
+Corelata's database stays on Docker, even without Compose. The demo (section 4) runs on Docker
+only.
 
 Rootless is the usual setup: an ordinary account, the service user, owns the bundle directory and
 runs everything, and the containers run in that user's own systemd and start at boot without a

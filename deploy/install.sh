@@ -27,8 +27,11 @@ for arg in "$@"; do
 done
 
 # --- The engine (CRL-215) ---------------------------------------------------------------------
-# CORELATA_ENGINE when set; else Podman when this host already runs Corelata's Quadlet units;
-# else Docker when it has Compose (and is not Podman's docker shim); else Podman when installed.
+# CORELATA_ENGINE when set; else the engine .engine recorded at an earlier run in this directory,
+# so a re-run never moves an install to the other engine's (empty) volumes, and a CORELATA_ENGINE
+# that differs from it stops; else Podman when this host already runs Corelata's Quadlet units;
+# else Docker when it has Compose (and is not Podman's docker shim), or when Docker already holds
+# Corelata's database volume; else Podman when installed.
 
 quadlet_units_exist() {
   local d dirs=("${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/containers/systemd" /etc/containers/systemd)
@@ -39,17 +42,34 @@ quadlet_units_exist() {
   return 1
 }
 
+real_docker() { command -v docker >/dev/null && ! docker --version 2>/dev/null | grep -qi podman; }
+
 choose_engine() {
+  local recorded=""
+  if [ -f .engine ]; then
+    recorded=$(tr -d '[:space:]' <.engine)
+    case $recorded in
+      docker | podman) ;;
+      *) die ".engine says '$recorded'; it must say docker or podman: write the engine this install runs on into it" ;;
+    esac
+  fi
   if [ -n "${CORELATA_ENGINE:-}" ]; then
     case $CORELATA_ENGINE in
-      docker | podman) echo "$CORELATA_ENGINE" ;;
+      docker | podman) ;;
       *) die "CORELATA_ENGINE must be docker or podman, not '$CORELATA_ENGINE'" ;;
     esac
+    if [ -n "$recorded" ] && [ "$recorded" != "$CORELATA_ENGINE" ]; then
+      die "this install runs on $recorded (.engine), and its data is in $recorded's volumes; CORELATA_ENGINE=$CORELATA_ENGINE would start it on $CORELATA_ENGINE with none of it. To move to $CORELATA_ENGINE, back up with ./backup.sh, install the bundle in a new directory with CORELATA_ENGINE=$CORELATA_ENGINE and restore the backup there (operator guide, \"Install with Podman\")"
+    fi
+    echo "$CORELATA_ENGINE"
+  elif [ -n "$recorded" ]; then
+    echo "$recorded"
   elif quadlet_units_exist; then
     echo podman
-  elif command -v docker >/dev/null && ! docker --version 2>/dev/null | grep -qi podman \
-    && docker compose version >/dev/null 2>&1; then
+  elif real_docker && docker compose version >/dev/null 2>&1; then
     echo docker
+  elif real_docker && docker volume inspect corelata_pgdata >/dev/null 2>&1; then
+    echo docker # Corelata's data is in Docker; the Compose check below says what is missing
   elif command -v podman >/dev/null; then
     echo podman
   elif command -v docker >/dev/null; then
@@ -103,6 +123,8 @@ podman_units() {
     || die "the install directory $here has characters the units cannot hold; use letters, digits and . _ - + / only"
   [[ "$version" =~ ^[A-Za-z0-9._+-]+$ ]] || die "VERSION holds '$version', not a version"
   [[ "$bind" =~ ^[0-9A-Fa-f.:]+$|^\[[0-9A-Fa-f:]+\]$ ]] || die "CORELATA_HTTP_BIND in .env is '$bind', not an IP address"
+  # Docker takes a bare IPv6 address (::1); Quadlet's PublishPort needs it in brackets ([::1])
+  if [[ "$bind" == *:* && "$bind" != \[* ]]; then bind="[$bind]"; fi
   if ! [[ "$port" =~ ^[0-9]+$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
     die "CORELATA_HTTP_PORT in .env is '$port', not a port number"
   fi
@@ -140,9 +162,7 @@ podman_units() {
 }
 
 if $units_only; then
-  if [ -n "${CORELATA_ENGINE:-}" ]; then engine=$(choose_engine)
-  elif [ -f .engine ]; then engine=$(tr -d '[:space:]' <.engine)
-  else engine=$(choose_engine); fi
+  engine=$(choose_engine)
   [ "$engine" = podman ] \
     || die "--units-only is for an install on Podman; this one runs on Docker Compose: apply a change with docker compose up -d --wait --force-recreate migrate api worker"
   [ -f .env ] || die ".env is missing, so there is no database password: run ./install.sh first, or on an upgrade copy the old directory's .env here"

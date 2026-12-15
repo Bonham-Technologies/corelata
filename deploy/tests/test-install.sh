@@ -261,15 +261,15 @@ else
   echo "skip - no Podman Quadlet generator on this host; the rendered units were not validated"
 fi
 
-# a second run keeps config, packs and .env, and Corelata's units now mean Podman (even
-# though Docker Compose answers); .env changes reach podman.env and the units
+# a second run keeps config, packs and .env, and stays on Podman (even though Docker Compose
+# answers); .env changes reach podman.env and the units
 cp "$b/.env" "$work/env.before"
 cp "$b/config/corelata.yaml" "$work/config.before"
 pinstall "$b" || fail "podman second run: $(cat "$work/out")"
-[ "$(cat "$b/.engine")" = podman ] || fail "existing units did not choose Podman"
+[ "$(cat "$b/.engine")" = podman ] || fail "a second run left Podman"
 cmp -s "$b/.env" "$work/env.before" || fail "podman second run changed .env"
 cmp -s "$b/config/corelata.yaml" "$work/config.before" || fail "podman second run changed the config"
-echo "ok - Corelata's units on the host choose Podman"
+echo "ok - a second run stays on Podman"
 
 # --units-only: re-derives podman.env and re-renders from .env, without the checksums or images
 printf '%s\n' "CORELATA_DB_PASSWORD=\"changed\"" CORELATA_HTTP_BIND=127.0.0.1 CORELATA_HTTP_PORT=9090 >>"$b/.env"
@@ -281,6 +281,10 @@ grep -qx "CORELATA_DATABASE_URL=postgresql://corelata:changed@postgres:5432/core
 [ "$(mode_of "$b/podman.env")" = 600 ] || fail "--units-only: podman.env must stay mode 600"
 if grep -q "^podman load" "$work/log"; then fail "--units-only loaded images: $(cat "$work/log")"; fi
 grep -qx "systemctl --user daemon-reload" "$work/log" || fail "--units-only: no daemon-reload"
+printf '%s\n' CORELATA_HTTP_BIND=::1 >>"$b/.env"
+pinstall "$b" --units-only || fail "--units-only, IPv6: $(cat "$work/out")"
+grep -qx "PublishPort=\[::1\]:9090:8080" "$units/corelata-api.container" \
+  || fail "a bare IPv6 bind address is not bracketed for Quadlet: $(grep PublishPort "$units/corelata-api.container")"
 grep -q "systemctl --user restart corelata-migrate corelata-api corelata-worker" "$work/out" || fail "--units-only: how to apply it is not printed"
 echo "ok - --units-only follows .env without checking the bundle"
 
@@ -325,6 +329,62 @@ grep -q "^error: --units-only is for an install on Podman" "$work/out" || fail "
 if CORELATA_ENGINE=lxc pinstall "$b"; then fail "CORELATA_ENGINE=lxc was accepted"; fi
 grep -q "^error: CORELATA_ENGINE must be docker or podman" "$work/out" || fail "CORELATA_ENGINE=lxc: $(cat "$work/out")"
 echo "ok - CORELATA_ENGINE picks the engine; --units-only is for Podman"
+
+# .engine decides a re-run: an install never moves to the other engine's empty volumes, even
+# when Docker loses Compose, and a CORELATA_ENGINE that differs from it stops before anything is
+# loaded or written
+mkdir -p "$work/nocompose"
+cat >"$work/nocompose/docker" <<'EOF'
+#!/usr/bin/env bash
+# Docker without the Compose plugin; STUB_DOCKER_VOLUMES lists the volumes it holds
+echo "docker $*" >>"$DOCKER_LOG"
+case "$1 ${2:-}" in
+  "compose version") exit 1 ;;
+  "volume inspect") case " ${STUB_DOCKER_VOLUMES:-} " in *" $3 "*) echo "[{}]" ;; *) exit 1 ;; esac ;;
+esac
+EOF
+chmod +x "$work/nocompose/docker"
+nocompose_install() {  # install.sh in bundle $1, Docker without Compose, Podman installed
+  local b=$1; shift
+  : >"$work/log"
+  PATH="$work/nocompose:$work/pbin:$PATH" XDG_CONFIG_HOME="$xdg" CORELATA_PODMAN_SCOPE=user \
+    DOCKER_LOG="$work/log" "$b/install.sh" "$@" >"$work/out" 2>&1
+}
+engine_kept() {  # engine_kept WHAT EXPECTED-ERROR-START [VAR=VALUE...]: refused, nothing loaded or written
+  local what=$1 expected=$2 before
+  shift 2
+  before=$(cat "$b/.engine")
+  if (for kv in "$@"; do export "${kv?}"; done && nocompose_install "$b"); then fail "$what was accepted"; fi
+  grep -q "^error: $expected" "$work/out" || fail "$what: $(cat "$work/out")"
+  if grep -Eq "^(podman )?load" "$work/log"; then fail "$what: an image was loaded: $(cat "$work/log")"; fi
+  [ "$(cat "$b/.engine")" = "$before" ] || fail "$what: .engine changed to $(cat "$b/.engine")"
+  [ ! -e "$b/podman.env" ] || fail "$what: podman.env was written"
+  [ ! -d "$(units_of)" ] || fail "$what: units were rendered"
+}
+xdg=$(mktemp -d "$work/xdg-XXXXXX")
+b=$(new_podman_bundle)
+CORELATA_ENGINE=docker pinstall "$b" || fail ".engine: the Docker install: $(cat "$work/out")"
+engine_kept "a Docker install re-run without Compose" "the Docker Compose plugin is missing"
+engine_kept "CORELATA_ENGINE=podman over .engine docker" "this install runs on docker (.engine).*CORELATA_ENGINE=podman" CORELATA_ENGINE=podman
+grep -q "back up with ./backup.sh" "$work/out" || fail "a refused engine switch does not say how to move: $(cat "$work/out")"
+echo podman >"$b/.engine"
+engine_kept "CORELATA_ENGINE=docker over .engine podman" "this install runs on podman (.engine)" CORELATA_ENGINE=docker
+echo lxc >"$b/.engine"
+engine_kept "an unknown .engine" ".engine says 'lxc'"
+if CORELATA_ENGINE=podman nocompose_install "$b" --units-only; then fail "--units-only with an unknown .engine was accepted"; fi
+grep -q "^error: .engine says 'lxc'" "$work/out" || fail "--units-only, unknown .engine: $(cat "$work/out")"
+echo docker >"$b/.engine"
+if CORELATA_ENGINE=podman nocompose_install "$b" --units-only; then fail "--units-only moved a Docker install to Podman"; fi
+grep -q "^error: this install runs on docker (.engine)" "$work/out" || fail "--units-only over .engine docker: $(cat "$work/out")"
+[ ! -e "$b/podman.env" ] || fail "--units-only over .engine docker wrote podman.env"
+# a new directory (an upgrade) on a Docker host that lost Compose: Docker's volume means Docker
+b=$(new_podman_bundle)
+if STUB_DOCKER_VOLUMES=corelata_pgdata nocompose_install "$b"; then fail "a new directory beside Docker's data went on without Compose"; fi
+grep -q "^error: the Docker Compose plugin is missing" "$work/out" || fail "Docker's volume: $(cat "$work/out")"
+if grep -q "^podman load" "$work/log"; then fail "a new directory beside Docker's data loaded into Podman"; fi
+nocompose_install "$b" || fail "no Compose, no Docker volume: $(cat "$work/out")"
+[ "$(cat "$b/.engine")" = podman ] || fail "Docker without Compose or Corelata's data did not choose Podman"
+echo "ok - .engine keeps a re-run on its engine; a different CORELATA_ENGINE stops; Docker's volume means Docker"
 
 # Podman's requirements are checked before an image is loaded
 podman_refused() {  # podman_refused WHAT EXPECTED-ERROR-START [VAR=VALUE...]
