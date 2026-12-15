@@ -60,8 +60,9 @@ def _file(content: bytes, *, media: str, filename: str, attachment: bool) -> Res
 async def _record_with_report(ctx: ApiContext, run_id: uuid.UUID) -> RunRecord:
     """The record a re-render reads, without the model calls' stored request and response: no
     report format renders them, and "How this report was produced" reads only each call's role,
-    model and outcome (CRL-156)."""
-    record = await service.get_run_record(ctx.db, run_id, with_io=False)
+    model and outcome (CRL-156); nor the `rendering` output's coverage lists, which no format
+    renders (CRL-219)."""
+    record = await service.get_run_record(ctx.db, run_id, with_io=False, with_coverage=False)
     if record.report is None:
         raise InvalidRunStateError(f"run {run_id} has no report (state {record.state.value})")
     return record

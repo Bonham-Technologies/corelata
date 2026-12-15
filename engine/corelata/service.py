@@ -55,6 +55,7 @@ from corelata.schema import (
     Usage,
 )
 from corelata.schema.coverage import PassageView, SourcePassages
+from corelata.schema.ranking import ranked_refs, ranking_of
 from corelata.schema.review import accept_blockers, disputed_findings, marks_view
 from corelata.stages.marking import missing_marking_errors
 from corelata.stages.stated import statement_errors
@@ -64,7 +65,13 @@ from corelata.storage import Storage, StorageError, display_name, safe_filename,
 from corelata.store import discoveries, records, runs
 from corelata.store.db import Database, error_reason
 from corelata.store.models import Discovery, Project, ReviewEvent, Run, SourceRow
-from corelata.trace import ClaimProvenance, RunTrace, report_claim_provenance, run_trace
+from corelata.trace import (
+    ClaimProvenance,
+    RunTrace,
+    ranked_texts,
+    report_claim_provenance,
+    run_trace,
+)
 
 log = logging.getLogger("corelata.service")
 
@@ -1184,7 +1191,7 @@ async def run_progress(
         gone = live and await runs.has_abandoned_job(s, run_id, stalled_after_s=stalled_after_s)
         # The decision is stored on the run by review_run (CRL-17, R-M10-1); review_event is
         # never read here.
-        stages = await runs.load_stages(s, run_id)
+        stages = await runs.load_stages(s, run_id, with_coverage=False)  # CRL-219
         return _progress(run, stages, await runs.run_source_ids(s, run_id), worker_gone=gone)
 
 
@@ -1278,10 +1285,14 @@ async def production_marks(db: Database, run_id: uuid.UUID) -> int:
         return await runs.production_marks(s, run_id)
 
 
-async def get_run_record(db: Database, run_id: uuid.UUID, *, with_io: bool = True) -> RunRecord:
-    """`with_io=False` leaves the model calls' stored request and response unread (CRL-103)."""
+async def get_run_record(
+    db: Database, run_id: uuid.UUID, *, with_io: bool = True, with_coverage: bool = True
+) -> RunRecord:
+    """`with_io=False` leaves the model calls' stored request and response unread (CRL-103);
+    `with_coverage=False` the `rendering` output's coverage lists, which no render reads
+    (CRL-219)."""
     async with db.session() as s:
-        return await records.load_record(s, run_id, with_io=with_io)
+        return await records.load_record(s, run_id, with_io=with_io, with_coverage=with_coverage)
 
 
 async def get_findings(db: Database, run_id: uuid.UUID) -> list[Finding]:
@@ -1296,12 +1307,21 @@ async def get_findings(db: Database, run_id: uuid.UUID) -> list[Finding]:
 
 async def get_run_trace(db: Database, run_id: uuid.UUID) -> RunTrace:
     """`GET /api/runs/{id}/trace`: the record without the model calls' stored request and
-    response (CRL-103) and without the sources' units, which the database counts (CRL-124); the
-    trace is built off the event loop."""
+    response (CRL-103), and without the sources' units (CRL-124) and the coverage lists
+    (CRL-219), which the database counts; the trace is built off the event loop."""
     async with db.session() as s:
-        record = await records.load_record(s, run_id, with_io=False, with_units=False)
+        record = await records.load_record(
+            s, run_id, with_io=False, with_units=False, with_coverage=False
+        )
         units = await records.unit_counts(s, run_id)
-    return await asyncio.to_thread(run_trace, record, units)
+        coverage = await records.coverage_counts(s, run_id)
+        # CRL-233: the units the ranking lists alone, for their first lines
+        ranking = ranking_of(record.stages)
+        refs = ranked_refs(ranking)
+        sources = await records.load_sources(s, run_id, refs=refs) if refs else []
+    return await asyncio.to_thread(
+        run_trace, record, units, coverage=coverage, ranked=ranked_texts(ranking, sources)
+    )
 
 
 async def source_passages(

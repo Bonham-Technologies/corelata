@@ -598,6 +598,16 @@ earlier version still reads at iteration 0 only. The auditor's payload lists `ru
 `auditor/v6` with its input sentences in that order. Every earlier version renders byte for byte
 as before (R-CRL206-1 to 3, `docs/crl-206-followups.md`).
 
+CRL-247 amendment (cache-friendly order for the conveyor, and for every role under `json_object`
+and `none`): a server that does not enforce the schema gets it spelled out after the input, at the
+end of the user message, not at the end of the system prompt (`llm/agent.request_messages`, which
+`corelata doctor`'s probes share), so the auditor's by-rule schema, whose `UnitRef` and `ClaimId`
+enums name the draft's cited units and claims, no longer splits two audit passes inside the system
+prompt. The conveyor's payload lists `template`, `rules` and `tone` before `draft`, `findings` and
+`iteration`, and `conveyor/v6` is `conveyor/v5` with its input sentence in that order and its
+findings paragraph shown on every pass ("if any"), so it renders the same on every pass of a run.
+Every earlier conveyor version renders byte for byte as before.
+
 CRL-145 amendment (claim verification): `roles.verifier` (optional, unset by default) adds a
 role that reads one claim and the units it cites (with their quotes when `evidence_quotes` is on)
 and returns `ClaimSupport{verdict: supported | partly | not_supported, reason}`; it cannot edit.
@@ -939,7 +949,12 @@ configured window carries fresh start, middle and end markers and asks for them 
 the stages' request builder with its own `max_tokens` (R-CRL211-1, `docs/m12-followups.md`); a
 missing marker with a low or absent prompt token count FAILs with the fix per server, one with
 about the whole prompt counted WARNs, an overflow FAILs, and any other error WARNs that the
-window was not checked. A run does not yet compare the counts it gets back (CRL-239).
+window was not checked. A run also compares the counts it gets back (CRL-239): at delivery, a
+model with two or more prompts estimated at 2048 tokens or more (4 bytes a token) whose reported
+counts sit within 5% of its largest count and under half their estimate gets one degradation
+line, `prompt cut by the model server: <model> ...` (R-CRL239-1, `docs/trace-format.md`). It
+fires only at a mismatch of roughly 3.5x or more, so the doctor's window check stays the check for
+the 2x case.
 
 ### §10.3 Web
 

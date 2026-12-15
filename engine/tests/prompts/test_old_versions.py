@@ -1,6 +1,7 @@
-"""Every built-in writer and auditor version before CRL-206 renders, byte for byte, what it
-rendered before CRL-206 (a trace names the version it ran with, so the old text stays the
-record). The digests were taken on main before the cache-friendly versions were added."""
+"""Every built-in writer and auditor version before CRL-206, and every conveyor version before
+CRL-247, renders, byte for byte, what it rendered before (a trace names the version it ran with,
+so the old text stays the record). The digests were taken on main before the cache-friendly
+versions were added."""
 
 import hashlib
 import itertools
@@ -44,12 +45,40 @@ _AUDITOR_OPTIONS: list[dict[str, object]] = [
     {"evidence_quotes": "required", "checked_report": True, "edited_report": True},
     {"prior_reports": True, "edited_report": True},
 ]
-OLD_VERSIONS = {"writer": 9, "auditor": 6}
+_CONVEYOR_BASE = {"tone": "", "heading_style": "plain"}
+# every switch a conveyor version reads, each on its own, then together
+_CONVEYOR_OPTIONS: list[dict[str, object]] = [
+    {},
+    {"tone": "x", "heading_style": "sentence case"},
+    {"evidence_quotes": "optional"},
+    {"evidence_quotes": "off"},
+    {"source_details": True},
+    {"source_summary": True},
+    {"assumptions": True, "indicators": True},
+    {"assumptions": True},
+    {"indicators": True},
+    {"hypotheses_matrix": True},
+    {
+        "tone": "x",
+        "evidence_quotes": "required",
+        "source_details": True,
+        "source_summary": True,
+        "assumptions": True,
+        "indicators": True,
+        "hypotheses_matrix": True,
+    },
+]
+OLD_VERSIONS = {"writer": 9, "auditor": 6, "conveyor": 5}
 
 
 def _variables(prompt_id: str) -> list[dict[str, object]]:
     if prompt_id == "auditor":
         return _AUDITOR_OPTIONS
+    if prompt_id == "conveyor":
+        return [
+            _CONVEYOR_BASE | options | {"findings": findings}
+            for options, findings in itertools.product(_CONVEYOR_OPTIONS, ([], [{"rule_id": "r"}]))
+        ]
     return [
         _BASE | options | {"iteration": iteration} | reviewer
         for options, iteration, reviewer in itertools.product(
@@ -81,6 +110,11 @@ DIGESTS = {
     ("auditor", 4): "da60fb08102ff67c89a7338a07837c10918a5b284c66cd590f4d205ff12f3949",
     ("auditor", 5): "7781b715a14aa4c99fa0bf912bfa555a5d90e0cda245531dcf596896f9cffc54",
     ("auditor", 6): "d6dd1dbe61566419f5cfd5cdebe8576a15dd628bc38c1a38123d6f891e3ec2d5",
+    ("conveyor", 1): "43fedeef4e57e3341a24da1383961f6e8f6cfeb697fd133fb72a3305d0b7580d",
+    ("conveyor", 2): "7f5d66d78f8dad7ae57c517eb7c21a1d4383e45286ff9997f1de48f60ea3d13b",
+    ("conveyor", 3): "71c420fb546c42a1b58e3547e03a76ddee805785ea0cee4f6d9a1b56f7ca92b0",
+    ("conveyor", 4): "f5c5e6cd157e4bc0a1d20024aedc52c9bdf132af6210657c6b59175a083faa3b",
+    ("conveyor", 5): "8097ed44f0299b6412c02c6ea4b6b8e3253cd6d551c4aac45353d5fb2d783adc",
 }
 
 
@@ -88,3 +122,11 @@ DIGESTS = {
 def test_older_versions_render_as_before(prompt_id, version):
     text = _renders(prompt_id, version)
     assert hashlib.sha256(text.encode()).hexdigest() == DIGESTS[prompt_id, version]
+
+
+def test_every_older_version_is_pinned():
+    assert set(DIGESTS) == {
+        (prompt_id, version)
+        for prompt_id, latest in OLD_VERSIONS.items()
+        for version in range(1, latest + 1)
+    }

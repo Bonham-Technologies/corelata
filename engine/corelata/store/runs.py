@@ -15,6 +15,8 @@ from sqlalchemy import (
     Row,
     Text,
     and_,
+    bindparam,
+    case,
     cast,
     delete,
     func,
@@ -54,6 +56,7 @@ from corelata.schema import (
     Verdict,
     split_ref,
 )
+from corelata.schema.coverage import COVERAGE
 from corelata.store.db import error_reason
 from corelata.store.models import (
     AuditFindingRow,
@@ -780,24 +783,36 @@ async def add_stage(s: AsyncSession, run_id: uuid.UUID, ordinal: int, result: St
     await s.flush()
 
 
-async def load_stages(s: AsyncSession, run_id: uuid.UUID) -> list[StageResult]:
-    rows = await s.scalars(
-        select(StageResultRow)
+async def load_stages(
+    s: AsyncSession, run_id: uuid.UUID, *, with_coverage: bool = True
+) -> list[StageResult]:
+    """`with_coverage=False`: each output without its `coverage` key (CRL-219), which the
+    database drops: a report run's `rendering` output lists every passage of every source there
+    (CRL-213), up to `ingest.max_units_per_source` entries a source, which the progress page and
+    the trace never show (the trace summary's counts come from `records.coverage_counts`)."""
+    output = StageResultRow.output
+    if not with_coverage:  # a failed stage's output is JSON `null`, which `-` refuses
+        output = case(
+            (
+                func.jsonb_typeof(output) == "object",
+                output.op("-")(bindparam("drop", COVERAGE, type_=Text)),
+            ),
+            else_=output,
+        )
+    rows = await s.execute(
+        select(
+            StageResultRow.stage,
+            StageResultRow.iteration,
+            StageResultRow.ok,
+            output.label("output"),
+            StageResultRow.error,
+            StageResultRow.started_at,
+            StageResultRow.finished_at,
+        )
         .where(StageResultRow.run_id == run_id)
         .order_by(StageResultRow.ordinal)
     )
-    return [
-        StageResult(
-            stage=r.stage,
-            iteration=r.iteration,
-            ok=r.ok,
-            output=r.output,
-            error=r.error,
-            started_at=r.started_at,
-            finished_at=r.finished_at,
-        )
-        for r in rows
-    ]
+    return [StageResult(**r._mapping) for r in rows]
 
 
 async def add_drafts(
