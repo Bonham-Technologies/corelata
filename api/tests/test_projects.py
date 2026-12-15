@@ -183,6 +183,46 @@ async def test_an_upload_reports_units_hidden_units_and_notices(api):
     }
 
 
+def _docx(*, header: bool) -> bytes:
+    import docx
+    from PIL import Image
+
+    document = docx.Document()
+    document.add_paragraph("The port of Varna handles grain.")
+    if header:
+        document.sections[0].header.paragraphs[0].text = "SECRET"
+        picture = io.BytesIO()
+        Image.new("RGB", (4, 4)).save(picture, format="PNG")
+        picture.seek(0)
+        document.add_picture(picture)
+    out = io.BytesIO()
+    document.save(out)
+    return out.getvalue()
+
+
+async def test_an_office_upload_reports_the_parts_it_did_not_read(api):
+    """CRL-208: a DOCX's header and picture are reported on the upload's answer and repeated in
+    the source list; a plain DOCX answers no notice."""
+    project = await _project(api)
+    marked = await _upload(api, project["id"], "marked.docx", _docx(header=True))
+    assert marked.status_code == 201, marked.text
+    [view] = marked.json()
+    assert view["notices"] == [
+        {"code": "objects_not_read", "count": 1, "text": "1 object was not read (1 picture)"},
+        {
+            "code": "text_parts_not_read",
+            "count": 1,
+            "text": "1 part with text was not read (1 header)",
+        },
+    ]
+    assert view["provenance"] == {}
+    plain = await _upload(api, project["id"], "plain.docx", _docx(header=False))
+    [clean] = plain.json()
+    assert (clean["units"], clean["notices"]) == (1, [])
+    listed = await api.client.get(f"/api/projects/{project['id']}/sources")
+    assert listed.json() == [view, clean]
+
+
 def _workbook_with_a_hidden_sheet() -> bytes:
     wb = openpyxl.Workbook()
     shown = wb.active

@@ -15,6 +15,7 @@ from corelata.exports import findings_sheet, render_outputs
 from corelata.ingest.units import make_source
 from corelata.llm.agent import CallLog
 from corelata.llm.payload import parse_input
+from corelata.llm.prompt_cut import PROMPT_CUT
 from corelata.llm.types import PermanentBackendError
 from corelata.pipeline import RunOptions, run_check, run_report
 from corelata.prompts.check import check_prompt_ids
@@ -416,3 +417,17 @@ async def test_a_check_records_no_source_coverage(check):
         "status": rec.status.value
     }
     assert "coverage" not in summarize(rec).model_dump()
+
+
+async def test_a_check_run_names_a_server_that_caps_the_auditors_prompts(check, fake_backend):
+    """CRL-239: the auditor's first reply needs a repair turn, so the auditor's model has two
+    large prompts, both counted at the cap."""
+    fake_backend.cap_prompt_tokens = 1024
+    fake_backend.script("auditor", "this is not JSON")
+    rec = await check()
+    auditor = [r for r in fake_backend.requests if r.model == "model-b"]
+    assert len(auditor) == 2
+    assert all(sum(len(m.content.encode()) for m in r.messages) >= 8192 for r in auditor)
+    assert rec.status is ReportStatus.FINDINGS_OPEN
+    [cut] = rec.report.metadata.degradations
+    assert cut.startswith(f"{PROMPT_CUT}: model-b counted ~1024 tokens on 2 prompts of ")

@@ -721,7 +721,10 @@ the review screen's Claims tab; a check run records the same. By default it is a
 an engine check routed to the writer, for each claim with such a value (`engine check: figure not
 in cited evidence: 14,800 (c3)`), on a degraded audit too; the loop sends the draft back as for
 any engine finding, within `pipeline.max_iterations`. Soft values never fail a rule: every value
-of a `judgment` claim, and `derived_values`, a number the claim works out from two of its
+of a `judgment` claim, every value of an `assumption` claim (CRL-221: an assumption may state its
+own premise; the check cannot tell a premise from a misread figure, so a value its evidence does
+not give, or gives differently, is recorded with `assumption: true` and worded softly for the
+reviewer, never sent back to the writer), and `derived_values`, a number the claim works out from two of its
 evidence's figures (sum, difference, ratio as a percent, percent change) at the precision it
 writes, when the claim names the arithmetic ("fewer", "rose", "total", "percent", ...). The
 writer and auditor are sent nothing new, so their requests are unchanged.
@@ -922,7 +925,12 @@ configured window carries fresh start, middle and end markers and asks for them 
 the stages' request builder with its own `max_tokens` (R-CRL211-1, `docs/m12-followups.md`); a
 missing marker with a low or absent prompt token count FAILs with the fix per server, one with
 about the whole prompt counted WARNs, an overflow FAILs, and any other error WARNs that the
-window was not checked. A run does not yet compare the counts it gets back (CRL-239).
+window was not checked. A run also compares the counts it gets back (CRL-239): at delivery, a
+model with two or more prompts estimated at 2048 tokens or more (4 bytes a token) whose reported
+counts sit within 5% of its largest count and under half their estimate gets one degradation
+line, `prompt cut by the model server: <model> ...` (R-CRL239-1, `docs/trace-format.md`). It
+fires only at a mismatch of roughly 3.5x or more, so the doctor's window check stays the check for
+the 2x case.
 
 ### §10.3 Web
 

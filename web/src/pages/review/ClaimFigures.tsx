@@ -6,14 +6,17 @@ export function figuresByClaim(report: ReportJson | undefined): Map<string, Figu
   return new Map((report?.metadata.figures ?? []).map((f) => [f.claim_id, f]));
 }
 
-/** The claim's figures split three ways: not in its evidence, estimates of a judgment, and
- * worked out from its evidence. Only the first are a problem; the others are worded softly. */
+/** The claim's figures split four ways: not in its evidence, estimates of a judgment, an
+ * assumption's own (CRL-221), and worked out from its evidence. Only the first are a problem;
+ * the others are worded softly. */
 export function figureKinds(check: FigureCheck) {
   const derived = new Set(check.derived_values ?? []);
   const rest = check.unmatched_values.filter((v) => !derived.has(v));
+  const soft = check.judgment === true || check.assumption === true;
   return {
-    missing: check.judgment ? [] : rest,
+    missing: soft ? [] : rest,
     estimated: check.judgment ? rest : [],
+    assumed: check.assumption && !check.judgment ? rest : [],
     derived: check.unmatched_values.filter((v) => derived.has(v)),
   };
 }
@@ -29,10 +32,11 @@ export function figureMeta(check: FigureCheck | undefined): string | null {
 /** The selected claim's figures that its cited evidence does not give, under its evidence. */
 export function FigureNote({ check }: { check: FigureCheck | undefined }) {
   if (check === undefined) return null;
-  const { missing, estimated, derived } = figureKinds(check);
+  const { missing, estimated, assumed, derived } = figureKinds(check);
   const lines: [string, string, string[]][] = [
     ["missing", "Figure not in cited evidence", missing],
     ["estimated", "Figure not stated in cited evidence (the claim is a judgment)", estimated],
+    ["assumed", "Figure not stated in cited evidence (the claim is an assumption)", assumed],
     ["derived", "Figure appears worked out from cited evidence", derived],
   ];
   return (

@@ -135,8 +135,9 @@ async def run_digests(ctx: StageContext, *, force: Collection[str] = ()) -> dict
     order. CRL-170: the chunks of every such source are independent, so they are requested
     together, at most the writer backend's `max_concurrency` at a time (each holds its slot
     through its retries and its repair turn). Each records its calls into its own log; those
-    records join the run's log in document order, so the digests, the trace and the usage are
-    those of one request at a time whatever order the replies arrive in. A chunk that fails
+    records and prompt sizes (CRL-239) join the run's log in document order, so the digests,
+    the trace and the usage are those of one request at a time whatever order the replies
+    arrive in. A chunk that fails
     cancels the others and fails the stage with its error (the first in document order when
     several failed); cancelling the stage cancels every outstanding request."""
     check_unit_sizes(ctx, force)
@@ -166,9 +167,8 @@ async def run_digests(ctx: StageContext, *, force: Collection[str] = ()) -> dict
             await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
     finally:
         await _settle(tasks)
-        for log in logs:
-            for record in log.records:
-                ctx.runner.log.add(record)
+        for log in logs:  # records and prompt sizes (CRL-239), in document order
+            ctx.runner.log.merge(log)
     failure = _first_failure(tasks)
     if failure is not None:
         raise failure

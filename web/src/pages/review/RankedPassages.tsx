@@ -1,4 +1,4 @@
-import type { RankingSummary } from "../../api/types";
+import type { RankingSummary, SourceSummary } from "../../api/types";
 
 type RankedUnit = RankingSummary["gate_units"][number];
 
@@ -15,13 +15,46 @@ export function rankingHeading(ranking: RankingSummary): string {
     : "Passages chosen by lexical weighting";
 }
 
-function Rows({ step, units }: { step: string; units: RankedUnit[] }) {
+/** What a ranked passage is (CRL-233): its first line, then its source's name and its ref. A
+ * passage whose unit or source the trace cannot name shows its ref alone. */
+function PassageCell({ unit, sources }: { unit: RankedUnit; sources: SourceSummary[] }) {
+  const sourceId = unit.ref.split("/")[0];
+  const name = sources.find((s) => s.id === sourceId)?.name;
+  if (!unit.first_line && !name) return <code>{unit.ref}</code>;
+  return (
+    <>
+      {unit.first_line ? (
+        <span className="ranked-line" dir="auto">
+          {unit.first_line}
+        </span>
+      ) : null}
+      <span className="muted ranked-ref">
+        {name ? (
+          <>
+            <span dir="auto">{name}</span> ·{" "}
+          </>
+        ) : null}
+        <code>{unit.ref}</code>
+      </span>
+    </>
+  );
+}
+
+function Rows({
+  step,
+  units,
+  sources,
+}: {
+  step: string;
+  units: RankedUnit[];
+  sources: SourceSummary[];
+}) {
   return units.map((u) => (
     <tr key={`${step}-${u.ref}`}>
       <td>{step}</td>
       <td>{u.rank}</td>
       <td>
-        <code>{u.ref}</code>
+        <PassageCell unit={u} sources={sources} />
       </td>
       <td>{formatScore(u.score)}</td>
     </tr>
@@ -29,8 +62,15 @@ function Rows({ step, units }: { step: string; units: RankedUnit[] }) {
 }
 
 /** The passages the gate and the writer read in full by the ranker's scores, each with its rank
- * and score (CRL-171). Nothing when the run had no ranker. */
-export function RankedPassages({ ranking }: { ranking: RankingSummary | null | undefined }) {
+ * and score (CRL-171), its first line and its source (CRL-233). Nothing when the run had no
+ * ranker. */
+export function RankedPassages({
+  ranking,
+  sources = [],
+}: {
+  ranking: RankingSummary | null | undefined;
+  sources?: SourceSummary[];
+}) {
   if (!ranking) return null;
   const heading = rankingHeading(ranking);
   const none = !ranking.gate_units.length && !ranking.writer_units.length;
@@ -58,8 +98,12 @@ export function RankedPassages({ ranking }: { ranking: RankingSummary | null | u
             </tr>
           </thead>
           <tbody>
-            <Rows step="Checking the value statement" units={ranking.gate_units} />
-            <Rows step="Drafting" units={ranking.writer_units} />
+            <Rows
+              step="Checking the value statement"
+              units={ranking.gate_units}
+              sources={sources}
+            />
+            <Rows step="Drafting" units={ranking.writer_units} sources={sources} />
           </tbody>
         </table>
       )}

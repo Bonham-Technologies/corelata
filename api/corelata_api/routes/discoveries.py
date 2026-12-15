@@ -7,6 +7,7 @@ from corelata.schema import DiscoveryView
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from corelata_api.audit import AuditNote
 from corelata_api.context import ApiContext, Ctx
 
 router = APIRouter(tags=["discoveries"])
@@ -21,10 +22,12 @@ class CreateDiscovery(BaseModel):
 
 
 @router.post("/discoveries", status_code=202)
-async def create_discovery(body: CreateDiscovery, ctx: Ctx) -> DiscoveryView:
+async def create_discovery(body: CreateDiscovery, ctx: Ctx, audit: AuditNote) -> DiscoveryView:
+    audit["project"] = str(body.project_id)
     discovery_id = await service.start_discovery(
         ctx.db, ctx.queue, body.project_id, body.source_ids, body.audience_hint
     )
+    audit["discovery"] = str(discovery_id)
     return await _read(ctx, discovery_id)
 
 

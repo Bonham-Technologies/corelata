@@ -53,6 +53,7 @@ from corelata.schema import (
     Verdict,
 )
 from corelata.stages import edits as edits_module
+from corelata.stages.audit import ENGINE_CHECK
 from corelata.stages.edits import (
     CARRIED_ONLY_REMOVED,
     AlignmentCancelled,
@@ -98,6 +99,7 @@ def edited_check(make_config, fake_backend):
         down=None,
         append="",
         reshape=None,
+        audit=None,
     ):
         cfg = cfg or make_config()
         pack = pack or load_run_pack(cfg, None)
@@ -116,6 +118,8 @@ def edited_check(make_config, fake_backend):
         fake_backend.requests.clear()
         if down is not None:  # the check's own calls fail, not the delivered run's
             fake_backend.script(down, *[PermanentBackendError("down")] * 2)
+        if audit is not None:  # the check's auditor answers this, not the delivered run's
+            fake_backend.script("auditor", audit)
         snapshot = ResolvedPack.model_validate(delivered.pack_snapshot)
         report = apply_edits(delivered_docx(delivered, snapshot), list(edits))
         if append:  # a paragraph typed at the very end, below the renders' own last section
@@ -551,6 +555,33 @@ async def test_an_auditor_failure_degrades_with_the_carried_and_engine_findings(
     assert rec.report.metadata.degradations[0].startswith("audit incomplete after 2 attempts")
     tc8 = next(f for f in rec.findings if f.rule_id == "icd203.tc.8")
     assert tc8.verdict is Verdict.FAIL and tc8.claim_ids == ["e1"]
+
+
+async def test_an_engine_problem_the_auditor_also_failed_is_named_once(edited_check, make_config):
+    """CRL-231: the auditor fails icd203.tc.2, tc.3 and tc.4 on the analyst's sentences. The
+    engine's checks run on them in the audit and again on the whole report, and its wording
+    problem is named once. A check's pack has no assumptions or indicators sections
+    (R-CRL147-3), so tc.3 and tc.4 keep the auditor's evidence as it wrote it."""
+    from tests.stages.test_audit import lenient_reply
+
+    pack = load_run_pack(make_config(), None)
+    reply = json.loads(lenient_reply(pack))
+    rules = ("icd203.tc.2", "icd203.tc.3", "icd203.tc.4")
+    for rid in rules:
+        reply["findings"][rid] = {"verdict": "fail", "evidence": f"auditor on {rid}"}
+    mixed = "We assess with high confidence that it is likely that Varna capacity matters."
+    _, rec = await edited_check(
+        edit("rose 40 percent.", f"rose 40 percent. {mixed}"), pack=pack, audit=json.dumps(reply)
+    )
+    [claim] = [c.id for c in rec.report.claims if c.text == mixed]
+    by_rule = {f.rule_id: f for f in rec.findings}
+    assert by_rule["icd203.tc.2"].evidence == (
+        f"auditor on icd203.tc.2; {ENGINE_CHECK}{claim} puts a confidence level and a "
+        "likelihood in one sentence ('high confidence', 'likely')"
+    )
+    assert by_rule["icd203.tc.2"].claim_ids == [claim]
+    for rid in rules[1:]:
+        assert by_rule[rid].verdict is Verdict.FAIL and by_rule[rid].evidence == f"auditor on {rid}"
 
 
 async def test_a_structurer_failure_fails_the_check(edited_check, fake_backend):

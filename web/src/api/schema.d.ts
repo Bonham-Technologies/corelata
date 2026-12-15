@@ -1091,7 +1091,7 @@ export interface components {
          * @description What an upload's file held that was not read (CRL-182).
          * @enum {string}
          */
-        NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read";
+        NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read" | "unreadable_characters" | "objects_not_read" | "text_parts_not_read" | "comments_not_read";
         /**
          * PackSummary
          * @description One entry of `GET /api/packs` (spec §10.1): a pack directory as found, built-in packs
@@ -1299,6 +1299,11 @@ export interface components {
         };
         /** RankedUnit */
         RankedUnit: {
+            /**
+             * First Line
+             * @description The trace summary's only: the unit's first line of text, cut at 160 characters (CRL-233); absent from a stage's output, and when the unit is not found
+             */
+            first_line?: string | null;
             /**
              * Rank
              * @description Its place among the units it was chosen from, from 1
