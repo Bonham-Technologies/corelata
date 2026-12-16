@@ -113,6 +113,10 @@ class StageContext:
     # the auditor and the verifier add a request's units only once its call returns, so a request
     # a model refused (a context overflow, then a smaller re-cut) reads nothing.
     read_refs: set[str] = field(default_factory=set)
+    # CRL-220: the sources the writer's last answered request had as digests, not in full. A
+    # later overflow can digest more (halved budgets, then a re-digest) without the delivered
+    # draft's writer ever having read those summaries; coverage's `why` goes by this.
+    writer_digested: set[str] = field(default_factory=set)
 
     def source(self, source_id: str) -> Source:
         return next(s for s in self.sources if s.id == source_id)

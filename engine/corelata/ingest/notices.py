@@ -15,6 +15,7 @@ from docx.table import Table
 from lxml import etree
 
 from corelata.ingest.base import plural
+from corelata.ingest.docx_body import TOC, body_content, cell_paragraphs, paragraph_runs
 from corelata.schema import NoticeCode, SourceNotice
 
 # The most kinds a notice names (as `tabular.MAX_NOTICE_SHEETS`); it counts the rest.
@@ -58,7 +59,6 @@ TEXT_KINDS = (
     ("endnote", "endnotes"),
     ("text box", "text boxes"),
     ("content control", "content controls"),
-    ("tracked insertion", "tracked insertions"),
     ("nested table", "nested tables"),
     ("other paragraph", "other paragraphs"),
 )
@@ -186,42 +186,40 @@ def _text_boxes(body: Any) -> Counter[str]:
 
 
 def _read_runs(document: Any) -> set[Any]:
-    """The `w:r` elements ingest reads, as `docx.DocxIngestor` walks the body: the runs of the
-    body's paragraphs and of the direct paragraphs of its tables' cells."""
+    """The `w:r` elements ingest reads, as `docx.DocxIngestor` walks the body (`docx_body`): the
+    runs of the body's paragraphs and of its tables' cells' paragraphs."""
     runs: set[Any] = set()  # holding them keeps lxml's proxies, so `in` is by element
-    for part in document.iter_inner_content():
+    for part in body_content(document):
         if isinstance(part, Table):
-            paragraphs = [p for row in part.rows for cell in row.cells for p in cell.paragraphs]
+            paragraphs = [
+                p for row in part.rows for cell in row.cells for p in cell_paragraphs(cell)
+            ]
         else:
             paragraphs = [part]
         for paragraph in paragraphs:
-            runs.update(paragraph._p.xpath("w:r | w:hyperlink/w:r"))
+            runs.update(paragraph_runs(paragraph))
     return runs
 
 
 # Text in these is not body text a reader is shown, or is counted as a kind of its own.
 _SKIPPED = frozenset(_q(t) for t in ("mc:Fallback", "w:moveFrom", "w:del", "w:txbxContent"))
-_INSERTED = frozenset(_q(t) for t in ("w:ins", "w:moveTo"))
-_TOC = etree.XPath(
-    "w:sdtPr/w:docPartObj/w:docPartGallery[@w:val='Table of Contents']", namespaces=_NS
-)
 
 
 def _unread_kind(t: Any) -> tuple[str, Any] | None:
     """The kind of an unread `w:t` and what it is counted once per (its paragraph, or its
-    nested table), named from its nearest wrapper; None when it is not counted here."""
+    nested table); None when it is not counted here. Ingest reads through content controls, so
+    one names text it does not read only where the control wraps a table row or cell, or nests
+    past `docx_body.MAX_DEPTH`."""
     chain = list(t.iterancestors())
     for e in chain:
-        if e.tag in _SKIPPED or (e.tag == _q("w:sdt") and _TOC(e)):
+        if e.tag in _SKIPPED or (e.tag == _q("w:sdt") and TOC(e)):
             return None
-    paragraph = next(e for e in chain if e.tag == _q("w:p"))
     for i, e in enumerate(chain):
-        if e.tag in _INSERTED:
-            return "tracked insertion", paragraph
-        if e.tag == _q("w:sdt"):
-            return "content control", paragraph
         if e.tag == _q("w:tbl") and any(a.tag == _q("w:tc") for a in chain[i + 1 :]):
             return "nested table", e
+    paragraph = next(e for e in chain if e.tag == _q("w:p"))
+    if any(e.tag == _q("w:sdt") for e in chain):
+        return "content control", paragraph
     return "other paragraph", paragraph
 
 

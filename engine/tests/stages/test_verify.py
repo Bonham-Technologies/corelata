@@ -1,5 +1,12 @@
 """CRL-145: the verifier stage, and how its verdicts reach the engine's icd203.tc.8 check."""
 
+import asyncio
+import json
+
+import pytest
+
+from corelata.llm.payload import parse_input
+from corelata.llm.types import PermanentBackendError
 from corelata.schema import Finding, ReportBody, Verdict
 from corelata.stages.audit import (
     ENGINE_CHECK,
@@ -17,7 +24,7 @@ from corelata.stages.verify import (
 )
 from corelata.testing.sources import text_source
 from tests.conftest import BASE_CONFIG, build_config
-from tests.stages.conftest import PORT
+from tests.stages.conftest import PORT, Gauged, call_trace, gauged_ctx
 
 VERIFIER = {"roles": {**BASE_CONFIG["roles"], "verifier": {"model": "model-b"}}}
 
@@ -158,3 +165,127 @@ def test_a_reason_is_kept_to_one_line():
     long = "word " * 200
     cut = one_line(long)
     assert len(cut) == REASON_CHARS and cut.endswith("…")
+
+
+# CRL-228: the claims are asked about concurrently, within the verifier backend's max_concurrency
+
+CLAIMS = {f"c{i}": [f"src1/u{1 + i % 3}"] for i in range(1, 8)}
+
+
+def _verdict(call) -> str:
+    claim, n = call
+    if call == ("c3", 0):
+        return "{}"  # not a verdict: the claim takes a repair turn
+    verdict = {"c2": "not_supported", "c5": "partly"}.get(claim, "supported")
+    return json.dumps({"verdict": verdict, "reason": f"{claim} reply {n}"})
+
+
+def _verifier(max_concurrency=4, **kw) -> tuple:
+    backend = Gauged("verifier", lambda p: p["claim"]["id"], _verdict, **kw)
+    cfg = build_config(
+        **VERIFIER,
+        backends={
+            "fake": {"base_url": "http://127.0.0.1:9/v1", "max_concurrency": max_concurrency}
+        },
+    )
+    return gauged_ctx(cfg, backend), backend
+
+
+async def test_the_verifier_asks_about_claims_concurrently_within_max_concurrency():
+    ctx, backend = _verifier(max_concurrency=3, delay=lambda call: 0.01)
+    verdicts = await run_verifier(ctx, iteration=0, draft=_draft(**CLAIMS))
+    assert len(verdicts) == 7 and backend.peak == 3
+
+
+async def test_verdicts_trace_and_usage_match_the_sequential_run_whatever_order_replies_arrive():
+    """Later claims answer first and one claim takes a repair turn: the verdicts, the trace (its
+    entries and their order), the usage and the passages read are those of one call at a time in
+    claim order."""
+    seen = []
+    for slots, delay in ((1, lambda call: 0.0), (8, lambda call: 0.05 / int(call[0][1:]))):
+        ctx, backend = _verifier(max_concurrency=slots, delay=delay)
+        done: dict = {}
+        verdicts = await run_verifier(ctx, iteration=1, draft=_draft(**CLAIMS), done=done)
+        seen.append((verdicts, list(done), call_trace(ctx), ctx.runner.log.usage(), ctx.read_refs))
+        assert (backend.peak == 1) is (slots == 1)
+    assert seen[0] == seen[1]
+    verdicts, order, trace, usage, read = seen[1]
+    assert [v.claim_id for v in verdicts] == order == list(CLAIMS)
+    assert [(v.claim_id, v.verdict.value, v.reason) for v in verdicts][1:3] == [
+        ("c2", "not_supported", "c2 reply 0"),
+        ("c3", "supported", "c3 reply 1"),
+    ]
+    assert [r["ok"] for r in trace].count(False) == 1 and usage.calls == 8
+    assert read == {"src1/u1", "src1/u2", "src1/u3"}
+
+
+async def test_a_failed_claim_keeps_the_answered_verdicts_in_claim_order_for_the_retry():
+    """c4 fails while c5 to c7 are still waiting: they are cancelled, and what c1 to c3 answered
+    (c2 first) is kept, in claim order, so the stage's retry asks only about the rest."""
+    delay = {("c1", 0): 0.03, ("c3", 1): 0.02, ("c4", 0): 0.04}
+    ctx, backend = _verifier(
+        max_concurrency=8,
+        delay=lambda call: delay.get(call, 0.0),
+        fail={("c4", 0)},
+        hang={("c5", 0), ("c6", 0), ("c7", 0)},
+    )
+    done: dict = {}
+    draft = _draft(**CLAIMS)
+    with pytest.raises(PermanentBackendError, match="down at"):
+        await asyncio.wait_for(run_verifier(ctx, iteration=0, draft=draft, done=done), 5)
+    assert list(done) == ["c1", "c2", "c3"]
+    assert backend.cancelled == 3 and backend.in_flight == 0  # nothing left running
+    assert asyncio.current_task().cancelling() == 0  # the failure leaves no cancel behind
+    assert ctx.read_refs == {"src1/u2", "src1/u3", "src1/u1"}  # c1 to c3's passages only
+    assert [r.ok for r in ctx.runner.log.records] == [True, True, False, True, False]
+    verdicts = await run_verifier(ctx, iteration=0, draft=draft, done=done)
+    assert [v.claim_id for v in verdicts] == list(CLAIMS)
+    asked = [parse_input([m.model_dump() for m in r.messages]) for r in backend.requests]
+    # the first attempt's in claim order and c3's repair turn; the retry's: the claims still open
+    assert [p["claim"]["id"] for p in asked] == [
+        *["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c3"],
+        *["c4", "c5", "c6", "c7"],
+    ]
+
+
+async def test_a_cancelled_verifier_settles_every_outstanding_call():
+    ctx, backend = _verifier(max_concurrency=3, hang={(c, 0) for c in CLAIMS})
+    task = asyncio.create_task(run_verifier(ctx, iteration=0, draft=_draft(**CLAIMS)))
+    for _ in range(1000):
+        if backend.in_flight == 3 or task.done():
+            break
+        await asyncio.sleep(0.001)
+    assert backend.in_flight == 3  # three requests outstanding at once
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert backend.cancelled == 3 and backend.in_flight == 0
+    await asyncio.sleep(0.01)
+    assert backend.peak == 3 and backend.in_flight == 0  # no request was started after
+    assert ctx.read_refs == set()
+
+
+async def test_a_call_that_cancels_itself_is_raised_not_dropped():
+    """A call that ends cancelled with no failure and no cancel of the stage behind it (a
+    `CancelledError` raised inside the call) is raised, as one call at a time would raise it,
+    rather than returning every verdict but its claim's."""
+
+    def verdict(call):
+        if call == ("c3", 0):
+            raise asyncio.CancelledError
+        return _verdict(call)
+
+    ctx, backend = _verifier(max_concurrency=8)
+    backend.answer = verdict
+    done: dict = {}
+    with pytest.raises(asyncio.CancelledError):
+        await run_verifier(ctx, iteration=0, draft=_draft(**CLAIMS), done=done)
+    assert "c3" not in done and len(done) == 6
+
+
+async def test_no_queued_claim_is_sent_after_a_call_failed():
+    """c1 fails while c2 holds the other slot: the claims waiting for a slot are never sent."""
+    ctx, backend = _verifier(max_concurrency=2, fail={("c1", 0)}, hang={("c2", 0)})
+    with pytest.raises(PermanentBackendError, match="down at"):
+        await asyncio.wait_for(run_verifier(ctx, iteration=0, draft=_draft(**CLAIMS)), 5)
+    assert len(backend.requests) == 2 and backend.cancelled == 1 and backend.in_flight == 0

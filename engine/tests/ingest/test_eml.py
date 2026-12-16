@@ -1,6 +1,7 @@
 """EML ingestion (CRL-142): the body as text, Date and From as hints, attachments named only."""
 
 import base64
+import codecs
 import time
 from email.message import EmailMessage
 
@@ -422,6 +423,66 @@ def test_an_inline_pgp_message_is_refused(tmp_path):
     msg.set_content("-----BEGIN PGP MESSAGE-----\n\nhQEMA8\n-----END PGP MESSAGE-----\n")
     with pytest.raises(IngestError, match=r"m\.eml is encrypted"):
         ingest_file(_write(tmp_path, msg))
+
+
+@pytest.mark.parametrize(
+    ("data", "match"),
+    [
+        (b"\xff\xfe\x00", r"UTF-16 file that cannot be read"),
+        (bytes.fromhex("d0cf11e0a1b11ae1") + b"\x00" * 64, r"looks like an Outlook \.msg"),
+        (b"PK\x03\x04" + b"\x00" * 64, r"looks like a Word, Excel or other zip-based"),
+        (b"The analyst met the source on Tuesday.\nNothing else happened.\n", "does not start"),
+        (b"\x00\x01binary", "does not start"),
+        (b"Subject : spaced colon\n\nBody.\n", "does not start"),
+    ],
+    ids=["utf16-odd-length", "ole", "zip", "prose", "binary", "space-before-colon"],
+)
+def test_a_file_that_is_not_a_message_is_refused(tmp_path, data, match):
+    path = tmp_path / "not.eml"
+    path.write_bytes(data)
+    with pytest.raises(IngestError, match=rf"not\.eml .*{match}|not\.eml {match}"):
+        ingest_file(path)
+
+
+@pytest.mark.parametrize("codec", ["utf-16", "utf-16-be"])
+def test_a_utf16_message_with_a_byte_order_mark_is_decoded(tmp_path, codec):
+    text = "From: a@x.org\nSubject: Varna\n\nCargo arrived at the port.\n"
+    data = codecs.BOM_UTF16_BE + text.encode(codec) if codec == "utf-16-be" else text.encode(codec)
+    path = tmp_path / "u16.eml"
+    path.write_bytes(data)
+    doc = ingest_file(path)
+    assert doc.blocks[0].text == "Varna"
+    assert doc.blocks[1].text == "Cargo arrived at the port."
+    assert doc.meta["origin"] == "a@x.org"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"From sender@example.org Sat Aug  1 09:14:00 2026\nFrom: a@x.org\nSubject: s\n\nBody.\n",
+        b"\xef\xbb\xbf\r\nFrom: a@x.org\r\nSubject: s\r\n\r\nBody.\r\n",
+        b"X-Custom-Header: 1\nSubject: s\n  folded\n\nBody.\n",
+        b"\xef\xbb\xbfFrom: a@x.org\r\nSubject: s\r\n\r\nBody.\r\n",
+        b"\n\n  From: a@x.org\nSubject: s\n\nBody.\n",
+        b"\xef\xbb\xbfFrom sender@example.org Sat Aug  1 2026\r\nSubject: s\r\n\r\nBody.\r\n",
+    ],
+    ids=[
+        "mbox-line",
+        "bom-crlf",
+        "continuation-and-x-header",
+        "bom",
+        "blank-lines-spaces",
+        "bom-mbox",
+    ],
+)
+def test_unusual_but_valid_messages_are_still_read(tmp_path, raw):
+    """The headers are read as headers, not as the first paragraph of the body."""
+    path = tmp_path / "ok.eml"
+    path.write_bytes(raw)
+    blocks = ingest_file(path).blocks
+    assert blocks[0].kind is BlockKind.HEADING
+    assert blocks[0].text.startswith("s")
+    assert [b.text for b in blocks[1:]] == ["Body."]
 
 
 def test_a_message_with_nothing_but_attachments_has_no_usable_text(tmp_path):

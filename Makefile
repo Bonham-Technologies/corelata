@@ -1,4 +1,4 @@
-.PHONY: test test-engine test-api test-web e2e dev-stack lint fmt schema db-up db-down image-app demo demo-down deploy-check site-check bundle airgap-test pdf-validate
+.PHONY: test test-engine test-api test-web e2e dev-stack lint fmt schema db-up db-down image-app demo demo-down deploy-check site-check bundle airgap-test airgap-podman-test pdf-validate
 
 CORELATA_VERSION ?= dev
 # deploy/bundle.sh refuses any other platform: the bundle is linux/amd64 only
@@ -106,3 +106,9 @@ bundle:
 
 airgap-test:
 	deploy/tests/airgap-test.sh
+
+# CRL-215: the same air-gap install under Podman with Quadlet units; needs Podman 4.9+, systemd
+# and sudo. BUNDLE=<tar> reuses a bundle (the airgap CI job passes the one airgap-test built);
+# without it the script builds one with Docker.
+airgap-podman-test:
+	deploy/tests/airgap-podman-test.sh $(if $(BUNDLE),--bundle "$(BUNDLE)")
