@@ -24,9 +24,11 @@ hyphen that follows a letter (COVID-19, F-16, mid-1), except a year after "mid",
 "early", "late" or "end" ("mid-2025" is read), or, in a claim, after a label word (section 3, No. 5,
 ICD 203, Table 2; "source 2", "report 3", "claim 4" and "figure 5" only for a plain number of two
 digits at most and only as a noun, which is anywhere but after a subject: "they report 12 deaths",
-"officials also claim 40" and "reports 14,800" are figures, while "but source 2" and "the latest
-report 3" are labels). The evidence is read without the label rule, and number words are read
-only there: "two sources agree" is no figure in a claim, "Six trains" is one in evidence.
+"officials also claim 40", "they didn't report 12" and "reports 14,800" are figures, while "but
+source 2" and "the latest report 3" are labels; an irregular plural is no subject, so "police
+report 12" stays a label, as "the police report 2" must). The evidence is read without the label
+rule, and number words are read only there: "two sources agree" is no figure in a claim, "Six
+trains" is one in evidence.
 
 Soft values never fail a rule and are worded more gently on the Claims tab: every unmatched value
 of a `judgment` claim, every unmatched value of an `assumption` claim (CRL-221: an assumption may
@@ -108,11 +110,19 @@ _SHORT_LABELS = frozenset(["claim", "figure", "report", "source"])
 # or a plural ("officials claim 40", "Reuters report 12"), with an adverb between them allowed
 # ("they also report 12"). Anywhere else ("but source 2", "also source 2", "the latest report 3",
 # "the UN's report 3") it stays a label (CRL-222).
-_VERB_CONTEXT_WORDS = "i we you they who did do does may might can could will would should must"
+_VERB_CONTEXT_WORDS = (
+    "i we you they who did do does may might can cannot could will would should must"
+)
 _VERB_CONTEXT = frozenset(_VERB_CONTEXT_WORDS.split())
+# A contracted auxiliary is one too ("didn't", "can't", "they'd", "they'll") (CRL-261)
+_CONTRACTED = re.compile(r"(?:n['’]t|['’](?:d|ll))$", re.IGNORECASE)
 # Adverbs between a subject and its verb: the subject is the word before them ("they also
-# report 12"; "also source 2" has none)
-_ADVERB_WORDS = "also still now often not never"
+# report 12"; "also source 2" has none). None is an adjective ("the agencies' quarterly report
+# 3", "their first report 3"), so a possessive before one still makes a label (CRL-261).
+_ADVERB_WORDS = (
+    "also still now often not never again already always usually both each jointly"
+    " independently separately repeatedly reportedly"
+)
 _ADVERBS = frozenset(_ADVERB_WORDS.split())
 # Words ending in "s" that are no plural subject
 _S_WORDS_TEXT = (
@@ -218,16 +228,16 @@ def _labelled(words: list[str], head: str, digits: str, plain: bool) -> bool:
         return True
     if words[-1] not in _SHORT_LABELS or not plain or len(digits) > 2:
         return False
-    # the text before the label word: only a subject makes it a verb
+    # the text before the label word, and before an adverb there: only a subject makes it a verb
     before = _LAST_WORD.sub("", head.rstrip(" .")).rstrip()
+    adverb = _LAST_WORD.search(before)
+    if adverb and adverb.group().casefold() in _ADVERBS:
+        before = before[: adverb.start()].rstrip()
+    if _CONTRACTED.search(before):
+        return False
     if not before[-1:].isalpha() or before.endswith(("'s", "’s")):
         return True
-    ws = _previous_words(before, 2)
-    if ws[-1] in _ADVERBS:
-        ws = ws[:-1]
-    if not ws:
-        return True
-    w = ws[-1]
+    w = _previous_words(before, 1)[0]
     plural = w.endswith("s") and not w.endswith(("ss", "us", "is")) and w not in _S_WORDS
     return not (w in _VERB_CONTEXT or plural)
 

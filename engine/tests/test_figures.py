@@ -407,3 +407,97 @@ def test_a_full_width_figure_is_shown_in_ascii():
         "2026",
         "2025",
     ]
+
+
+# CRL-261: the verb reading of "report", "source", "claim" and "figure" (CRL-222), widened where a
+# claim states a figure the check missed, and its known limits pinned
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        # a negated or contracted auxiliary is a subject's verb, as "did not" is
+        "They didn't report 12 deaths.",
+        "They don't report 12 deaths.",
+        "The ministry doesn't report 12 deaths.",
+        "They can't report 12 deaths.",
+        "They cannot report 12 deaths.",
+        "They won't report 12 deaths.",
+        "They wouldn’t report 12 deaths.",
+        "They'd report 12 deaths.",
+        "They'll report 12 deaths.",
+        # an adverb that is no adjective, between the subject and its verb
+        "They again report 12 deaths.",
+        "They already report 12 deaths.",
+        "They always report 12 deaths.",
+        "They usually report 12 deaths.",
+        "They both report 12 deaths.",
+        "They each report 12 deaths.",
+        "Officials jointly report 12 deaths.",
+        "Officials independently report 12 deaths.",
+        "Officials separately report 12 deaths.",
+        "Officials repeatedly claim 12 died.",
+        "Officials reportedly claim 12 died.",
+        "They didn't also report 12 deaths.",
+    ],
+)
+def test_a_verb_after_a_contraction_or_an_adverb_states_a_figure(claim):
+    src = text_source("src1", "It counted 9 deaths.")
+    assert _unmatched(_fact("c1", claim, "src1/u1"), sources=[src]) == {"c1": ["12"]}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # with no subject before them, the new adverbs leave a noun a label
+        "both report 3 and report 4 agree",
+        "each source 2 says so",
+        "again, source 2 says so",
+        "already in report 3",
+        # a possessive before the adverb is no subject
+        "the agencies' again report 3",
+        "the UN's already source 2",
+        # an adjective is no adverb: these stay labels ...
+        "the agencies' quarterly report 3",
+        "the agencies' first report 3",
+        "the agencies' only report 3",
+        # ... so a subject before one is no verb either (a known limit, below)
+        "They first report 12 deaths.",
+        "They only report 12 deaths.",
+        # known limit: an irregular plural is no subject, since "the police report 2 states" is a
+        # label; "people", "men" and "children" are read the same way
+        "Police report 12 deaths.",
+        "People report 12 deaths.",
+        "Men claim 40 died.",
+        "Children report 12 deaths.",
+    ],
+)
+def test_nouns_and_the_known_limits_of_the_verb_reading_state_no_figure(text):
+    assert _values(text) == []
+
+
+def test_known_limit_a_singular_in_s_before_a_label_reads_as_a_plural_subject():
+    # "news" ends in "s" and is on no list of the words that are no plural, so "news report 3"
+    # reads as a verb and its 3 as a figure, which the evidence must then hold
+    assert _values("the news report 3 says so") == ["3"]
+
+
+@pytest.mark.parametrize(
+    ("claim", "evidence", "unmatched"),
+    [
+        # known limit: a magnitude rounds to the digits it writes, so one digit rounds loosely:
+        # "1 million" is 1.4 million, while "10 million" is not 14 million
+        ("1 million people", "1.4 million people", {}),
+        ("1 million people", "1.6 million people", {"c1": ["1 million"]}),
+        # known limit: a value exactly half-way rounds to the even digit, so "10 million" is 10.5
+        # million and "11 million" is flagged against it, hedged or not
+        ("10 million people", "10.5 million people", {}),
+        ("11 million people", "10.5 million people", {"c1": ["11 million"]}),
+        ("about 11 million people", "10.5 million people", {"c1": ["11 million"]}),
+        ("12 million people", "12.5 million people", {}),
+        ("13 million people", "12.5 million people", {"c1": ["13 million"]}),
+    ],
+)
+def test_known_limits_of_magnitude_rounding(claim, evidence, unmatched):
+    src = text_source("src1", evidence)
+    assert _unmatched(_fact("c1", claim, "src1/u1"), sources=[src]) == unmatched
