@@ -71,8 +71,8 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
 - Loop: `iterations` (revisions performed), `max_iterations`.
 - Delivered: `report` — the final conveyed draft (the writer's when the conveyance was skipped)
   plus `metadata` (`run_id`, `pack_name`, `pack_hash`, `profile`, `iteration`, `status`,
-  `open_findings` ids, `degradations`: the stages it was delivered without, M11; absent in older
-  traces, read as empty; `prior_reports`, CRL-97, below; `marking`, CRL-169, below; `edits`, CRL-168, below).
+  `open_findings` ids, `degradations`: the stages it was delivered without, M11, and any model
+  server that cut its prompts, CRL-239, below; absent in older traces, read as empty; `prior_reports`, CRL-97, below; `marking`, CRL-169, below; `edits`, CRL-168, below).
 - Edits (CRL-168): on a check of an edited report, `report.metadata.edits` says who wrote each
   sentence. `sentences[]` lists the edited report's sentences in order, each with `text`,
   `origin` (`model`: as delivered; `analyst_edited`: the analyst rewrote a delivered sentence;
@@ -244,6 +244,13 @@ A run from the CRL-206 release on records `writer` version 10 and `auditor` vers
 `lexicon`, `value_statement` and `prior_reports` before `draft` and `cited_units`. The keys are the
 same; only their order and the prompt text differ from an older trace's.
 
+A run from the CRL-247 release on records `conveyor` version 6 in `prompt_versions`: the
+conveyor's prompt reads the same on every pass, and its payload lists `template`, `rules` and
+`tone` before `draft`, `findings` and `iteration`. Under `structured_output` `json_object` or
+`none`, every request's spelled-out schema ("Respond with one JSON object that matches this JSON
+Schema: ...") is at the end of the user message, after `INPUT_JSON`, where an older trace has it at
+the end of the system message.
+
 Renders number the sources in `sources[]` order and cite them by that number in superscript after
 each paragraph or item whose claims cite their units.
 
@@ -386,9 +393,41 @@ The writer's input carries those units like any other (`ref`, `text`, `locator`,
 writer read in full (units of digested sources the writer knew only from their digests stay
 exempt). The trace summary's `ranking` (`corelata trace`, the review screen's Process tab under
 "Passages chosen by <model>") holds the `ranking` output with `gate_units` and `writer_units`,
-the last completed gating and drafting stages' `ranked_units`. A run without a ranker, a check
-run and a discovery have no `ranking` stage, no `ranked_units` key and no `ranking` in the
-summary; their units are chosen by lexical overlap exactly as before.
+the last completed gating and drafting stages' `ranked_units`, each with `first_line` (CRL-233):
+the unit's first non-blank line, whitespace collapsed, cut at 160 characters with an ellipsis,
+absent when the unit is not found or blank. Only the summary has it, never a stage's output. A
+run without a ranker, a check run and a discovery have no `ranking` stage, no `ranked_units` key
+and no `ranking` in the summary; their units are chosen by lexical overlap exactly as before.
+
+## Prompts cut by the model server
+
+A model server whose context length is below the configured `context_window` (Ollama's default,
+a llama.cpp `-c` lower than configured) can read only part of a long prompt without an error and
+report the tokens it read (CRL-239). At delivery, every run (report, check and edited-report
+check) compares the UTF-8 size of each prompt its models answered with the prompt token count the
+server reported, per model and backend. A model is flagged on a plateau: two or more of its calls
+whose prompts are estimated at 2048 tokens or more (at 4 bytes a token) and whose counts sit
+within 5% of the model's largest count and under half their estimate (R-CRL239-1,
+`docs/m12-followups.md`). A count the server did not report, or reported as zero, is left out.
+Each flagged model adds one line at the end of `metadata.degradations`, cut to 200 characters
+with "…":
+
+`prompt cut by the model server: <model> counted ~<largest count> tokens on <n> prompts of <smallest estimate>+ tokens; raise the server's context length`
+
+The report is then `findings_open`, the line is listed under "Stages incomplete at delivery",
+and `corelata run` exits 3, as for any degradation. The prompt sizes are kept in the run's
+in-memory call log only (R-CRL239-2): `llm_calls[]` is unchanged, and a run that fails or is
+rejected at the gate carries no line.
+
+The line is a backstop, not a window check. Run prompts are sized at 2.5 bytes a token, so the
+largest is about 0.625 of the window in 4-byte estimates; a count under half of that needs a
+server window under about 0.31 of the configured one (`context_window` about 3.2 times too large,
+more with reply room). It therefore fires only at
+a mismatch of roughly 3.5x or more, and `corelata doctor`'s `model <key> context window` line is
+the check for a window about 2x too small. Four bytes a token over-estimates text in scripts that
+take more bytes a token (Cyrillic, Arabic, CJK): sources that are mostly in such a script can
+raise the line on a server that cut nothing, since digest chunks filled to one budget can count
+alike; `corelata doctor` settles it.
 
 ## Source coverage
 
@@ -401,10 +440,10 @@ model call.
 | `source_id` | the source |
 | `cited` | the refs of its units any claim of the delivered report cites, in document order |
 | `read` | `[{ref, score}]`: units a model read in full that no claim cites |
-| `not_read` | `[{ref, score, why}]`: units no model read in full; `why` is `summarised` (the source was digested and the writer knew the unit only from its digest) or `withheld` (the writer's `pipeline.writer_unit_budget_tokens` left it out) |
+| `not_read` | `[{ref, score, why}]`: units no model read in full; `why` is `summarised` (the writer of the delivered draft had the source's digest and knew the unit only from it) or `withheld` (that writer had the source in full and its `pipeline.writer_unit_budget_tokens` left the unit out). A source digested only after that draft was written (an overflow later in the run halves the budgets and digests again) keeps `withheld`: that writer never had its digest (CRL-220) |
 | `hidden` | units with `meta.hidden` (CRL-137), counted, never listed |
 | `suspect_uncited` | units with `meta.suspect` that no claim cites, counted, never listed (a cited suspect unit is in `cited`) |
-| `ordered_by` | `ranker` or `lexical` (the run's `ranking` method): `read` and `not_read` go highest `score` first, document order breaking a tie, `score` rounded to six decimals; `document`: no ranker, document order, no `score` key |
+| `ordered_by` | `ranker` or `lexical` (the run's `ranking` method): `read` and `not_read` go highest `score` first, document order breaking a tie, `score` rounded to six decimals; a unit the ranking did not score has no `score` key and goes after the scored ones (CRL-220; before it, such a unit read `0`); `document`: no ranker, document order, no `score` key |
 
 Each unit is in exactly one place, in this precedence: hidden, cited, suspect and not cited, read,
 not read. "Read" means read in full by the gate, the writer (any iteration), the auditor or the
@@ -420,7 +459,10 @@ The trace summary's `coverage` (`corelata trace`, the review screen's Sources ta
 per source: `passages` (cited + read + not read, so M in "N of M passages cited" leaves out hidden
 and uncited suspect units), `cited`, `read`, `not_read_summarised`, `not_read_withheld`, `hidden`,
 `suspect_uncited` and `ordered_by`; `GET /api/runs/{id}/sources/{source_id}/passages` serves the
-lists a page at a time with each unit's text. A check (its `rendering` output is still only
+lists a page at a time with each unit's text. The database counts the lists for
+`GET /api/runs/{id}/trace` and cuts the page for the passages route, and `GET /api/runs/{id}` (the
+run's progress and its events) lists the stages without the `coverage` key (CRL-219), so no API
+read decodes a whole list; `trace.json` keeps it. A check (its `rendering` output is still only
 `{status}`), a run that delivered no report and every trace before CRL-213 have no `coverage` key
 and no `coverage` in the summary.
 

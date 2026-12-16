@@ -63,7 +63,7 @@
             <p class="lede">Short answers on running Corelata offline: internet access, supported model servers, the demo, checking a release, source formats, standards packs and upgrades.</p>
 <h2 id="common-questions">Common questions</h2>
 <p>Short answers, each from the section it names.</p>
-<p><strong>Does Corelata need internet access?</strong> No, not at install and not at run time. The whole stack runs on one Linux host under Docker, and the only servers it talks to are your own OpenAI-compatible model servers (sections 1 and 2).</p>
+<p><strong>Does Corelata need internet access?</strong> No, not at install and not at run time. The whole stack runs on one Linux host under Docker or Podman, and the only servers it talks to are your own OpenAI-compatible model servers (sections 1 and 2).</p>
 <p><strong>Which model servers does it work with?</strong> Anything that exposes an OpenAI-compatible <code>/v1</code> API: vLLM, Ollama, TGI, a llama.cpp server or LM Studio, on the same host or elsewhere on your network (<a href="/docs/install/#requirements">section 2</a>). Each role can use a different model ("<a href="/docs/model-servers/#models-and-roles">Models and roles</a>").</p>
 <p><strong>Can I try it without a model server?</strong> Yes. The demo uses a synthetic model that answers every request with a placeholder, so its reports are structurally complete but say nothing true (<a href="/docs/quickstart/#try-it-first-demo">section 4</a>).</p>
 <p><strong>How do I check the files I carried in?</strong> Check the checksums with <code>sha256sum -c</code>, and the signed build provenance with <code>gh attestation verify</code>, before you carry the files in or, with the saved attestation and trusted root, inside the air gap ("<a href="/docs/install/#verify-the-release">Verify the release</a>", "<a href="/docs/air-gapped-install/#carry-it-across-the-air-gap">Carry it across the air gap</a>").</p>
@@ -73,7 +73,7 @@
 <p><strong>Can a source steer the model?</strong> Every prompt tells the model that source text is data, hidden text is kept out of the models, and visible text that reads as an instruction to an AI is flagged ("<a href="/docs/source-formats/#instructions-in-sources">Instructions in sources</a>").</p>
 <p><strong>What standard is a report held to?</strong> The base pack's ICD 203 and ICD 206 rules. <code>config/packs/</code> is yours to change, and a team profile adapts a pack without editing it ("<a href="/docs/standards-packs/#standards-packs">Standards packs</a>").</p>
 <p><strong>What does a report export as?</strong> DOCX, PDF (PDF/UA-1 and PDF/A-2a), HTML, Markdown and a JSON trace (<a href="/docs/#what-corelata-is">section 1</a>).</p>
-<p><strong>What happens to my data on an upgrade?</strong> It stays in the two Docker volumes. <code>migrate</code> upgrades the database schema before the API and the worker start, and your packs are untouched. Take a backup first: migrations only go forward (<a href="/docs/air-gapped-install/#upgrades">section 10</a>).</p>
+<p><strong>What happens to my data on an upgrade?</strong> It stays in the two volumes (Docker's or Podman's). <code>migrate</code> upgrades the database schema before the API and the worker start, and your packs are untouched. Take a backup first: migrations only go forward (<a href="/docs/air-gapped-install/#upgrades">section 10</a>).</p>
 <p><strong>Who can use it?</strong> With <code>auth: { mode: none }</code>, the default, anyone who can reach the port. For a team, put a reverse proxy in front that signs people in and passes the user name in a header (section 6).</p>
 <div class="note">
 <p>These pages are the user sections of the Corelata operator guide. The whole guide, <code>operator-guide.md</code>, ships in every release bundle, so it is on the host even where this site cannot be reached; a section named here without a link is in it. The guide's source is in the <a href="https://github.com/Bonham-Technologies/corelata">Corelata repository</a>.</p>
@@ -100,6 +100,12 @@
       <div class="wrap">
         <p>© 2026 <a href="https://bonham.tech/">Bonham Technologies, LLC</a></p>
         <p><a href="/">corelata.tech</a> · <a href="/docs/">Docs</a></p>
+        <p class="site-footer-more">
+          More from Bonham Technologies: <a href="https://unvarnish.tech/">Unvarnish</a> ·
+          <a href="https://coglossa.tech/">Coglossa</a> ·
+          <a href="https://escapesuite.tech/">ESCAPE Suite</a> ·
+          <a href="https://bonham.tech/">bonham.tech</a>
+        </p>
       </div>
     </footer>
   </body>

@@ -260,6 +260,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="report a context window of N tokens on /models, as vLLM does (max_model_len)",
     )
+    fake.add_argument(
+        "--cap-prompt-tokens",
+        type=int,
+        metavar="TOKENS",
+        help="report at most TOKENS prompt tokens for every request but the window probe, as a "
+        "server that cuts a longer prompt without an error does; a run then says the prompt "
+        "was cut (CRL-239)",
+    )
     bench = sub.add_parser(
         "bench", help="play the scenario set against the configured models and report agreement"
     )
@@ -956,6 +964,7 @@ def _fake_openai(args: argparse.Namespace) -> int:
         chunk_chars=args.chunk_chars,
         truncate_at=args.truncate_at,
         reported_window=args.max_model_len,
+        cap_prompt_tokens=args.cap_prompt_tokens,
     )
     print(f"fake OpenAI-compatible server at {server.base_url} (Ctrl+C to stop)", flush=True)
     try:

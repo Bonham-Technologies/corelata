@@ -106,8 +106,16 @@ async def test_retryable_statuses_are_transient(status):
         await backend.chat(_req())
 
 
-async def test_context_overflow_is_detected():
-    msg = {"error": {"message": "This model's maximum context length is 8192 tokens"}}
+@pytest.mark.parametrize(
+    "message",
+    [
+        "This model's maximum context length is 8192 tokens",
+        # CRL-240: llama.cpp's wording, which a run now also takes for an overflow
+        "the request exceeds the available context size, try increasing it",
+    ],
+)
+async def test_context_overflow_is_detected(message):
+    msg = {"error": {"message": message}}
     backend = _backend(lambda r: httpx.Response(400, json=msg))
     with pytest.raises(ContextOverflowError):
         await backend.chat(_req())

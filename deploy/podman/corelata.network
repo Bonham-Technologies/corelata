@@ -1,0 +1,5 @@
+# Corelata's network (CRL-215). install.sh renders the templates in the bundle's podman/
+# directory into the Quadlet directory; edit a template, not the rendered copy, then run
+# ./install.sh --units-only. The containers find each other by name on it: postgres, api.
+[Network]
+NetworkName=corelata

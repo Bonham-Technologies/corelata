@@ -147,6 +147,7 @@ on any of these:
   characters or more, or without "Corelata" and "ICD 203"; a meta description outside 150 to 160
   characters, or without "ICD 203" and "air-gapped"; or a first sentence under the `<h1>` without
   "ICD 203";
+- a sample page (`sample/index.html`) whose meta description is outside 150 to 160 characters;
 - a request that leaves the site, a Content-Security-Policy violation, a console error or an
   HTTP error;
 - an axe violation (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) or sideways scrolling, on every
@@ -172,6 +173,11 @@ on any of these:
   or that the sitemap does not list;
 - two pages with the same title or the same meta description, or a page whose main nav or
   footer does not link to `/docs/`;
+- a page whose footer has no "More from Bonham Technologies" row linking exactly
+  https://unvarnish.tech/, https://coglossa.tech/, https://escapesuite.tech/ and
+  https://bonham.tech/ in that order (`SIBLINGS`; the footer links no other off-site address), a
+  home page whose first "Coglossa" is not a link to https://coglossa.tech/, or any page, the
+  verbatim export included, that names or links Utah Neat;
 - a sitemap that is not one `<urlset>` of `<url><loc>` entries, an entry without a page or for a
   `noindex` path, or a `<lastmod>` (there is no build step to keep one current);
 - an icon out of date with the mark (the mark's or an icon's hash differs from

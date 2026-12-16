@@ -90,3 +90,18 @@ def test_main_mounts_the_web_dir(write_config, no_server, tmp_path):
     assert main_module.main(["--config", str(write_config()), "--web-dir", str(web)]) == 0
     [(app, _)] = no_server
     assert any(getattr(r, "path", "") == "/{path:path}" for r in app.routes)
+
+
+def test_main_checks_the_audit_file_sink_before_serving(write_config, no_server, tmp_path, capsys):
+    """CRL-216: a file sink that cannot be appended to stops the API before it serves."""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory")
+    path = write_config(audit={"sink": "file", "path": str(blocker / "events.jsonl")})
+    assert main_module.main(["--config", str(path)]) == 1
+    assert "error: audit.path: cannot append to" in capsys.readouterr().err and no_server == []
+    sink = tmp_path / "audit" / "events.jsonl"
+    path = write_config(audit={"sink": "file", "path": str(sink)})
+    assert main_module.main(["--config", str(path)]) == 0
+    assert sink.read_bytes() == b""  # created, nothing written yet
+    path = write_config(audit={"sink": "file", "events": False, "path": str(blocker / "x")})
+    assert main_module.main(["--config", str(path)]) == 0  # off: never checked
