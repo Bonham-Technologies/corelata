@@ -14,7 +14,7 @@ them in `public/assets/fonts/`.
 | `public/sample/files/`         | a run's exports, copied verbatim: `report.html`, `report.md`, `report.docx`, `trace.json`                                                  |
 | `public/docs/`                 | the docs pages, generated from `docs/operator-guide.md` by `tools/build-docs.mjs` and committed: never edit them by hand                   |
 | `docs.json`                    | the docs manifest: each page's slug, nav label, `<h1>`, title, meta description and the guide sections it holds                            |
-| `vercel.json`                  | the Vercel project config: headers, CSP, `ignoreCommand`                                                                                   |
+| `vercel.json`                  | the Vercel project config: headers, CSP, `trailingSlash`, `ignoreCommand`                                                                  |
 | `check.mjs`                    | the site check (below)                                                                                                                     |
 | `tools/record-walkthrough.mjs` | records the walkthrough against a local dev stack                                                                                          |
 | `tools/og.html`                | the Open Graph card that `public/og.png` is rendered from                                                                                  |
@@ -137,11 +137,17 @@ on any of these:
   reference that does not resolve;
 - a page without `lang`, `<title>`, a meta description, a canonical URL on https://corelata.tech/
   or exactly one `<h1>` (the verbatim export `sample/files/report.html` needs only `lang`, a
-  title and a canonical tag, the one line added to the copy);
+  title and a canonical tag, the one line added to the copy); `404.html` instead must have no
+  canonical and keep `noindex`, because it answers every unknown path and has no URL of its own;
+- an internal link to an extensionless path without its trailing slash (it would go through the
+  redirect below), or a local server that does not answer `/sample` with exactly one 308 to
+  `/sample/` (query string kept), `/no-such-page` with one 308 and then the 404 page, and
+  `/sample/files/report.html` and `/404.html` with no redirect;
 - a home page whose search copy would be cut or miss what buyers search for: a `<title>` of 60
   characters or more, or without "Corelata" and "ICD 203"; a meta description outside 150 to 160
   characters, or without "ICD 203" and "air-gapped"; or a first sentence under the `<h1>` without
   "ICD 203";
+- a sample page (`sample/index.html`) whose meta description is outside 150 to 160 characters;
 - a request that leaves the site, a Content-Security-Policy violation, a console error or an
   HTTP error;
 - an axe violation (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) or sideways scrolling, on every
@@ -167,6 +173,11 @@ on any of these:
   or that the sitemap does not list;
 - two pages with the same title or the same meta description, or a page whose main nav or
   footer does not link to `/docs/`;
+- a page whose footer has no "More from Bonham Technologies" row linking exactly
+  https://unvarnish.tech/, https://coglossa.tech/, https://escapesuite.tech/ and
+  https://bonham.tech/ in that order (`SIBLINGS`; the footer links no other off-site address), a
+  home page whose first "Coglossa" is not a link to https://coglossa.tech/, or any page, the
+  verbatim export included, that names or links Utah Neat;
 - a sitemap that is not one `<urlset>` of `<url><loc>` entries, an entry without a page or for a
   `noindex` path, or a `<lastmod>` (there is no build step to keep one current);
 - an icon out of date with the mark (the mark's or an icon's hash differs from
@@ -175,8 +186,8 @@ on any of these:
   links, or a header lockup without exactly one `aria-hidden` mark or whose text is not
   "CORELATA by Bonham Technologies";
 - `robots.txt` without the sitemap, an `og.png` that is not 1200x630, `public/` over 6 MB, or a
-  `vercel.json` without the security headers, a `frame-ancestors 'none'` CSP on every page or the
-  `ignoreCommand`.
+  `vercel.json` without the security headers, a `frame-ancestors 'none'` CSP on every page,
+  `trailingSlash: true` or the `ignoreCommand`.
 
 It uses `/opt/pw-browsers/chromium` when it exists (cloud sessions), otherwise `CHROMIUM_PATH` or
 Playwright's own browser. CI runs it as the `site` job on every pull request and every push to
@@ -189,6 +200,12 @@ build and install command and serves `public/`. `ignoreCommand` is
 `git diff --quiet HEAD^ HEAD -- .`, run in `site/`, so a push to `main` that does not change
 `site/` skips the deploy (exit 0 skips, exit 1 builds; a first deploy with no parent commit
 builds). The project needs no environment variables and no secrets.
+
+`trailingSlash: true` (CRL-199) answers every path whose last segment has no file extension and
+no trailing slash (`/sample`, `/docs/install`, an unknown `/x`) with a 308 to the slash form, so
+each page has one URL: the one its canonical and the sitemap name. Paths with an extension
+(`/404.html`, `/assets/site.css`, the exports) are served as they are. The check's local server
+applies the same rule before it looks for a file.
 
 Headers on every response: HSTS (two years, subdomains), `nosniff`, a strict referrer policy, a
 Permissions-Policy that turns off every device API (fullscreen stays allowed for the video),

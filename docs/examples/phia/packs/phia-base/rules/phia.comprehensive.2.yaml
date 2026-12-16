@@ -1,0 +1,16 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.comprehensive.2
+title: "Comprehensive: assessment base"
+source: "PHIA Common Analytical Standards (2025), Comprehensive"
+text: >
+  Where appropriate, analysts must include a description of the strengths and weaknesses of the
+  overall intelligence base in confidence statements or an “assessment base”.
+severity: major
+checkability: verifiable
+applies_to: [writer, auditor]
+evidence_required: >
+  The source summary describes the strengths and weaknesses of the source base as a whole. A
+  report without a source_summary section may give this description in its scope note or
+  sources section.
+route_to: writer

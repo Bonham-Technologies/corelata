@@ -894,6 +894,11 @@ figcaption {
   color: var(--ink-primary);
 }
 
+/* "More from Bonham Technologies": a row of its own under the footer's two lines (CRL-202) */
+.site-footer .site-footer-more {
+  flex-basis: 100%;
+}
+
 .not-found {
   min-height: 60vh;
   padding: 120px 0;
