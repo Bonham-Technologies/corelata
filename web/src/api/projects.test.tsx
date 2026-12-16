@@ -62,9 +62,16 @@ it("creates a project and refreshes the list", async () => {
     }),
   );
   const { result } = renderHook(() => useCreateProject(), { wrapper });
-  result.current.mutate("Black Sea");
+  result.current.mutate({ name: "Black Sea" });
   await waitFor(() => expect(result.current.data).toEqual(project));
   expect(posted).toEqual({ name: "Black Sea" });
+  // CRL-253: groups go only when some are named
+  result.current.mutate({ name: "Black Sea", groups: [] });
+  await waitFor(() => expect(result.current.submittedAt).toBeGreaterThan(0));
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  expect(posted).toEqual({ name: "Black Sea" });
+  result.current.mutate({ name: "Baltic", groups: ["red"] });
+  await waitFor(() => expect(posted).toEqual({ name: "Baltic", groups: ["red"] }));
 });
 
 it("uploads a file as multipart with its kind", async () => {

@@ -68,7 +68,7 @@ def test_the_m18_fields_are_described():
         "ProjectView": ["last_activity_at", "reports_writing", "reports_to_review", "latest_run"],
         "RunSummary": ["review_decision", "review_child_state"],
         "LatestRun": ["state", "status", "decision", "child_state"],
-        "SystemInfo": ["logout_url"],
+        "SystemInfo": ["logout_url", "project_groups"],
     }
     for model, fields in expected.items():
         for field in fields:
