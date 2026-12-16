@@ -38,8 +38,9 @@ class NoticeCode(StrEnum):
     """What an upload's file held that was not read (CRL-182)."""
 
     FORMULA_WITHOUT_VALUE = "formula_without_value"  # an XLSX formula cell with no saved value
-    ATTACHMENTS_NOT_READ = "attachments_not_read"  # an EML's attached files
-    PARTS_NOT_READ = "parts_not_read"  # an EML's pictures and other parts with nothing to read
+    ATTACHMENTS_NOT_READ = "attachments_not_read"  # an EML's or MSG's attached files
+    # an EML's pictures and other parts with nothing to read; an MSG's inline pictures
+    PARTS_NOT_READ = "parts_not_read"
     UNREADABLE_CHARACTERS = "unreadable_characters"  # an EML text no charset could read (CRL-229)
     # CRL-208: a DOCX's or PPTX's pictures, charts, SmartArt, embedded objects, video and audio
     OBJECTS_NOT_READ = "objects_not_read"
