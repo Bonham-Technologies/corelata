@@ -28,6 +28,11 @@
 - The hosted demo's docs (deploy/hosted/README.md and hosted.yml's comments) name no required
   reviewer and no wait for the owner's approval, since deploys run unattended; the README gives
   the demo's address, its `CORELATA_SITE_URL` variable and the Modal proxy-token step (CRL-241).
+- The airgap job installs the bundle under Docker, then the same bundle under Podman (CRL-215),
+  and an empty bundle path fails that step instead of letting the Podman test build its own.
+- No test script under deploy/tests that sets `pipefail` pipes into `grep -q`: grep stops reading
+  at its first match, the writer can then die of SIGPIPE, and pipefail turns that match into a
+  failure on long output. Such a check greps a file or a here-string instead (CRL-257).
 
 Reads the workflow files as text, so it needs nothing beyond Python's standard library."""
 
@@ -39,6 +44,13 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 CHECKED = ("ci.yml", "hosted.yml", "release.yml")
 BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
 MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
+TEST_SCRIPTS = Path(__file__).resolve().parent
+# A pipe (`|` or `|&`, not `||`) into grep, with the option words that follow it.
+PIPE_INTO_GREP = re.compile(r"(?<!\|)\|(?!\|)&?\s*grep((?:\s+-\S+)*)")
+# Quoted strings and comments, blanked before looking for a pipe, so a die message or a
+# comment that names `| grep -q` is not one.
+SHELL_STRING_OR_COMMENT = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|(?:^|(?<=\s))#.*")
+SETS_PIPEFAIL = re.compile(r"\s*set\s[^#]*-\w*o\s+pipefail\b")
 GUIDE = Path(__file__).resolve().parents[2] / "docs" / "operator-guide.md"
 HOSTED_README = Path(__file__).resolve().parents[1] / "hosted" / "README.md"
 # What the hosted docs must not claim, and what the README must name (CRL-241).
@@ -246,7 +258,21 @@ def check(name: str) -> list[str]:
         errors += check_pdf_validation(lines)
         errors += check_pdf_libraries(lines)
         errors += check_apt_sources(lines)
+        errors += check_airgap_engines(lines)
     return errors
+
+
+def check_airgap_engines(lines: list[str]) -> list[str]:
+    code = [re.sub(r"(^|\s)#.*", "", line) for line in jobs(lines).get("airgap", [])]
+    docker = next((i for i, line in enumerate(code) if re.search(r"make airgap-test\b", line)), None)
+    podman = next((i for i, line in enumerate(code) if "make airgap-podman-test" in line), None)
+    if docker is None or podman is None or podman < docker:
+        return ["ci.yml: the airgap job must run `make airgap-test`, then `make airgap-podman-test` (CRL-215)"]
+    if "AIRGAP_KEEP_BUNDLE=" not in code[docker] or "BUNDLE=" not in code[podman]:
+        return ["ci.yml: the Podman air-gap test must reuse the bundle airgap-test kept (CRL-215)"]
+    if not any('test -n "$BUNDLE"' in line for line in code[docker + 1 : podman]):
+        return ['ci.yml: the Podman air-gap step must fail on an empty bundle path (`test -n "$BUNDLE"`) (CRL-215)']
+    return []
 
 
 def check_pdf_validation(lines: list[str]) -> list[str]:
@@ -340,8 +366,35 @@ def check_hosted_docs(lines: list[str]) -> list[str]:
     return errors
 
 
+def pipes_into_quiet_grep(line: str) -> bool:
+    """Whether a shell line pipes into `grep -q`, `-iq`, `-i -q` or `--quiet`/`--silent`."""
+    code = SHELL_STRING_OR_COMMENT.sub("''", line)
+    for match in PIPE_INTO_GREP.finditer(code):
+        for word in match.group(1).split():
+            if word in ("--quiet", "--silent") or (word[1:2] != "-" and "q" in word[1:]):
+                return True
+    return False
+
+
+def check_script_pipes(scripts: list[Path]) -> list[str]:
+    """Name each line of a `pipefail` script that pipes into `grep -q` (CRL-257)."""
+    errors = []
+    for script in scripts:
+        lines = script.read_text().splitlines()
+        if not any(SETS_PIPEFAIL.match(line) for line in lines):
+            continue
+        for number, line in enumerate(lines, 1):
+            if pipes_into_quiet_grep(line):
+                errors.append(
+                    f"deploy/tests/{script.name}:{number} pipes into grep -q under pipefail; "
+                    "grep a file or a here-string instead"
+                )
+    return errors
+
+
 def main() -> None:
     errors = [e for name in CHECKED for e in check(name)]
+    errors += check_script_pipes(sorted(TEST_SCRIPTS.glob("*.sh")))
     for e in errors:
         print(f"check_workflows: {e}", file=sys.stderr)
     if errors:
