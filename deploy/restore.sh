@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Restore a backup made by backup.sh (operator guide, "Restore"). It REPLACES all of Corelata's
-# data with the backup's. Run it from the install directory, with Docker Compose or Podman as
+# data with the backup's, except the access audit's audit/ directory on the files volume, which it
+# keeps as it is. Run it from the install directory, with Docker Compose or Podman as
 # install.sh recorded in .engine; on rootless Podman, as the user the units run as (CRL-215).
 # Usage: ./restore.sh [--yes] DB_DUMP FILES_ARCHIVE
 set -euo pipefail
@@ -73,7 +74,7 @@ psql_err=""
 
 if ! $yes; then
   [ -t 0 ] || die "this needs a terminal to confirm; add --yes to restore without asking"
-  read -r -p "This replaces all Corelata data with the backup. Type 'restore' to go on: " answer
+  read -r -p "This replaces all Corelata data with the backup (audit/ on the files volume is kept as it is). Type 'restore' to go on: " answer
   [ "$answer" = restore ] || die "nothing was restored"
 fi
 
@@ -89,9 +90,17 @@ db_exec sh -c 'set -o pipefail
     pg_restore --no-owner -f - && echo "COMMIT;"
   } | psql -X -q -v ON_ERROR_STOP=1 -U corelata -d corelata' <"$db" >/dev/null \
   || die "the database restore failed and was rolled back; Corelata is being restarted with the data as it was before the restore"
+# The files volume is emptied and refilled, except audit/, where `audit.sink: file` writes the
+# access audit by default: it is neither deleted nor overwritten by the archive's copy, so events
+# logged since the backup survive (a live volume without audit/ gets none either). find uses
+# `! -path`, not -prune: -delete implies -depth, where -prune does nothing. --anchored must stay
+# before both --exclude options: GNU tar applies it only to the patterns after it, and anchored,
+# they match only the top-level audit, so a stored file under, say, runs/.../audit is restored.
+# ./audit matches backup.sh's member names, audit those of an archive made without the ./ prefix.
 rc=0
 files_run sh \
-  -c 'find /data/files -mindepth 1 -delete || exit 3; tar -C /data/files -xzf - || exit 4' <"$archive" || rc=$?
+  -c 'find /data/files -mindepth 1 ! -path /data/files/audit ! -path "/data/files/audit/*" -delete || exit 3
+    tar -C /data/files --anchored --exclude=./audit --exclude=audit -xzf - || exit 4' <"$archive" || rc=$?
 case $rc in
   0) ;;
   3) die "the old files could not be cleared, so the stored files may be partly removed; the database is restored; run ./restore.sh again" ;;
@@ -100,3 +109,4 @@ esac
 stopped=false
 start_all --wait >/dev/null || die "Corelata did not become healthy after the restore; see $(logs_text)"
 echo "Restored $db and $archive"
+echo "The access audit in audit/ on the files volume was left as it was; the backup's copy stays in $archive"

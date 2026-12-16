@@ -20,7 +20,13 @@ case "$*" in
     printf '%s\n' ${STUB_SCHEMAS:-} ;;
   *"compose stop api worker"*) exit "${STUB_STOP_RC:-0}" ;;
   *"pg_restore -l"*) [ -z "${STUB_BAD_DUMP:-}" ] || exit 1 ;;
-  *"--entrypoint sh"*) exit "${STUB_FILES_RC:-0}" ;;
+  *"--entrypoint sh"*)
+    [ -z "${STUB_FILES_RC:-}" ] || exit "$STUB_FILES_RC"
+    # with STUB_FILES_ROOT, run the container's script for real on that directory, the archive on stdin
+    if [ -n "${STUB_FILES_ROOT:-}" ]; then
+      script=${*: -1}
+      exec sh -c "${script//\/data\/files/$STUB_FILES_ROOT}"
+    fi ;;
   *"exec -T postgres sh -c"*)
     # the first command after the services were stopped
     [ -z "${STUB_DB_SIGNAL:-}" ] || kill -"$STUB_DB_SIGNAL" 0
@@ -166,6 +172,61 @@ steps=$(sed -n -e 's/^compose stop api worker.*/stop/p' -e 's/^compose exec -T p
 [ "$(grep -c "^compose exec -T postgres sh -c" "$work/log")" = 1 ] || fail "ordering: the database restore ran more than once"
 echo "ok - stop, database, files, up happen once and in that order"
 
+# The files step for real, on a directory standing in for the files volume (CRL-252): the access
+# audit's audit/ is neither deleted nor overwritten; everything else is replaced by the archive.
+gnu_tar=false
+if grep -q "GNU tar" <<<"$(tar --version 2>/dev/null | head -n1)"; then gnu_tar=true; fi
+if ! $gnu_tar; then
+  echo "skip - the files-step cases need GNU tar (the image's tar); this tar is: $(tar --version 2>&1 | head -n1)"
+else
+  vol="$work/vol"
+  live_volume() {  # a files volume with an audit file newer than the backup's, and stale files
+    rm -rf "$vol" && mkdir -p "$vol/audit/nested" "$vol/audit2" "$vol/runs/r1"
+    printf '{"event":"older"}\n{"event":"newer"}\n' >"$vol/audit/events.jsonl"
+    echo kept >"$vol/audit/nested/f"
+    echo stale >"$vol/stale.txt"
+    echo stale >"$vol/.hidden"
+    echo stale >"$vol/audit2/stale"
+    echo stale >"$vol/runs/r1/old"
+    cp -R "$vol/audit" "$work/audit.before"
+  }
+  # the backup: what backup.sh archives, an older audit file included
+  rm -rf "$work/bk" && mkdir -p "$work/bk/audit" "$work/bk/audit2" "$work/bk/runs/r1" "$work/bk/runs/audit"
+  echo '{"event":"older"}' >"$work/bk/audit/events.jsonl"
+  echo restored >"$work/bk/a.txt"
+  echo restored >"$work/bk/audit2/f"
+  echo restored >"$work/bk/runs/r1/x"
+  echo restored >"$work/bk/runs/audit/events.jsonl"
+  tar -czf "$work/bk-dot.tar.gz" -C "$work/bk" .  # members ./audit/..., as backup.sh writes them
+  (cd "$work/bk" && tar -czf "$work/bk-plain.tar.gz" audit audit2 a.txt runs)  # members audit/..., no ./
+
+  for archive in bk-dot bk-plain; do
+    rm -rf "$work/audit.before" && live_volume
+    STUB_FILES_ROOT="$vol" restore "$work/db.dump" "$work/$archive.tar.gz" || fail "$archive: $(cat "$work/out")"
+    diff -r "$work/audit.before" "$vol/audit" >/dev/null || fail "$archive: audit/ changed: $(diff -r "$work/audit.before" "$vol/audit")"
+    for f in stale.txt .hidden audit2/stale runs/r1/old; do
+      [ ! -e "$vol/$f" ] || fail "$archive: the stale $f survived the restore"
+    done
+    for f in a.txt audit2/f runs/r1/x; do
+      [ "$(cat "$vol/$f" 2>/dev/null)" = restored ] || fail "$archive: $f was not restored"
+    done
+    echo "ok - $archive: audit/ is kept byte for byte, stale files go, the archive's other files come back"
+    [ "$(cat "$vol/runs/audit/events.jsonl" 2>/dev/null)" = restored ] || fail "$archive: a stored runs/audit was not restored"
+    echo "ok - $archive: only the top-level audit/ is kept; a stored runs/audit is restored"
+    grep -q "audit/ on the files volume was left as it was" "$work/out" || fail "$archive: no line about audit/: $(cat "$work/out")"
+    grep -q "the backup's copy stays in .*$archive.tar.gz" "$work/out" || fail "$archive: the archive's copy is not named: $(cat "$work/out")"
+    [ "$(tail -n1 "$work/out")" = "$(grep "audit/ on the files volume" "$work/out")" ] || fail "$archive: the audit line is not last: $(cat "$work/out")"
+    echo "ok - $archive: restore.sh ends by saying audit/ was kept and the backup's copy stays in the archive"
+  done
+
+  rm -rf "$vol" && mkdir -p "$vol" && echo stale >"$vol/stale.txt"
+  STUB_FILES_ROOT="$vol" restore "$work/db.dump" "$work/bk-dot.tar.gz" || fail "no live audit: $(cat "$work/out")"
+  [ ! -e "$vol/audit" ] || fail "no live audit: the archive's audit/ was created: $(ls -R "$vol/audit")"
+  [ "$(cat "$vol/a.txt" 2>/dev/null)" = restored ] || fail "no live audit: a.txt was not restored"
+  [ ! -e "$vol/stale.txt" ] || fail "no live audit: the stale file survived"
+  echo "ok - with no live audit/, the archive's copy is not restored"
+fi
+
 # --- Podman (CRL-215) ---------------------------------------------------------------------
 # An install directory whose .engine says podman, with stubs for podman and systemctl that
 # record their calls in the same log; rootless whoever runs the test.
@@ -177,7 +238,13 @@ case "$*" in
   *"pg_namespace"*) printf '%s\n' ${STUB_SCHEMAS:-} ;;
   *"pg_dump"*) echo dump ;;
   *"--entrypoint tar"*) [ -n "${STUB_FILES_RC:-}" ] && exit "$STUB_FILES_RC"; tar -czf - -C "$STUB_EMPTY" . ;;
-  *"--entrypoint sh"*) cat >/dev/null; exit "${STUB_FILES_RC:-0}" ;;
+  *"--entrypoint sh"*)
+    # with STUB_FILES_ROOT, as the docker stub: the container's script for real on that directory
+    if [ -n "${STUB_FILES_ROOT:-}" ]; then
+      script=${*: -1}
+      exec sh -c "${script//\/data\/files/$STUB_FILES_ROOT}"
+    fi
+    cat >/dev/null; exit "${STUB_FILES_RC:-0}" ;;
   *"exec -i corelata-postgres sh -c"*) cat >/dev/null; exit "${STUB_DB_RC:-0}" ;;
   *"healthcheck run"*) exit "${STUB_HEALTH_RC:-0}" ;;
 esac
@@ -235,6 +302,17 @@ if STUB_STOP_RC=1 prestore "$work/db.dump" "$work/files.tar.gz"; then fail "podm
 grep -q "^error: could not stop Corelata; nothing was changed" "$work/out" || fail "podman stop fail: $(cat "$work/out")"
 ! grep -q "DROP SCHEMA" "$work/log" || fail "podman stop fail: the database was touched"
 echo "ok - a Podman stop failure changes nothing"
+
+# the files step for real under Podman too (CRL-252): the same script through files_run
+if $gnu_tar; then
+  rm -rf "$work/audit.before" && live_volume
+  STUB_FILES_ROOT="$vol" prestore "$work/db.dump" "$work/bk-dot.tar.gz" || fail "podman audit: $(cat "$work/out")"
+  diff -r "$work/audit.before" "$vol/audit" >/dev/null || fail "podman audit: audit/ changed: $(diff -r "$work/audit.before" "$vol/audit")"
+  [ ! -e "$vol/stale.txt" ] || fail "podman audit: the stale stale.txt survived the restore"
+  [ "$(cat "$vol/a.txt" 2>/dev/null)" = restored ] || fail "podman audit: a.txt was not restored"
+  [ "$(cat "$vol/runs/audit/events.jsonl" 2>/dev/null)" = restored ] || fail "podman audit: a stored runs/audit was not restored"
+  echo "ok - a Podman restore keeps audit/ and restores the archive's other files"
+fi
 
 # backup.sh under Podman
 : >"$work/log"
