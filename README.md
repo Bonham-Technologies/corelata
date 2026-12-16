@@ -25,6 +25,7 @@ Corelata reads these source files (by file extension):
 - Spreadsheets and data: Excel `.xlsx`, `.csv`, `.json`
 - Web and email: HTML `.html` `.htm` `.xhtml`, saved email `.eml`, Outlook message `.msg`
 - Text: plain text `.txt`, Markdown `.md` `.markdown`
+- Transcripts: WebVTT `.vtt`, SubRip `.srt` (one passage per cue, cited by its time)
 <!-- /source-formats -->
 
 Older Office files (`.doc`, `.xls`, `.ppt`, `.rtf`) are refused with a note on what to save them as.

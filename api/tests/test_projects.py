@@ -321,6 +321,31 @@ async def test_uploads_of_xlsx_pptx_and_eml(api):
     assert [s["format"] for s in listed] == ["xlsx", "pptx", "eml"]
 
 
+async def test_uploads_of_vtt_and_srt_transcripts(api):
+    """CRL-151: a WebVTT and a SubRip transcript upload answer 201, one unit per cue located by
+    its start and end, a voice tag's speaker kept in the text; a malformed one answers 422."""
+    project = await _project(api)
+    vtt = b"WEBVTT\n\n00:01:12.000 --> 00:01:15.500\n<v Harbour Master>Arrivals rose.\n"
+    srt = b"1\r\n00:00:01,000 --> 00:00:04,000\r\n<i>Grain and coal.</i>\r\n"
+    expected = {
+        "interview.vtt": (vtt, "vtt", ("00:01:12\u201300:01:15", "Harbour Master: Arrivals rose.")),
+        "call.srt": (srt, "srt", ("00:00:01\u201300:00:04", "Grain and coal.")),
+    }
+    for name, (data, fmt, unit) in expected.items():
+        response = await _upload(api, project["id"], name, data)
+        assert response.status_code == 201, (name, response.text)
+        [source] = response.json()
+        assert (source["name"], source["format"], source["units"]) == (name, fmt, 1)
+        async with api.db.session() as s:
+            row = await s.scalar(
+                select(SourceUnitRow).where(SourceUnitRow.source_id == uuid.UUID(source["id"]))
+            )
+        assert (row.locator, row.text) == unit
+    response = await _upload(api, project["id"], "bad.srt", b"1\nHello.\n")
+    assert response.status_code == 422
+    assert "bad.srt is not a readable SubRip file (line 1: no cue timing)" in response.text
+
+
 # An encrypted Office file is not a zip: Office wraps it in a compound file (CFB) container,
 # which begins with this signature.
 _CFB_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"

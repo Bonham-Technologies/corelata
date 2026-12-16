@@ -1,0 +1,135 @@
+"""Ready-made transcripts (CRL-151): WebVTT (`.vtt`) and SubRip (`.srt`) captions, read offline with
+no model call. Each cue with text is one unit, cues never merged, located by its start and end
+(`00:01:12–00:01:15`). Markup is stripped (tags, VTT timestamps inside a cue, SubRip's `{\\an8}`
+codes, character references); a VTT voice tag `<v Speaker>` becomes a `Speaker: ` prefix. A VTT
+file's header, NOTE, STYLE and REGION blocks are skipped, and cue settings after a timing are
+ignored. A file with no WEBVTT line (VTT), a block with no timing or a bad one, a cue that ends
+before it starts, binary data and no cues at all are refused, naming the line."""
+
+import html
+import io
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+from corelata.ingest.base import MAX_UNITS, IngestError, capped, file_sha256, make_blocks, read_utf8
+from corelata.schema import BlockKind, SourceDocument
+
+Item = tuple[BlockKind, str, str | None]
+
+# Hours are optional (WebVTT) and minutes and seconds below 60; SubRip writes a comma before the
+# milliseconds and WebVTT a dot, and either is read in both.
+_TIME = r"(?:(\d+):)?([0-5]\d):([0-5]\d)[.,](\d{3})"
+_TIMING = re.compile(rf"[ \t]*{_TIME}[ \t]*-->[ \t]*{_TIME}(?:[ \t].*)?")
+_HEADER = re.compile(r"WEBVTT(?:[ \t].*)?")
+_SKIPPED = re.compile(r"(?:NOTE|STYLE|REGION)(?:[ \t].*)?")
+_VOICE = re.compile(r"<v(?:\.[^\s>]*)?[ \t]+([^>\n]*)>")
+_TAG = re.compile(r"<[^>\n]*>|\{\\[^}\n]*\}")
+
+
+def _ms(hours: str | None, minutes: str, seconds: str, millis: str) -> int:
+    return ((int(hours or 0) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(millis)
+
+
+def _clock(ms: int) -> str:
+    s = ms // 1000
+    return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}"
+
+
+def _blocks(text: str) -> Iterator[tuple[int, list[str]]]:
+    """Each run of non-blank lines and the number of its first line. Lines are read one at a time,
+    CRLF and a bare CR read as line ends."""
+    block: list[str] = []
+    start = 0
+    for number, line in enumerate(io.StringIO(text, newline=None), start=1):
+        line = line.rstrip("\n")
+        if line.strip():
+            if not block:
+                start = number
+            block.append(line)
+        elif block:
+            yield start, block
+            block = []
+    if block:
+        yield start, block
+
+
+def _cue_text(lines: list[str]) -> str:
+    def voice(match: re.Match[str]) -> str:
+        name = match.group(1).strip()
+        return f"{name}: " if name else ""
+
+    text = html.unescape(_TAG.sub("", _VOICE.sub(voice, "\n".join(lines))))
+    return "\n".join(" ".join(line.split()) for line in text.split("\n") if line.strip())
+
+
+class _TranscriptIngestor:
+    format: str
+    extensions: tuple[str, ...]
+    kind: str  # the format's name in a refusal
+    webvtt: bool
+
+    def __init__(self, max_units: int = MAX_UNITS) -> None:
+        self.max_units = max_units
+
+    def _refuse(self, name: str, reason: str) -> IngestError:
+        return IngestError(f"{name} is not a readable {self.kind} file ({reason})")
+
+    def _items(self, text: str, name: str) -> Iterator[Item]:
+        blocks = _blocks(text)
+        if self.webvtt:
+            first = next(blocks, None)
+            if first is None or first[0] != 1 or not _HEADER.fullmatch(first[1][0]):
+                raise self._refuse(name, "it does not begin with WEBVTT")
+            for offset, line in enumerate(first[1]):
+                if "-->" in line:
+                    raise self._refuse(
+                        name,
+                        f"line {1 + offset}: a blank line must separate the header from the "
+                        "first cue",
+                    )
+        cues = 0
+        for start, lines in blocks:
+            if self.webvtt and _SKIPPED.fullmatch(lines[0]):
+                continue
+            at = 0 if "-->" in lines[0] else 1
+            if at >= len(lines) or "-->" not in lines[at]:
+                raise self._refuse(name, f"line {start}: no cue timing")
+            timing = _TIMING.fullmatch(lines[at])
+            if not timing:
+                raise self._refuse(name, f"line {start + at}: bad cue timing")
+            begin, end = _ms(*timing.groups()[:4]), _ms(*timing.groups()[4:])
+            if end < begin:
+                raise self._refuse(name, f"line {start + at}: the cue ends before it starts")
+            cues += 1
+            text = _cue_text(lines[at + 1 :])
+            if text:
+                yield (BlockKind.PARAGRAPH, text, f"{_clock(begin)}–{_clock(end)}")
+        if not cues:
+            raise self._refuse(name, "it holds no cues")
+
+    def ingest(self, path: Path) -> SourceDocument:
+        text = read_utf8(path)
+        if "\x00" in text:
+            raise self._refuse(path.name, "it holds binary data")
+        items = capped(self._items(text, path.name), self.max_units, path.name)
+        return SourceDocument(
+            source_path=str(path),
+            format=self.format,
+            sha256=file_sha256(path),
+            blocks=make_blocks(str(path), items),
+        )
+
+
+class VttIngestor(_TranscriptIngestor):
+    format = "vtt"
+    extensions = (".vtt",)
+    kind = "WebVTT"
+    webvtt = True
+
+
+class SrtIngestor(_TranscriptIngestor):
+    format = "srt"
+    extensions = (".srt",)
+    kind = "SubRip"
+    webvtt = False
