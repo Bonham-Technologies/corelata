@@ -6,6 +6,7 @@ decode or with no text Tesseract can find."""
 
 from pathlib import Path
 
+from corelata.ingest import ocr as ocr_module
 from corelata.ingest.base import IngestError, file_sha256, make_blocks
 from corelata.ingest.ocr import (
     MAX_PICTURE_BYTES,
@@ -16,7 +17,6 @@ from corelata.ingest.ocr import (
     PictureError,
     ocr_pictures,
     read_picture,
-    tesseract_path,
 )
 from corelata.ingest.pdf import clean_text_box
 from corelata.schema import BlockKind, SourceDocument
@@ -38,7 +38,7 @@ class PngIngestor:
                 f"{name} needs OCR (needs_ocr): a picture's text is read only by text "
                 "recognition, which is off on this server (ingest.ocr); ask your administrator"
             )
-        if tesseract_path() is None:
+        if ocr_module.tesseract_path() is None:
             raise IngestError(
                 f"{name} needs OCR (needs_ocr): it is a picture, and the text recognition program "
                 "(tesseract) is not installed on the server; ask your administrator to run "

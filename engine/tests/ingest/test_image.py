@@ -75,7 +75,6 @@ def test_a_picture_needs_ocr_on_and_tesseract_installed(tmp_path, monkeypatch):
         "which is off on this server (ingest.ocr); ask your administrator"
     )
     monkeypatch.setattr(ocr, "tesseract_path", lambda: None)
-    monkeypatch.setattr(image_module, "tesseract_path", lambda: None)
     with pytest.raises(IngestError) as e:
         ingest_file(path, ocr=OcrSettings())
     assert str(e.value) == (
