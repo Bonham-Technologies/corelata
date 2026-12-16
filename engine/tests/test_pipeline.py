@@ -10,7 +10,7 @@ from corelata.ingest.units import source_from_html
 from corelata.llm.agent import CallLog
 from corelata.llm.payload import parse_input
 from corelata.llm.prompt_cut import CUT_RATIO, FLOOR_TOKENS, PROMPT_CUT, estimated_tokens
-from corelata.llm.types import ContextOverflowError, PermanentBackendError
+from corelata.llm.types import ChatResponse, ContextOverflowError, PermanentBackendError
 from corelata.pipeline import DEGRADATION_CHARS, RunOptions, discover, run_report
 from corelata.prompts.library import PromptLibrary
 from corelata.render.outline import DEGRADATION_TITLE
@@ -583,6 +583,50 @@ async def test_an_incomplete_audit_still_fails_a_fabricated_quote(run, fake_back
     assert rec.findings[0].evidence == f"engine check: quote not found in {ref} (c0)"
     assert rec.report.claims[0].quotes[0].text == "will grow by half"
     assert rec.report.metadata.open_findings == ["icd203.tc.8@0", "icd206.src.2@0"]
+
+
+async def test_an_auditor_overflow_keeps_quotes_required_where_the_writer_read_in_full(
+    run, fake_backend, make_config
+):
+    """CRL-264: the auditor's first request overflows, so the run halves its budgets and
+    digests src1, which the delivered draft's writer read in full. Its unquoted src1 evidence
+    still fails icd203.tc.8: that writer had src1's words, never its summary (CRL-220's setup)."""
+    cfg = make_config(
+        pipeline={
+            "evidence_quotes": "required",
+            "max_iterations": 0,
+            "digest_threshold_tokens": 1000,
+            "digest_chunk_tokens": 500,
+            "writer_unit_budget_tokens": 1000,
+            "gate_unit_budget_tokens": 500,
+        }
+    )
+    fake_backend.script("auditor", ContextOverflowError("too long"))
+    chat = fake_backend.chat
+
+    async def writer_quotes_nothing(request):
+        response = await chat(request)
+        if parse_input([m.model_dump() for m in request.messages])["task"] != "writer":
+            return response
+        body = json.loads(response.content)
+        for claim in body["claims"]:
+            claim["quotes"] = []
+        return ChatResponse(content=json.dumps(body), tokens_in=10, tokens_out=10)
+
+    fake_backend.chat = writer_quotes_nothing
+    terms = [f"Varna port capacity note {i} matters to shippers." for i in range(2)]
+    rail = [f"Rail note {i} on regional timetables and freight wagons." for i in range(35)]
+    a = text_source("src1", *terms, *rail)  # under the threshold until it is halved
+    b = text_source("src2", *[f"Varna port capacity brief {i}: {'w' * 950}" for i in range(3)])
+    rec = await run(a, b, cfg=cfg)
+    assert rec.state is RunState.COMPLETED and rec.iterations == 0
+    assert [d.source_id for d in rec.digests] == ["src1", "src2"]  # src1 since the overflow
+    cited = [(c.id, r) for c in rec.report.claims for r in c.evidence if r.startswith("src1/")]
+    assert cited
+    tc8 = next(f for f in rec.findings if f.rule_id == "icd203.tc.8")
+    assert tc8.verdict is Verdict.FAIL
+    assert all(f"no quote from {r} ({cid})" in tc8.evidence for cid, r in cited)
+    assert "src2/" not in tc8.evidence  # the writer had src2 only as a digest
 
 
 async def test_an_engine_finding_replaces_the_previous_iterations_for_the_same_rule(

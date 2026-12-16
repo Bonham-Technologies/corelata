@@ -149,7 +149,7 @@ starts with `engine check: ` and joins, with `; `, every problem with the rule's
 |---|---|
 | `claims without evidence: c4, c9` | the claims cite no unit (unchanged from earlier versions) |
 | `quote not found in src2/u14 (c3)` | claim c3 quotes words that unit src2/u14 does not contain |
-| `no quote from src1/u2 (c3)` | `required` only: claim c3 cites src1/u2 but quotes nothing from it (units of digested sources are exempt) |
+| `no quote from src1/u2 (c3)` | `required` only: claim c3 cites src1/u2 but quotes nothing from it (units of sources the writer of the draft had as digests are exempt; a check run goes by the sources it digested) |
 
 `claim_ids` lists the claims named, in report order. When the auditor already failed the rule,
 its verdict and recommendation stand; quote problems are appended to its evidence after `; `
