@@ -71,7 +71,7 @@
     max_concurrency: 4
     timeout_s: 120</code></pre></div>
 <ul>
-<li><code>base_url</code> ends in <code>/v1</code>, with no query string (<code>?…</code>) and no fragment (<code>#…</code>): Corelata adds <code>/chat/completions</code> and <code>/models</code> to it, which would land inside a query, so such a URL is a configuration error, as is one without <code>http://</code> or <code>https://</code> and a host, or one that already ends in <code>/chat/completions</code> or <code>/models</code>. From inside a container, a server running on the host itself is at <code>host.docker.internal</code> (the compose file maps it); a server elsewhere is at its own address.</li>
+<li><code>base_url</code> ends in <code>/v1</code>, with no query string (<code>?…</code>) and no fragment (<code>#…</code>): Corelata adds <code>/chat/completions</code> and <code>/models</code> to it, which would land inside a query, so such a URL is a configuration error, as is one without <code>http://</code> or <code>https://</code> and a host, or one that already ends in <code>/chat/completions</code> or <code>/models</code>. From inside a container, a server running on the host itself is at <code>host.docker.internal</code> (the compose file maps it); on Podman it is at <code>host.containers.internal</code>, which Podman maps itself (Podman before 5.3 does not map <code>host.docker.internal</code>; an install on Podman writes the right name into a new config). A server elsewhere is at its own address.</li>
 <li><code>api_key_env</code> names an environment variable that holds the key. Add the variable to <code>.env</code> (<code>CORELATA_LOCAL_KEY=...</code>), not to the YAML. A name with no matching variable is a configuration error. Leave it out for a server that needs no key.</li>
 <li><code>max_concurrency</code> (default 4) caps simultaneous requests to that server; <code>timeout_s</code> (default 120) is the time allowed for one request. Raise <code>timeout_s</code> for a slow server or a long report. A run uses the cap: the digests of long sources are requested up to <code>max_concurrency</code> at a time. Set it to the number of requests the server really processes at once, so that waiting requests do not spend their <code>timeout_s</code> in the server's queue. Set it to 1 for a server with one slot, such as a llama.cpp server started with <code>--parallel 1</code> or Ollama serving one request at a time (<code>OLLAMA_NUM_PARALLEL=1</code>, common on a CPU-only machine); for a llama.cpp server with more slots, use its <code>--parallel</code> value. A vLLM server or a hosted API takes the default or more. Lower it, too, when requests that used to finish now time out, or when the server answers 429 or 503.</li>
 <li>A server that caches prompt prefixes (vLLM's prefix caching, llama.cpp's <code>cache_prompt</code>) reads only the changed end of a revision's request: the built-in <code>writer/v10</code> and <code>auditor/v7</code> prompts are the same at every iteration of a run, and their input puts what changes between a first draft and a revision, or between two audit passes, after the rules, the lexicon and the sources. With <code>structured_output</code> <code>json_object</code> or <code>none</code> the auditor's schema is in its prompt and names the draft's claims and units, so its passes share less. A <code>prompts_dir</code> override of the writer keeps the reuse only if its text does not use <code>{{ iteration }}</code>. On a rerun from a review, <code>reviewer_findings</code> is now true at every iteration, not only the first draft: an override that shows its reviewer paragraph on it alone should also test <code>iteration == 0</code>, as <code>writer/v9</code> does, or describe the paragraph as <code>writer/v10</code> does.</li>
@@ -136,6 +136,9 @@ pipeline:
 <p>The configuration is read when a service starts. After editing <code>config/corelata.yaml</code> or <code>.env</code>:</p>
 <div class="code" role="region" aria-label="Shell example 4" tabindex="0"><pre><code>docker compose up -d --wait --force-recreate migrate api worker</code></pre></div>
 <p>The worker is stopped first and gets up to 5 minutes to finish the stage it is running; a run that is still unfinished then is started over from the beginning by the stalled-job requeue. <code>migrate</code> runs before <code>api</code> and <code>worker</code>, and it validates the configuration. If the file is invalid, <code>migrate</code> fails and <code>api</code> and <code>worker</code> stay down; the reason is in <code>docker compose logs migrate</code>. Fix the file and run the command again.</p>
+<p>On Podman ("<a href="/docs/install/#install-with-podman">Install with Podman</a>"), after editing <code>config/corelata.yaml</code>:</p>
+<div class="code" role="region" aria-label="Shell example 5" tabindex="0"><pre><code>systemctl --user restart corelata-migrate corelata-api corelata-worker</code></pre></div>
+<p>After editing <code>.env</code>, run <code>./install.sh --units-only</code> first: the units take the database password, <code>CORELATA_HTTP_BIND</code> and <code>CORELATA_HTTP_PORT</code> from it only when they are written. If <code>migrate</code> fails, <code>journalctl --user -u corelata-migrate</code> has the reason, and <code>corelata-api</code> and <code>corelata-worker</code> stay down.</p>
 <div class="note">
 <p>These pages are the user sections of the Corelata operator guide. The whole guide, <code>operator-guide.md</code>, ships in every release bundle, so it is on the host even where this site cannot be reached; a section named here without a link is in it. The guide's source is in the <a href="https://github.com/Bonham-Technologies/corelata">Corelata repository</a>.</p>
 </div>
@@ -161,6 +164,12 @@ pipeline:
       <div class="wrap">
         <p>© 2026 <a href="https://bonham.tech/">Bonham Technologies, LLC</a></p>
         <p><a href="/">corelata.tech</a> · <a href="/docs/">Docs</a></p>
+        <p class="site-footer-more">
+          More from Bonham Technologies: <a href="https://unvarnish.tech/">Unvarnish</a> ·
+          <a href="https://coglossa.tech/">Coglossa</a> ·
+          <a href="https://escapesuite.tech/">ESCAPE Suite</a> ·
+          <a href="https://bonham.tech/">bonham.tech</a>
+        </p>
       </div>
     </footer>
   </body>

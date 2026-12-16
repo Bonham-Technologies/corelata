@@ -1,0 +1,7 @@
+name: phia-base
+version: "0.1.0"
+description: >
+  Unsupported worked example: the UK Professional Head of Intelligence Assessment (PHIA) Common
+  Analytical Standards and the PHIA Probability Yardstick (both published 24 March 2025) as
+  checkable rules, with the Yardstick as the likelihood lexicon. It replaces the ICD 203 base
+  pack rather than extending it (docs/examples/phia/README.md).

@@ -1,0 +1,16 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.timely
+title: Timely
+source: "PHIA Common Analytical Standards (2025), Timely"
+text: >
+  Analytical product should be provided in time for it to be of utility to customers. Analysts
+  should be aware of events and changing intelligence requirements and priorities, and monitor
+  customer activities and plans to remain as agile as possible.
+severity: minor
+checkability: advisory
+applies_to: [writer, auditor]
+evidence_required: >
+  Delivery time cannot be judged from the text; note whether the draft says how current its
+  information is.
+route_to: writer

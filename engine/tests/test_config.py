@@ -664,3 +664,79 @@ def test_project_group_settings_load(tmp_path):
     path = _write(tmp_path, {**BASE_CONFIG, "auth": {"groups_header": "X-Forwarded-Groups"}})
     with pytest.raises(ConfigError, match="auth: .*needs auth.mode: trusted_header"):
         load_config(path)
+
+
+# CRL-235: operators start from the bundle's example file, so each optional block it documents
+# must load once uncommented. (first line of the block, exact up to the end of its key)
+_EXAMPLE_BLOCKS = {
+    "backends.local.stream": "    # stream: false",
+    "backends.local.total_timeout_s": "    # total_timeout_s: 1800",
+    "models.ranker": "  # ranker:  ",  # the model; the role below has "{" after the colon
+    "roles.profiler": "  # profiler: { model: strong }",
+    "roles.structurer": "  # structurer: { model: strong }",
+    "roles.verifier": "  # verifier: { model: strong }",
+    "roles.ranker": "  # ranker: { model: ranker }",
+    "pipeline.prior_judgments": "  # prior_judgments: {",
+    "pipeline.likelihood_probe": "  # likelihood_probe: { samples: 3 }",
+    "pipeline.ranking": "  # ranking: { writer_budget_tokens: 4000, batch_units: 32 }",
+    "retry": "# retry: {",
+    "audit": "# audit: {",
+}
+
+
+def _uncomment(lines: list[str], prefix: str) -> list[str]:
+    """Drop the `# ` after the indent of the one line starting with `prefix`, and of the
+    comment lines indented deeper under it."""
+    hits = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+    assert len(hits) == 1, f"{prefix!r} matched {len(hits)} lines"
+    out = list(lines)
+    first = out[hits[0]]
+    indent = first[: len(first) - len(first.lstrip())]
+    i = hits[0]
+    while True:
+        line = out[i]
+        out[i] = indent + line[len(indent) + 2 :]
+        i += 1
+        nxt = out[i] if i < len(out) else ""
+        if not (nxt.startswith(indent + "#  ") and not nxt.startswith(indent + "# #")):
+            break
+    return out
+
+
+def _example_config(text: str, tmp_path: Path) -> CorelataConfig:
+    raw = yaml.safe_load(text)
+    raw["standards"]["packs_dir"] = str(tmp_path)  # the bundle's /etc/corelata/packs
+    cfg = CorelataConfig.model_validate(raw)
+    assert [i for i in validate_config(cfg) if i.level == "error"] == []
+    return cfg
+
+
+def test_deploy_example_loads_with_every_optional_block_uncommented(tmp_path):
+    path = Path(__file__).parents[2] / "deploy" / "config" / "corelata.example.yaml"
+    text = path.read_text(encoding="utf-8")
+
+    plain = _example_config(text, tmp_path)  # as installed: every new line is a comment
+    assert plain.roles.verifier is None and plain.roles.ranker is None
+    assert plain.roles.profiler is None and plain.roles.structurer is None
+    assert plain.pipeline.likelihood_probe.samples == 0
+    assert "ranker" not in plain.models and not plain.backends["local"].stream
+
+    lines = text.splitlines()
+    for prefix in _EXAMPLE_BLOCKS.values():
+        lines = _uncomment(lines, prefix)
+    # `stream: false` is the documented default; total_timeout_s needs the true it describes
+    uncommented = "\n".join(lines).replace("    stream: false", "    stream: true", 1)
+    cfg = _example_config(uncommented + "\n", tmp_path)
+
+    assert cfg.backends["local"].stream is True
+    assert cfg.backends["local"].total_timeout_s == 1800
+    assert cfg.models["ranker"].kind.value == "rerank"
+    assert cfg.models["ranker"].context_window == 8192
+    assert cfg.roles.verifier is not None and cfg.roles.verifier.model == "strong"
+    assert cfg.roles.ranker is not None and cfg.roles.ranker.model == "ranker"
+    assert cfg.roles.profiler is not None and cfg.roles.structurer is not None
+    assert cfg.pipeline.likelihood_probe.samples == 3
+    assert cfg.pipeline.ranking.writer_budget_tokens == 4000
+    assert cfg.pipeline.ranking.batch_units == 32
+    assert cfg.pipeline.prior_judgments.max_reports == 3
+    assert cfg.retry.max_attempts == 4 and cfg.audit.store_llm_io is True

@@ -1,0 +1,5 @@
+# A team profile on the PHIA pack: British English in the rendered documents.
+name: en-gb
+extends: phia-base
+format:
+  language: en-GB
