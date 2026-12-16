@@ -22,7 +22,10 @@ POSTGRES_TAG=postgres:16-alpine
 POSTGRES_IMAGE=$POSTGRES_TAG@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857
 OCR_LANGUAGES=${OCR_LANGUAGES:-eng}
 [[ "$OCR_LANGUAGES" =~ ^[A-Za-z0-9_\ ]+$ ]] || die "OCR_LANGUAGES='$OCR_LANGUAGES': give Tesseract codes separated by spaces, such as \"eng fra\""
-SYFT_IMAGE=anchore/syft:v1.18.1
+# The SBOMs' syft, pulled by digest (the multi-arch index) so a re-pushed tag cannot change what
+# writes a shipped SBOM (CRL-242). Its version is release.yml's SYFT_VERSION: the two pins move
+# together, and deploy/tests/check_workflows.py holds this line to that one.
+SYFT_IMAGE=anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
 
 version="" out="$repo/dist" allow_dirty=false keep=false
 while [ $# -gt 0 ]; do
