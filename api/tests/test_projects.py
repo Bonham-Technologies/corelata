@@ -370,8 +370,8 @@ async def test_upload_rejections(api):
     project = await _project(api)
     empty = await _upload(api, project["id"], "x.txt", b"")
     assert empty.status_code == 422 and empty.json()["detail"] == "x.txt is empty"
-    png = await _upload(api, project["id"], "x.png", b"\x89PNG")
-    assert png.status_code == 422 and "unsupported file type" in png.json()["detail"]
+    svg = await _upload(api, project["id"], "x.svg", b"<svg/>")
+    assert svg.status_code == 422 and "unsupported file type" in svg.json()["detail"]
     xls = await _upload(api, project["id"], "Budget.XLS", b"\xd0\xcf\x11\xe0")  # CRL-185
     assert xls.status_code == 422
     assert xls.json()["detail"] == "unsupported file type '.xls'; save it as .xlsx and try again"
@@ -443,6 +443,33 @@ async def test_a_scanned_pdf_is_read_by_ocr_off_the_event_loop(make_api, monkeyp
         refused = await _upload(api, project["id"], "scan.pdf", pdf)
         assert refused.status_code == 422
         assert refused.json()["detail"].startswith("scan.pdf needs OCR (needs_ocr): page(s) 1")
+
+
+async def test_a_picture_upload_is_read_by_ocr(make_api, monkeypatch):
+    """CRL-174: a PNG upload becomes a source of OCR text located `image`; with OCR off it is
+    refused with needs_ocr."""
+    import io
+
+    from PIL import Image
+
+    monkeypatch.setattr(ocr, "tesseract_path", lambda: "/usr/bin/tesseract")
+    monkeypatch.setattr(
+        ocr, "read_image", lambda image, languages: tsv(_word(1, 1, 1, 1, 88, "Varna."))
+    )
+    picture = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(picture, format="PNG")
+    async with make_api(ingest={"ocr": "auto"}) as api:
+        project = await _project(api)
+        response = await _upload(api, project["id"], "photo.png", picture.getvalue())
+        assert response.status_code == 201, response.text
+        [source] = response.json()
+        assert source["format"] == "png"
+        assert source["provenance"] == {"ocr_pictures": ["image"], "ocr_languages": ["eng"]}
+    async with make_api() as api:
+        project = await _project(api, "No OCR")
+        refused = await _upload(api, project["id"], "photo.png", picture.getvalue())
+        assert refused.status_code == 422
+        assert refused.json()["detail"].startswith("photo.png needs OCR (needs_ocr)")
 
 
 async def test_projects_carry_the_sidebar_summary_and_runs_their_decision(api):

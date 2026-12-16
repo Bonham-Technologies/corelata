@@ -23,6 +23,9 @@ export const ACCEPTED = [
   ".pptx",
   ".eml",
   ".msg",
+  ".png",
+  ".jpg",
+  ".jpeg",
 ];
 
 /** A file type Corelata does not read, and the one to save it as (CRL-185). The engine keeps the

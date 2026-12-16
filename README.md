@@ -25,6 +25,7 @@ Corelata reads these source files (by file extension):
 - Spreadsheets and data: Excel `.xlsx`, `.csv`, `.json`
 - Web and email: HTML `.html` `.htm` `.xhtml`, saved email `.eml`, Outlook message `.msg`
 - Text: plain text `.txt`, Markdown `.md` `.markdown`
+- Pictures, read by OCR where it is switched on (as are pictures on PowerPoint slides): `.png` `.jpg` `.jpeg`
 <!-- /source-formats -->
 
 Older Office files (`.doc`, `.xls`, `.ppt`, `.rtf`) are refused with a note on what to save them as.

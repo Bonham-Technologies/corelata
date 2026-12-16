@@ -70,11 +70,11 @@ it("marks a file over the limit and one of another type at once, and sends neith
   );
   // dropped, so the file input's accept list does not filter them first
   fireEvent.drop(screen.getByText("Drop files here, or click to choose").closest("label")!, {
-    dataTransfer: { files: [file("notes.pdf", 6 * MB), file("photo.png"), file("ok.md")] },
+    dataTransfer: { files: [file("notes.pdf", 6 * MB), file("drawing.svg"), file("ok.md")] },
   });
   const alerts = chips().getAllByRole("alert");
   expect(alerts[0]).toHaveTextContent("notes.pdf is 6 MB, and the limit is 4 MB.");
-  expect(alerts[1]).toHaveTextContent("photo.png isn't a file type Corelata reads");
+  expect(alerts[1]).toHaveTextContent("drawing.svg isn't a file type Corelata reads");
   await user.click(screen.getByRole("button", { name: "Upload" }));
   await waitFor(() => expect(order.map((o) => o.name)).toEqual(["ok.md"]));
   expect(chips().getAllByRole("listitem")).toHaveLength(2);
@@ -332,7 +332,7 @@ it("names the format to save a legacy Office file as (CRL-185)", () => {
       `Report${ext.toUpperCase()} isn't a file type Corelata reads: save it as ${target} and upload again.`,
     );
   }
-  expect(fileProblem(file("photo.png"), 1)).toMatch(/reads \(\.docx .*\)\.$/);
+  expect(fileProblem(file("drawing.svg"), 1)).toMatch(/reads \(\.docx .*\)\.$/);
 });
 
 it("shows the drop target while a file is dragged over it", () => {

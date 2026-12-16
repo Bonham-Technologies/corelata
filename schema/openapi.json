@@ -3216,6 +3216,10 @@
             "title": "Ocr Pages",
             "type": "integer"
           },
+          "ocr_pictures": {
+            "title": "Ocr Pictures",
+            "type": "integer"
+          },
           "reliability_tier": {
             "anyOf": [
               {
@@ -3253,6 +3257,7 @@
           "digested",
           "coglossa_run_id",
           "ocr_pages",
+          "ocr_pictures",
           "hidden_units",
           "suspect_units"
         ],

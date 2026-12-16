@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from corelata.ingest.base import MAX_UNITS
+from corelata.ingest.base import MAX_UNITS, plural
 from corelata.ingest.html import html_document
 from corelata.ingest.injection import suspect_meta
 from corelata.ingest.ocr import OcrSettings
@@ -73,24 +73,40 @@ def model_view(sources: list[Source]) -> list[Source]:
 
 
 def ocr_provenance(doc: SourceDocument, ocr: OcrSettings | None) -> dict[str, Any]:
-    """The source's OCR record (CRL-95): the pages whose text OCR recovered and the languages it
-    read them in; empty when no text came from OCR."""
-    pages = sorted({b.provenance.page for b in doc.blocks if b.provenance.ocr} - {None})
-    if not pages or ocr is None:
+    """The source's OCR record (CRL-95): the pages whose text OCR recovered (`ocr_pages`), the
+    pictures it read text in (`ocr_pictures`, by locator, CRL-174) and the languages it read them
+    in; empty when no text came from OCR."""
+    read = [b.provenance for b in doc.blocks if b.provenance.ocr]
+    pages = sorted({p.page for p in read if p.page is not None})
+    pictures = list(dict.fromkeys(p.locator for p in read if p.page is None and p.locator))
+    if not (pages or pictures) or ocr is None:
         return {}
-    return {"ocr_pages": pages, "ocr_languages": list(ocr.languages)}
+    found: dict[str, Any] = {"ocr_pages": pages} if pages else {}
+    found |= {"ocr_pictures": pictures} if pictures else {}
+    return found | {"ocr_languages": list(ocr.languages)}
+
+
+def _count(source: Source, key: str) -> int:
+    found = source.provenance.get(key)
+    return len(found) if isinstance(found, list) else 0
 
 
 def ocr_page_count(source: Source) -> int:
     """How many pages of `source` OCR read: 0 for a source with a text layer throughout."""
-    pages = source.provenance.get("ocr_pages")
-    return len(pages) if isinstance(pages, list) else 0
+    return _count(source, "ocr_pages")
 
 
-def ocr_note(pages: int) -> str:
+def ocr_picture_count(source: Source) -> int:
+    """How many pictures of `source` OCR read text in (CRL-174)."""
+    return _count(source, "ocr_pictures")
+
+
+def ocr_note(pages: int, pictures: int = 0) -> str:
     """What a reader is told about a source OCR read: the Sources tab, the three renders and the
     trace summary say it the same way."""
-    return f"text recovered by OCR ({pages} page{'' if pages == 1 else 's'})"
+    counts = [plural(pages, "page")] if pages else []
+    counts += [plural(pictures, "picture")] if pictures else []
+    return f"text recovered by OCR ({', '.join(counts)})"
 
 
 def read_source(

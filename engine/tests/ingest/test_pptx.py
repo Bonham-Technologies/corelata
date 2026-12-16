@@ -402,3 +402,101 @@ def test_a_malformed_comment_part_gives_no_notice_and_the_deck_is_read(tmp_path)
     doc = ingest_file(_commented_deck(tmp_path / "bad.pptx", "<p:cmLst", f"<pc:cmLst {_PC}/>"))
     assert [n.text for n in doc.notices] == ["1 object was not read (1 picture)"]
     assert [b.text for b in doc.blocks] == ["Hi."]
+
+
+# ---------------------------------------------------------------- pictures read by OCR (CRL-174)
+
+# The stub reads a picture by its width: 5 px shows a caption, 6 px nothing, 7 px a secret.
+_PICTURE_TEXT = {5: "Cranes 12", 7: "Secret plan"}
+
+
+def _ocr_by_width(monkeypatch):
+    from corelata.ingest import ocr
+    from tests.ingest.test_ocr import _word, tsv
+
+    def read(image, languages):
+        text = _PICTURE_TEXT.get(int(image.split(b"\n")[1].split()[0]))
+        return tsv(_word(1, 1, 1, 1, "75", text)) if text else tsv()
+
+    monkeypatch.setattr(ocr, "tesseract_path", lambda: "/usr/bin/tesseract")
+    monkeypatch.setattr(ocr, "read_image", read)
+
+
+def _sized_png(width):
+    out = io.BytesIO()
+    Image.new("RGB", (width, 4), "white").save(out, format="PNG")
+    out.seek(0)
+    return out
+
+
+def _picture_deck(path):
+    prs = Presentation()
+    first = prs.slides.add_slide(prs.slide_layouts[5])  # Title Only
+    first.shapes.title.text = "Port activity"
+    first.shapes.add_picture(_sized_png(5), Inches(1), Inches(2))
+    first.shapes.add_textbox(Inches(1), Inches(4), Inches(2), Inches(1)).text_frame.text = "After."
+    group = first.shapes.add_group_shape()
+    group.shapes.add_picture(_sized_png(6), Inches(3), Inches(2))  # read, no text
+    linked = first.shapes.add_picture(_sized_png(5), Inches(5), Inches(2))
+    linked._element.blipFill.blip.rEmbed = "rId999"  # its bytes are not in the deck
+    second = prs.slides.add_slide(prs.slide_layouts[6])
+    second._element.set("show", "0")
+    second.shapes.add_picture(_sized_png(7), Inches(1), Inches(1))
+    prs.save(path)
+    return path
+
+
+def test_text_in_pictures_is_read_by_ocr_in_the_pictures_place(tmp_path, monkeypatch):
+    from corelata.ingest.ocr import OcrSettings
+
+    _ocr_by_width(monkeypatch)
+    doc = ingest_file(_picture_deck(tmp_path / "deck.pptx"), ocr=OcrSettings())
+    assert [
+        (b.text, b.provenance.locator, b.provenance.ocr_confidence, b.provenance.hidden)
+        for b in doc.blocks
+    ] == [
+        ("Port activity", "slide:1", None, False),
+        ("Cranes 12", "slide:1/image:1", 75.0, False),
+        ("After.", "slide:1", None, False),
+        ("Secret plan", "slide:2/image:1", 75.0, True),  # a hidden slide's picture stays hidden
+    ]
+    assert [b.provenance.ocr for b in doc.blocks] == [False, True, False, True]
+    assert [n.text for n in doc.notices] == ["1 object was not read (1 picture)"]  # the linked one
+    source = make_source("src1", tmp_path / "deck.pptx", ocr=OcrSettings())
+    assert source.provenance["ocr_pictures"] == ["slide:1/image:1", "slide:2/image:1"]
+
+
+def test_pictures_are_not_read_without_ocr_or_past_the_cap(tmp_path, monkeypatch):
+    from corelata.ingest import image, ocr
+    from corelata.ingest.ocr import OcrSettings
+
+    path = _picture_deck(tmp_path / "deck.pptx")
+    unread = ["4 objects were not read (4 pictures)"]
+    doc = ingest_file(path)  # ingest.ocr: off
+    assert [b.text for b in doc.blocks] == ["Port activity", "After."]
+    assert [n.text for n in doc.notices] == unread
+    monkeypatch.setattr(ocr, "tesseract_path", lambda: None)  # on, but no Tesseract
+    assert [n.text for n in ingest_file(path, ocr=OcrSettings()).notices] == unread
+    _ocr_by_width(monkeypatch)
+    monkeypatch.setattr(image, "MAX_PICTURES", 1)
+    doc = ingest_file(path, ocr=OcrSettings())
+    assert [b.text for b in doc.blocks] == ["Port activity", "Cranes 12", "After."]
+    assert [n.text for n in doc.notices] == ["3 objects were not read (3 pictures)"]
+
+
+def test_a_tesseract_failure_on_a_picture_refuses_the_deck(tmp_path, monkeypatch):
+    from corelata.ingest import ocr
+    from corelata.ingest.ocr import OcrError, OcrSettings
+
+    _ocr_by_width(monkeypatch)
+
+    def read(image, languages):
+        raise OcrError("tesseract failed: exit 3")
+
+    monkeypatch.setattr(ocr, "read_image", read)
+    monkeypatch.setattr(ocr.os, "cpu_count", lambda: 1)  # one picture at a time: the first fails
+    with pytest.raises(IngestError) as e:
+        ingest_file(_picture_deck(tmp_path / "deck.pptx"), ocr=OcrSettings())
+    assert str(e.value) == (
+        "deck.pptx: text recognition failed on slide:1/image:1: tesseract failed: exit 3"
+    )

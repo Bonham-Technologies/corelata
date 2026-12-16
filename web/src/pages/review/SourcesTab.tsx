@@ -12,12 +12,16 @@ import { plural } from "../../lib/words";
 import { coverageText, UncitedPassages, UncitedSources } from "./SourceCoverage";
 
 /** What the Notes column says about a source: a Coglossa export's reliability tier (CRL-96),
- * whether it was summarised before drafting, and whether it was read from a scan (CRL-95). */
+ * whether it was summarised before drafting, and whether it was read from a scan (CRL-95) or from pictures (CRL-174). */
 function notes(s: SourceSummary): string {
   const parts: string[] = [];
   if (s.reliability_tier) parts.push(`Coglossa reliability tier ${s.reliability_tier}`);
   if (s.digested) parts.push("summarised before drafting");
-  if (s.ocr_pages > 0) parts.push(`text recovered by OCR (${plural(s.ocr_pages, "page")})`);
+  const ocr = [
+    ...(s.ocr_pages > 0 ? [plural(s.ocr_pages, "page")] : []),
+    ...(s.ocr_pictures > 0 ? [plural(s.ocr_pictures, "picture")] : []),
+  ];
+  if (ocr.length) parts.push(`text recovered by OCR (${ocr.join(", ")})`);
   return parts.join("; ");
 }
 

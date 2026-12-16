@@ -52,9 +52,11 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   `cancelled while it ran`, and the model call it cut is not in `llm_calls`), `status` (`clean` | `findings_open`, completed runs only), `error`.
 - Inputs: `value_statement`, `sources[]` (each with its ordered `units[]`: `id`, `text`,
   `locator`, `kind`, `meta`), `digests[]` for sources over the digest threshold,
-  `prior_reports[]` (CRL-97, below). A unit OCR read from a scanned PDF page has `meta`
-  `{"ocr": true, "ocr_confidence": <0-100>}` (Tesseract's mean word confidence), and its source's
-  `provenance` names `ocr_pages` and `ocr_languages` (`ingest.ocr: auto`, CRL-95). A unit whose
+  `prior_reports[]` (CRL-97, below). A unit OCR read from a scanned PDF page or a picture has
+  `meta` `{"ocr": true, "ocr_confidence": <0-100>}` (Tesseract's mean word confidence), and its
+  source's `provenance` names `ocr_pages` (CRL-95), `ocr_pictures` (the locators of the pictures
+  it read text in: `image`, `slide:N/image:K`, CRL-174) and `ocr_languages`
+  (`ingest.ocr: auto`). A unit whose
   text the document hides from its reader (HTML `hidden`, `aria-hidden="true"`, an inline
   hiding style such as `display:none`, `visibility:hidden` or `font-size:0`, read as CSS reads
   it, escapes, `calc()` and the last `font-size` declaration included, and listed in the
@@ -308,7 +310,8 @@ no `output` and the error `cancelled while it ran`, and the run has no probe res
 ## Derived views
 
 `corelata trace RUN_DIR` prints a `TraceSummary` (`schema/trace-summary.schema.json`):
-sources with unit counts, digest flags, the number of pages OCR read (`ocr_pages`), a Coglossa
+sources with unit counts, digest flags, the number of pages and pictures OCR read (`ocr_pages`,
+`ocr_pictures`), a Coglossa
 export's `reliability_tier` (CRL-96) and the units marked hidden and suspect (`hidden_units`,
 `suspect_units`, CRL-137), what the analyst stated about each (`stated`, CRL-138, absent when
 nothing; `corelata trace` prints each value with "(stated by analyst)"), the gate verdict, a stage timeline with durations, failed and

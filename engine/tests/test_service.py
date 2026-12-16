@@ -96,7 +96,7 @@ async def test_add_source_stores_the_file_and_the_units(svc):
 async def test_add_source_rejects_bad_uploads_and_leaves_no_file(svc, tmp_path):
     pid = await svc.project()
     with pytest.raises(IngestError, match="unsupported file type"):
-        await service.add_source(svc.db, svc.storage, pid, "x.png", b"\x89PNG")
+        await service.add_source(svc.db, svc.storage, pid, "x.svg", b"<svg/>")
     with pytest.raises(IngestError, match="is empty"):
         await service.add_source(svc.db, svc.storage, pid, "x.txt", b"")
     with pytest.raises(service.InvalidRequestError, match="no file name"):
