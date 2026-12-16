@@ -168,3 +168,57 @@ def test_an_hour_field_of_more_than_nine_digits_is_a_bad_timing(tmp_path):
     path = _write(tmp_path, "a.srt", f"1\n{'9' * 5000}:00:01,000 --> 00:00:02,000\nHi\n")
     with pytest.raises(IngestError, match=r"^a\.srt is not a readable SubRip file \(line 2: bad"):
         ingest_file(path)
+
+
+def test_youtube_captions_with_a_space_line_before_the_text_are_read(tmp_path):
+    """yt-dlp's auto-captions put a line of one space between a cue's timing and its text: only an
+    empty line ends a WebVTT cue, so the text stays the cue's, its inline timestamps and <c> tags
+    stripped."""
+    path = _write(
+        tmp_path,
+        "auto.vtt",
+        "WEBVTT\nKind: captions\nLanguage: en\n\n"
+        "00:00:00.160 --> 00:00:02.389 align:start position:0%\n \n"
+        "hello<00:00:00.480><c> everyone</c>\n\n"
+        "00:00:02.389 --> 00:00:04.000 align:start position:0%\n \n \n",
+    )
+    assert _cues(path) == [("00:00:00–00:00:02", "hello everyone")]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        (
+            "gaps.vtt",
+            "WEBVTT\n \n00:01.000 --> 00:02.000\nOne.\n \n00:03.000 --> 00:04.000\nTwo.\n",
+        ),
+        (
+            "gaps.vtt",
+            "WEBVTT\n\na\n00:01.000 --> 00:02.000\nOne.\n\t\nb\n00:03.000 --> 00:04.000\nTwo.",
+        ),
+        (
+            "gaps.srt",
+            "1\n00:00:01,000 --> 00:00:02,000\nOne.\n  \n2\n00:00:03,000 --> 00:00:04,000\nTwo.",
+        ),
+    ],
+)
+def test_separator_lines_holding_only_spaces_still_split_cues(tmp_path, name, text):
+    assert _cues(_write(tmp_path, name, text)) == [
+        ("00:00:01–00:00:02", "One."),
+        ("00:00:03–00:00:04", "Two."),
+    ]
+
+
+def test_a_space_line_inside_a_cue_after_a_note_is_no_cue(tmp_path):
+    """Only a cue continues past a whitespace-only line: text after a skipped NOTE is refused."""
+    path = _write(tmp_path, "n.vtt", "WEBVTT\n\nNOTE a comment\n \nstray text\n")
+    with pytest.raises(IngestError, match=r"\(line 5: no cue timing\)$"):
+        ingest_file(path)
+
+
+def test_a_character_reference_past_any_code_point_reads_as_a_replacement(tmp_path):
+    """html.unescape cannot read a decimal reference of over 4,300 digits; nor can any code point
+    use more than 7, so such a reference reads as U+FFFD rather than failing the file."""
+    huge = "&#" + "9" * 5000 + ";"
+    text = f"1\n00:00:01,000 --> 00:00:02,000\nA {huge} B &#65; &#12345678\n"
+    assert _cues(_write(tmp_path, "refs.srt", text)) == [("00:00:01–00:00:02", "A � B A �")]

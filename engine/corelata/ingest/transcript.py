@@ -2,9 +2,10 @@
 no model call. Each cue with text is one unit, cues never merged, located by its start and end
 (`00:01:12–00:01:15`). Markup is stripped (tags, VTT timestamps inside a cue, SubRip's `{\\an8}`
 codes, character references); a VTT voice tag `<v Speaker>` becomes a `Speaker: ` prefix. A VTT
-file's header, NOTE, STYLE and REGION blocks are skipped, and cue settings after a timing are
-ignored. A file with no WEBVTT line (VTT), a block with no timing or a bad one, a cue that ends
-before it starts, binary data and no cues at all are refused, naming the line."""
+file's header, NOTE, STYLE and REGION blocks are skipped, cue settings after a timing are
+ignored, and a line of only spaces ends a cue only where a new cue follows it. A file with no
+WEBVTT line (VTT), a block with no timing or a bad one, a cue that ends before it starts, binary
+data and no cues at all are refused, naming the line."""
 
 import html
 import io
@@ -29,6 +30,10 @@ _SKIPPED = re.compile(r"(?:NOTE|STYLE|REGION)(?:[ \t].*)?")
 # holds (`<[^>]*>` would rescan the rest of the line from each one).
 _VOICE = re.compile(r"<v(?:\.[^\s<>]*)?[ \t]([^<>\n]*)>")
 _TAG = re.compile(r"<[^<>\n]*>|\{\\[^{}\n]*\}")
+# A decimal character reference longer than any code point (U+10FFFF is 7 digits): html.unescape
+# would turn its digits into an int, which Python refuses past 4,300 digits. It reads as U+FFFD,
+# as html.unescape reads any reference outside Unicode.
+_HUGE_REFERENCE = re.compile(r"&#\d{8,};?")
 
 
 def _ms(hours: str | None, minutes: str, seconds: str, millis: str) -> int:
@@ -40,22 +45,27 @@ def _clock(ms: int) -> str:
     return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}"
 
 
-def _blocks(text: str) -> Iterator[tuple[int, list[str]]]:
-    """Each run of non-blank lines and the number of its first line. Lines are read one at a time,
-    CRLF and a bare CR read as line ends."""
+def _blocks(text: str) -> Iterator[tuple[int, list[str], bool]]:
+    """Each run of non-blank lines, the number of its first line, and whether only whitespace-only
+    lines came before it (no truly empty one). Lines are read one at a time, CRLF and a bare CR
+    read as line ends."""
     block: list[str] = []
     start = 0
+    soft = empty = False
     for number, line in enumerate(io.StringIO(text, newline=None), start=1):
         line = line.rstrip("\n")
         if line.strip():
             if not block:
-                start = number
+                start, soft = number, not empty
             block.append(line)
-        elif block:
-            yield start, block
-            block = []
+        else:
+            if block:
+                yield start, block, soft
+                block = []
+                empty = False
+            empty = empty or not line
     if block:
-        yield start, block
+        yield start, block, soft
 
 
 def _cue_text(lines: list[str]) -> str:
@@ -68,7 +78,8 @@ def _cue_text(lines: list[str]) -> str:
         name = match.group(1).strip()
         return f"{name}: " if name else ""
 
-    text = html.unescape(_TAG.sub("", _VOICE.sub(voice, "\n".join(lines))))
+    text = _TAG.sub("", _VOICE.sub(voice, "\n".join(lines)))
+    text = html.unescape(_HUGE_REFERENCE.sub("\ufffd", text))
     return "\n".join(" ".join(line.split()) for line in text.split("\n") if line.strip())
 
 
@@ -97,12 +108,24 @@ class _TranscriptIngestor:
                         f"line {1 + offset}: a blank line must separate the header from the "
                         "first cue",
                     )
+        # WebVTT ends a cue only at an empty line, and YouTube's captions put a line of one space
+        # between a cue's timing and its text; a stray space on a line meant as a separator is
+        # common too. So a block after whitespace-only lines alone (`soft`) continues the cue
+        # before it, unless it starts a cue of its own: a timing on its first line, or on its
+        # second after an identifier. Each cue is held until the next block shows where it ends.
+        cue: tuple[str, list[str]] | None = None  # the open cue's locator and text lines
         cues = 0
-        for start, lines in blocks:
+        for start, lines, soft in blocks:
+            at = 0 if "-->" in lines[0] else 1 if len(lines) > 1 and "-->" in lines[1] else -1
+            if at < 0 and soft and cue:
+                cue[1].extend(lines)
+                continue
+            if cue and (text := _cue_text(cue[1])):
+                yield (BlockKind.PARAGRAPH, text, cue[0])
+            cue = None
             if self.webvtt and _SKIPPED.fullmatch(lines[0]):
                 continue
-            at = 0 if "-->" in lines[0] else 1
-            if at >= len(lines) or "-->" not in lines[at]:
+            if at < 0:
                 raise self._refuse(name, f"line {start}: no cue timing")
             timing = _TIMING.fullmatch(lines[at])
             if not timing:
@@ -111,9 +134,9 @@ class _TranscriptIngestor:
             if end < begin:
                 raise self._refuse(name, f"line {start + at}: the cue ends before it starts")
             cues += 1
-            text = _cue_text(lines[at + 1 :])
-            if text:
-                yield (BlockKind.PARAGRAPH, text, f"{_clock(begin)}–{_clock(end)}")
+            cue = (f"{_clock(begin)}–{_clock(end)}", lines[at + 1 :])
+        if cue and (text := _cue_text(cue[1])):
+            yield (BlockKind.PARAGRAPH, text, cue[0])
         if not cues:
             raise self._refuse(name, "it holds no cues")
 
