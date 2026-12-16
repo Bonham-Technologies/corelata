@@ -9,7 +9,7 @@ from corelata.exports import render_outputs
 from corelata.ingest.units import source_from_html
 from corelata.llm.agent import CallLog
 from corelata.llm.payload import parse_input
-from corelata.llm.prompt_cut import PROMPT_CUT
+from corelata.llm.prompt_cut import CUT_RATIO, FLOOR_TOKENS, PROMPT_CUT, estimated_tokens
 from corelata.llm.types import ContextOverflowError, PermanentBackendError
 from corelata.pipeline import DEGRADATION_CHARS, RunOptions, discover, run_report
 from corelata.prompts.library import PromptLibrary
@@ -657,6 +657,27 @@ def _sent_bytes(fake_backend, task: str) -> list[int]:
     ]
 
 
+def _cut_prompts(fake_backend) -> list[int]:
+    """The estimated tokens of every prompt the fake's cap counts at under half its estimate, the
+    prompts a cut line names (CRL-261: measured against the cap, so a prompt edit that moves one
+    across it changes the expected line, not the test)."""
+    cap = fake_backend.cap_prompt_tokens
+    ests = [
+        estimated_tokens(sum(len(m.content.encode("utf-8")) for m in r.messages))
+        for r in fake_backend.requests
+    ]
+    return [e for e in ests if e >= FLOOR_TOKENS and cap < CUT_RATIO * e]
+
+
+def _cut_line(fake_backend) -> str:
+    over = _cut_prompts(fake_backend)
+    assert len(over) >= 2  # the rule needs two
+    return (
+        f"{PROMPT_CUT}: model-a counted ~{fake_backend.cap_prompt_tokens} tokens on {len(over)}"
+        f" prompts of {min(over)}+ tokens; raise the server's context length"
+    )
+
+
 async def test_a_server_that_caps_prompts_is_named_once_at_the_end_of_the_degradations(
     run, fake_backend, make_config
 ):
@@ -671,33 +692,23 @@ async def test_a_server_that_caps_prompts_is_named_once_at_the_end_of_the_degrad
     assert rec.state is RunState.COMPLETED and rec.status is ReportStatus.FINDINGS_OPEN
     skipped, cut = rec.report.metadata.degradations
     assert skipped.startswith("conveyance skipped after 2 attempts")
-    # every prompt over 2048 estimated tokens is counted at the cap, under half its estimate:
-    # the writer's, the auditor's and all four of the conveyor's turns (its v6 prompt, CRL-247,
-    # puts its first turn over 2048 too)
-    ests = [
-        (b + 3) // 4
-        for t in ("writer", "conveyor", "auditor")
-        for b in _sent_bytes(fake_backend, t)
-    ]
-    over = [e for e in ests if e > 2048]
-    assert len(over) == 6
-    assert cut == (
-        f"{PROMPT_CUT}: model-a counted ~1024 tokens on 6 prompts of {min(over)}+ tokens; "
-        "raise the server's context length"
-    )
+    # every prompt over twice the cap is counted at the cap, under half its estimate: the
+    # writer's, the auditor's and the conveyor's turns, however many of those that is
+    assert cut == _cut_line(fake_backend)
     files = render_outputs(rec, load_pack("icd203-base"), with_claim_ids=False, formats=["md"])
     assert f"## {DEGRADATION_TITLE}\n\n- {skipped}\n- {cut}\n" in files["report.md"]
 
 
+# 1040: the conveyor's first turn (~2066 tokens) is no longer over twice the cap
+@pytest.mark.parametrize("cap", [1024, 1040])
 async def test_a_capped_server_alone_turns_a_clean_report_findings_open(
-    run, fake_backend, make_config
+    run, fake_backend, make_config, cap
 ):
-    fake_backend.cap_prompt_tokens = 1024
+    fake_backend.cap_prompt_tokens = cap
     rec = await run(cfg=make_config(roles=ONE_MODEL))
     assert rec.status is ReportStatus.FINDINGS_OPEN and rec.report.metadata.open_findings == []
     [cut] = rec.report.metadata.degradations
-    # the writer's, the conveyor's and the auditor's prompts
-    assert cut.startswith(f"{PROMPT_CUT}: model-a counted ~1024 tokens on 3 prompts of ")
+    assert cut == _cut_line(fake_backend)
     fake_backend.cap_prompt_tokens = None
     uncapped = await run(cfg=make_config(roles=ONE_MODEL))
     assert uncapped.status is ReportStatus.CLEAN and uncapped.report.metadata.degradations == []

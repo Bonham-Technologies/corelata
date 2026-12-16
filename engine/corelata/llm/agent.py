@@ -17,7 +17,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from corelata.config import CorelataConfig, ModelConfig, StructuredOutput
-from corelata.llm.payload import render_input
+from corelata.llm.payload import render_input, render_schema
 from corelata.llm.retry import RetryPolicy, call_with_retry
 from corelata.llm.types import Backend, BackendError, ChatMessage, ChatRequest, ChatResponse
 from corelata.prompts.library import PromptLibrary, RenderedPrompt
@@ -109,8 +109,7 @@ def request_messages(
     reuses the system prompt and the input's stable keys from one call to the next (CRL-247)."""
     user = render_input(payload)
     if model.structured_output is not StructuredOutput.JSON_SCHEMA:
-        spelled = json.dumps(schema, ensure_ascii=False)
-        user += f"\n\nRespond with one JSON object that matches this JSON Schema:\n{spelled}"
+        user += render_schema(schema)
     return [
         ChatMessage(role="system", content=system),
         ChatMessage(role="user", content=user),
