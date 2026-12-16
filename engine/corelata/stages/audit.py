@@ -246,7 +246,8 @@ def _own_finding(f: Finding, found: Problems, order: list[str], fix: str) -> Fin
     an engine check with the check's (CRL-217). Failed with them as its evidence, or, when the
     auditor already failed it, its finding with them appended. A check of an edited report
     (CRL-168) runs these checks twice, on the analyst's sentences and then on the whole report:
-    a problem the finding already names is not named again (CRL-231)."""
+    a problem the finding already names is not named again (CRL-231): one it names as a whole,
+    not as part of a longer problem whose passage holds this one's text (CRL-256)."""
     problems, ids = found.problems, found.claim_ids
     if f.verdict is not Verdict.FAIL:
         return f.model_copy(
@@ -258,13 +259,26 @@ def _own_finding(f: Finding, found: Problems, order: list[str], fix: str) -> Fin
             }
         )
     named = set(f.claim_ids) | set(ids)
-    text = "; ".join(p for p in problems if p not in f.evidence)
+    text = "; ".join(p for p in problems if not _names(f.evidence, p))
     evidence = f.evidence
     if text:
         evidence = f"{evidence}; {ENGINE_CHECK}{text}" if evidence else f"{ENGINE_CHECK}{text}"
     return f.model_copy(
         update={"evidence": evidence, "claim_ids": [cid for cid in order if cid in named]}
     )
+
+
+def _names(evidence: str, problem: str) -> bool:
+    """Whether `evidence` names `problem` as one of the engine's: the whole problem, after
+    `ENGINE_CHECK` or the "; " between two problems and before another or the end (CRL-256)."""
+    at = evidence.find(problem)
+    while at != -1:
+        end = at + len(problem)
+        after = end == len(evidence) or evidence.startswith("; ", end)
+        if evidence.endswith(("; ", ENGINE_CHECK), 0, at) and after:
+            return True
+        at = evidence.find(problem, at + 1)
+    return False
 
 
 def engine_only_findings(

@@ -7,7 +7,9 @@ section or report that does not use every listed term, and `section_required` an
 without the section. Terms match whole words, ignoring case and treating any run of whitespace as
 one space, as the wording check does (`corelata.wording`, CRL-136), and text is split into
 sentences the same way. A pattern is matched sentence by sentence, never against the whole
-report, so its cost stays linear (`corelata.standards.patterns`).
+report, so its cost stays linear (`corelata.standards.patterns`), and it reads at most
+`MAX_SENTENCE` characters of each (CRL-256): `pattern_cut_lines` names each check that found
+nothing in a sentence it did not read to the end, a degradation of the delivered report.
 
 `stages.audit.apply_engine_checks` fails each rule whose check finds a problem, with the rule's
 severity and route, whatever the auditor said, and `engine_only_findings` does so when the audit
@@ -19,6 +21,7 @@ from dataclasses import dataclass
 
 from corelata.assumptions import Problems
 from corelata.schema import ReportBody
+from corelata.standards.patterns import MAX_SENTENCE
 from corelata.standards.schema import (
     ForbiddenTerms,
     MaxSentenceWords,
@@ -29,6 +32,9 @@ from corelata.standards.schema import (
     SectionScope,
 )
 from corelata.wording import _sentences
+
+# How a degradation line for a pattern check cut short starts (CRL-256)
+PATTERN_CUT = "pattern check cut short"
 
 
 @dataclass(frozen=True)
@@ -135,12 +141,26 @@ def _forbidden(check: ForbiddenTerms, draft: ReportBody, found: _Found) -> str:
     return "Reword each sentence named without the term it uses."
 
 
+def _compiled(check: PatternCheck) -> re.Pattern[str]:
+    return re.compile(check.pattern, 0 if check.case_sensitive else re.IGNORECASE)
+
+
+def _first_match(pattern: re.Pattern[str], sentence: str) -> tuple[re.Match[str] | None, bool]:
+    """The first match with text in what the check reads of `sentence` (an empty match is no
+    text to name), and whether it read only part of it: the first `MAX_SENTENCE` characters
+    (CRL-256). There `$` and `\\b` at the last characters read would test the cut, not the
+    sentence, so a match that reaches them does not count."""
+    if len(sentence) <= MAX_SENTENCE:
+        return next((m for m in pattern.finditer(sentence) if m.group()), None), False
+    read = pattern.finditer(sentence[:MAX_SENTENCE])
+    return next((m for m in read if m.group() and m.end() <= MAX_SENTENCE - 2), None), True
+
+
 def _pattern(check: PatternCheck, draft: ReportBody, found: _Found) -> str:
-    pattern = re.compile(check.pattern, 0 if check.case_sensitive else re.IGNORECASE)
+    pattern = _compiled(check)
 
     def test(sentence: str) -> str:
-        # an empty match is no text to name: only a match with text fails the sentence
-        match = next((m for m in pattern.finditer(sentence) if m.group()), None)
+        match, _ = _first_match(pattern, sentence)
         return f"matches the pattern with '{match.group()}' in \"{sentence}\"" if match else ""
 
     _by_sentence(_units(check.scope, draft), found, test)
@@ -215,3 +235,28 @@ def engine_check_problems(pack: ResolvedPack, draft: ReportBody) -> dict[str, tu
         fix = _KINDS[check.kind](check, draft, found)
         out[rule.id] = (found.result(), check.fix or fix)
     return out
+
+
+def pattern_cut_lines(pack: ResolvedPack, draft: ReportBody) -> list[str]:
+    """A degradation line for each rule whose pattern check read only part of a sentence and
+    found nothing in it (CRL-256), naming where the sentences are; a sentence it failed is
+    named in the rule's finding instead."""
+    lines = []
+    for rule in pack.rules:
+        check = rule.engine_check
+        if not isinstance(check, PatternCheck):
+            continue
+        pattern = _compiled(check)
+        places: list[str] = []
+        for unit in _units(check.scope, draft):
+            for sentence in _sentences(unit.text):
+                sentence = sentence.strip()
+                cut = len(sentence) > MAX_SENTENCE and unit.where not in places
+                if cut and _first_match(pattern, sentence)[0] is None:
+                    places.append(unit.where)
+        if places:
+            lines.append(
+                f"{PATTERN_CUT}: rule {rule.id} read only the first {MAX_SENTENCE} characters "
+                f"of a sentence in {', '.join(places)}"
+            )
+    return lines
