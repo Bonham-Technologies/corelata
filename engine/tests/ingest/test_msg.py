@@ -444,3 +444,17 @@ def test_the_directory_is_read_without_olefiles_duplicate_stream_search(tmp_path
     extra = {f"__substg1.0_8{n:03X}001F": b"x\0" for n in range(200)}
     data = m.message({m.SUBJECT: "S", m.BODY: "Text."}, extra=extra)
     assert _texts(_write(tmp_path, data)) == [("S", "subject"), ("Text.", "para:1")]
+
+
+def test_a_message_that_only_quotes_the_armour_line_is_read(tmp_path):
+    """CRL-192 carried to .msg: a body that mentions the BEGIN line among other text is read."""
+    body = (
+        "Our partner's tool printed this header and nothing else:\r\n"
+        "-----BEGIN PGP MESSAGE-----\r\n"
+        "so the export never finished. "
+        + "The rest of this note explains the retry plan in detail. "
+        * 5
+    )
+    data = m.message({m.SUBJECT: "Quote", m.BODY: body})
+    texts = [b.text for b in ingest_file(_write(tmp_path, data)).blocks]
+    assert any("-----BEGIN PGP MESSAGE-----" in t for t in texts)

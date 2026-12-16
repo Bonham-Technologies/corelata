@@ -30,12 +30,12 @@ from corelata.ingest.base import (
     source_meta,
 )
 from corelata.ingest.eml import (
-    _PGP_MESSAGE,
     _POLICY,
     HEADER_MAX_CHARS,
     MAX_ATTACHMENT_NAMES,
     PLAIN_MATCH_BUDGET_CHARS,
     _date,
+    _is_armoured,
     _plain_items,
     _unshown,
     header,
@@ -324,7 +324,9 @@ def _body(msg: _Object, name: str) -> tuple[list[Item], set[int]]:
     and the plain-text body's paragraphs it does not carry, hidden; else the plain-text body."""
     plain = msg.string(_BODY) or ""
     html = _html(msg)
-    if _PGP_MESSAGE in plain or (html is not None and _PGP_MESSAGE.encode() in html):
+    if _is_armoured(plain, False) or (
+        html is not None and _is_armoured(html.decode("utf-8", "replace"), True)
+    ):
         raise IngestError(f"{name} is encrypted; decrypt it and retry")
     items: list[Item] = []
     hidden: set[int] = set()
