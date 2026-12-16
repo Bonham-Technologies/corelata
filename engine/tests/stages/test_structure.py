@@ -338,6 +338,20 @@ async def test_a_source_summary_or_comparison_the_structurer_sends_is_dropped(
     assert "source_summary" not in system and "changes_from_previous" not in system
 
 
+async def test_a_derived_marker_the_structurer_sends_is_dropped(make_ctx, fake_backend):
+    """CRL-232: only the writer is asked whether a claim is derived; a structured claim has no
+    answer whatever a server without a schema sends, so the figure check reads its wording."""
+    ctx = make_ctx()
+    reply = _reply(ctx)
+    for i, c in enumerate(reply["claims"]):
+        c["derived"] = i % 2 == 0
+    fake_backend.script("structurer", json.dumps(reply))
+    body = await run_structurer(ctx, SAMPLE)
+    assert len(body.claims) > 1 and all(c.derived is None for c in body.claims)
+    assert "derived" not in json.dumps(fake_backend.requests[0].json_schema)
+    assert "derived" not in body.model_dump_json()
+
+
 async def test_a_reliability_note_in_its_own_words_is_sent_back(make_ctx, fake_backend):
     """A source entry's reliability note is what the report says of the source: the report's own
     words or empty, like every other text but the claims."""

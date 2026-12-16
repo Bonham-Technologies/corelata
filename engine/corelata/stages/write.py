@@ -24,13 +24,16 @@ from corelata.stages.report_schema import report_output_type
 from corelata.stages.stated import apply_stated
 
 
-def report_schema(ctx: StageContext, claim_ids: Sequence[str] = ()) -> dict[str, Any]:
+def report_schema(
+    ctx: StageContext, claim_ids: Sequence[str] = (), *, derived: bool = False
+) -> dict[str, Any]:
     """The writer's and conveyor's per-call schema (R-M12-1), with `Claim.quotes` unless
     `pipeline.evidence_quotes` is `off` (CRL-93), the source details and source summary the pack
     asks for (CRL-96), and `changes_from_previous` when the run read earlier accepted reports
     (CRL-97), the handling marking unless the lexicon orders its markings (CRL-169), the key
     assumptions and indicators the template asks for (CRL-147), and the hypotheses matrix it asks
-    for (CRL-149), its id lists drawn from `claim_ids` (the conveyor's draft) when given."""
+    for (CRL-149), its id lists drawn from `claim_ids` (the conveyor's draft) when given.
+    `derived` (the writer's, CRL-232) asks each claim whether it states a derived figure."""
     return report_output_type(
         ctx.index.refs(),
         [s.id for s in ctx.sources],
@@ -43,6 +46,7 @@ def report_schema(ctx: StageContext, claim_ids: Sequence[str] = ()) -> dict[str,
         indicators=ctx.pack.indicators,
         hypotheses=ctx.pack.hypotheses_matrix,
         claim_ids=claim_ids if ctx.pack.hypotheses_matrix else (),
+        derived=derived,
     ).model_json_schema()
 
 
@@ -351,12 +355,25 @@ async def run_writer(
             **quotes_mode(ctx),
         },
         output_type=reply_type(ctx),
-        schema=report_schema(ctx),
+        schema=report_schema(ctx, derived=True),
         validate=check,
     )
     ctx.read_refs.update(units)  # CRL-213: only once the writer answered
     ctx.writer_digested = set(ctx.digests)  # CRL-220: the digests this draft's writer had
-    return keep_stated(ctx, shape_reply(ctx, parsed))
+    return keep_stated(ctx, answered(shape_reply(ctx, parsed)))
+
+
+def answered(body: ReportBody) -> ReportBody:
+    """`body` with every claim's `derived` marker answered (CRL-232): a writer on a server that
+    does not enforce the schema (`json_object`, `none`) may leave it out or send null, and a new
+    draft's claim then reads as not derived. Only a stored record, a structured claim or an
+    edited sentence has no answer, and only for those does the figure check read the wording."""
+    if all(c.derived is not None for c in body.claims):
+        return body
+    claims = [
+        c if c.derived is not None else c.model_copy(update={"derived": False}) for c in body.claims
+    ]
+    return body.model_copy(update={"claims": claims})
 
 
 def keep_stated(ctx: StageContext, body: ReportBody) -> ReportBody:
