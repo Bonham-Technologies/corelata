@@ -318,6 +318,42 @@ async def test_the_project_cache_looks_each_run_up_once_and_stays_bounded(api, m
     assert await cache.project(no_context, "run", again.json()["run_id"]) is None
 
 
+async def test_unknown_ids_are_looked_up_once_for_a_while(api, events, monkeypatch):
+    """CRL-255: a client repeating an id that names no run costs one query, not one each."""
+    calls: list[dict] = []
+    real = audit.service.project_of
+
+    async def counted(db, **ids):
+        calls.append(ids)
+        return await real(db, **ids)
+
+    monkeypatch.setattr("corelata.service.project_of", counted)
+    unknown = str(uuid.uuid4())
+    for _ in range(3):
+        assert (await api.client.get(f"/api/runs/{unknown}")).status_code == 404
+    assert len(calls) == 1
+    assert [(e["action"], e["outcome"], e["run"]) for e in events.events] == [
+        ("run.view", "not_found", unknown)
+    ] * 3
+
+    calls.clear()
+    cache = ProjectCache(missing_size=1)
+    scope = {"app": api.app}
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    for key in (first, first, second, second):
+        assert await cache.project(scope, "run", key) is None
+    assert len(calls) == 2
+    assert await cache.project(scope, "run", first) is None  # forgotten: the oldest goes first
+    assert await cache.project(scope, "discovery", first) is None  # a discovery is its own id
+    assert len(calls) == 4
+
+    calls.clear()
+    expiring = ProjectCache(missing_ttl_s=0.0)  # remembered for no time at all
+    for _ in range(2):
+        assert await expiring.project(scope, "run", first) is None
+    assert len(calls) == 2
+
+
 def test_route_actions_skip_a_route_without_an_action():
     router = APIRouter()
 
