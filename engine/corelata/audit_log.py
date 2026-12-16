@@ -14,9 +14,15 @@ name, a number or a short token, and a string that is not one is written as `inv
 to a file (`audit.path`, by default audit/events.jsonl on the files volume). The logger does not
 propagate, so the lines are not repeated in the process's own log, and an event never fails
 the request or command that made it: a sink that cannot be written logs a warning on
-`corelata.audit_sink` and the work goes on. Lines are written by a thread
-(`logging.handlers.QueueListener`), never on the event loop; the file is opened `O_APPEND` and
-each line is one `write`, so several API workers and processes can share it.
+`corelata.audit_sink` and the work goes on. Lines are written by a thread, never on the event
+loop; the file is opened `O_APPEND` and each line is one `write`, so several API workers and
+processes can share it.
+
+The queue between an event and that thread holds at most `QUEUE_SIZE` events (CRL-255): when a
+sink is slow or stuck, an event that finds it full is dropped, never waited for, and counted.
+The first drop, every `DROP_WARN_EVERY`th after it and the queue taking events again each log a
+warning on `corelata.audit_sink` with the counts, as does stopping a sink that dropped any.
+Stopping writes what is queued, waiting at most `STOP_TIMEOUT_S` for a stuck sink.
 """
 
 import json
@@ -25,12 +31,14 @@ import os
 import queue
 import re
 import sys
+import threading
+import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from logging.handlers import QueueHandler, QueueListener
+from logging.handlers import QueueHandler
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -47,6 +55,9 @@ CLI_USER = "cli"  # who, for an operator's command
 INVALID = "invalid"  # a value that is not an id or a short token
 FILE_MODE = 0o640  # before the umask
 DIR_MODE = 0o750  # the directory a missing file is created in, before the umask
+QUEUE_SIZE = 10_000  # events waiting for the writer thread; more are dropped (CRL-255)
+DROP_WARN_EVERY = 1_000  # while the queue is full, a warning for every so many drops
+STOP_TIMEOUT_S = 5.0  # how long stopping waits for the writer to write what is queued
 
 # The fixed fields of every line, in this order; the others follow in the order given.
 FIXED = ("ts", "logger", "user", "action", "outcome", "project", "run", "source")
@@ -182,13 +193,96 @@ def check_audit_file(path: Path) -> None:
     append_line(path, b"")
 
 
+class _DroppingQueueHandler(QueueHandler):
+    """Puts each event on the bounded queue without waiting; an event that finds it full is
+    dropped and counted. `logging.Handler.handle` holds the handler's lock around `emit`, so
+    the counts change under it, whichever thread logs."""
+
+    def __init__(self, records: "queue.Queue[Any]") -> None:
+        super().__init__(records)
+        self.records = records
+        self.dropped = 0  # since the sink started
+        self.dropping = 0  # in the current run of drops; 0 while the queue takes events
+
+    def enqueue(self, record: logging.LogRecord) -> None:
+        try:
+            self.records.put_nowait(record)
+        except queue.Full:
+            self.dropped += 1
+            self.dropping += 1
+            if self.dropping == 1 or self.dropping % DROP_WARN_EVERY == 0:
+                _sink_log.warning(
+                    "audit queue full (%d events): %d events dropped (%d since it started)",
+                    self.records.maxsize,
+                    self.dropping,
+                    self.dropped,
+                )
+            return
+        if self.dropping:
+            _sink_log.warning(
+                "audit queue taking events again after dropping %d (%d since it started)",
+                self.dropping,
+                self.dropped,
+            )
+            self.dropping = 0
+
+
+_STOP = object()  # tells the writer thread to finish
+
+
+class _Writer:
+    """The thread that takes each event off the queue and hands it to the sink."""
+
+    def __init__(self, records: "queue.Queue[Any]", target: logging.Handler) -> None:
+        self.records = records
+        self.target = target
+        self.stop_queued = False
+        self.thread: threading.Thread | None = threading.Thread(
+            target=self._run, name="corelata-audit", daemon=True
+        )
+        self.thread.start()
+
+    def _run(self) -> None:
+        while True:
+            record = self.records.get()
+            try:
+                if record is _STOP:
+                    return
+                self.target.handle(record)  # the sinks' handlers log their own failures
+            finally:
+                self.records.task_done()
+
+    def stop(self, timeout: float) -> bool:
+        """Write what is queued and end the thread; False when the sink did not take it within
+        `timeout` seconds (the daemon thread is then left to finish or die with the process)."""
+        if self.thread is None:
+            return True
+        deadline = time.monotonic() + timeout
+        if not self.stop_queued:
+            try:
+                self.records.put(_STOP, timeout=timeout)
+            except queue.Full:
+                return False
+            self.stop_queued = True
+        self.thread.join(max(0.0, deadline - time.monotonic()))
+        if self.thread.is_alive():
+            return False
+        self.thread = None
+        return True
+
+
 @dataclass
 class AuditLog:
     """The sink a process started; `stop` writes what is queued and detaches it."""
 
-    handler: QueueHandler
-    listener: QueueListener
-    queue: "queue.Queue[logging.LogRecord]"
+    handler: _DroppingQueueHandler
+    writer: _Writer
+    queue: "queue.Queue[Any]"
+
+    @property
+    def dropped(self) -> int:
+        """Events dropped because the queue was full, since the sink started."""
+        return self.handler.dropped
 
     def flush(self) -> None:
         """Wait until every event logged so far is written."""
@@ -196,7 +290,14 @@ class AuditLog:
 
     def stop(self) -> None:
         log.removeHandler(self.handler)
-        self.listener.stop()
+        if not self.writer.stop(STOP_TIMEOUT_S):
+            _sink_log.warning(
+                "audit sink stopped with about %d events not written after %g s",
+                self.queue.qsize(),
+                STOP_TIMEOUT_S,
+            )
+        if self.dropped:
+            _sink_log.warning("audit sink stopped: %d events were dropped", self.dropped)
 
 
 def start_audit_log(cfg: CorelataConfig, stream: TextIO | None = None) -> AuditLog | None:
@@ -212,14 +313,12 @@ def start_audit_log(cfg: CorelataConfig, stream: TextIO | None = None) -> AuditL
     else:
         target = _StderrHandler(stream or sys.stderr)
     target.setFormatter(logging.Formatter("%(message)s"))
-    records: queue.Queue[logging.LogRecord] = queue.Queue()
-    handler = QueueHandler(records)
+    records: queue.Queue[Any] = queue.Queue(maxsize=QUEUE_SIZE)
+    handler = _DroppingQueueHandler(records)
     for earlier in [h for h in log.handlers if isinstance(h, QueueHandler)]:
         log.removeHandler(earlier)
     log.addHandler(handler)
-    listener = QueueListener(records, target)
-    listener.start()
-    return AuditLog(handler=handler, listener=listener, queue=records)
+    return AuditLog(handler=handler, writer=_Writer(records, target), queue=records)
 
 
 # ---------------------------------------------------------------- reading the file sink
