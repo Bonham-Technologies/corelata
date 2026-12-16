@@ -25,6 +25,7 @@ from corelata.schema.report import (
     JudgmentChange,
     KeyAssumption,
     Quote,
+    QuotedClaim,
     ReportBody,
     ReportBodyCore,
     ReportBodyWithChanges,
@@ -79,6 +80,7 @@ def report_output_type(
     indicators: bool = False,
     hypotheses: bool = False,
     claim_ids: Sequence[str] = (),
+    derived: bool = False,
 ) -> type[ReportBodyCore]:
     """`unit_refs` are the refs `StageContext.check_refs` accepts: `ctx.index.refs()`, every
     unit of every source, digested or not. `source_ids` are the ids `report_validator` accepts:
@@ -104,17 +106,24 @@ def report_output_type(
     `AlternativeCore`, the schema sent before. `claim_ids` (the conveyor's: the draft's claims,
     which exist before the call) draws every id list of the matrix from them (`ClaimId`); the
     writer's claims have no ids until it writes them, so its lists are plain strings and the
-    validator checks them (`corelata.hypotheses.reply_errors`)."""
+    validator checks them (`corelata.hypotheses.reply_errors`). `derived` (the writer's call,
+    CRL-232) adds `Claim.derived` after every other field of the claim, a boolean the reply must
+    give; without it the claim is built on `QuotedClaim` (quotes) or `ClaimCore`, so the
+    conveyor's and the structurer's schemas are the ones sent before the marker existed."""
     evidence = enum_list(
         "UnitRef", unit_refs, description=Claim.model_fields["evidence"].description
     )
     text: dict[str, Any] = {}
     if claim_texts:
         text["text"] = (enum_item("ReportSentence", list(dict.fromkeys(claim_texts))), ...)
+    if derived:
+        # strict subset: required and never null, so every claim of a new draft answers it
+        description = Claim.model_fields["derived"].description
+        text["derived"] = (bool, Field(description=description))
     if quotes:
         claim = create_model(
             "Claim",
-            __base__=Claim,
+            __base__=QuotedClaim,
             __doc__=Claim.__doc__,
             evidence=evidence,
             quotes=_quotes_field(unit_refs),

@@ -29,7 +29,7 @@ def _draft(*claims: dict) -> ReportBody:
     )
 
 
-def _fact(cid: str, text: str, *evidence: str, kind: str = "fact", quotes=()) -> dict:
+def _fact(cid: str, text: str, *evidence: str, kind: str = "fact", quotes=(), derived=None) -> dict:
     return {
         "id": cid,
         "text": text,
@@ -37,6 +37,7 @@ def _fact(cid: str, text: str, *evidence: str, kind: str = "fact", quotes=()) ->
         "evidence": list(evidence),
         "likelihood_term": "likely" if kind == "judgment" else None,
         "quotes": [{"ref": r, "text": t} for r, t in quotes],
+        "derived": derived,
     }
 
 
@@ -186,6 +187,36 @@ def test_judgments_and_derived_figures_are_soft():
     assert checks["c4"].derived_values == ["6,250"]
     assert figure_problems(list(checks.values())) == {
         "c3": ["figure not in cited evidence: 350 (c3)"]
+    }
+
+
+def test_the_writers_marker_decides_whether_a_figure_is_derived():
+    """CRL-232: a claim the writer marked `derived` gets the soft wording when the arithmetic
+    checks out (3,300 + 2,950); one marked false never derives, cue word or not; a claim with no
+    marker (an older record, a structured or edited sentence) keeps the cue-word inference."""
+    sum_of_months = "The two months came to 6,250 containers."
+    claims = [
+        _fact("c1", sum_of_months, "src2/u1", derived=True),
+        _fact("c2", sum_of_months, "src2/u1"),  # no marker, no cue word: not derived
+        _fact("c3", "July had 350 fewer containers than June.", "src2/u1", derived=False),
+        # a wrong figure that happens to equal a sum escapes on its cue word alone, unmarked
+        _fact("c4", "July had 6,250 containers, up on June.", "src2/u1", derived=False),
+        _fact("c5", "July had 6,250 containers, up on June.", "src2/u1"),
+        # marked, but no two of the evidence's numbers make it
+        _fact("c6", "The two months came to 7,000 containers.", "src2/u1", derived=True),
+    ]
+    checks = {c.claim_id: c for c in figure_checks(_draft(*claims), UnitIndex.from_sources(RAIL))}
+    assert checks["c1"].derived_values == ["6,250"]
+    assert checks["c2"].derived_values == [] and checks["c2"].unmatched_values == ["6,250"]
+    assert checks["c3"].derived_values == []
+    assert checks["c4"].derived_values == []
+    assert checks["c5"].derived_values == ["6,250"]
+    assert checks["c6"].derived_values == []
+    assert figure_problems(list(checks.values())) == {
+        "c2": ["figure not in cited evidence: 6,250 (c2)"],
+        "c3": ["figure not in cited evidence: 350 (c3)"],
+        "c4": ["figure not in cited evidence: 6,250 (c4)"],
+        "c6": ["figure not in cited evidence: 7,000 (c6)"],
     }
 
 

@@ -39,12 +39,15 @@ VERIFIER = {"roles": {**BASE_CONFIG["roles"], "verifier": {"model": "model-b"}}}
 # request of the run in `_pinned_run` and its config_hash, with evidence quotes off and required.
 # Re-pinned for CRL-206, whose writer (9 -> 10) and auditor (6 -> 7) versions change those two
 # roles' requests; config_hash and every other request are unchanged. Re-pinned for CRL-247,
-# whose conveyor version (5 -> 6) changes the conveyor's requests and nothing else.
+# whose conveyor version (5 -> 6) changes the conveyor's requests and nothing else. Re-pinned for
+# CRL-232, whose writer version (10 -> 11) and `derived` marker change the writer's prompt and
+# schema and add `"derived": false` to every claim the synthetic writer sends and the later roles
+# read; config_hash is unchanged.
 PINNED = {
-    "off": ("b3eb47f1434ecf39", "69ed339dc30876c0440b47add9aaf9ae08294971513189bc83fb987adc8b54b5"),
+    "off": ("b3eb47f1434ecf39", "c2d5a5341373c9da6e426046fb35e7fc5e3a063bc630953068b2e532f33dda02"),
     "required": (
         "9029e38230e1da1b",
-        "e2b2079496bd3adc8621c387693e3ff874e8afebca4fca4a5692057374bc33ed",
+        "98062738544e32282a2fce2b20a0783d859147846ac76eda080d112f54571550",
     ),
 }
 
