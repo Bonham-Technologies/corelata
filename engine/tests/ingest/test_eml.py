@@ -530,10 +530,69 @@ def test_a_body_that_starts_with_other_armour_text_is_read(tmp_path, body):
     assert any("lure" in b.text for b in ingest_file(_write(tmp_path, msg)).blocks)
 
 
+@pytest.mark.parametrize("lead", ["\ufeff", "\u200b", "\ufeff\n", "> \u2060"])
+@pytest.mark.parametrize("cut", [False, True], ids=["complete", "cut off"])
+def test_an_armoured_body_after_an_invisible_character_is_refused(tmp_path, lead, cut):
+    # A byte-order mark or a zero-width character is not whitespace, but shows nothing.
+    block = _BLOCK.split("=Ab12")[0] if cut else _BLOCK
+    path = tmp_path / "m.eml"
+    path.write_bytes(
+        b"From: a@example.org\r\nSubject: s\r\n" + _UTF8_HEADERS + b"\r\n" + (lead + block).encode()
+    )
+    with pytest.raises(IngestError, match=r"m\.eml is encrypted"):
+        ingest_file(path)
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        "<html><head><style>{css}</style></head><body><pre>{block}</pre></body></html>",
+        '<style type="text/css">{css}</style><pre>{block}</pre>',
+        "<STYLE>{css}</STYLE >\n<pre>{block}</pre>",
+        "<pre>{block}</pre><script>{css}</script>",
+        "<head><title>{css}</title></head><pre>{block}</pre>",
+        "<style>{css}<pre>{block}</pre>",
+        "<style>{css}</style><style><pre>{block}</pre></style>",
+    ],
+    ids=["style in head", "style", "upper case", "script", "title", "unclosed", "block inside"],
+)
+def test_an_html_block_beside_text_that_is_not_shown_is_refused(tmp_path, wrap):
+    css = "pre { font-family: monospace; white-space: pre-wrap; color: #333333; }\n" * 6
+    assert len("".join(css.split())) > eml.PGP_OTHER_TEXT_MAX_CHARS
+    msg = _message()
+    msg.set_content(wrap.format(css=css, block=_BLOCK), subtype="html")
+    with pytest.raises(IngestError, match=r"m\.eml is encrypted"):
+        ingest_file(_write(tmp_path, msg))
+
+
+def test_an_html_report_with_a_style_that_quotes_the_armour_line_is_read(tmp_path):
+    msg = _message()
+    msg.set_content(
+        "<html><head><title>Lures</title><style>p { margin: 0 }</style></head><body>"
+        "<p>The actor signs mail with PGP. Victims saw a body that opens with the line</p>"
+        "<pre>-----BEGIN PGP MESSAGE-----</pre><p>but it is a lure; no key was involved.</p>"
+        "</body></html>",
+        subtype="html",
+    )
+    assert any("lure" in b.text for b in ingest_file(_write(tmp_path, msg)).blocks)
+
+
+@pytest.mark.parametrize("bom", [b"", codecs.BOM_UTF8], ids=["plain", "bom"])
+def test_an_armoured_file_with_no_headers_is_refused(tmp_path, bom):
+    path = tmp_path / "m.eml"
+    path.write_bytes(bom + _BLOCK.encode())
+    with pytest.raises(IngestError, match=r"m\.eml does not look like an email message"):
+        ingest_file(path)
+
+
 def test_the_armour_check_is_linear_in_hostile_text():
     started = time.monotonic()
     assert eml._is_armoured("-----BEGIN PGP MESSAGE-----\n" * 20_000, html=False)
     assert not eml._is_armoured("a<" * 100_000, html=True)
+    assert not eml._is_armoured("<style" * 140_000, html=True)
+    assert not eml._is_armoured("<style>" + "</styl" * 140_000, html=True)
+    assert not eml._is_armoured("\u200b" * 800_000, html=False)
+    assert not eml._is_armoured("\n" + "\ufeff>" * 400_000, html=False)
     assert time.monotonic() - started < 5
 
 

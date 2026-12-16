@@ -52,6 +52,21 @@ _PGP_LINE_RE = re.compile(
     r"^[^\S\n]*(?:>[^\S\n]*)*-----(BEGIN|END) PGP MESSAGE-----[^\S\n]*$", re.MULTILINE
 )
 _TAG_RE = re.compile(r"<[^<>]*>")  # no `<` inside: a run of `<` with no `>` is scanned once
+# Characters that show nothing and are not whitespace: a byte-order mark, the zero-width space,
+# joiners and word joiner. They are left out before the check, or a body that opens with a
+# byte-order mark hides its BEGIN line.
+_INVISIBLE = dict.fromkeys(map(ord, "\ufeff\u200b\u200c\u200d\u2060"))
+# HTML elements whose text is never shown (the reader skips them too, `corelata.ingest.html`): in
+# the check, only the armour lines inside them are kept, so a stylesheet is not other text. An
+# element with no end tag runs to the end of the part. The opening tag cannot hold a `<`, and each
+# end tag is searched for once from where its element starts, so the scan is linear.
+_UNSHOWN_OPEN_RE = re.compile(
+    r"<(script|style|title|template|noscript)(?![^\s/>])[^<>]*>", re.IGNORECASE
+)
+_UNSHOWN_CLOSE_RE = {
+    name: re.compile(rf"</{name}(?![^\s/>])[^<>]*>", re.IGNORECASE)
+    for name in ("script", "style", "title", "template", "noscript")
+}
 
 # What a file must be to be read as a message (CRL-193): the first line is a header (a field name,
 # then a colon), after an optional mbox "From " line. The container formats that are not messages
@@ -206,11 +221,31 @@ def _flat(text: str) -> str:
     return " ".join(_URL_RE.sub(" ", _LINE_MARK_RE.sub("", text)).split())
 
 
+def _shown_html(html: str) -> str:
+    """The HTML's text as the armour check reads it: each tag a line break, and of the elements
+    never shown, only their armour lines."""
+    parts: list[str] = []
+    pos = 0
+    while opening := _UNSHOWN_OPEN_RE.search(html, pos):
+        parts.append(html[pos : opening.start()])
+        closing = _UNSHOWN_CLOSE_RE[opening[1].lower()].search(html, opening.end())
+        end = closing.start() if closing else len(html)
+        hidden = unescape(_TAG_RE.sub("\n", html[opening.end() : end])).translate(_INVISIBLE)
+        parts.extend(
+            f"\n-----{line[1]} PGP MESSAGE-----\n" for line in _PGP_LINE_RE.finditer(hidden)
+        )
+        pos = closing.end() if closing else len(html)
+    parts.append(html[pos:])
+    return unescape(_TAG_RE.sub("\n", "\n".join(parts)))
+
+
 def _is_armoured(text: str, html: bool) -> bool:
     """Whether a text part is essentially PGP-armoured blocks (CRL-192). An HTML part is judged
-    on its text with each tag taken as a line break."""
+    on the text it shows, with each tag taken as a line break; characters that show nothing are
+    left out."""
     if html:
-        text = unescape(_TAG_RE.sub("\n", text))
+        text = _shown_html(text)
+    text = text.translate(_INVISIBLE)
     blocks = other = pos = 0  # blocks closed, other text's characters, where other text resumes
     begin = None  # where the open block started
     for line in _PGP_LINE_RE.finditer(text):  # one pass: a run of BEGIN lines is not quadratic
