@@ -6,8 +6,10 @@ import shutil
 import pytest
 import yaml
 
+from corelata import checks
+from corelata.checks import PATTERN_CUT
 from corelata.llm.types import PermanentBackendError
-from corelata.schema import RunState, Verdict
+from corelata.schema import ReportStatus, RunState, Verdict
 from corelata.standards.loader import BUILTIN_PACKS_DIR
 from tests.standards.test_loader import RULE
 from tests.test_check import check  # noqa: F401 (the check-run fixture)
@@ -17,16 +19,25 @@ REQUIRED = {"kind": "required_terms", "terms": ["ZEBRA"], "scope": "report"}
 EVIDENCE = "engine check: the report does not use 'ZEBRA'"
 
 
-@pytest.fixture
-def team_cfg(make_config, tmp_path):
-    """The base pack with a profile that adds a checked rule, `team.c.1`."""
+def _team(make_config, tmp_path, engine_check: dict):
+    """The base pack with a profile that adds a rule with `engine_check`, `team.c.1`."""
     pack = tmp_path / "icd203-base"
     shutil.copytree(BUILTIN_PACKS_DIR / "icd203-base", pack)
     (pack / "profiles").mkdir()
-    added = {**RULE, "id": "team.c.1", "severity": "major", "engine_check": REQUIRED}
+    added = {**RULE, "id": "team.c.1", "severity": "major", "engine_check": engine_check}
     profile = {"name": "team", "extends": "icd203-base", "rules": {"add": [added]}}
     (pack / "profiles" / "team.yaml").write_text(yaml.safe_dump(profile))
     return make_config(standards={"packs_dir": str(tmp_path)})
+
+
+@pytest.fixture
+def team_cfg(make_config, tmp_path):
+    return _team(make_config, tmp_path, REQUIRED)
+
+
+@pytest.fixture
+def pattern_cfg(make_config, tmp_path):
+    return _team(make_config, tmp_path, {"kind": "pattern", "pattern": "ZEBRA", "scope": "report"})
 
 
 async def test_an_incomplete_audit_still_fails_a_pack_check(run, fake_backend, team_cfg):
@@ -49,3 +60,27 @@ async def test_a_check_run_applies_the_same_check(check, fake_backend, team_cfg)
     degraded = await check(cfg=team_cfg, profile="team")
     assert "team.c.1" in [f.rule_id for f in degraded.findings]
     assert "team.c.1@0" in degraded.report.metadata.open_findings
+
+
+async def test_a_pattern_check_cut_short_is_a_degradation(run, pattern_cfg, monkeypatch):
+    """CRL-256: a sentence longer than the check reads, where what it read found nothing, is
+    named among the report's degradations, so the report is not clean."""
+    clean = await run(cfg=pattern_cfg, profile="team")
+    assert clean.report.metadata.degradations == []
+    monkeypatch.setattr(checks, "MAX_SENTENCE", 20)
+    rec = await run(cfg=pattern_cfg, profile="team")
+    assert rec.state is RunState.COMPLETED
+    [line] = rec.report.metadata.degradations
+    assert line.startswith(
+        f"{PATTERN_CUT}: rule team.c.1 read only the first 20 characters of a sentence in the "
+        "title, key judgment 1"
+    )
+    assert rec.report.metadata.status is ReportStatus.FINDINGS_OPEN
+    [found] = [f for f in rec.findings if f.rule_id == "team.c.1"]
+    assert found.verdict is Verdict.PASS  # the auditor's; the check found nothing it read
+
+
+async def test_a_check_run_names_a_pattern_check_cut_short(check, pattern_cfg, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(checks, "MAX_SENTENCE", 20)
+    rec = await check(cfg=pattern_cfg, profile="team")
+    assert rec.report.metadata.degradations[0].startswith(f"{PATTERN_CUT}: rule team.c.1 ")
