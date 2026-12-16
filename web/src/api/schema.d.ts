@@ -119,7 +119,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Projects */
+        /**
+         * List Projects
+         * @description Every project the caller may read (CRL-214), with what the sidebar shows for it.
+         */
         get: operations["list_projects_api_projects_get"];
         put?: never;
         /** Create Project */
@@ -744,6 +747,11 @@ export interface components {
         };
         /** CreateProject */
         CreateProject: {
+            /**
+             * Groups
+             * @description Restrict the project to these groups, as the sign-in proxy names them in `auth.groups_header` (CRL-214); left out or null, it is open to every signed-in user. 422 while `auth.groups_header` is not set, and for a group the caller is not in, unless the caller is in one of `auth.admin_groups`.
+             */
+            groups?: string[] | null;
             /** Name */
             name: string;
         };
@@ -1173,7 +1181,7 @@ export interface components {
             ref: string;
             /**
              * Score
-             * @description Its score; absent when the run had no ranker
+             * @description Its score; absent when the run had no ranker or the ranking did not score it
              */
             score?: number | null;
             /**
@@ -1317,6 +1325,11 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Groups
+             * @description The groups the project is restricted to when `auth.groups_header` is set (CRL-214). Left out when it has none: open to every signed-in user.
+             */
+            groups?: string[];
             /** Id */
             id: string;
             /**
@@ -3031,8 +3044,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                project_id: string;
                 source_id: string;
+                project_id: string;
             };
             cookie?: never;
         };
@@ -3108,9 +3121,9 @@ export interface operations {
     list_runs_api_runs_get: {
         parameters: {
             query: {
-                project_id: string;
                 limit?: number;
                 before?: string | null;
+                project_id: string;
             };
             header?: never;
             path?: never;
@@ -3410,8 +3423,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                run_id: string;
                 claim_id: string;
+                run_id: string;
             };
             cookie?: never;
         };
@@ -3559,8 +3572,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                run_id: string;
                 name: "trace.json" | "gate.json" | "report.json" | "report.md" | "report.html" | "report.docx" | "report.pdf" | "findings.csv";
+                run_id: string;
             };
             cookie?: never;
         };
@@ -3787,8 +3800,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                run_id: string;
                 claim_id: string;
+                run_id: string;
             };
             cookie?: never;
         };
@@ -4030,8 +4043,8 @@ export interface operations {
             };
             header?: never;
             path: {
-                run_id: string;
                 source_id: string;
+                run_id: string;
             };
             cookie?: never;
         };

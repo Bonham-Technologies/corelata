@@ -355,6 +355,7 @@ async def run_writer(
         validate=check,
     )
     ctx.read_refs.update(units)  # CRL-213: only once the writer answered
+    ctx.writer_digested = set(ctx.digests)  # CRL-220: the digests this draft's writer had
     return keep_stated(ctx, shape_reply(ctx, parsed))
 
 

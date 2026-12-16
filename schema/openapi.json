@@ -451,6 +451,21 @@
       },
       "CreateProject": {
         "properties": {
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Restrict the project to these groups, as the sign-in proxy names them in `auth.groups_header` (CRL-214); left out or null, it is open to every signed-in user. 422 while `auth.groups_header` is not set, and for a group the caller is not in, unless the caller is in one of `auth.admin_groups`.",
+            "title": "Groups"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -1524,7 +1539,7 @@
                 "type": "null"
               }
             ],
-            "description": "Its score; absent when the run had no ranker",
+            "description": "Its score; absent when the run had no ranker or the ranking did not score it",
             "title": "Score"
           },
           "text": {
@@ -1794,6 +1809,14 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "groups": {
+            "description": "The groups the project is restricted to when `auth.groups_header` is set (CRL-214). Left out when it has none: open to every signed-in user.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
           },
           "id": {
             "title": "Id",
@@ -4227,6 +4250,7 @@
     },
     "/api/projects": {
       "get": {
+        "description": "Every project the caller may read (CRL-214), with what the sidebar shows for it.",
         "operationId": "list_projects_api_projects_get",
         "responses": {
           "200": {
@@ -4796,21 +4820,21 @@
         "parameters": [
           {
             "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
             "name": "source_id",
             "required": true,
             "schema": {
               "format": "uuid",
               "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
               "type": "string"
             }
           }
@@ -4903,16 +4927,6 @@
         "parameters": [
           {
             "in": "query",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Project Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -4938,6 +4952,16 @@
                 }
               ],
               "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
             }
           }
         ],
@@ -5275,20 +5299,20 @@
         "parameters": [
           {
             "in": "path",
-            "name": "run_id",
+            "name": "claim_id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Run Id",
+              "title": "Claim Id",
               "type": "string"
             }
           },
           {
             "in": "path",
-            "name": "claim_id",
+            "name": "run_id",
             "required": true,
             "schema": {
-              "title": "Claim Id",
+              "format": "uuid",
+              "title": "Run Id",
               "type": "string"
             }
           }
@@ -5453,16 +5477,6 @@
         "parameters": [
           {
             "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
             "name": "name",
             "required": true,
             "schema": {
@@ -5477,6 +5491,16 @@
                 "findings.csv"
               ],
               "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
               "type": "string"
             }
           }
@@ -5738,20 +5762,20 @@
         "parameters": [
           {
             "in": "path",
-            "name": "run_id",
+            "name": "claim_id",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Run Id",
+              "title": "Claim Id",
               "type": "string"
             }
           },
           {
             "in": "path",
-            "name": "claim_id",
+            "name": "run_id",
             "required": true,
             "schema": {
-              "title": "Claim Id",
+              "format": "uuid",
+              "title": "Run Id",
               "type": "string"
             }
           }
@@ -6065,21 +6089,21 @@
         "parameters": [
           {
             "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
             "name": "source_id",
             "required": true,
             "schema": {
               "pattern": "^src[1-9][0-9]{0,5}$",
               "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
               "type": "string"
             }
           },

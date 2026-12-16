@@ -9,10 +9,11 @@ run() { docker run --rm --network none --entrypoint "" "$image" "$@"; }
 
 echo "Checking $image ..."
 [ "$(run id -u):$(run id -g)" = "10001:10001" ] || die "the image must run as uid:gid 10001:10001"
-run corelata --version | grep -q '^corelata ' || die "corelata --version does not work"
+version=$(run corelata --version) || die "corelata --version does not work"
+grep -q '^corelata ' <<<"$version" || die "corelata --version does not work"
 label=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$image")
 [ -n "$label" ] || die "the org.opencontainers.image.version label is empty"
-run corelata --version | grep -qF "$label" || die "corelata --version does not carry the image version ($label)"
+grep -qF "$label" <<<"$version" || die "corelata --version does not carry the image version ($label)"
 [ "$(run sh -c 'echo $CORELATA_BUILD_VERSION')" = "$label" ] || die "CORELATA_BUILD_VERSION must equal the image version label"
 run corelata-api --help >/dev/null || die "corelata-api --help does not work"
 # M19: the S3 client belongs to the hosted demo (the `s3` extra); the air-gapped image has none.
@@ -40,7 +41,7 @@ run sh -c 'ls /opt/corelata/web/assets/noto-sans-latin-400-* >/dev/null 2>&1' \
 run tesseract --version >/dev/null 2>&1 || die "tesseract is missing from the image (ingest.ocr)"
 langs=$(run tesseract --list-langs 2>/dev/null)
 for l in $(docker image inspect --format '{{ index .Config.Labels "org.corelata.ocr-languages" }}' "$image"); do
-  printf '%s\n' "$langs" | grep -qx "$l" || die "the tesseract language pack '$l' is missing from the image"
+  grep -qx "$l" <<<"$langs" || die "the tesseract language pack '$l' is missing from the image"
 done
 run python -c '
 from pathlib import Path
@@ -89,6 +90,6 @@ done
 if out=$(docker run --rm --network none "$image" 2>&1); then
   die "corelata-api started without a config; it should refuse"
 fi
-printf '%s\n' "$out" | grep -q 'config file not found: /etc/corelata/corelata.yaml' \
+grep -q 'config file not found: /etc/corelata/corelata.yaml' <<<"$out" \
   || die "the no-config failure should name the config path; got: $out"
 echo "ok: $image"
