@@ -266,6 +266,37 @@ async def test_run_writer_enumerates_every_indexed_unit_including_digested_sourc
     assert type(body) is ReportBody
 
 
+async def test_the_writer_is_asked_whether_each_claim_is_derived(make_ctx, fake_backend):
+    """CRL-232: the writer's per-call schema requires a boolean `derived` on every claim, and an
+    answer is kept as given."""
+    ctx = make_ctx()
+    reply = json.loads(json.dumps(synthetic_response(_writer_payload(ctx))))
+    reply["claims"][1]["derived"] = True
+    fake_backend.script("writer", json.dumps(reply))
+    body = await run_writer(ctx, iteration=0, prior=None, findings=[])
+    claim = fake_backend.requests[0].json_schema["$defs"]["Claim"]
+    assert claim["properties"]["derived"]["type"] == "boolean" and "derived" in claim["required"]
+    assert [c.derived for c in body.claims][:2] == [False, True]
+
+
+async def test_a_writer_reply_without_the_marker_answers_false(make_ctx, make_config, fake_backend):
+    """CRL-232: a server that does not enforce the schema (`json_object`, `none`) may leave the
+    marker out or send null; a new draft's claim then reads as not derived, never as an older
+    record's claim without an answer, so the cue-word inference does not come back."""
+    models = {
+        key: {"backend": "fake", "context_window": 32768, "structured_output": "json_object"}
+        for key in ("model-a", "model-b")
+    }
+    ctx = make_ctx(cfg=make_config(models=models))
+    reply = json.loads(json.dumps(synthetic_response(_writer_payload(ctx))))
+    for c in reply["claims"]:
+        del c["derived"]
+    reply["claims"][0]["derived"] = None
+    fake_backend.script("writer", json.dumps(reply))
+    body = await run_writer(ctx, iteration=0, prior=None, findings=[])
+    assert body.claims and all(c.derived is False for c in body.claims)
+
+
 def test_the_writer_is_told_to_record_the_bands_term_for_a_synonym(make_ctx):
     ctx = make_ctx()
     ctx.pack = _phia()

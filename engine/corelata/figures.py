@@ -36,7 +36,12 @@ state its own premise, "assuming throughput stays near 3,000 a day", and a value
 evidence is recorded for the reviewer like any other, since the check cannot tell a premise from
 a misread figure), and `derived` values, a number the claim works out from two of its
 evidence's numbers (sum, difference, ratio as a percent, percent change) at the precision it
-writes, when the claim says so with a word such as "fewer", "rose", "total" or "percent"."""
+writes. Whether a claim works a figure out is the writer's answer (`Claim.derived`, CRL-232): a
+claim marked true has its figure taken as derived only when the arithmetic checks out, else the
+figure is unmatched like any other; a claim marked false never derives one, whatever its
+wording. A claim with no answer (a record from before the marker, a claim the structurer of a
+check mapped, an edited sentence) is read as before: derived when it says so with a word such as
+"fewer", "rose", "total" or "percent"."""
 
 import re
 import unicodedata
@@ -374,9 +379,10 @@ def _found(v: Value, ev: _Evidence) -> bool:
     )
 
 
-def _derived(v: Value, ev: _Evidence, cued: bool) -> bool:
-    """`v` is worked out from two of the evidence's numbers at the precision it is written."""
-    if v.kind != "number" or not cued or len(ev.counted) > DERIVED_LIMIT:
+def _derived(v: Value, ev: _Evidence, allowed: bool) -> bool:
+    """`v` is worked out from two of the evidence's numbers at the precision it is written;
+    never unless `allowed` (the claim is marked derived, or unmarked and cued)."""
+    if v.kind != "number" or not allowed or len(ev.counted) > DERIVED_LIMIT:
         return False
     for a, b in permutations(dict.fromkeys(ev.counted), 2):
         results = [a + b, abs(a - b)]
@@ -439,13 +445,15 @@ def check_claim(
     text = _normal(claim.text)
     words = {w.casefold() for w in _WORD.findall(text)}
     cued = bool(words & _CUES) or "%" in text
+    # CRL-232: the writer's marker decides; only a claim without one falls back on its wording
+    allowed = cued if claim.derived is None else claim.derived
     unmatched: list[str] = []
     derived: list[str] = []
     for v in claim_values(claim.text):
         if v.text in unmatched or _found(v, ev):
             continue
         unmatched.append(v.text)
-        if _derived(v, ev, cued):
+        if _derived(v, ev, allowed):
             derived.append(v.text)
     if not unmatched:
         return None
