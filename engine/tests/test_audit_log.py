@@ -226,6 +226,101 @@ def test_the_stderr_sink_reports_a_closed_stream(make_config, stop_audit, tmp_pa
     assert "audit event not written to stderr" in [r.getMessage() for r in caplog.records]
 
 
+class _StuckStream:
+    """A stream whose writes wait until it is let go: a full disk, a blocked pipe."""
+
+    def __init__(self) -> None:
+        self.writing = threading.Event()
+        self.go = threading.Event()
+        self.lines: list[str] = []
+
+    def write(self, text: str) -> None:
+        self.writing.set()
+        assert self.go.wait(10)
+        self.lines.append(text)
+
+    def flush(self) -> None:
+        pass
+
+
+def _sink_warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "corelata.audit_sink"]
+
+
+def test_a_full_queue_drops_and_counts_events_and_never_waits(
+    make_config, stop_audit, monkeypatch, caplog
+):
+    """CRL-255: a stuck sink fills the queue; an event that finds it full is dropped at once,
+    counted and reported, and the queue takes events again once the sink moves."""
+    monkeypatch.setattr(audit_log, "QUEUE_SIZE", 2)
+    monkeypatch.setattr(audit_log, "DROP_WARN_EVERY", 2)
+    stream = _StuckStream()
+    started = _start(make_config(), stop_audit, stream)
+    with caplog.at_level(logging.WARNING, logger="corelata.audit_sink"):
+        emit("run.view", user="ana", outcome=Outcome.ALLOWED, run=RUN)
+        assert stream.writing.wait(10)  # the writer holds the first event, stuck
+        for _ in range(2):  # the queue's room
+            emit("run.view", user="ana", outcome=Outcome.ALLOWED, run=RUN)
+        assert started.dropped == 0 and _sink_warnings(caplog) == []
+        for _ in range(3):
+            emit("run.view", user="ana", outcome=Outcome.ALLOWED, run=RUN)
+        assert started.dropped == 3
+        assert _sink_warnings(caplog) == [
+            "audit queue full (2 events): 1 events dropped (1 since it started)",
+            "audit queue full (2 events): 2 events dropped (2 since it started)",
+        ]
+        stream.go.set()
+        started.flush()
+        emit("trace.view", user="ana", outcome=Outcome.ALLOWED, run=RUN)
+        started.flush()
+        assert _sink_warnings(caplog)[2:] == [
+            "audit queue taking events again after dropping 3 (3 since it started)"
+        ]
+        started.stop()
+        assert _sink_warnings(caplog)[3:] == ["audit sink stopped: 3 events were dropped"]
+    actions = [json.loads(line)["action"] for line in "".join(stream.lines).splitlines()]
+    assert actions == ["run.view"] * 3 + ["trace.view"]
+
+
+def test_stopping_a_stuck_sink_gives_up_after_its_timeout(
+    make_config, stop_audit, monkeypatch, caplog
+):
+    """CRL-255: shutdown writes what is queued, but never waits on a stuck sink for longer
+    than STOP_TIMEOUT_S, whether the stop finds room in the queue or not."""
+    monkeypatch.setattr(audit_log, "QUEUE_SIZE", 1)
+    monkeypatch.setattr(audit_log, "STOP_TIMEOUT_S", 0.05)
+    stream = _StuckStream()
+    started = _start(make_config(), stop_audit, stream)
+    with caplog.at_level(logging.WARNING, logger="corelata.audit_sink"):
+        emit("run.view", user="ana", outcome=Outcome.ALLOWED, run=RUN)
+        assert stream.writing.wait(10)
+        emit("run.view", user="ana", outcome=Outcome.ALLOWED, run=RUN)  # the queue is full
+        started.stop()  # no room for the stop
+        assert _sink_warnings(caplog) == [
+            "audit sink stopped with about 1 events not written after 0.05 s"
+        ]
+        assert started.writer.thread is not None and started.writer.thread.is_alive()
+        caplog.clear()
+        monkeypatch.setattr(audit_log, "STOP_TIMEOUT_S", 10.0)
+        stream.go.set()
+        started.stop()  # the sink moves: the queued event is written and the thread ends
+        assert _sink_warnings(caplog) == []
+    assert started.writer.thread is None
+    assert len(stream.lines) == 2
+    started.stop()  # stopping again does nothing
+
+
+def test_stopping_waits_no_longer_than_its_timeout_for_the_writer(make_config, stop_audit):
+    stream = _StuckStream()
+    started = _start(make_config(), stop_audit, stream)
+    emit("run.view", user="ana", outcome=Outcome.ALLOWED, run=RUN)
+    assert stream.writing.wait(10)
+    assert started.writer.stop(0.05) is False  # the stop is queued; the writer is stuck
+    stream.go.set()
+    assert started.writer.stop(10.0) is True  # without queueing a second stop
+    assert started.queue.qsize() == 0
+
+
 def test_reading_selects_by_time_user_and_project(tmp_path):
     path = tmp_path / "events.jsonl"
     rows = [
