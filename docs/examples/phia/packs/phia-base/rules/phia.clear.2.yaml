@@ -1,0 +1,19 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.clear.2
+title: "Clear: information and assumptions"
+source: "PHIA Common Analytical Standards (2025), Clear: Information and assumptions"
+text: >
+  Analytical products should clearly distinguish judgements that rely on available information
+  from judgements that rely exclusively on assumptions to frame or support a hypothesis, or
+  fill a key information gap. Analysts may state explicitly where an assumption serves as the
+  lynchpin for a judgement or when they are used to fill a key information gap. Analysts should
+  understand the implications for an assessment if assumptions are proven incorrect.
+severity: major
+checkability: verifiable
+applies_to: [writer, auditor]
+evidence_required: >
+  Claims that rest on assumptions are of kind assumption and are kept apart from claims that
+  rest on cited information; where an assumption carries a key judgement, the draft says so and
+  says what changes for the assessment if it is wrong.
+route_to: writer

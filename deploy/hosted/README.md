@@ -8,8 +8,10 @@ amendments); the M19 plan's "Provisioning and deploy" section is the step list t
 followed. The air-gapped install is in `docs/operator-guide.md` and is unaffected by anything here:
 everything in this directory is optional and off unless a config turns it on.
 
-The demo's address is `https://corelata-demo.vercel.app`, the Vercel project `corelata-demo`'s
-own address (no custom domain). Two logins exist: `people-first` (the demo team's) and `ci` (the smoke test's).
+The demo's address is `https://demo.corelata.tech`, the `CORELATA_SITE_URL` variable that the
+deploy workflow's smoke test signs in at. The Vercel project `corelata-demo` still answers on its
+own vercel.app address too. Two logins exist: `people-first` (the demo team's) and `ci` (the smoke
+test's).
 
 The demo stays out of search results (CRL-98): the front door's middleware (`lib/respond.ts`) sends
 `X-Robots-Tag: noindex, nofollow` on every response, and `/robots.txt` (`static/robots.txt`, open
@@ -109,17 +111,28 @@ Dependabot bump of that file, run it again with `--force`).
    its token, the API's refusal without the proxy secret, health, the example project):
    `CORELATA_SMOKE_PASSWORD=… CORELATA_MODAL_KEY=… CORELATA_MODAL_SECRET=… uv run --with httpx python deploy/hosted/smoke.py --site <site> --api-origin <api> --user ci`
 
-`.github/workflows/hosted.yml` does the same on a push to `main` after `ci` passes, once the owner
-adds its tokens (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`,
+`.github/workflows/hosted.yml` does the same on its own, with no one approving the run, once the
+owner adds its tokens (`MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`,
 `VERCEL_PROJECT_ID`, `CORELATA_SMOKE_PASSWORD`, `CORELATA_MODAL_KEY`, `CORELATA_MODAL_SECRET`,
 and the variables `CORELATA_SITE_URL`, `CORELATA_API_ORIGIN`). The tokens are secrets of the
-`hosted` Environment (Settings, Environments), which has the owner as its required reviewer, so
-each deploy waits for the owner's approval; keep no copy at repository level, where any workflow
-could read it. GitHub creates the Environment without protection the first time a job names it,
-so add the reviewer before the tokens. Without `MODAL_TOKEN_ID` and `VERCEL_TOKEN` it skips with
-a notice. If the deploy ran but a smoke input is missing, it ends with a warning naming the
-missing input (never its value). Running it by hand
-(`workflow_dispatch`) deploys the dispatched ref with no CI gate, and only from `main`.
+`hosted` Environment (Settings, Environments); keep no copy at repository level, where any
+workflow could read it. Three things gate a deploy:
+
+- The `hosted` Environment allows deployments only from `main`. GitHub creates the Environment
+  without protection the first time a job names it, so set that branch rule before adding the
+  tokens.
+- A push deploys only after `ci` succeeds on a push to `main` from this repository. Running it by
+  hand (`workflow_dispatch`) deploys `main` with no CI gate, and only from `main`.
+- The run ends with the six-check smoke test (step 6 above). A failing check fails the run, but
+  the new version is already live by then (Rollback, under Checks and operations).
+
+Without `MODAL_TOKEN_ID` and `VERCEL_TOKEN` it skips with a notice. If the deploy ran but a smoke
+input is missing, it ends with a warning naming the missing input (never its value).
+
+The Modal proxy-auth token (`CORELATA_MODAL_KEY`, `CORELATA_MODAL_SECRET`) must be allowed in
+Modal's `main` environment: `modal workspace proxy-tokens allow <wk-id> main`, where `<wk-id>` is
+the token's id. Modal refuses an environment-scoped token that is allowed in no environment with
+a 401, so the smoke test fails.
 
 ## Progress, uploads and the stream
 

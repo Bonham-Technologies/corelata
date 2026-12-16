@@ -260,7 +260,8 @@ jobs:
     # release workflow runs the same test again before it publishes a bundle.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45 # the image build, then three full stack starts and a restore
+    # the image build, three full stack starts and a restore, then the same bundle under Podman
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -269,7 +270,14 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-      - run: make airgap-test
+      - run: AIRGAP_KEEP_BUNDLE="$RUNNER_TEMP/bundle" make airgap-test
+      # CRL-215: the bundle airgap-test built, installed again under Podman with Quadlet units;
+      # no bundle (or more than one) fails here, so the script never builds one of its own
+      - run: |
+          BUNDLE=$(ls "$RUNNER_TEMP"/bundle/corelata-*-linux-amd64.tar)
+          test -n "$BUNDLE"
+          test -f "$BUNDLE"
+          make airgap-podman-test BUNDLE="$BUNDLE"
   ci-status:
     # The one check branch protection requires: green when every job passed or was skipped
     # (airgap runs on pull requests only), red when any job failed or was cancelled.

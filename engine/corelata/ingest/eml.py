@@ -53,6 +53,54 @@ _PGP_LINE_RE = re.compile(
 )
 _TAG_RE = re.compile(r"<[^<>]*>")  # no `<` inside: a run of `<` with no `>` is scanned once
 
+# What a file must be to be read as a message (CRL-193): the first line is a header (a field name,
+# then a colon), after an optional mbox "From " line. The container formats that are not messages
+# are named, so the refusal says what the file probably is.
+_OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
+_ZIP_MAGIC = b"PK\x03\x04"
+_UTF16_BOMS = (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+# The parser's own test for a header line: no space before the colon, or it reads the whole file as
+# the body, headers included.
+_HEADER_LINE_RE = re.compile(rb"[\x21-\x39\x3b-\x7e]+:")
+_MBOX_LINE_RE = re.compile(rb"From \S[^\r\n]*\r?\n")
+
+
+def _sniff(path: Path, data: bytes) -> bytes:
+    """The message's bytes, or a refusal when the file is not a message (CRL-193). A UTF-16 file
+    with a byte-order mark is decoded to UTF-8; a UTF-8 byte-order mark and blank lines or spaces
+    before the first header are dropped, or the parser reads the headers as body text; an empty
+    file is left for the empty-text refusal."""
+    name = path.name
+    if data.startswith(_OLE_MAGIC):
+        raise IngestError(
+            f"{name} looks like an Outlook .msg file, not an email saved as .eml; "
+            "save the message as .eml and retry"
+        )
+    if data.startswith(_ZIP_MAGIC):
+        raise IngestError(
+            f"{name} looks like a Word, Excel or other zip-based file, not an email saved as "
+            ".eml; check the file and retry"
+        )
+    if data.startswith(_UTF16_BOMS):
+        try:
+            data = data.decode("utf-16").encode("utf-8")
+        except UnicodeDecodeError as e:
+            raise IngestError(
+                f"{name} is a UTF-16 file that cannot be read; re-save it as UTF-8 and retry"
+            ) from e
+    data = data.removeprefix(codecs.BOM_UTF8).lstrip(b" \t\r\n")
+    head = data
+    mbox = _MBOX_LINE_RE.match(head)
+    if mbox:
+        head = head[mbox.end() :]
+    if head.strip() and not _HEADER_LINE_RE.match(head):
+        raise IngestError(
+            f"{name} does not look like an email message: it does not start with headers such "
+            "as From or Subject"
+        )
+    return data
+
+
 # The most of one header the structured parser reads: it parses some address headers in
 # quadratic time, so a hostile 100 KB `From` would hold a worker for most of a minute. A hint is
 # cut to `HINT_MAX_CHARS` anyway, and no real Content-Type or Content-Disposition comes near it.
@@ -509,7 +557,7 @@ class EmlIngestor:
     def ingest(self, path: Path) -> SourceDocument:
         data = path.read_bytes()
         try:
-            msg = email.message_from_bytes(data, policy=_POLICY)
+            msg = email.message_from_bytes(_sniff(path, data), policy=_POLICY)
             if msg.get_content_type() in _ENCRYPTED_TYPES:
                 raise IngestError(f"{path.name} is encrypted; decrypt it and retry")
             reader = _Reader(path)

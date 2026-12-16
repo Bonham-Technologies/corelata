@@ -1,0 +1,4 @@
+# The stored files' volume (CRL-215), with the name Docker Compose gives it: corelata_files.
+# Stopping or removing the units never removes it; `podman volume rm corelata_files` does.
+[Volume]
+VolumeName=corelata_files
