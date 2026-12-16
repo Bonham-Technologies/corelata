@@ -26,8 +26,10 @@ them in `public/assets/fonts/`.
 Every change under `site/` is merged by the owner (`ap-owner-merge`), and `.github/CODEOWNERS`
 names the owner for `site/`.
 
-The repository went public on 2026-11-18 (CRL-80). The Licence section links it, and that is the
-only GitHub link the check allows (`REPO_URL` in `check.mjs`).
+The repository went public on 2026-11-18 (CRL-80). The Licence section links it, and the only
+GitHub links the check allows are the repository (`REPO_URL` in `check.mjs`) and, on the home page
+only, its latest release (`RELEASE_URL`, CRL-196), which the "Run it" section links; the check holds
+that link's text to the engine version in `engine/corelata/__init__.py`.
 
 ## Design
 
