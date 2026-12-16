@@ -83,6 +83,21 @@ def config(work: Path, llm_port: int, web_dir: Path | None, progress_poll_s: flo
     }
 
 
+# The e2e case for project groups (CRL-253): a second API on the same database, files and worker,
+# behind a trusted-header sign-in with groups on. The browser sends the headers a proxy would.
+GROUPS_AUTH = {
+    "mode": "trusted_header",
+    "header": "X-Remote-User",
+    "groups_header": "X-Remote-Groups",
+    "admin_groups": ["corelata-admins"],
+}
+
+
+def groups_config(cfg: dict) -> dict:
+    """`cfg` with project groups on, for the API `--groups-port` starts."""
+    return {**cfg, "auth": GROUPS_AUTH}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", default="127.0.0.1")
@@ -98,6 +113,12 @@ def main(argv: list[str] | None = None) -> int:
         "--csp-proxy-port",
         type=int,
         help="also serve the stack on this port behind the operator guide's sample CSP",
+    )
+    parser.add_argument(
+        "--groups-port",
+        type=int,
+        help="also serve the stack on this port with project groups on (trusted_header sign-in; "
+        "the client sends X-Remote-User and X-Remote-Groups), for the e2e journeys",
     )
     args = parser.parse_args(argv)
     admin = os.environ.get(TEST_DB_ENV)
@@ -140,6 +161,22 @@ def main(argv: list[str] | None = None) -> int:
         )
         wait_for(f"http://{args.host}:{args.port}/api/health", 60, procs)
         address = f"http://{args.host}:{args.port}"
+        if args.groups_port is not None:
+            # before the CSP proxy: Playwright waits on the proxy's port, which answers last
+            grouped = work / "corelata-groups.yaml"
+            grouped.write_text(yaml.safe_dump(groups_config(cfg)), encoding="utf-8")
+            procs.append(
+                subprocess.Popen(
+                    [*API, "--config", str(grouped), "--host", args.host]
+                    + ["--port", str(args.groups_port)],
+                    env=env,
+                )
+            )
+            wait_for(f"http://{args.host}:{args.groups_port}/api/health", 60, procs)
+            print(
+                f"The same stack with project groups on: http://{args.host}:{args.groups_port}",
+                flush=True,
+            )
         if args.csp_proxy_port is not None:
             proxied = f"http://{args.host}:{args.csp_proxy_port}"
             procs.append(

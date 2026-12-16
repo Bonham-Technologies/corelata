@@ -165,3 +165,24 @@
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+
+/* Who can open a new project (CRL-253): its own line in the New project form */
+.project-groups {
+  flex-basis: 100%;
+  margin: 0;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-1);
+  padding: var(--space-2) var(--space-3);
+}
+
+.project-groups p {
+  margin: 0 0 var(--space-2);
+}
+
+.group-list {
+  list-style: none;
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  max-height: 12rem;
+  overflow-y: auto;
+}

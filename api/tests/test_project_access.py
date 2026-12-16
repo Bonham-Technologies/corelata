@@ -494,6 +494,40 @@ async def test_a_new_project_takes_only_the_creators_groups(make_api):
         assert (await client.get(url, headers=as_("green"))).status_code == 404
 
 
+async def test_info_names_the_callers_own_groups_for_the_picker(make_api):
+    """CRL-253: with groups on, system/info says so and names the caller's groups (only those a
+    project could be restricted to, sorted) and whether they may name any group; never the admin
+    groups' names or the delimiter. Off, the field is left out."""
+    async with make_api(auth=ON) as api:
+
+        async def info(headers) -> dict:
+            response = await api.client.get("/api/system/info", headers=headers)
+            assert response.status_code == 200, response.text
+            assert response.headers["cache-control"] == "no-store"
+            return response.json()
+
+        long = "x" * 101  # longer than a project's group may be: not offered
+        shown = await info(as_("red", "blue", long, "red"))
+        assert shown["project_groups"] == {"groups": ["blue", "red"], "admin": False}
+        assert (await info(OPS))["project_groups"] == {"groups": ["ops"], "admin": True}
+        for headers in (HIDDEN_CALLERS["no header"], HIDDEN_CALLERS["empty header"]):
+            assert (await info(headers))["project_groups"] == {"groups": [], "admin": False}
+    async with make_api(auth={"mode": "trusted_header"}) as api:
+        response = await api.client.get("/api/system/info", headers=RED)
+        assert "project_groups" not in response.json()
+
+
+async def test_info_offers_at_most_200_groups(make_api):
+    """CRL-253 plan check note 4: the header has no count limit, so the list is capped after the
+    names a project cannot take are left out; the first 200 in sorted order are offered."""
+    names = [f"g{i:03d}" for i in range(250)]
+    async with make_api(auth=ON) as api:
+        # sorts first: capping before leaving it out would offer 199
+        headers = as_(*reversed(names), "a" * 101)
+        shown = (await api.client.get("/api/system/info", headers=headers)).json()
+    assert shown["project_groups"]["groups"] == names[:200]
+
+
 async def test_a_stored_value_that_is_not_a_list_of_names_is_read_by_admins_alone(make_api):
     """Plan check note 4: fail closed on stored data."""
     async with make_api(auth=ON) as api:
@@ -536,7 +570,12 @@ async def test_off_nothing_reads_the_groups_header_or_the_database(make_api, mon
         assert refused.status_code == 422 and "auth.groups_header is not set" in refused.text
         pid = made.json()["id"]
         await service.set_project_groups(api.db, "p", ["red"], ",")
-        for url in ("/api/projects", f"/api/projects/{pid}", f"/api/projects/{pid}/sources"):
+        for url in (
+            "/api/projects",
+            f"/api/projects/{pid}",
+            f"/api/projects/{pid}/sources",
+            "/api/system/info",  # CRL-253: no project_groups while off
+        ):
             plain = await client.get(url, headers=USER)
             with_groups = await client.get(url, headers=as_("blue"))
             assert plain.status_code == 200 and plain.content == with_groups.content
