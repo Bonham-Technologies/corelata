@@ -509,7 +509,7 @@ function checkReleaseLink() {
   const links = [...html.matchAll(/<a\b[^>]*\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)]
     .filter((m) => decode(m[1]).replace(/\/$/, "") === RELEASE_URL)
     .map((m) =>
-      decode(m[2].split(/<[^>]*>/).join(" "))
+      decode(m[2].split(/<[^>]*>/).join(""))
         .replace(/\s+/g, " ")
         .trim(),
     );
