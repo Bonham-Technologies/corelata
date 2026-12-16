@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -8,6 +9,8 @@ from corelata.llm.schema import strict_json_schema
 from corelata.schema import ReportBody, ReportBodyWithChanges
 from corelata.stages.audit_schema import ENUM_LIMIT
 from corelata.stages.report_schema import report_output_type
+from corelata.stages.structure import structure_schema
+from corelata.stages.write import report_schema
 
 REFS = ["src1/u1", "src1/u2", "src2/u1"]
 SOURCES = ["src1", "src2"]
@@ -48,6 +51,7 @@ def test_the_schema_is_report_body_with_one_enum_each_for_unit_refs_and_source_i
     want = ReportBody.model_json_schema()
     del want["properties"]["changes_from_previous"]  # no earlier reports
     del want["$defs"]["JudgmentChange"], want["$defs"]["ChangeKind"]
+    del want["$defs"]["Claim"]["properties"]["derived"]  # CRL-232: the writer's call only
     want["$defs"]["Claim"]["properties"]["evidence"]["items"] = {"$ref": "#/$defs/UnitRef"}
     want["$defs"]["UnitRef"] = {"enum": REFS, "title": "UnitRef", "type": "string"}
     want["$defs"]["Quote"]["properties"]["ref"] = {"$ref": "#/$defs/UnitRef"}
@@ -314,3 +318,53 @@ def test_a_reply_with_changes_parses_as_the_canonical_body_and_claim_ids_resolve
     assert parsed.changes_from_previous[0].change.value == "changed"
     assert "changes_from_previous" in parsed.model_dump()
     assert "changes_from_previous" not in ReportBody.model_validate(_body(["src1/u1"])).model_dump()
+
+
+# CRL-232: sha256 of each schema's sorted JSON, taken on main before the writer's `derived`
+# marker existed (the conveyor with two draft claims, the structurer with two sentences)
+BEFORE_DERIVED = {
+    ("conveyor", "off"): "e91962a290bf9c77495e150409beade5e63d8c88750db29063d60dea7449ba1d",
+    ("conveyor", "required"): "bbff769c3ded915610ad20ea740bc7235192960811c79a35f9242f9dd1db7727",
+    ("structurer", "off"): "fbc73f5cc7578de944c43fe97d588b20d0d138b2802d673a08e03bba9c9585f4",
+    ("structurer", "required"): "7e66aab8a12eae5c416af7a7d2cbd1bfee3581b4f1a6e6017774e62c675df29b",
+}
+
+
+def _digest(schema: dict) -> str:
+    return hashlib.sha256(json.dumps(schema, sort_keys=True).encode()).hexdigest()
+
+
+@pytest.mark.parametrize("quotes", ["off", "required"])
+def test_the_conveyors_and_structurers_schemas_are_those_sent_before_the_marker(
+    make_ctx, make_config, quotes
+):
+    """CRL-232: only the writer is asked whether a claim is derived; the conveyor's and the
+    structurer's per-call schemas are, quotes on and off, the ones sent before."""
+    ctx = make_ctx(cfg=make_config(pipeline={"evidence_quotes": quotes}))
+    conveyor = report_schema(ctx, ["c1", "c2"])
+    structurer = structure_schema(ctx, ["One sentence.", "Another sentence."])
+    assert "derived" not in json.dumps(conveyor) and "derived" not in json.dumps(structurer)
+    assert _digest(conveyor) == BEFORE_DERIVED["conveyor", quotes]
+    assert _digest(structurer) == BEFORE_DERIVED["structurer", quotes]
+
+
+@pytest.mark.parametrize("quotes", [False, True])
+def test_the_writers_schema_requires_a_boolean_derived_marker(quotes):
+    """CRL-232: `derived=True` (the writer's call) adds a required, non-null `derived` boolean
+    to the claim, after every other field, inside the strict subset; without it the schema is
+    unchanged."""
+    plain = report_output_type(REFS, SOURCES, quotes=quotes).model_json_schema()
+    marked = report_output_type(REFS, SOURCES, quotes=quotes, derived=True).model_json_schema()
+    claim = marked["$defs"]["Claim"]
+    assert list(claim["properties"])[-1] == "derived" and "derived" in claim["required"]
+    assert claim["properties"]["derived"]["type"] == "boolean"
+    assert claim["properties"]["derived"]["description"].startswith("true only when")
+    del claim["properties"]["derived"]
+    claim["required"].remove("derived")
+    assert marked == plain
+    strict = strict_json_schema(
+        report_output_type(REFS, SOURCES, quotes=quotes, derived=True).model_json_schema()
+    )
+    derived = strict["$defs"]["Claim"]["properties"]["derived"]
+    assert derived["type"] == "boolean" and "anyOf" not in derived
+    assert strict["$defs"]["Claim"]["required"][-1] == "derived"

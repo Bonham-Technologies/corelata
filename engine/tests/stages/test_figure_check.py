@@ -18,7 +18,7 @@ from corelata.stages.audit import (
 from corelata.standards.loader import BUILTIN_PACKS_DIR, load_pack, pack_hash
 from corelata.standards.schema import FigureCheckMode, ResolvedPack
 from corelata.testing.sources import text_source
-from corelata.testing.synthetic import ASSUMED_FIGURE_CLAIM
+from corelata.testing.synthetic import ASSUMED_FIGURE_CLAIM, DERIVED_FIGURE_CLAIM
 from tests.stages.conftest import PORT
 from tests.stages.test_assumptions_indicators import house_pack
 from tests.stages.test_structure import report
@@ -130,6 +130,32 @@ def test_with_fail_an_assumptions_own_figure_still_fails_nothing(make_ctx, pack)
     assert engine_only_findings(only, ctx.pack, 0, figures=ctx.figure_problems(only)) == []
 
 
+# CRL-232: two months' counts, and a claim stating their sum without a cue word
+MONTHS = "Varna handled 3,300 containers in June and 2,950 in July."
+
+
+def _summed(derived: bool | None) -> ReportBody:
+    body = _draft(("c1", "The two months came to 6,250 containers.", "fact")).model_dump()
+    body["claims"][0] |= {"evidence": ["src1/u1"], "derived": derived}
+    return ReportBody.model_validate(body)
+
+
+def test_with_fail_only_the_writers_marker_makes_a_sum_derived(make_ctx, pack):
+    """CRL-232: under `fail` the sum is soft when the writer marked the claim derived; unmarked
+    (a claim with no answer, and no cue word) or marked false it fails tc.8 as the engine's."""
+    ctx = make_ctx(text_source("src1", MONTHS))
+    ctx.pack = _failing(pack)
+    [marked] = ctx.figure_checks(_summed(True))
+    assert marked.derived_values == ["6,250"] and ctx.figure_problems(_summed(True)) == {}
+    for answer in (None, False):
+        draft = _summed(answer)
+        problems = ctx.figure_problems(draft)
+        assert problems == {"c1": ["figure not in cited evidence: 6,250 (c1)"]}
+        [tc8] = engine_only_findings(draft, ctx.pack, 0, figures=problems)
+        assert tc8.rule_id == "icd203.tc.8" and tc8.verdict is Verdict.FAIL
+        assert tc8.evidence == f"{ENGINE_CHECK}figure not in cited evidence: 6,250 (c1)"
+
+
 def test_figures_join_the_verifiers_problems_and_an_auditors_failure(pack):
     figures = {"c1": ["figure not in cited evidence: 55 percent (c1)"]}
     [tc8] = engine_only_findings(
@@ -227,6 +253,26 @@ async def test_with_fail_the_writer_revises_once_and_the_figure_is_gone(run, str
     assert tc8.evidence.endswith("figure not in cited evidence: 14,800 (c96)")
     assert rec.report.metadata.figures == []
     assert "figures" not in rec.report.metadata.model_dump()
+
+
+async def test_with_fail_a_figure_the_writer_marked_derived_is_delivered_softly(run, strict):
+    """CRL-232, end to end: the synthetic writer marks its sum of the unit's two figures derived;
+    under `fail` the run is clean at once, the figure is recorded as derived for the reviewer and
+    the marker is kept in the delivered report."""
+    rec = await run(text_source("src1", *PORT, f"DERIVEDFIGURE detail: {MONTHS}"), cfg=strict)
+    assert rec.status is ReportStatus.CLEAN and rec.iterations == 0
+    claim = next(c for c in rec.report.claims if c.id == "c95")
+    assert claim.text == DERIVED_FIGURE_CLAIM and claim.derived is True
+    assert all(c.derived is False for c in rec.report.claims if c.id != "c95")
+    [figure] = rec.report.metadata.figures
+    assert (figure.claim_id, figure.unmatched_values, figure.derived_values) == (
+        "c95",
+        ["6,250"],
+        ["6,250"],
+    )
+    assert not [f for f in rec.findings if f.rule_id == "icd203.tc.8" and f.verdict is Verdict.FAIL]
+    dumped = {c["id"]: c for c in rec.report.model_dump()["claims"]}
+    assert dumped["c95"]["derived"] is True and dumped["c1"]["derived"] is False
 
 
 async def test_with_fail_a_degraded_audit_still_fails_the_figure(run, strict, fake_backend):

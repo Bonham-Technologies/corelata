@@ -64,3 +64,25 @@ async def test_run_conveyor_sends_the_unit_and_source_enums_and_returns_a_report
     assert all(type(s.source_id) is str for s in out.sources)
     assert type(out) is ReportBody and out.claims == draft.claims
     assert all(type(r) is str for c in out.claims for r in c.evidence)
+
+
+@pytest.mark.parametrize("change", ["drop", "flip", "null"])
+async def test_the_conveyor_keeps_the_writers_derived_marker(make_ctx, fake_backend, change):
+    """CRL-232: the conveyor is not asked for the marker; a reply that leaves it out, flips it or
+    nulls it (a server that does not enforce the schema) keeps the draft's answer."""
+    ctx = make_ctx()
+    draft = await run_writer(ctx, iteration=0, prior=None, findings=[])
+    draft = draft.model_copy(
+        update={"claims": [draft.claims[0].model_copy(update={"derived": True}), *draft.claims[1:]]}
+    )
+    data = draft.model_dump()
+    for c in data["claims"]:
+        if change == "drop":
+            del c["derived"]
+        else:
+            c["derived"] = None if change == "null" else not c["derived"]
+    fake_backend.script("conveyor", json.dumps(data))
+    out = await run_conveyor(ctx, iteration=0, draft=draft, findings=[])
+    assert [c.derived for c in out.claims] == [c.derived for c in draft.claims]
+    assert out.claims[0].derived is True and all(c.derived is False for c in out.claims[1:])
+    assert "derived" not in json.dumps(fake_backend.requests[-1].json_schema)

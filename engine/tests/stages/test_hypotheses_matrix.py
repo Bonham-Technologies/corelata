@@ -194,7 +194,7 @@ def test_a_stored_report_from_before_loads_and_dumps_as_it_was():
 async def test_a_base_pack_run_asks_for_nothing_and_fails_nothing(run, fake_backend):
     source = text_source("src1", *PORT, "NODISCRIMINATING appears in the Varna coverage.")
     rec = await run(source)
-    assert rec.state is RunState.COMPLETED and rec.prompt_versions["writer"] == 10
+    assert rec.state is RunState.COMPLETED and rec.prompt_versions["writer"] == 11
     writer = [r for r in fake_backend.requests if "You are the writer" in r.messages[0].content]
     assert writer
     for request in writer:
