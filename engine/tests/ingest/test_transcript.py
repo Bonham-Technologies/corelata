@@ -147,3 +147,24 @@ def test_a_transcript_stops_reading_at_the_unit_cap(tmp_path):
     assert len(_cues(path, max_units=4)) == 4
     with pytest.raises(IngestError, match=r"^long\.srt holds more than 3 units"):
         ingest_file(path, max_units=3)
+
+
+def test_unclosed_brackets_are_read_in_linear_time(tmp_path):
+    """A cue line of many unclosed `<`, `<v ` or `{\\` is kept as written, and read at once: a tag
+    pattern that rescanned the rest of the line from each bracket took hours on a 1 MB line."""
+    n = 100_000
+    for line in ("<" * n, "<v" + " " * n, "<v." + "a" * n, "{\\" * n, "{\\" + "<" * n):
+        path = _write(tmp_path, "long.srt", f"1\n00:00:01,000 --> 00:00:02,000\n{line}\n")
+        [(_, text)] = _cues(path)
+        assert text == " ".join(line.split())
+
+
+def test_brackets_inside_a_tag_leave_the_outer_ones_as_text(tmp_path):
+    path = _write(tmp_path, "a.vtt", "WEBVTT\n\n00:01.000 --> 00:02.000\n<<b>x> {{\\an8}y}\n")
+    assert _cues(path) == [("00:00:01–00:00:02", "<x> {y}")]
+
+
+def test_an_hour_field_of_more_than_nine_digits_is_a_bad_timing(tmp_path):
+    path = _write(tmp_path, "a.srt", f"1\n{'9' * 5000}:00:01,000 --> 00:00:02,000\nHi\n")
+    with pytest.raises(IngestError, match=r"^a\.srt is not a readable SubRip file \(line 2: bad"):
+        ingest_file(path)

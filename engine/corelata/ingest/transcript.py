@@ -18,13 +18,17 @@ from corelata.schema import BlockKind, SourceDocument
 Item = tuple[BlockKind, str, str | None]
 
 # Hours are optional (WebVTT) and minutes and seconds below 60; SubRip writes a comma before the
-# milliseconds and WebVTT a dot, and either is read in both.
-_TIME = r"(?:(\d+):)?([0-5]\d):([0-5]\d)[.,](\d{3})"
+# milliseconds and WebVTT a dot, and either is read in both. Hours have at most 9 digits, so a run
+# of digits is a bad timing rather than an integer too long for int().
+_TIME = r"(?:(\d{1,9}):)?([0-5]\d):([0-5]\d)[.,](\d{3})"
 _TIMING = re.compile(rf"[ \t]*{_TIME}[ \t]*-->[ \t]*{_TIME}(?:[ \t].*)?")
 _HEADER = re.compile(r"WEBVTT(?:[ \t].*)?")
 _SKIPPED = re.compile(r"(?:NOTE|STYLE|REGION)(?:[ \t].*)?")
-_VOICE = re.compile(r"<v(?:\.[^\s>]*)?[ \t]+([^>\n]*)>")
-_TAG = re.compile(r"<[^>\n]*>|\{\\[^}\n]*\}")
+# A tag never spans an opening bracket of its own kind: a match tried at one `<` (or `{\`) stops at
+# the next, so every pattern below reads a line in linear time, however many unclosed brackets it
+# holds (`<[^>]*>` would rescan the rest of the line from each one).
+_VOICE = re.compile(r"<v(?:\.[^\s<>]*)?[ \t]([^<>\n]*)>")
+_TAG = re.compile(r"<[^<>\n]*>|\{\\[^{}\n]*\}")
 
 
 def _ms(hours: str | None, minutes: str, seconds: str, millis: str) -> int:
@@ -55,6 +59,11 @@ def _blocks(text: str) -> Iterator[tuple[int, list[str]]]:
 
 
 def _cue_text(lines: list[str]) -> str:
+    """The cue's text as plain text, not markup: tags are dropped and character references then
+    decoded, so `&lt;inaudible&gt;` reads `<inaudible>`, as a caption shows it. A bracket left
+    unmatched stays as written. Nothing here makes the text safe to embed in HTML; every renderer
+    escapes unit text as it does any source's."""
+
     def voice(match: re.Match[str]) -> str:
         name = match.group(1).strip()
         return f"{name}: " if name else ""
