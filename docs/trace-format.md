@@ -71,8 +71,8 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
 - Loop: `iterations` (revisions performed), `max_iterations`.
 - Delivered: `report` — the final conveyed draft (the writer's when the conveyance was skipped)
   plus `metadata` (`run_id`, `pack_name`, `pack_hash`, `profile`, `iteration`, `status`,
-  `open_findings` ids, `degradations`: the stages it was delivered without, M11, and any model
-  server that cut its prompts, CRL-239, below; absent in older traces, read as empty; `prior_reports`, CRL-97, below; `marking`, CRL-169, below; `edits`, CRL-168, below).
+  `open_findings` ids, `degradations`: the stages it was delivered without, M11, any pattern
+  check cut short, CRL-256, below, and any model server that cut its prompts, CRL-239, below; absent in older traces, read as empty; `prior_reports`, CRL-97, below; `marking`, CRL-169, below; `edits`, CRL-168, below).
 - Edits (CRL-168): on a check of an edited report, `report.metadata.edits` says who wrote each
   sentence. `sentences[]` lists the edited report's sentences in order, each with `text`,
   `origin` (`model`: as delivered; `analyst_edited`: the analyst rewrote a delivered sentence;
@@ -398,6 +398,22 @@ the unit's first non-blank line, whitespace collapsed, cut at 160 characters wit
 absent when the unit is not found or blank. Only the summary has it, never a stage's output. A
 run without a ranker, a check run and a discovery have no `ranking` stage, no `ranked_units` key
 and no `ranking` in the summary; their units are chosen by lexical overlap exactly as before.
+
+## Pattern checks cut short
+
+A pack rule's `pattern` engine check (CRL-217) reads at most the first 5,000 characters of each
+sentence (`MAX_SENTENCE`, CRL-256), so one long run of text without a sentence break cannot slow
+the audit. A match that reaches the last two characters read does not count, since `$` and `\b`
+there would test the cut rather than the sentence. At delivery, every run (report, check and
+edited-report check) adds one line to `metadata.degradations` for each such rule that read only
+part of a sentence of the delivered draft and found nothing in it, after the stages' own lines
+and before any prompt-cut line below, cut to 200 characters with "…":
+
+`pattern check cut short: rule <rule id> read only the first 5000 characters of a sentence in <where>, ...`
+
+`<where>` names each place once, as findings do ("the scope note", "key judgment 2"). A sentence
+the check failed is named in the rule's finding instead. The report is then `findings_open`, as
+for any degradation.
 
 ## Prompts cut by the model server
 
