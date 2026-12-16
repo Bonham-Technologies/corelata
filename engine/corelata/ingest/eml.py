@@ -9,8 +9,9 @@ inline forwarded message with its own subject, sender and date, located under `f
 Attachments, pictures (inline ones, and those beside a multipart/related's root) and other parts
 with nothing to read are named in one unit (`attachments`) and never read; notices count the
 attachments and the other parts apart (CRL-182), and the characters no charset could read
-(CRL-229). `Date` and `From` become the source's date and
-origin hints (CRL-96). An encrypted message (S/MIME, PGP) is refused."""
+(CRL-229). `Date` and `From` become the source's date and origin hints (CRL-96). An encrypted
+message (S/MIME, PGP) is refused; a message that only quotes the PGP armour line is read
+(CRL-192)."""
 
 import codecs
 import email
@@ -21,6 +22,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from email.message import EmailMessage
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +42,31 @@ Item = tuple[BlockKind, str, str | None]
 _ENCRYPTED_TYPES = frozenset(
     {"multipart/encrypted", "application/pkcs7-mime", "application/x-pkcs7-mime"}
 )
-_PGP_MESSAGE = "-----BEGIN PGP MESSAGE-----"
+# A text part is an encrypted message when it is essentially armoured blocks (CRL-192): fewer than
+# this many non-whitespace characters (a greeting, a reply's attribution line, a signature) lie
+# outside its blocks, or it starts with a block that has no END line. A report that only quotes
+# the armour line is read normally. An armour line stands on a line of its own, after any quote
+# markers.
+PGP_OTHER_TEXT_MAX_CHARS = 200
+_PGP_LINE_RE = re.compile(
+    r"^[^\S\n]*(?:>[^\S\n]*)*-----(BEGIN|END) PGP MESSAGE-----[^\S\n]*$", re.MULTILINE
+)
+_TAG_RE = re.compile(r"<[^<>]*>")  # no `<` inside: a run of `<` with no `>` is scanned once
+# Characters that show nothing and are not whitespace: a byte-order mark, the zero-width space,
+# joiners and word joiner. They are left out before the check, or a body that opens with a
+# byte-order mark hides its BEGIN line.
+_INVISIBLE = dict.fromkeys(map(ord, "\ufeff\u200b\u200c\u200d\u2060"))
+# HTML elements whose text is never shown (the reader skips them too, `corelata.ingest.html`): in
+# the check, only the armour lines inside them are kept, so a stylesheet is not other text. An
+# element with no end tag runs to the end of the part. The opening tag cannot hold a `<`, and each
+# end tag is searched for once from where its element starts, so the scan is linear.
+_UNSHOWN_OPEN_RE = re.compile(
+    r"<(script|style|title|template|noscript)(?![^\s/>])[^<>]*>", re.IGNORECASE
+)
+_UNSHOWN_CLOSE_RE = {
+    name: re.compile(rf"</{name}(?![^\s/>])[^<>]*>", re.IGNORECASE)
+    for name in ("script", "style", "title", "template", "noscript")
+}
 
 # What a file must be to be read as a message (CRL-193): the first line is a header (a field name,
 # then a colon), after an optional mbox "From " line. The container formats that are not messages
@@ -195,9 +221,50 @@ def _flat(text: str) -> str:
     return " ".join(_URL_RE.sub(" ", _LINE_MARK_RE.sub("", text)).split())
 
 
+def _shown_html(html: str) -> str:
+    """The HTML's text as the armour check reads it: each tag a line break, and of the elements
+    never shown, only their armour lines."""
+    parts: list[str] = []
+    pos = 0
+    while opening := _UNSHOWN_OPEN_RE.search(html, pos):
+        parts.append(html[pos : opening.start()])
+        closing = _UNSHOWN_CLOSE_RE[opening[1].lower()].search(html, opening.end())
+        end = closing.start() if closing else len(html)
+        hidden = unescape(_TAG_RE.sub("\n", html[opening.end() : end])).translate(_INVISIBLE)
+        parts.extend(
+            f"\n-----{line[1]} PGP MESSAGE-----\n" for line in _PGP_LINE_RE.finditer(hidden)
+        )
+        pos = closing.end() if closing else len(html)
+    parts.append(html[pos:])
+    return unescape(_TAG_RE.sub("\n", "\n".join(parts)))
+
+
+def _is_armoured(text: str, html: bool) -> bool:
+    """Whether a text part is essentially PGP-armoured blocks (CRL-192). An HTML part is judged
+    on the text it shows, with each tag taken as a line break; characters that show nothing are
+    left out."""
+    if html:
+        text = _shown_html(text)
+    text = text.translate(_INVISIBLE)
+    blocks = other = pos = 0  # blocks closed, other text's characters, where other text resumes
+    begin = None  # where the open block started
+    for line in _PGP_LINE_RE.finditer(text):  # one pass: a run of BEGIN lines is not quadratic
+        if line[1] == "BEGIN" and begin is None:
+            other += len("".join(text[pos : line.start()].split()))
+            begin = line.start()
+        elif line[1] == "END" and begin is not None:
+            blocks, pos, begin = blocks + 1, line.end(), None
+    if begin is not None:  # no END line: a cut-off block, the rest of the part when it starts it
+        if not other:
+            return True
+        pos = begin
+    other += len("".join(text[pos:].split()))
+    return blocks > 0 and other < PGP_OTHER_TEXT_MAX_CHARS
+
+
 def _part_text(part: EmailMessage, path: Path) -> tuple[str, int]:
     text, unreadable = _text(part)
-    if _PGP_MESSAGE in text:
+    if _is_armoured(text, part.get_content_type() == "text/html"):
         raise IngestError(f"{path.name} is encrypted; decrypt it and retry")
     return text, unreadable
 
