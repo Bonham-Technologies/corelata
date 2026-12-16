@@ -30,3 +30,17 @@ it("starts the page's font stack with Noto Sans and falls back to the computer's
   expect(stack).toContain("system-ui");
   expect(stack.trim().endsWith("sans-serif")).toBe(true);
 });
+
+it("Dependabot never proposes a Noto Sans bump the parity test would refuse", () => {
+  const config = readFileSync(new URL("../../.github/dependabot.yml", import.meta.url), "utf8");
+  // Only the /web npm entry counts: /deploy/hosted/vercel is also an npm entry with an ignore list.
+  const start = config.indexOf('directory: "/web"');
+  expect(start).toBeGreaterThan(-1);
+  const rest = config.slice(start);
+  const next = rest.indexOf("- package-ecosystem:");
+  const entry = next === -1 ? rest : rest.slice(0, next);
+  const rule = /^ {6}- dependency-name: "@fontsource\/noto-sans"\n((?: {8}\S.*\n)*)/m.exec(entry);
+  expect(rule, "the /web entry ignores @fontsource/noto-sans").not.toBeNull();
+  // A rule narrowed by update-types or versions would still let a refused bump through.
+  expect(rule?.[1]).toBe("");
+});

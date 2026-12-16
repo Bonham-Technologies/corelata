@@ -78,5 +78,9 @@ api: { max_upload_mb: 200, progress_poll_s: 1.0, render_cache_mb: 64 } # upload 
 # api: { ..., web_dir: ../web/dist }     # serve the built web app from the API; or corelata-api --web-dir
 auth: { mode: none }                             # none: anyone who reaches the API; trusted_header: a proxy signs people in
 # auth: { mode: trusted_header, header: X-Remote-User, logout_url: /oauth2/sign_out }
+# Project groups (CRL-214): a project restricted to groups is read only by callers the proxy names
+# in one of them, and by admin_groups. The proxy must set both headers itself, never pass a
+# client's through, and the API must not be reachable around it.
+# auth: { mode: trusted_header, header: X-Remote-User, groups_header: X-Forwarded-Groups, admin_groups: [corelata-admins] }
 # integrations:
 #   coglossa: { base_url: http://coglossa-api:8080, api_key_env: CORELATA_COGLOSSA_KEY }

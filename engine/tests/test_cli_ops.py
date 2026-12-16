@@ -57,7 +57,7 @@ def _cli(capsys, *argv) -> tuple[int, str, str]:
 def test_migrate_is_idempotent_and_redacts_the_url(setup, capsys):
     config, _ = setup
     code, out, _ = _cli(capsys, "migrate", "--config", str(config))
-    assert code == 0 and "at revision 0013" in out and "corelata:corelata@" not in out
+    assert code == 0 and "at revision 0014" in out and "corelata:corelata@" not in out
 
 
 def test_migrate_unreachable_database(setup, capsys, monkeypatch):
@@ -791,3 +791,47 @@ def test_with_the_audit_off_a_removal_records_no_event(setup, capsys, tmp_path):
     assert _cli(capsys, "ingest", str(doc), "--project", "p", *args)[0] == 0
     code, _, err = _cli(capsys, "delete-project", "p", "--yes", *args)
     assert code == 0 and "corelata.audit" not in err and "corelata.removal" in err
+
+
+def _groups_config(config) -> None:
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["auth"] = {
+        "mode": "trusted_header",
+        "groups_header": "X-Forwarded-Groups",
+        "groups_delimiter": ";",
+    }
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def test_project_groups_prints_sets_and_clears_a_projects_groups(setup, capsys, pg_url):
+    """CRL-214: `corelata project-groups` is the operator's: it prints the groups, sets them
+    (cleaned as the API cleans them) or clears them, and warns while groups_header is unset,
+    since nothing then enforces them."""
+    config, doc = setup
+    args = ["--config", str(config)]
+    assert _cli(capsys, "ingest", str(doc), "--project", "p", *args)[0] == 0
+    code, out, err = _cli(capsys, "project-groups", "p", *args)
+    assert code == 0 and out == "project p: open to everyone\n"
+    assert "warning: auth.groups_header is not set" in err
+    code, out, err = _cli(capsys, "project-groups", "p", "--set", " red", "blue", "red", *args)
+    assert code == 0 and out == "project p: groups blue, red\n"
+    assert "not enforced" in err
+    with psycopg.connect(pg_url) as conn:
+        assert conn.execute("SELECT groups FROM project").fetchone()[0] == ["blue", "red"]
+    _groups_config(config)
+    code, out, err = _cli(capsys, "project-groups", "p", *args)
+    assert (code, out, err) == (0, "project p: groups blue, red\n", "")
+    code, _, err = _cli(capsys, "project-groups", "p", "--set", "a;b", *args)
+    assert code == 2 and "contains the delimiter ';'" in err
+    code, out, _ = _cli(capsys, "project-groups", "p", "--clear", *args)
+    assert code == 0 and out == "project p: open to everyone\n"
+    with psycopg.connect(pg_url) as conn:
+        assert conn.execute("SELECT groups FROM project").fetchone()[0] is None
+    with psycopg.connect(pg_url) as conn:  # written by hand: read as admins only
+        conn.execute("""UPDATE project SET groups = '"red"'::jsonb""")
+    code, out, _ = _cli(capsys, "project-groups", "p", *args)
+    assert code == 0 and out.startswith("project p: groups unreadable, so only admin_groups")
+    code, _, err = _cli(capsys, "project-groups", "nope", *args)
+    assert code == 2 and "project 'nope' not found" in err
+    with pytest.raises(SystemExit):  # --set and --clear are one or the other
+        main(["project-groups", "p", "--set", "red", "--clear", *args])

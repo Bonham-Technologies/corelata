@@ -440,10 +440,10 @@ model call.
 | `source_id` | the source |
 | `cited` | the refs of its units any claim of the delivered report cites, in document order |
 | `read` | `[{ref, score}]`: units a model read in full that no claim cites |
-| `not_read` | `[{ref, score, why}]`: units no model read in full; `why` is `summarised` (the source was digested and the writer knew the unit only from its digest) or `withheld` (the writer's `pipeline.writer_unit_budget_tokens` left it out) |
+| `not_read` | `[{ref, score, why}]`: units no model read in full; `why` is `summarised` (the writer of the delivered draft had the source's digest and knew the unit only from it) or `withheld` (that writer had the source in full and its `pipeline.writer_unit_budget_tokens` left the unit out). A source digested only after that draft was written (an overflow later in the run halves the budgets and digests again) keeps `withheld`: that writer never had its digest (CRL-220) |
 | `hidden` | units with `meta.hidden` (CRL-137), counted, never listed |
 | `suspect_uncited` | units with `meta.suspect` that no claim cites, counted, never listed (a cited suspect unit is in `cited`) |
-| `ordered_by` | `ranker` or `lexical` (the run's `ranking` method): `read` and `not_read` go highest `score` first, document order breaking a tie, `score` rounded to six decimals; `document`: no ranker, document order, no `score` key |
+| `ordered_by` | `ranker` or `lexical` (the run's `ranking` method): `read` and `not_read` go highest `score` first, document order breaking a tie, `score` rounded to six decimals; a unit the ranking did not score has no `score` key and goes after the scored ones (CRL-220; before it, such a unit read `0`); `document`: no ranker, document order, no `score` key |
 
 Each unit is in exactly one place, in this precedence: hidden, cited, suspect and not cited, read,
 not read. "Read" means read in full by the gate, the writer (any iteration), the auditor or the

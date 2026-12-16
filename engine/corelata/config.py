@@ -23,8 +23,10 @@ from pydantic import (
     model_validator,
 )
 
+from corelata.groups import group_name_error
 from corelata.ingest.base import MAX_UNITS
 from corelata.ingest.ocr import OcrSettings
+from corelata.product import PRODUCT
 
 CONFIG_ENV = "CORELATA_CONFIG"
 ROLE_NAMES = ("gate", "writer", "conveyor", "auditor", "profiler")
@@ -524,16 +526,54 @@ class AuthConfig(_Strict):
     # requests without it are refused, /api/health excepted. For an API whose address is
     # reachable without the proxy, such as the hosted demo's (copied from Coglossa, M19).
     proxy_secret_env: str | None = None
+    # CRL-214: project groups. With `groups_header` set (trusted_header only), a project that
+    # names groups is read only by callers the proxy puts in one of them, in that header split on
+    # `groups_delimiter`, and by callers in an `admin_groups` group. Unset, every project is open
+    # to every signed-in user, as before. Each leaves the dump at its default, so the
+    # `config_snapshot` of a run is unchanged until they are set.
+    groups_header: str | None = Field(None, exclude_if=lambda v: v is None)
+    groups_delimiter: str = Field(",", exclude_if=lambda v: v == ",")
+    admin_groups: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
 
-    @field_validator("header")
+    @field_validator("header", "groups_header")
     @classmethod
-    def _http_token(cls, value: str) -> str:
-        if not _HTTP_TOKEN.fullmatch(value):
+    def _http_token(cls, value: str | None) -> str | None:
+        if value is not None and not _HTTP_TOKEN.fullmatch(value):
             raise ValueError(
                 "must be an HTTP header name: letters, digits and !#$%&'*+-.^_`|~, without "
                 "spaces (e.g. X-Remote-User)"
             )
         return value
+
+    @field_validator("groups_delimiter")
+    @classmethod
+    def _delimiter(cls, value: str) -> str:
+        if len(value) != 1 or not "!" <= value <= "~":
+            raise ValueError("must be one printable ASCII character, such as , or ;")
+        if value.isalnum() or value == "-":
+            raise ValueError("must be a punctuation character, not a letter, a digit or -")
+        return value
+
+    @model_validator(mode="after")
+    def _project_groups(self) -> "AuthConfig":
+        """Checked whenever a config is built, not only by validate_config (CRL-214)."""
+        if self.groups_header is not None:
+            if self.mode != "trusted_header":
+                raise ValueError(
+                    "groups_header needs auth.mode: trusted_header (with mode: none any client "
+                    "could send the header)"
+                )
+            if self.groups_header.lower() == self.header.lower():
+                raise ValueError("groups_header must differ from auth.header")
+            secret = PRODUCT.header("Proxy-Secret")
+            if self.groups_header.lower() == secret.lower():
+                raise ValueError(f"groups_header must differ from {secret}")
+        elif self.admin_groups:
+            raise ValueError("admin_groups needs groups_header, the header that names them")
+        for name in self.admin_groups:
+            if (error := group_name_error(name, self.groups_delimiter)) is not None:
+                raise ValueError(f"admin_groups: {error}")
+        return self
 
     @field_validator("proxy_secret_env")
     @classmethod

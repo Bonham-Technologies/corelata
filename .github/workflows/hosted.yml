@@ -20,7 +20,7 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
-    # The deploy secrets belong in the `hosted` Environment with the owner as required reviewer
+    # The deploy secrets belong in the `hosted` Environment, which allows deployments only from main
     # (deploy/hosted/README.md). A missing Environment is created on first use with no protection.
     environment: hosted
     timeout-minutes: 30
