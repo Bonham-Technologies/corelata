@@ -1,10 +1,11 @@
 """CRL-217: the exact checks a standards owner adds to a pack's rules, applied at audit."""
 
 import json
+import time
 
 import pytest
 
-from corelata.checks import checked_rules, engine_check_problems
+from corelata.checks import PATTERN_CUT, checked_rules, engine_check_problems, pattern_cut_lines
 from corelata.schema import Finding, ReportBody, Verdict
 from corelata.stages.audit import (
     ENGINE_CHECK,
@@ -18,6 +19,7 @@ from corelata.stages.convey import run_conveyor
 from corelata.stages.edits import CARRIED_CHECK_ONLY, merge_findings
 from corelata.stages.write import run_writer
 from corelata.standards.loader import load_pack, pack_hash
+from corelata.standards.patterns import MAX_SENTENCE
 from corelata.standards.schema import ResolvedPack, Rule
 from tests.stages.test_audit import lenient_reply
 from tests.standards.test_loader import RULE
@@ -175,6 +177,55 @@ def test_a_pattern_names_the_sentence_and_the_matched_text():
     assert _problems(empty)[0] == []  # an empty match names no text
 
 
+def test_a_pattern_reads_at_most_max_sentence_characters_of_a_sentence():
+    """CRL-256: a sentence past the cap is read only up to it, and a check that found nothing
+    in what it read is named as cut short, never passed silently."""
+    check = {"kind": "pattern", "pattern": r"REF-\d{4}", "scope": "report"}
+    pack = _pack(check)
+    late = _draft(scope_note="a " * (MAX_SENTENCE // 2) + "per REF-1234.")
+    assert engine_check_problems(pack, late)["test.c.1"][0].problems == []
+    assert pattern_cut_lines(pack, late) == [
+        f"{PATTERN_CUT}: rule test.c.1 read only the first {MAX_SENTENCE} characters of a "
+        "sentence in the scope note"
+    ]
+    early = _draft(scope_note="Per REF-1234, " + "a " * (MAX_SENTENCE // 2) + ".")
+    [problem] = engine_check_problems(pack, early)["test.c.1"][0].problems
+    assert problem.startswith("the scope note matches the pattern with 'REF-1234'")
+    assert pattern_cut_lines(pack, early) == []  # the sentence failed: nothing passed unread
+    assert pattern_cut_lines(pack, _draft()) == []
+    other = _pack({"kind": "forbidden_terms", "terms": ["ZEBRA"], "scope": "report"})
+    assert pattern_cut_lines(other, late) == []  # only a pattern check is cut
+
+
+def test_a_match_that_leans_on_the_cut_does_not_count():
+    """`$` and `\\b` at the last character read would see the cut, not the sentence's end: a
+    match there does not fail the sentence, which is cut short instead."""
+    pack = _pack({"kind": "pattern", "pattern": r"a$", "scope": "report"})
+    draft = _draft(scope_note="a" * MAX_SENTENCE + "bc.")
+    assert engine_check_problems(pack, draft)["test.c.1"][0].problems == []
+    assert pattern_cut_lines(pack, draft)[0].startswith(f"{PATTERN_CUT}: rule test.c.1 ")
+    exact = _draft(scope_note="b" * (MAX_SENTENCE - 1) + "a")  # not past the cap: all read
+    assert len(engine_check_problems(pack, exact)["test.c.1"][0].problems) == 1
+
+
+def _fastest(do, times: int = 3) -> float:
+    best = float("inf")
+    for _ in range(times):
+        started = time.perf_counter()
+        do()
+        best = min(best, time.perf_counter() - started)
+    return best
+
+
+def test_a_sentence_past_the_cap_costs_what_the_cap_does():
+    """CRL-256: a sentence twenty times the cap, with no break, takes about as long to check as
+    one at the cap, measured against each other on the same runner."""
+    pack = _pack({"kind": "pattern", "pattern": r"(?:\w?){8}(?:\w{19})Z", "scope": "report"})
+    at_cap, past = (_draft(scope_note="a" * n) for n in (MAX_SENTENCE, 20 * MAX_SENTENCE))
+    baseline = _fastest(lambda: engine_check_problems(pack, at_cap))
+    assert _fastest(lambda: engine_check_problems(pack, past)) < 3 * baseline + 0.01
+
+
 def test_max_sentence_words_names_each_long_sentence():
     check = {"kind": "max_sentence_words", "max": 4, "scope": "key_judgments", "fix": "Be brief."}
     problems, ids, fix = _problems(check)
@@ -272,6 +323,34 @@ def test_an_auditor_failure_keeps_its_text_with_the_checks_problems_added_once()
     assert f.claim_ids == ["c0", "c1"] and f.recommendation == "Fix it."
     [again] = apply_engine_checks(_draft(), [f], pack)  # a second pass names nothing twice
     assert again.evidence == f.evidence
+
+
+def _judgment_2(text: str) -> ReportBody:
+    return _draft(
+        key_judgments=[
+            {"text": "Varna will likely expand.", "confidence": "moderate", "claim_ids": ["c0"]},
+            {"text": text, "confidence": "low", "claim_ids": ["c1"]},
+        ]
+    )
+
+
+def test_a_problem_inside_a_longer_one_is_still_named():
+    """CRL-256: a second pass (CRL-168) names each problem the finding does not already name
+    as one of its own, even when its text is part of a longer problem the finding names: a
+    passage whose text holds another's is a different passage."""
+    pack = _pack(FORBID)
+    quoted = 'Rail links will probably lag." He agreed.'
+    own = _seed(pack, "test.c.1", Verdict.FAIL, "Hedged.")
+    [first] = apply_engine_checks(_judgment_2(quoted), [own], pack)
+    longer = f"key judgment 2 uses 'probably' in \"{quoted}\""
+    assert first.evidence == f"Hedged.; {ENGINE_CHECK}{longer}"
+    both = _judgment_2(f"Rail links will probably lag. {quoted}")
+    [again] = apply_engine_checks(both, [first], pack)
+    shorter = "key judgment 2 uses 'probably' in \"Rail links will probably lag.\""
+    assert shorter in longer  # the text the old containment test was fooled by
+    assert again.evidence == f"{first.evidence}; {ENGINE_CHECK}{shorter}"
+    [third] = apply_engine_checks(both, [again], pack)  # and then names nothing twice
+    assert third.evidence == again.evidence
 
 
 def test_a_passing_check_leaves_the_auditors_finding():

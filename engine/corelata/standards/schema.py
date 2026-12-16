@@ -204,14 +204,19 @@ class Template(_Strict):
     gaps_required: bool
 
 
+def _empty(values: list[str]) -> bool:
+    return not values
+
+
 class LikelihoodTerm(_Strict):
     term: str
     low: int = Field(ge=0, le=100)
     high: int = Field(ge=0, le=100)
-
-
-def _empty(values: list[str]) -> bool:
-    return not values
+    # CRL-173: other words a judgment may use for this band, as the PHIA Probability Yardstick
+    # accepts "likely" or "probable" for one band. A claim still records `term`; the wording check
+    # (`corelata.wording`) reads a synonym in a judgment's text as `term`. Empty, as in every
+    # lexicon before CRL-173, it is left out of every dump, so such a pack hashes as it did.
+    synonyms: list[str] = Field(default_factory=list, exclude_if=_empty)
 
 
 class Lexicon(_Strict):
@@ -245,6 +250,21 @@ class Lexicon(_Strict):
     confidence_phrases: list[str] = Field(default_factory=list, exclude_if=_empty)
 
     @model_validator(mode="after")
+    def _one_band_each(self) -> "Lexicon":
+        # CRL-173: a word that named two bands would leave the band a judgment meant ambiguous.
+        # Only a lexicon with synonyms is checked, so every lexicon before them loads as it did.
+        if any(t.synonyms for t in self.likelihood):
+            seen: set[str] = set()
+            for word in (w for t in self.likelihood for w in (t.term, *t.synonyms)):
+                key = " ".join(word.casefold().split())
+                if key in seen:
+                    raise ValueError(
+                        f"likelihood: '{key}' is named twice; a term or synonym names one band"
+                    )
+                seen.add(key)
+        return self
+
+    @model_validator(mode="after")
     def _one_place_each(self) -> "Lexicon":
         # an ordered list ranks each marking once; a repeat would leave its rank ambiguous
         if self.orders_markings:
@@ -260,6 +280,15 @@ class Lexicon(_Strict):
 
     def terms(self) -> set[str]:
         return {t.term for t in self.likelihood}
+
+    def band(self, word: str) -> str | None:
+        """The likelihood term whose band `word` names, as a term or a synonym (CRL-173), matched
+        ignoring case and spacing; None for a word on no band."""
+        key = " ".join(word.casefold().split())
+        for t in self.likelihood:
+            if key in {" ".join(w.casefold().split()) for w in (t.term, *t.synonyms)}:
+                return t.term
+        return None
 
     @property
     def orders_markings(self) -> bool:

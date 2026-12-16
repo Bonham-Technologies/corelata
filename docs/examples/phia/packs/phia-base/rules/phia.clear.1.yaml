@@ -1,0 +1,19 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.clear.1
+title: "Clear: key judgements and coherent reasoning"
+source: "PHIA Common Analytical Standards (2025), Clear"
+text: >
+  It is best practice to include a set of “Key Judgements” or an “Executive Summary” that
+  ensures that a consumer can extract the most pertinent judgements quickly from an assessment
+  product. Analytical products should demonstrate clarity of thought by presenting clear and
+  consistent assessments supported by coherent reasoning and relevant information. This should
+  include contradictory information where it significantly affects judgements.
+severity: major
+checkability: verifiable
+applies_to: [writer, conveyor, auditor]
+evidence_required: >
+  The key judgements can be read alone and carry the report's most important judgements; the
+  analysis supports them with consistent reasoning; information that contradicts a key
+  judgement and significantly affects it is stated.
+route_to: conveyor

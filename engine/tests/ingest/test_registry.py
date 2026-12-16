@@ -170,7 +170,6 @@ LEGACY_SAVE_AS = {
     ".rtf": ".docx",
     ".ppt": ".pptx",
     ".pptm": ".pptx",
-    ".msg": ".eml",  # until a .msg reader lands (CRL-164)
 }
 
 
@@ -200,21 +199,21 @@ def test_a_legacy_office_extension_names_the_format_to_save_as(tmp_path, monkeyp
 
 
 def test_a_plugin_reader_for_a_legacy_extension_wins_over_the_hint(tmp_path, monkeypatch):
-    class MsgIngestor:
-        format = "msg"
-        extensions = (".msg",)
+    class RtfIngestor:
+        format = "rtf"
+        extensions = (".rtf",)
 
         def ingest(self, path):  # pragma: no cover - never reached: only the check runs
             raise AssertionError
 
     class EP:
-        name = "msg"
+        name = "rtf"
 
         def load(self):
-            return MsgIngestor
+            return RtfIngestor
 
     monkeypatch.setattr(registry, "entry_points", lambda group: [EP()])
-    registry.check_extension("mail.msg")
+    registry.check_extension("memo.rtf")
 
 
 def test_a_source_with_more_units_than_the_cap_is_refused(tmp_path):

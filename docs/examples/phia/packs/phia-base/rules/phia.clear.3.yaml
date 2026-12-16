@@ -1,0 +1,22 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.clear.3
+title: "Clear: uncertainty"
+source: "PHIA Common Analytical Standards (2025), Clear: Uncertainty"
+text: >
+  Analysts should express and explain probabilistic language associated with judgements using
+  the Probability Yardstick. The meaning of any alternative probabilistic language should be
+  stated and explained. A robust Analytical Confidence Method should be employed to make
+  explicit the quality of the information and the analytical process employed in generating
+  judgements. Where appropriate, analysts should identify indicators and collection
+  opportunities that would alter their levels of uncertainty, especially in relation to key
+  judgements.
+severity: blocking
+checkability: verifiable
+applies_to: [writer, conveyor, auditor]
+evidence_required: >
+  Every key judgement carries a confidence level; every judgement claim uses a likelihood term
+  from the lexicon (or another term the lexicon accepts for the same band) and no other
+  probability wording; the basis for each confidence level is stated; where it helps, the
+  draft names indicators that would change the uncertainty of its key judgements.
+route_to: writer

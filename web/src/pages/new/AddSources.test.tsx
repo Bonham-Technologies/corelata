@@ -306,6 +306,7 @@ it("words sizes and problems as Coglossa does", () => {
   // the engine reads these too (CRL-109); engine/tests/ingest/test_registry.py pins the list
   expect(fileProblem(file("notes.markdown"), 1)).toBeNull();
   expect(fileProblem(file("page.XHTML"), 1)).toBeNull();
+  expect(fileProblem(file("mail.MSG"), 1)).toBeNull(); // CRL-164
   expect(uploadErrorText(new ApiError(413, "big.txt is larger than the 1 MB upload limit"))).toBe(
     "big.txt is larger than the 1 MB upload limit",
   );
@@ -324,7 +325,6 @@ it("names the format to save a legacy Office file as (CRL-185)", () => {
     ".rtf": ".docx",
     ".ppt": ".pptx",
     ".pptm": ".pptx",
-    ".msg": ".eml",
   });
   for (const [ext, target] of Object.entries(SAVE_AS)) {
     expect(ACCEPTED).toContain(target);

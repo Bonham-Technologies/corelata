@@ -622,6 +622,11 @@ export interface components {
         /** Claim */
         Claim: {
             /**
+             * Derived
+             * @description true only when the claim states a figure computed from figures in its cited units (a sum, difference, share or percent change); false otherwise
+             */
+            derived?: boolean | null;
+            /**
              * Evidence
              * @description Unit refs (<source_id>/<unit_id>) the claim rests on
              */
@@ -1096,6 +1101,8 @@ export interface components {
             high: number;
             /** Low */
             low: number;
+            /** Synonyms */
+            synonyms?: string[];
             /** Term */
             term: string;
         };
