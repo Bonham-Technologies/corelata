@@ -212,6 +212,33 @@ def test_request_messages_spell_out_the_schema_only_when_the_server_does_not_enf
         assert parse_input([m.model_dump() for m in (system, user)]) == PAYLOAD
 
 
+@pytest.mark.parametrize(
+    "after",
+    [
+        "\nand some notes",  # any text the engine does not write
+        "\n\nRespond with one JSON object that matches this JSON Schema:\n",  # no schema
+        '\n\nRespond with one JSON object that matches this JSON Schema:\n{"type": "object"} x',
+        "\n\nRespond with one JSON object that matches this JSON Schema:\n[1]",
+        '\n\nPlease respond with one JSON object that matches this JSON Schema:\n{"a": 1}',
+    ],
+)
+def test_parse_input_rejects_text_after_the_input_that_is_no_spelled_out_schema(after):
+    """CRL-261: the only text the engine writes after the input is the schema spelled out for a
+    loose server (CRL-247); anything else is a request the synthetic model refuses, as it refuses
+    one without an input, rather than reading part of it."""
+    messages = [{"role": "user", "content": render_input(PAYLOAD) + after}]
+    with pytest.raises(ValueError, match="after the INPUT_JSON object"):
+        parse_input(messages)
+
+
+def test_parse_input_reads_the_input_alone_or_with_its_spelled_out_schema(make_config):
+    model = make_config().models["model-a"]
+    loose = model.model_copy(update={"structured_output": StructuredOutput.NONE})
+    _, user = request_messages("sys", PAYLOAD, loose, Ping.model_json_schema())
+    for content in (render_input(PAYLOAD), render_input(PAYLOAD) + "\n", user.content):
+        assert parse_input([{"role": "user", "content": content}]) == PAYLOAD
+
+
 async def test_run_sends_the_request_build_request_makes(make_runner, fake_backend):
     runner = make_runner()
     await _run(runner)
