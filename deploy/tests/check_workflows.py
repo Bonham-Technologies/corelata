@@ -14,6 +14,8 @@
   that ship, and puts it in its SHA256SUMS; nothing reads the dependency graph, which describes
   the default branch, and the notes say what the SBOM covers.
 - Every Postgres service image in ci.yml is bundle.sh's digest-pinned POSTGRES_IMAGE (CRL-115).
+- bundle.sh runs the syft image for the bundle's SBOMs pinned by sha256 digest, at the version
+  release.yml's SYFT_VERSION pins, so one release's SBOMs all come from one syft (CRL-242).
 - Every `playwright install --with-deps` retries once after refreshing the apt index, so a mirror
   caught mid-sync (a 404 on a package the index still lists) does not fail the job (CRL-144).
 - The engine job runs `make pdf-validate`, and the Makefile's veraPDF image is pinned by digest,
@@ -61,6 +63,7 @@ HOSTED_NAMED = (
     "modal workspace proxy-tokens allow",
 )
 VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
+SYFT_PIN = re.compile(r"^anchore/syft:v(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}$")
 # The release gate's query and its pick of the newest GitHub Actions ci-status run (CRL-191).
 CI_STATUS_QUERY = "check-runs?check_name=ci-status&app_id=15368&filter=all&per_page=100"
 CI_STATUS_PICK = (
@@ -148,6 +151,27 @@ def postgres_pin() -> str:
     tag = re.search(r"^POSTGRES_TAG=(\S+)$", text, re.M)
     digest = re.search(r"^POSTGRES_IMAGE=\$POSTGRES_TAG@(sha256:[0-9a-f]{64})$", text, re.M)
     return f"{tag.group(1)}@{digest.group(1)}" if tag and digest else "(no pin in bundle.sh)"
+
+
+def check_syft_pin(lines: list[str]) -> list[str]:
+    """bundle.sh's syft image is pinned by digest at release.yml's SYFT_VERSION (CRL-242)."""
+    pins = re.findall(r"^SYFT_IMAGE=(.*)$", BUNDLE.read_text(), re.M)
+    if len(pins) != 1:
+        return [f"bundle.sh: expected one SYFT_IMAGE= line, found {len(pins)} (CRL-242)"]
+    errors = []
+    if not SYFT_PIN.match(pins[0]):
+        errors.append(
+            f"bundle.sh: SYFT_IMAGE={pins[0]} is not anchore/syft:v<x.y.z>@sha256:<64 hex>,"
+            " pinned by digest (CRL-242)"
+        )
+    tagged = re.match(r"anchore/syft:v(\d+\.\d+\.\d+)(?=@|$)", pins[0])
+    release = re.search(r"^\s+SYFT_VERSION:\s*(\d+\.\d+\.\d+)\s*$", "\n".join(lines), re.M)
+    if tagged and release and tagged.group(1) != release.group(1):
+        errors.append(
+            f"bundle.sh: SYFT_IMAGE is syft {tagged.group(1)}, but release.yml's SYFT_VERSION is"
+            f" {release.group(1)}; the two pins move together (CRL-242)"
+        )
+    return errors
 
 
 def check_release(lines: list[str]) -> list[str]:
@@ -252,6 +276,7 @@ def check(name: str) -> list[str]:
     if name == "release.yml":
         errors += check_release(lines)
         errors += check_release_docs(lines)
+        errors += check_syft_pin(lines)
     if name == "hosted.yml":
         errors += check_hosted_docs(lines)
     if name == "ci.yml":

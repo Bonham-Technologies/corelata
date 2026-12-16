@@ -1,0 +1,19 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.comprehensive.1
+title: "Comprehensive: all relevant sources and the gaps"
+source: "PHIA Common Analytical Standards (2025), Comprehensive"
+text: >
+  Assessments should be based on all sources of available and relevant information. Analysts
+  should consider the impact that coverage, completeness, quality, credibility, reliability,
+  age/currency, and possible denial and deception have on their analysis. Analysts should
+  communicate within the assessment which sources are most important to their key analytical
+  judgements and identify critical information gaps.
+severity: major
+checkability: verifiable
+applies_to: [writer, auditor]
+evidence_required: >
+  The draft draws on every relevant source it was given, weighs their quality, credibility and
+  currency, says which sources its key judgements depend on most, and names the critical
+  information gaps.
+route_to: writer

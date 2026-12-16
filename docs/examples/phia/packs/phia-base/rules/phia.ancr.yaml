@@ -1,0 +1,18 @@
+# Quoted from Explaining Uncertainty in UK Intelligence Assessment, published 24 March 2025:
+# https://www.gov.uk/government/publications/explaining-uncertainty-in-uk-intelligence-assessment/explaining-uncertainty-in-uk-intelligence-assessment
+id: phia.ancr
+title: States an Analytical Confidence Rating and its basis
+source: "Explaining Uncertainty in UK Intelligence Assessment (2025), Analytical Confidence Rating (AnCR) Framework"
+text: >
+  AnCRs are expressed in standardised terms. One of three ratings is assigned - High, Moderate
+  or Low, with lower confidence ratings having greater levels of uncertainty.
+
+  A supporting AnCR statement details the specific source and effect of the uncertainty
+  remaining following analysis and where appropriate how confidence could be increased.
+severity: major
+checkability: verifiable
+applies_to: [writer, auditor]
+evidence_required: >
+  Every key judgement carries a confidence level of high, moderate or low; for each below high
+  the draft says what limits the confidence and, where it can, what would raise it.
+route_to: writer
