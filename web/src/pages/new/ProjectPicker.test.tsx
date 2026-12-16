@@ -247,7 +247,7 @@ describe("project groups (CRL-253)", () => {
     "groups: you are not in baltic-desk",
     "group 'a,b' contains the delimiter ',' (auth.groups_delimiter)",
   ])("shows a 422 on the groups in the group field: %s", async (detail) => {
-    groupsOn(["baltic-desk"]);
+    groupsOn(["alpha-desk", "baltic-desk"]);
     serveCreate({ status: 422, detail });
     const { user } = renderApp("/new");
     const group = await openForm(user);
@@ -257,6 +257,8 @@ describe("project groups (CRL-253)", () => {
     expect(alert).toHaveTextContent(detail);
     expect(screen.getAllByRole("alert")).toEqual([alert]);
     expect(group).toHaveAttribute("aria-describedby", alert.id);
+    // focus goes back to the group chosen, which the message describes
+    expect(within(group).getByRole("checkbox", { name: "baltic-desk" })).toHaveFocus();
     // Cancel clears the choice and the message
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("alert")).toBeNull();

@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import { useCreateProject, useProjects } from "../../api/projects";
 import { useInfo } from "../../api/system";
@@ -153,6 +153,17 @@ function ProjectGroups({
   const anotherId = useId();
   const errorId = useId();
   const options = [...offer.groups, ...added];
+  // A refused group: focus goes back into the field, to the first group chosen, so the message
+  // (the fieldset's description) is read with it and the choice can be changed at once.
+  const fieldset = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    if (!error) return;
+    const field = fieldset.current;
+    const target =
+      field?.querySelector<HTMLInputElement>("input[type=checkbox]:checked") ??
+      field?.querySelector<HTMLInputElement>("input");
+    target?.focus();
+  }, [error]);
 
   function toggle(group: string, on: boolean) {
     onChoose(on ? [...chosen, group] : chosen.filter((g) => g !== group));
@@ -167,7 +178,11 @@ function ProjectGroups({
   }
 
   return (
-    <fieldset className="project-groups" aria-describedby={error ? errorId : undefined}>
+    <fieldset
+      ref={fieldset}
+      className="project-groups"
+      aria-describedby={error ? errorId : undefined}
+    >
       <legend>Who can open it</legend>
       {options.length === 0 && !offer.admin ? (
         <p className="muted">You are in no groups, so every signed-in user can open it.</p>
