@@ -582,3 +582,161 @@ def test_prior_judgments_default_and_bounds():
     for bad in ({"max_reports": -1}, {"max_reports": 21}, {"budget_tokens": 99}, {"x": 1}):
         with pytest.raises(ValidationError):
             build_config(pipeline={"prior_judgments": bad})
+
+
+# CRL-214: auth.groups_header, groups_delimiter and admin_groups (project groups)
+
+GROUPS = {"mode": "trusted_header", "groups_header": "X-Forwarded-Groups"}
+
+
+def test_project_groups_are_off_by_default_and_leave_the_dump_and_the_hash(make_config):
+    """Unset, the three settings leave the dump a run's `config_snapshot` stores, so it keeps
+    the keys and the hash it had before them (golden values from before CRL-214)."""
+    cfg = make_config()
+    assert cfg.auth.groups_header is None
+    assert cfg.auth.groups_delimiter == ","
+    assert cfg.auth.admin_groups == []
+    assert cfg.model_dump(mode="json")["auth"] == {
+        "mode": "none",
+        "header": "X-Remote-User",
+        "logout_url": None,
+        "proxy_secret_env": None,
+    }
+    assert config_hash(cfg) == "b3eb47f1434ecf39"
+    on = make_config(auth={**GROUPS, "groups_delimiter": ";", "admin_groups": ["ops"]})
+    assert on.model_dump(mode="json")["auth"] == {
+        "mode": "trusted_header",
+        "header": "X-Remote-User",
+        "logout_url": None,
+        "proxy_secret_env": None,
+        "groups_header": "X-Forwarded-Groups",
+        "groups_delimiter": ";",
+        "admin_groups": ["ops"],
+    }
+    assert config_hash(on) == config_hash(cfg)  # auth is operational
+
+
+@pytest.mark.parametrize(
+    ("auth", "message"),
+    [
+        # any client could send the header with nobody signing them in
+        ({"groups_header": "X-Forwarded-Groups"}, "needs auth.mode: trusted_header"),
+        ({**GROUPS, "groups_header": "x-remote-user"}, "must differ from auth.header"),
+        (
+            {**GROUPS, "groups_header": "X-Corelata-Proxy-Secret"},
+            "must differ from X-Corelata-Proxy-Secret",
+        ),
+        ({**GROUPS, "groups_header": "bad header"}, "HTTP header name"),
+        ({"mode": "trusted_header", "admin_groups": ["ops"]}, "admin_groups needs groups_header"),
+        ({**GROUPS, "groups_delimiter": ""}, "one printable ASCII character"),
+        ({**GROUPS, "groups_delimiter": ",;"}, "one printable ASCII character"),
+        ({**GROUPS, "groups_delimiter": " "}, "one printable ASCII character"),
+        ({**GROUPS, "groups_delimiter": "\t"}, "one printable ASCII character"),
+        ({**GROUPS, "groups_delimiter": "a"}, "not a letter, a digit or -"),
+        ({**GROUPS, "groups_delimiter": "7"}, "not a letter, a digit or -"),
+        ({**GROUPS, "groups_delimiter": "-"}, "not a letter, a digit or -"),
+        ({**GROUPS, "groups_delimiter": "é"}, "one printable ASCII character"),
+        ({**GROUPS, "admin_groups": ["ops,sec"]}, "contains the delimiter"),
+        ({**GROUPS, "admin_groups": [" ops"]}, "space or tab at either end"),
+        ({**GROUPS, "admin_groups": [""]}, "empty"),
+        ({**GROUPS, "admin_groups": ["o\nps"]}, "control character"),
+    ],
+)
+def test_project_group_settings_are_checked_when_the_config_is_read(make_config, auth, message):
+    """The rules hold in the model itself, not only in validate_config: the API's OpenAPI
+    document and the tests build configs without load_config."""
+    with pytest.raises(ValidationError, match=message):
+        CorelataConfig.model_validate({**BASE_CONFIG, "auth": auth})
+
+
+def test_project_group_settings_load(tmp_path):
+    path = _write(
+        tmp_path,
+        {**BASE_CONFIG, "auth": {**GROUPS, "groups_delimiter": ";", "admin_groups": ["ops"]}},
+    )
+    cfg, issues = load_config(path)
+    assert (cfg.auth.groups_header, cfg.auth.groups_delimiter, cfg.auth.admin_groups) == (
+        "X-Forwarded-Groups",
+        ";",
+        ["ops"],
+    )
+    assert issues == []
+    path = _write(tmp_path, {**BASE_CONFIG, "auth": {"groups_header": "X-Forwarded-Groups"}})
+    with pytest.raises(ConfigError, match="auth: .*needs auth.mode: trusted_header"):
+        load_config(path)
+
+
+# CRL-235: operators start from the bundle's example file, so each optional block it documents
+# must load once uncommented. (first line of the block, exact up to the end of its key)
+_EXAMPLE_BLOCKS = {
+    "backends.local.stream": "    # stream: false",
+    "backends.local.total_timeout_s": "    # total_timeout_s: 1800",
+    "models.ranker": "  # ranker:  ",  # the model; the role below has "{" after the colon
+    "roles.profiler": "  # profiler: { model: strong }",
+    "roles.structurer": "  # structurer: { model: strong }",
+    "roles.verifier": "  # verifier: { model: strong }",
+    "roles.ranker": "  # ranker: { model: ranker }",
+    "pipeline.prior_judgments": "  # prior_judgments: {",
+    "pipeline.likelihood_probe": "  # likelihood_probe: { samples: 3 }",
+    "pipeline.ranking": "  # ranking: { writer_budget_tokens: 4000, batch_units: 32 }",
+    "retry": "# retry: {",
+    "audit": "# audit: {",
+}
+
+
+def _uncomment(lines: list[str], prefix: str) -> list[str]:
+    """Drop the `# ` after the indent of the one line starting with `prefix`, and of the
+    comment lines indented deeper under it."""
+    hits = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+    assert len(hits) == 1, f"{prefix!r} matched {len(hits)} lines"
+    out = list(lines)
+    first = out[hits[0]]
+    indent = first[: len(first) - len(first.lstrip())]
+    i = hits[0]
+    while True:
+        line = out[i]
+        out[i] = indent + line[len(indent) + 2 :]
+        i += 1
+        nxt = out[i] if i < len(out) else ""
+        if not (nxt.startswith(indent + "#  ") and not nxt.startswith(indent + "# #")):
+            break
+    return out
+
+
+def _example_config(text: str, tmp_path: Path) -> CorelataConfig:
+    raw = yaml.safe_load(text)
+    raw["standards"]["packs_dir"] = str(tmp_path)  # the bundle's /etc/corelata/packs
+    cfg = CorelataConfig.model_validate(raw)
+    assert [i for i in validate_config(cfg) if i.level == "error"] == []
+    return cfg
+
+
+def test_deploy_example_loads_with_every_optional_block_uncommented(tmp_path):
+    path = Path(__file__).parents[2] / "deploy" / "config" / "corelata.example.yaml"
+    text = path.read_text(encoding="utf-8")
+
+    plain = _example_config(text, tmp_path)  # as installed: every new line is a comment
+    assert plain.roles.verifier is None and plain.roles.ranker is None
+    assert plain.roles.profiler is None and plain.roles.structurer is None
+    assert plain.pipeline.likelihood_probe.samples == 0
+    assert "ranker" not in plain.models and not plain.backends["local"].stream
+
+    lines = text.splitlines()
+    for prefix in _EXAMPLE_BLOCKS.values():
+        lines = _uncomment(lines, prefix)
+    # `stream: false` is the documented default; total_timeout_s needs the true it describes
+    uncommented = "\n".join(lines).replace("    stream: false", "    stream: true", 1)
+    cfg = _example_config(uncommented + "\n", tmp_path)
+
+    assert cfg.backends["local"].stream is True
+    assert cfg.backends["local"].total_timeout_s == 1800
+    assert cfg.models["ranker"].kind.value == "rerank"
+    assert cfg.models["ranker"].context_window == 8192
+    assert cfg.roles.verifier is not None and cfg.roles.verifier.model == "strong"
+    assert cfg.roles.ranker is not None and cfg.roles.ranker.model == "ranker"
+    assert cfg.roles.profiler is not None and cfg.roles.structurer is not None
+    assert cfg.pipeline.likelihood_probe.samples == 3
+    assert cfg.pipeline.ranking.writer_budget_tokens == 4000
+    assert cfg.pipeline.ranking.batch_units == 32
+    assert cfg.pipeline.prior_judgments.max_reports == 3
+    assert cfg.retry.max_attempts == 4 and cfg.audit.store_llm_io is True

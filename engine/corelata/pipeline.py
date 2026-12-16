@@ -693,7 +693,7 @@ class _Run:
             self.record.sources,  # every unit, the hidden ones included
             cited={ref for claim in report.claims for ref in claim.evidence},
             read=self.ctx.read_refs,
-            digested=self.ctx.digests.keys(),
+            digested=self.ctx.writer_digested,  # CRL-220: those the delivered draft's writer had
             scores=None if ranking is None else ranking.scores,
             method="ranker" if ranking is None else ranking.method,
         )
@@ -841,7 +841,9 @@ class _Run:
                         self._degradation(AUDIT_INCOMPLETE, RunState.AUDITING, 0, e)
                     )
             carried = set(aligned.carried)
-            merged = merge_findings(self.ctx.pack, audited, delivered.findings, carried)
+            merged = merge_findings(
+                self.ctx.pack, audited, delivered.findings, carried, delivered.report
+            )
             # the engine's own checks run on the whole report (spec §8.4 invariant 1); a rule
             # neither audit has a finding for still gets the engine's failure (R-M11-6)
             figures = self.ctx.figure_problems(draft)

@@ -2,12 +2,13 @@
 
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from corelata.schema.report import Confidence
+from corelata.standards.patterns import PatternRefused, check_pattern
 
 RoleName = Literal["gate", "writer", "conveyor", "auditor"]
 RULE_ID = r"^[a-z0-9]+(\.[a-z0-9]+)+$"
@@ -57,6 +58,82 @@ def _unset(value: object) -> bool:
     return value is None
 
 
+def _off(value: bool) -> bool:
+    return not value
+
+
+class SectionScope(_Strict):
+    """An analysis section, named by its heading (matched ignoring case and spacing)."""
+
+    section: str = Field(min_length=1)
+
+
+# CRL-217: where an engine check looks: every key judgment, each analysis section with the given
+# heading, or the whole report (its title, key judgments, scope note, analysis, alternatives,
+# gaps and indicators, and the source summary, assumptions and indicators when it has them).
+CheckScope = Literal["key_judgments", "report"] | SectionScope
+Term = Annotated[str, Field(min_length=1, pattern=r"\S")]
+
+
+class _Check(_Strict):
+    scope: CheckScope
+    # what the finding recommends; each kind has its own wording when it is left out
+    fix: str | None = Field(None, exclude_if=_unset)
+
+
+class ForbiddenTerms(_Check):
+    """A sentence in the scope may not use any of `terms` (whole words, ignoring case)."""
+
+    kind: Literal["forbidden_terms"]
+    terms: list[Term] = Field(min_length=1)
+
+
+class RequiredTerms(_Check):
+    """Each key judgment, each section with the heading, or the report as a whole uses every
+    one of `terms` (whole words, ignoring case)."""
+
+    kind: Literal["required_terms"]
+    terms: list[Term] = Field(min_length=1)
+
+
+class PatternCheck(_Check):
+    """A sentence in the scope may not match `pattern`, a bounded, linear-time regular
+    expression (`corelata.standards.patterns`)."""
+
+    kind: Literal["pattern"]
+    pattern: str
+    case_sensitive: bool = Field(False, exclude_if=_off)
+
+    @field_validator("pattern")
+    @classmethod
+    def _linear(cls, value: str) -> str:
+        try:
+            check_pattern(value)
+        except PatternRefused as e:
+            raise ValueError(f"pattern refused: {e}") from e
+        return value
+
+
+class MaxSentenceWords(_Check):
+    """No sentence in the scope has more than `max` words."""
+
+    kind: Literal["max_sentence_words"]
+    max: int = Field(ge=1)
+
+
+class SectionRequired(_Check):
+    """The analysis has a section with the scope's heading, and it has text."""
+
+    kind: Literal["section_required"]
+    scope: SectionScope
+
+
+EngineCheck = Annotated[
+    ForbiddenTerms | RequiredTerms | PatternCheck | MaxSentenceWords | SectionRequired,
+    Field(discriminator="kind"),
+]
+
+
 class Rule(_Strict):
     id: str = Field(pattern=RULE_ID)
     title: str
@@ -73,6 +150,39 @@ class Rule(_Strict):
     # memory reads the rule as written above. Left out of every dump when unset, so a pack
     # without it snapshots and hashes as before.
     with_prior_reports: PriorReportsRule | None = Field(None, exclude_if=_unset)
+    # CRL-217: an exact check the engine makes on every draft (`corelata.checks`); a failure
+    # fails the rule with the rule's severity and route, as the engine's own checks do, whatever
+    # the auditor said. Left out of every dump when unset, so a pack without it snapshots and
+    # hashes as before; never sent to a model (`model_view`).
+    engine_check: EngineCheck | None = Field(None, exclude_if=_unset)
+
+    @model_validator(mode="after")
+    def _check_is_verifiable(self) -> "Rule":
+        problem = self.engine_check_problem()
+        if problem is not None:
+            raise ValueError(problem)
+        return self
+
+    def engine_check_problem(self) -> str | None:
+        """Why the rule may not carry its engine check: an advisory rule is attested, never
+        failed, so a check could not fail it (as written, or as a run with earlier reports reads
+        it, `with_prior_reports`)."""
+        if self.engine_check is None:
+            return None
+        prior = self.with_prior_reports
+        if self.checkability is Checkability.ADVISORY or (
+            prior is not None and prior.checkability is Checkability.ADVISORY
+        ):
+            return (
+                f"rule '{self.id}' is advisory and cannot carry an engine_check; make it "
+                "verifiable or remove the check"
+            )
+        return None
+
+    def model_view(self) -> dict[str, object]:
+        """The rule as the writer and conveyor read it: without its engine check, which only
+        the engine reads (CRL-217)."""
+        return self.model_dump(exclude={"engine_check"})
 
 
 class ItemLimits(_Strict):
@@ -94,14 +204,19 @@ class Template(_Strict):
     gaps_required: bool
 
 
+def _empty(values: list[str]) -> bool:
+    return not values
+
+
 class LikelihoodTerm(_Strict):
     term: str
     low: int = Field(ge=0, le=100)
     high: int = Field(ge=0, le=100)
-
-
-def _empty(values: list[str]) -> bool:
-    return not values
+    # CRL-173: other words a judgment may use for this band, as the PHIA Probability Yardstick
+    # accepts "likely" or "probable" for one band. A claim still records `term`; the wording check
+    # (`corelata.wording`) reads a synonym in a judgment's text as `term`. Empty, as in every
+    # lexicon before CRL-173, it is left out of every dump, so such a pack hashes as it did.
+    synonyms: list[str] = Field(default_factory=list, exclude_if=_empty)
 
 
 class Lexicon(_Strict):
@@ -135,6 +250,21 @@ class Lexicon(_Strict):
     confidence_phrases: list[str] = Field(default_factory=list, exclude_if=_empty)
 
     @model_validator(mode="after")
+    def _one_band_each(self) -> "Lexicon":
+        # CRL-173: a word that named two bands would leave the band a judgment meant ambiguous.
+        # Only a lexicon with synonyms is checked, so every lexicon before them loads as it did.
+        if any(t.synonyms for t in self.likelihood):
+            seen: set[str] = set()
+            for word in (w for t in self.likelihood for w in (t.term, *t.synonyms)):
+                key = " ".join(word.casefold().split())
+                if key in seen:
+                    raise ValueError(
+                        f"likelihood: '{key}' is named twice; a term or synonym names one band"
+                    )
+                seen.add(key)
+        return self
+
+    @model_validator(mode="after")
     def _one_place_each(self) -> "Lexicon":
         # an ordered list ranks each marking once; a repeat would leave its rank ambiguous
         if self.orders_markings:
@@ -150,6 +280,15 @@ class Lexicon(_Strict):
 
     def terms(self) -> set[str]:
         return {t.term for t in self.likelihood}
+
+    def band(self, word: str) -> str | None:
+        """The likelihood term whose band `word` names, as a term or a synonym (CRL-173), matched
+        ignoring case and spacing; None for a word on no band."""
+        key = " ".join(word.casefold().split())
+        for t in self.likelihood:
+            if key in {" ".join(w.casefold().split()) for w in (t.term, *t.synonyms)}:
+                return t.term
+        return None
 
     @property
     def orders_markings(self) -> bool:
@@ -189,6 +328,8 @@ class RuleOverride(_Strict):
     # CRL-121: a whole block sets the rule's `with_prior_reports` (replacing the pack's), `false`
     # clears it, absent keeps the pack's. The other fields change the rule as written.
     with_prior_reports: PriorReportsRule | Literal[False] | None = None
+    # CRL-217: likewise a whole check sets the rule's `engine_check`, `false` clears it.
+    engine_check: EngineCheck | Literal[False] | None = None
 
     @field_validator("with_prior_reports", mode="before")
     @classmethod
@@ -196,6 +337,13 @@ class RuleOverride(_Strict):
         # `Literal[False]` alone takes 0 (as YAML writes it) as false; only `false` clears
         if isinstance(value, int | float) and value is not False:
             raise ValueError("must be a block (checkability, evidence_required) or false")
+        return value
+
+    @field_validator("engine_check", mode="before")
+    @classmethod
+    def _check_or_false(cls, value: object) -> object:
+        if isinstance(value, int | float) and value is not False:
+            raise ValueError("must be a check (kind, scope, ...) or false")
         return value
 
 
@@ -213,10 +361,6 @@ class TemplateOverride(_Strict):
     # `source_access` is emptied). `true` or absent keeps the pack's choice.
     source_summary: bool | None = None
     source_details: bool | None = None
-
-
-def _off(value: bool) -> bool:
-    return not value
 
 
 def _english(value: str) -> bool:

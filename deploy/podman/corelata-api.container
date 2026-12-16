@@ -1,0 +1,30 @@
+# Corelata's API and web app (CRL-215): the api service of compose.yaml. install.sh renders it
+# for the bundle in @DIR@, publishing port 8080 on CORELATA_HTTP_BIND and CORELATA_HTTP_PORT
+# from .env (run ./install.sh --units-only after changing them).
+[Unit]
+Description=Corelata API and web app
+Requires=corelata-migrate.service
+After=corelata-migrate.service
+
+[Container]
+ContainerName=corelata-api
+Image=docker.io/corelata/app:@VERSION@
+Pull=never
+Network=corelata.network
+PodmanArgs=--network-alias api
+EnvironmentFile=@DIR@/.env
+EnvironmentFile=@DIR@/podman.env
+Volume=@DIR@/config:/etc/corelata:ro,z
+Volume=corelata-files.volume:/data/files
+PublishPort=@BIND@:@PORT@:8080
+HealthCmd=python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5)"
+HealthInterval=10s
+HealthTimeout=5s
+HealthRetries=6
+HealthStartPeriod=30s
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=@WANTED_BY@

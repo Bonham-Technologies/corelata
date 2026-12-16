@@ -62,7 +62,9 @@ report page shows them on the file's chip and in the source list.
 
 - ~~PPTX and DOCX parts not read (charts, SmartArt, pictures, embedded objects) are not yet
   reported on upload.~~ — CRL-208
-- DOCX body text that Word shows but ingest does not read (tracked insertions and moves, content
+- ~~DOCX body text that Word shows but ingest does not read (tracked insertions and moves, content
   controls such as a cover page's title, smart tags, `w:fldSimple` results, `w:dir`/`w:bdo`
   runs, nested tables, rows or cells wrapped in a content control) is now reported, not read.
-  Reading it is a separate fix.
+  Reading it is a separate fix.~~ — CRL-251 reads it (`ingest/docx_body.py`), except nested
+  tables, table rows or cells wrapped in a content control, and wrappers nested more than 32 deep,
+  which are still reported; the "tracked insertion" kind is gone from the notice.

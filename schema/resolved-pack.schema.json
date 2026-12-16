@@ -26,6 +26,61 @@
       "title": "FigureCheckMode",
       "type": "string"
     },
+    "ForbiddenTerms": {
+      "additionalProperties": false,
+      "description": "A sentence in the scope may not use any of `terms` (whole words, ignoring case).",
+      "properties": {
+        "fix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fix"
+        },
+        "kind": {
+          "const": "forbidden_terms",
+          "title": "Kind",
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "key_judgments",
+                "report"
+              ],
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/SectionScope"
+            }
+          ],
+          "title": "Scope"
+        },
+        "terms": {
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Terms",
+          "type": "array"
+        }
+      },
+      "required": [
+        "scope",
+        "kind",
+        "terms"
+      ],
+      "title": "ForbiddenTerms",
+      "type": "object"
+    },
     "ItemLimits": {
       "additionalProperties": false,
       "properties": {
@@ -148,6 +203,13 @@
           "title": "Low",
           "type": "integer"
         },
+        "synonyms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Synonyms",
+          "type": "array"
+        },
         "term": {
           "title": "Term",
           "type": "string"
@@ -159,6 +221,110 @@
         "high"
       ],
       "title": "LikelihoodTerm",
+      "type": "object"
+    },
+    "MaxSentenceWords": {
+      "additionalProperties": false,
+      "description": "No sentence in the scope has more than `max` words.",
+      "properties": {
+        "fix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fix"
+        },
+        "kind": {
+          "const": "max_sentence_words",
+          "title": "Kind",
+          "type": "string"
+        },
+        "max": {
+          "minimum": 1,
+          "title": "Max",
+          "type": "integer"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "key_judgments",
+                "report"
+              ],
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/SectionScope"
+            }
+          ],
+          "title": "Scope"
+        }
+      },
+      "required": [
+        "scope",
+        "kind",
+        "max"
+      ],
+      "title": "MaxSentenceWords",
+      "type": "object"
+    },
+    "PatternCheck": {
+      "additionalProperties": false,
+      "description": "A sentence in the scope may not match `pattern`, a bounded, linear-time regular\nexpression (`corelata.standards.patterns`).",
+      "properties": {
+        "case_sensitive": {
+          "default": false,
+          "title": "Case Sensitive",
+          "type": "boolean"
+        },
+        "fix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fix"
+        },
+        "kind": {
+          "const": "pattern",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pattern": {
+          "title": "Pattern",
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "key_judgments",
+                "report"
+              ],
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/SectionScope"
+            }
+          ],
+          "title": "Scope"
+        }
+      },
+      "required": [
+        "scope",
+        "kind",
+        "pattern"
+      ],
+      "title": "PatternCheck",
       "type": "object"
     },
     "PriorReportsRule": {
@@ -250,6 +416,61 @@
       "title": "ProfileReview",
       "type": "object"
     },
+    "RequiredTerms": {
+      "additionalProperties": false,
+      "description": "Each key judgment, each section with the heading, or the report as a whole uses every\none of `terms` (whole words, ignoring case).",
+      "properties": {
+        "fix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fix"
+        },
+        "kind": {
+          "const": "required_terms",
+          "title": "Kind",
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "key_judgments",
+                "report"
+              ],
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/SectionScope"
+            }
+          ],
+          "title": "Scope"
+        },
+        "terms": {
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Terms",
+          "type": "array"
+        }
+      },
+      "required": [
+        "scope",
+        "kind",
+        "terms"
+      ],
+      "title": "RequiredTerms",
+      "type": "object"
+    },
     "RouteTo": {
       "enum": [
         "writer",
@@ -276,6 +497,44 @@
         },
         "checkability": {
           "$ref": "#/$defs/Checkability"
+        },
+        "engine_check": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "forbidden_terms": "#/$defs/ForbiddenTerms",
+                  "max_sentence_words": "#/$defs/MaxSentenceWords",
+                  "pattern": "#/$defs/PatternCheck",
+                  "required_terms": "#/$defs/RequiredTerms",
+                  "section_required": "#/$defs/SectionRequired"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ForbiddenTerms"
+                },
+                {
+                  "$ref": "#/$defs/RequiredTerms"
+                },
+                {
+                  "$ref": "#/$defs/PatternCheck"
+                },
+                {
+                  "$ref": "#/$defs/MaxSentenceWords"
+                },
+                {
+                  "$ref": "#/$defs/SectionRequired"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Engine Check"
         },
         "evidence_required": {
           "title": "Evidence Required",
@@ -328,6 +587,54 @@
         "route_to"
       ],
       "title": "Rule",
+      "type": "object"
+    },
+    "SectionRequired": {
+      "additionalProperties": false,
+      "description": "The analysis has a section with the scope's heading, and it has text.",
+      "properties": {
+        "fix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fix"
+        },
+        "kind": {
+          "const": "section_required",
+          "title": "Kind",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/SectionScope"
+        }
+      },
+      "required": [
+        "scope",
+        "kind"
+      ],
+      "title": "SectionRequired",
+      "type": "object"
+    },
+    "SectionScope": {
+      "additionalProperties": false,
+      "description": "An analysis section, named by its heading (matched ignoring case and spacing).",
+      "properties": {
+        "section": {
+          "minLength": 1,
+          "title": "Section",
+          "type": "string"
+        }
+      },
+      "required": [
+        "section"
+      ],
+      "title": "SectionScope",
       "type": "object"
     },
     "Severity": {

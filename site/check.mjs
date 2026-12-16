@@ -95,8 +95,22 @@ function headersFor(pathname) {
   return out;
 }
 
+// Slashless paths (CRL-199): with trailingSlash, Vercel answers a path whose last segment has no
+// file extension and no trailing slash with a 308 to the slash form, whether or not a page is
+// there, so /sample and /sample/ are never two URLs for one page. Paths with an extension
+// (/404.html, /assets/site.css) are served as they are.
+const redirectsToSlash = (pathname) =>
+  vercel.trailingSlash === true &&
+  !pathname.endsWith("/") &&
+  !pathname.split("/").pop().includes(".");
+
+// The error page names no URL of its own and is never indexed (CRL-199).
+const NOT_FOUND = "404.html";
+
 function checkVercel() {
   const where = "vercel.json";
+  if (vercel.trailingSlash !== true)
+    fail(where, "trailingSlash is not true, so a slashless path serves a duplicate page");
   // A run's exports, copied verbatim, would compete with the sample page in search (CRL-198).
   for (const file of files.filter((f) => f.startsWith(NOINDEX_DIR))) {
     if (!isNoindex("/" + file)) fail(where, `/${file}: no X-Robots-Tag: noindex`);
@@ -322,11 +336,12 @@ function checkIcons() {
     log(`ok   icons: ${ICON_FILES.length} files generated from ${MARK}, linked from every page`);
 }
 
-// The home page's search copy (CRL-200): the title and description fit in a result without being
-// cut, and the title, description and the text right under the h1 name what buyers search for.
+// Search copy (CRL-200, CRL-243): the home page's title and description fit in a result without
+// being cut, and the title, description and the text right under the h1 name what buyers search
+// for; the sample page's description fits too.
+const SEARCH_DESCRIPTION_PAGES = ["index.html", "sample/index.html"];
+
 function checkSearchCopy() {
-  const where = "index.html";
-  const html = readFileSync(join(ROOT, "index.html"), "utf-8");
   const text = (s) =>
     (s ?? "")
       .split(/<[^>]*>/)
@@ -334,14 +349,21 @@ function checkSearchCopy() {
       .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi, "x")
       .replace(/\s+/g, " ")
       .trim();
+  const descriptionOf = (html) =>
+    text(html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1]);
+  for (const page of SEARCH_DESCRIPTION_PAGES) {
+    const description = descriptionOf(readFileSync(join(ROOT, page), "utf-8"));
+    if (description.length < 150 || description.length > 160)
+      fail(page, `meta description is ${description.length} characters, not 150 to 160`);
+  }
+  const where = "index.html";
+  const html = readFileSync(join(ROOT, where), "utf-8");
   const title = text(html.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
-  const description = text(html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1]);
+  const description = descriptionOf(html);
   const underH1 = text(html.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1]);
   if (title.length >= 60) fail(where, `title is ${title.length} characters, not under 60`);
   for (const term of ["Corelata", "ICD 203"])
     if (!title.includes(term)) fail(where, `title does not name ${term}`);
-  if (description.length < 150 || description.length > 160)
-    fail(where, `meta description is ${description.length} characters, not 150 to 160`);
   for (const term of ["ICD 203", "air-gapped"])
     if (!description.includes(term)) fail(where, `meta description does not name ${term}`);
   const firstSentence = underH1.split(/(?<=\.)\s/)[0];
@@ -550,9 +572,62 @@ function checkDocs() {
     log(`ok   docs: ${DOC_PAGES.length} pages built from docs/operator-guide.md`);
 }
 
+// The other Bonham Technologies sites, in the footer's "More from Bonham Technologies" row (CRL-202).
+// The row is a one-off until the design-system footer (CRL-122) replaces it.
+const SIBLINGS = [
+  "https://unvarnish.tech/",
+  "https://coglossa.tech/",
+  "https://escapesuite.tech/",
+  "https://bonham.tech/",
+];
+// The site never names or links Utah Neat.
+// Run together, or split by spaces, a no-break space (raw or as an entity), %20, "-" or "_";
+// not "Utah neatly" or "Utah neatness".
+const UTAH_NEAT = /utah(?:[\s_-]|&nbsp;|&#160;|&#x0*a0;|%20)*neat(?!ly|ness)/i;
+
+function checkSiblingLinks() {
+  const before = failures.length;
+  const hrefs = (html) => [...html.matchAll(/\shref="([^"]*)"/g)].map((m) => m[1]);
+  for (const file of pages) {
+    const html = readFileSync(join(ROOT, file), "utf-8");
+    if (UTAH_NEAT.test(html)) fail(file, "names or links Utah Neat");
+    if (EXPORTS.has(file)) continue;
+    const footer = html.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? "";
+    const row = footer.match(/<p class="site-footer-more">[\s\S]*?<\/p>/)?.[0];
+    if (!row) {
+      fail(file, 'the footer has no "More from Bonham Technologies" row');
+      continue;
+    }
+    if (!row.includes("More from Bonham Technologies"))
+      fail(file, 'the footer row does not read "More from Bonham Technologies"');
+    const got = hrefs(row);
+    if (got.join(" ") !== SIBLINGS.join(" "))
+      fail(file, `the footer row links ${got.join(", ") || "nothing"}, not ${SIBLINGS.join(", ")}`);
+    const offsite = new Set(hrefs(footer).filter((href) => /^https?:/.test(href)));
+    if ([...offsite].sort().join(" ") !== [...SIBLINGS].sort().join(" "))
+      fail(file, `the footer links ${[...offsite].join(", ")}, not exactly ${SIBLINGS.join(", ")}`);
+  }
+  // The home page's first mention of Coglossa is a link to it.
+  const home = readFileSync(join(ROOT, "index.html"), "utf-8");
+  const body = home.slice(home.indexOf("<body"));
+  const at = body.indexOf("Coglossa");
+  const open = body.lastIndexOf("<a ", at);
+  const anchor =
+    open > body.lastIndexOf("</a>", at) ? body.slice(open, body.indexOf(">", open)) : "";
+  if (at < 0 || !anchor.includes('href="https://coglossa.tech/"'))
+    fail("index.html", "the first mention of Coglossa does not link https://coglossa.tech/");
+  if (failures.length === before)
+    log(`ok   sibling links: ${SIBLINGS.length} in every page's footer, no Utah Neat`);
+}
+
 function serve() {
   const server = createServer((request, response) => {
-    const { pathname } = new URL(request.url, "http://localhost");
+    const { pathname, search } = new URL(request.url, "http://localhost");
+    if (redirectsToSlash(pathname)) {
+      response.writeHead(308, { Location: pathname + "/" + search, ...headersFor(pathname) });
+      response.end();
+      return;
+    }
     const file = fileFor(pathname);
     const status = file ? 200 : 404;
     const body = readFileSync(file ?? join(ROOT, "404.html"));
@@ -652,10 +727,15 @@ async function checkPage(browser, base, file) {
       }));
       if (!meta.lang) problems.push("no lang on <html>");
       if (!meta.title) problems.push("no <title>");
-      if (file !== "404.html" && /noindex|none/i.test(meta.robots))
+      if (file !== NOT_FOUND && /noindex|none/i.test(meta.robots))
         problems.push(`meta robots is ${meta.robots}`);
-      // every page, the verbatim export too, names its own public URL (seo-check SEO-9)
-      if (!meta.canonical.startsWith(ORIGIN + "/"))
+      // every page, the verbatim export too, names its own public URL (seo-check SEO-9), except
+      // the 404 page: it is served at every unknown path, so it has no URL of its own (CRL-199)
+      if (file === NOT_FOUND) {
+        if (meta.canonical)
+          problems.push(`has a canonical (${meta.canonical}); an error page has none`);
+        if (!/noindex/i.test(meta.robots)) problems.push("is not noindex");
+      } else if (!meta.canonical.startsWith(ORIGIN + "/"))
         problems.push(`canonical is ${meta.canonical || "missing"}`);
       if (!isExport) {
         if (!meta.description) problems.push("no meta description");
@@ -675,6 +755,10 @@ async function checkPage(browser, base, file) {
           // The only GitHub link the site may carry is the public repository itself.
           if (target.hostname === "github.com" && target.href.replace(/\/$/, "") !== REPO_URL)
             problems.push(`links to GitHub other than the repository: ${url}`);
+          continue;
+        }
+        if (redirectsToSlash(target.pathname)) {
+          problems.push(`${what} ${url} goes through a redirect: link ${target.pathname}/`);
           continue;
         }
         const targetFile = fileFor(target.pathname);
@@ -711,14 +795,51 @@ async function checkPage(browser, base, file) {
   }
 }
 
+/** One request, redirects not followed: its status, Location and body. */
+async function hop(base, path) {
+  const response = await fetch(base + path, { redirect: "manual" });
+  return {
+    status: response.status,
+    location: response.headers.get("location"),
+    body: await response.text(),
+  };
+}
+
+// Unknown paths get the branded 404 page; slashless paths take exactly one 308 to the slash form,
+// unknown ones too; paths with an extension are never redirected (CRL-199).
 async function checkNotFound(browser, base) {
+  const before = failures.length;
+  const redirect = async (path, to, then) => {
+    const first = await hop(base, path);
+    if (first.status !== 308 || first.location !== to)
+      return fail(path, `HTTP ${first.status} to ${first.location ?? "nowhere"}, not 308 to ${to}`);
+    const second = await hop(base, to);
+    if (second.status !== then)
+      fail(
+        path,
+        `${to} answers HTTP ${second.status}${second.location ? ` to ${second.location}` : ""}, not ${then}`,
+      );
+    else if (then === 404 && !/<title>Page not found\b/.test(second.body))
+      fail(path, `${to} is not the 404 page`);
+  };
+  await redirect("/sample", "/sample/", 200);
+  await redirect("/sample?from=check", "/sample/?from=check", 200);
+  await redirect("/no-such-page", "/no-such-page/", 404);
+  for (const path of ["/sample/files/report.html", "/404.html"]) {
+    const { status, location } = await hop(base, path);
+    if (status !== 200 || location)
+      fail(path, `HTTP ${status}${location ? ` to ${location}` : ""}, not 200`);
+  }
   const page = await browser.newPage();
   const response = await page.goto(base + "/no-such-page/");
   if (response.status() !== 404) fail("/no-such-page/", `HTTP ${response.status()}, not 404`);
   else if (!(await page.title()).includes("not found"))
     fail("/no-such-page/", "is not the 404 page");
-  else log("ok   unknown paths get 404.html with status 404");
   await page.close();
+  if (failures.length === before)
+    log(
+      "ok   slashless paths 308 once to the slash form; unknown paths get 404.html with status 404",
+    );
 }
 
 checkFormats();
@@ -728,6 +849,7 @@ checkIcons();
 checkJsonLd();
 checkSearchCopy();
 checkDocs();
+checkSiblingLinks();
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
 log(`serving site/public at ${base}`);

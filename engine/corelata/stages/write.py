@@ -164,7 +164,15 @@ def report_validator(ctx: StageContext) -> Callable[[ReportBody], list[str]]:
                 f"(allowed: {', '.join(sorted(allowed_markings))})"
             )
         for c in body.claims:
-            if c.likelihood_term is not None and c.likelihood_term not in lexicon_terms:
+            if c.likelihood_term is None or c.likelihood_term in lexicon_terms:
+                continue
+            band = ctx.pack.lexicon.band(c.likelihood_term)
+            if band is not None:  # CRL-173: the text may use a synonym; the claim records its band
+                errors.append(
+                    f"likelihood term '{c.likelihood_term}' is another word for '{band}': set "
+                    f"likelihood_term to '{band}'; the claim's text may use either"
+                )
+            else:
                 errors.append(
                     f"likelihood term '{c.likelihood_term}' is not in the lexicon "
                     f"(allowed: {', '.join(sorted(lexicon_terms))})"
@@ -329,7 +337,7 @@ async def run_writer(
             "task": "writer",
             "value_statement": ctx.value_statement,
             "template": ctx.pack.template.model_dump(),
-            "rules": [r.model_dump() for r in ctx.pack.rules_for("writer")],
+            "rules": [r.model_view() for r in ctx.pack.rules_for("writer")],
             "lexicon": ctx.pack.lexicon.model_view(),
             "digests": ctx.digest_payload(),
             "units": ctx.unit_payload(units),
@@ -347,6 +355,7 @@ async def run_writer(
         validate=check,
     )
     ctx.read_refs.update(units)  # CRL-213: only once the writer answered
+    ctx.writer_digested = set(ctx.digests)  # CRL-220: the digests this draft's writer had
     return keep_stated(ctx, shape_reply(ctx, parsed))
 
 

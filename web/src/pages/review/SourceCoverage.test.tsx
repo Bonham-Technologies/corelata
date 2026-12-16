@@ -188,7 +188,10 @@ it("orders by score with a ranker, says why a passage was not read, and pages on
     score: 0.9 - i / 100,
     why: "summarised" as const,
   }));
-  const last = [{ ...first[0]!, ref: "src2/u51", locator: "para 51", score: 0.1 }];
+  // CRL-220: a passage the ranking did not score shows no score, never "score 0"
+  const last: PassageView[] = [
+    { ref: "src2/u51", locator: "para 51", text: "Passage 51.", why: "summarised" },
+  ];
   const seen = serve(COUNTS, {
     "src2:not_read": [page("src2", "not_read", first, 51), page("src2", "not_read", last, 51, 50)],
   });
@@ -205,6 +208,9 @@ it("orders by score with a ranker, says why a passage was not read, and pages on
   );
   await user.click(screen.getByRole("button", { name: "Show more" }));
   await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(51));
+  const unscoredItem = within(list).getAllByRole("listitem")[50]!;
+  expect(unscoredItem).toHaveTextContent("src2/u51 para 51 · known only from its source's summary");
+  expect(unscoredItem).not.toHaveTextContent("score");
   expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   expect(seen.map((s) => s.offset)).toEqual(["0", "50"]);
   await user.click(within(filter).getByRole("radio", { name: "Read, not cited (0)" }));
@@ -218,7 +224,7 @@ it("says the lexical ordering, and shows a loading state then an error", async (
   server.use(
     http.get(`*/api/runs/${RUN_ID}/sources/:source/passages`, async () => {
       await gate.promise;
-      return HttpResponse.json({ detail: "no passage coverage" }, { status: 404 });
+      return HttpResponse.json({ detail: "the server is busy" }, { status: 503 });
     }),
   );
   const { user } = renderWithClient(<SourcesTab runId={RUN_ID} />);
@@ -226,7 +232,28 @@ it("says the lexical ordering, and shows a loading state then an error", async (
   expect(await screen.findByRole("status")).toHaveTextContent("Loading passages");
   expect(screen.getByText(/the ranking model was unavailable/)).toBeInTheDocument();
   gate.resolve();
-  expect(await screen.findByRole("alert")).toHaveTextContent("no passage coverage");
+  expect(await screen.findByRole("alert")).toHaveTextContent("the server is busy");
+});
+
+it("says plainly that a list gone since the tab loaded is no longer available", async () => {
+  // CRL-220: the server's own detail for a 404 names the engine's run; the tab says its own
+  serve(COUNTS, {});
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/sources/:source/passages`, () =>
+      HttpResponse.json(
+        { detail: `run ${RUN_ID} has no passage coverage for source src1` },
+        { status: 404 },
+      ),
+    ),
+  );
+  const { user } = renderWithClient(<SourcesTab runId={RUN_ID} />);
+  await user.click(await findSummary(/Passages of port/));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(
+    "These passages are no longer available. Reload the page to see the report as it is now.",
+  );
+  expect(alert).not.toHaveTextContent("coverage");
+  expectNoEngineWords(screen.getByRole("region", { name: "Passages not cited" }));
 });
 
 it("closing and reopening a source's list keeps its filter", async () => {
