@@ -119,7 +119,8 @@ async def test_a_json_object_writer_sees_the_source_enum_and_gets_the_validator_
     body = await run_writer(ctx, iteration=0, prior=None, findings=[])
     first, second = fake_backend.requests
     assert first.json_schema["$defs"]["SourceId"]["enum"] == ["src1", "src2"]
-    assert '"SourceId": {"enum": ["src1", "src2"]' in first.messages[0].content  # in the prompt
+    # spelled out after the input (CRL-247)
+    assert '"SourceId": {"enum": ["src1", "src2"]' in first.messages[1].content
     repair = second.messages[3].content
     assert "unknown source id 'src9' in sources" in repair  # the validator's message, unchanged
     assert "source 'src2' has no entry in sources" in repair

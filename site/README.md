@@ -142,6 +142,7 @@ on any of these:
   characters or more, or without "Corelata" and "ICD 203"; a meta description outside 150 to 160
   characters, or without "ICD 203" and "air-gapped"; or a first sentence under the `<h1>` without
   "ICD 203";
+- a sample page (`sample/index.html`) whose meta description is outside 150 to 160 characters;
 - a request that leaves the site, a Content-Security-Policy violation, a console error or an
   HTTP error;
 - an axe violation (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) or sideways scrolling, on every

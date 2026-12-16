@@ -64,6 +64,7 @@
 <h2 id="requirements">Requirements</h2>
 <ul>
 <li><strong>Host:</strong> Linux x86_64 with Docker Engine 24 or newer and the Compose plugin 2.24 or newer. Check with <code>docker compose version</code>.</li>
+<li><strong>Or, without Docker</strong> (Red Hat Enterprise Linux ships Podman, not Docker): Podman 4.9 or newer with systemd, no compose tool. Podman must use the netavark network backend with aardvark-dns (<code>podman info --format '{{.Host.NetworkBackend}}'</code> prints <code>netavark</code>; the <code>aardvark-dns</code> package), which RHEL 9 and 10 use by default. Rootless, the service user needs lingering (<code>sudo loginctl enable-linger &lt;user&gt;</code>) and subordinate uids that reach uid 10001, the uid the containers run as (<code>/etc/subuid</code>). "<a href="#install-with-podman">Install with Podman</a>" has the steps. What is checked: the project's CI installs each change's bundle under Podman 4.9 on Ubuntu 24.04 in its air-gap test (sealed network, a full report, a backup and a restore), rootless when the CI runner allows it, else as root; that job's log says which ran, so the other mode may not have been run. Not yet verified: Red Hat Enterprise Linux (8.10, 9 or 10), and SELinux in enforcing mode, rootless or as root (the units label the configuration mount for it, <code>:z</code>).</li>
 <li><strong>Software on the host:</strong> bash, coreutils and tar.</li>
 <li><strong>Disk:</strong> about 2 GB for the images, plus room for the bundle while you unpack it, your sources, the exports and your backups.</li>
 <li><strong>A model server</strong> reachable from the host: vLLM, Ollama, TGI, a llama.cpp server or LM Studio, anything that exposes an OpenAI-compatible <code>/v1</code> API. It can run on the same host or elsewhere on your network.</li>
@@ -100,7 +101,7 @@ cd corelata-&lt;version&gt;</code></pre></div>
 <li>
 <p>Run the installer:</p>
 <div class="code" role="region" aria-label="Shell example 3" tabindex="0"><pre><code>./install.sh</code></pre></div>
-<p>It checks every file against <code>SHA256SUMS</code>, checks for Docker Compose 2.24 or newer, loads the two images into Docker, and creates three things if they do not exist: <code>config/corelata.yaml</code> (a copy of the example), <code>config/packs/</code> (a copy of <code>config/packs.example/</code>: your standards packs) and <code>.env</code> (a random database password, readable only by you). It never overwrites them, so it is safe to run again; they are not in <code>SHA256SUMS</code>, so your edits never fail the check. Keep <code>.env</code>: the database was created with that password.</p>
+<p>It checks every file against <code>SHA256SUMS</code>, checks for Docker Compose 2.24 or newer, loads the two images into Docker (on Podman, see "<a href="#install-with-podman">Install with Podman</a>"), and creates three things if they do not exist: <code>config/corelata.yaml</code> (a copy of the example), <code>config/packs/</code> (a copy of <code>config/packs.example/</code>: your standards packs) and <code>.env</code> (a random database password, readable only by you). It never overwrites them, so it is safe to run again; they are not in <code>SHA256SUMS</code>, so your edits never fail the check. Keep <code>.env</code>: the database was created with that password.</p>
 <p>It also makes <code>config/</code> world-readable (<code>chmod -R a+rX config</code>). The containers run as uid 10001 and read <code>config/</code> through a read-only mount, and a strict umask (027, 077) would hide the files from them. Nothing in <code>config/</code> is secret: model-server keys go in <code>.env</code>.</p>
 </li>
 <li>Edit <code>config/corelata.yaml</code>. Three parts matter to start with (section 5 explains them): <code>backends</code> (your model servers), <code>models</code> (the model ids on them) and <code>roles</code> (which model does which job). Find a model id with <code>curl http://&lt;server&gt;:&lt;port&gt;/v1/models</code>.</li>
@@ -112,6 +113,45 @@ docker compose exec api corelata doctor</code></pre></div>
 </li>
 <li>Open <code>http://&lt;host&gt;:8080</code> in a browser. To publish the port on this host's loopback address only (behind a reverse proxy, or reached through an SSH tunnel), add <code>CORELATA_HTTP_BIND=127.0.0.1</code> to <code>.env</code>; <code>CORELATA_HTTP_PORT</code> changes the port. Apply either as in "<a href="/docs/model-servers/#applying-changes">Applying changes</a>" (section 5).</li>
 </ol>
+<h2 id="install-with-podman">Install with Podman</h2>
+<p>On a host with Podman and no Docker, <code>./install.sh</code> installs Corelata as systemd services that Podman's Quadlet generator makes from unit files: no compose tool is needed. It picks Podman by itself when Docker Compose is missing or <code>docker</code> is Podman's <code>podman-docker</code> stand-in, and when the host already runs Corelata's units. To choose, set <code>CORELATA_ENGINE</code>: <code>CORELATA_ENGINE=podman ./install.sh</code> (or <code>docker</code>). It records the choice in <code>.engine</code>, which <code>backup.sh</code> and <code>restore.sh</code> read. A later run in the same directory keeps that engine, and stops if <code>CORELATA_ENGINE</code> names the other one: each engine keeps its own volumes, so the other would start with none of the data. To move, back up (<a href="/docs/air-gapped-install/#backups">section 8</a>), install the bundle in a new directory with <code>CORELATA_ENGINE</code> set and restore there. A new directory on a host whose Docker already holds Corelata's database stays on Docker, even without Compose. The demo (<a href="/docs/quickstart/#try-it-first-demo">section 4</a>) runs on Docker only.</p>
+<p>On Podman, <code>install.sh</code> also records who the install runs as in <code>.podman-scope</code>: <code>user:&lt;uid&gt;</code> (rootless) or <code>system</code> (root). Each user's units, volumes and images are their own, and root's are separate again, so a later <code>install.sh</code>, <code>backup.sh</code> or <code>restore.sh</code> run as anyone else (<code>sudo</code> on a rootless install, for one) stops and names the user to run it as, instead of starting Corelata with none of its data. For the same reason <code>install.sh</code> stops when Corelata's units already exist in the other scope (in <code>/etc/containers/systemd/</code> for a rootless run, in a user's <code>~/.config/containers/systemd/</code> for a run as root).</p>
+<p>Rootless is the usual setup: an ordinary account, the service user, owns the bundle directory and runs everything, and the containers run in that user's own systemd and start at boot without a login. Run as root, the units are system services instead: everywhere below, drop <code>--user</code> from <code>systemctl --user</code> and <code>journalctl --user</code>.</p>
+<ol>
+<li>
+<p>As root, once: let the service user's services run without a login, and give the user subordinate uids if <code>/etc/subuid</code> has no line for it:</p>
+<div class="code" role="region" aria-label="Shell example 5" tabindex="0"><pre><code>sudo loginctl enable-linger corelata
+sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 corelata</code></pre></div>
+<p>Choose a range that no other line of <code>/etc/subuid</code> overlaps; <code>install.sh</code> stops with this command when the uids are missing.</p>
+</li>
+<li>Log in as the service user itself (ssh or the console): <code>sudo -u</code> and <code>su</code> start no systemd session for the user, and <code>systemctl --user</code> then fails with "Failed to connect to bus". As that user, check and unpack the bundle (<a href="#install">section 3</a>, step 1) in a directory whose path holds only letters, digits and <code>. _ - + /</code> (the units name it).</li>
+<li>Run <code>./install.sh</code>. Besides what it does on Docker, it checks for Podman 4.9 or newer, for netavark and aardvark-dns, and when rootless for lingering and the subordinate uids, each with its fix; loads the images with <code>podman load</code>; writes <code>podman.env</code> (mode 600: the database password and URL, derived from <code>.env</code> at every run); writes the units into <code>~/.config/containers/systemd/</code> (<code>$XDG_CONFIG_HOME</code> is honoured), or <code>/etc/containers/systemd/</code> as root; and runs <code>systemctl --user daemon-reload</code>. A <code>config/corelata.yaml</code> it creates names a model server on this host <code>host.containers.internal</code>.</li>
+<li>
+<p>Edit <code>config/corelata.yaml</code> (<a href="#install">section 3</a>, step 3), then start it and check it:</p>
+<div class="code" role="region" aria-label="Shell example 6" tabindex="0"><pre><code>systemctl --user restart corelata-postgres corelata-migrate corelata-api corelata-worker
+podman exec corelata-api corelata doctor</code></pre></div>
+</li>
+</ol>
+<p>The services are <code>corelata-postgres</code>, <code>corelata-migrate</code> (it runs at every start, as on Docker: <code>corelata-api</code> and <code>corelata-worker</code> require it, so they start only after it succeeded, and restarting it restarts them), <code>corelata-worker</code> and <code>corelata-api</code>, on the network <code>corelata</code>, with the volumes <code>corelata_pgdata</code> and <code>corelata_files</code>: the names Docker Compose gives them. Their logs go to the journal. <code>install.sh</code> writes the units from the templates in <code>podman/</code> at every run, so change a template, not a written unit, and run <code>./install.sh --units-only</code>, which only writes <code>podman.env</code> and the units again (no checksums, no images).</p>
+<p>The commands of this guide, on Podman:</p>
+<div class="table" role="region" aria-label="Table 2: On Docker, On Podman (rootless)" tabindex="0">
+<table>
+<thead><tr><th scope="col">On Docker</th><th scope="col">On Podman (rootless)</th></tr></thead>
+<tbody>
+<tr><td><code>docker compose up -d --wait</code></td><td><code>systemctl --user restart corelata-postgres corelata-migrate corelata-api corelata-worker</code></td></tr>
+<tr><td><code>docker compose ps</code></td><td><code>systemctl --user status corelata-postgres corelata-api corelata-worker</code> and <code>podman ps</code></td></tr>
+<tr><td><code>docker compose logs -f worker</code></td><td><code>journalctl --user -u corelata-worker -f</code></td></tr>
+<tr><td><code>docker compose exec api corelata doctor</code></td><td><code>podman exec corelata-api corelata doctor</code></td></tr>
+<tr><td><code>docker compose exec -T postgres psql -U corelata -d corelata</code></td><td><code>podman exec -i corelata-postgres psql -U corelata -d corelata</code></td></tr>
+<tr><td><code>docker compose cp FILE api:/data/files/FILE</code></td><td><code>podman cp FILE corelata-api:/data/files/FILE</code></td></tr>
+<tr><td><code>docker compose up -d --wait --force-recreate migrate api worker</code></td><td>after a change to <code>config/</code>: <code>systemctl --user restart corelata-migrate corelata-api corelata-worker</code>; after a change to <code>.env</code>, run <code>./install.sh --units-only</code> first</td></tr>
+<tr><td><code>docker compose down</code></td><td><code>systemctl --user stop corelata-api corelata-worker corelata-migrate corelata-postgres</code></td></tr>
+<tr><td><code>docker compose down -v</code></td><td>the line above, then <code>podman volume rm corelata_pgdata corelata_files</code></td></tr>
+<tr><td><code>docker image ls corelata/app</code></td><td><code>podman image ls corelata/app</code></td></tr>
+</tbody>
+</table>
+</div>
+<p><code>.env</code> is read by Podman's <code>--env-file</code>, which keeps quotes as part of a value: write <code>KEY=value</code>, not <code>KEY="value"</code>.</p>
 <div class="note">
 <p>These pages are the user sections of the Corelata operator guide. The whole guide, <code>operator-guide.md</code>, ships in every release bundle, so it is on the host even where this site cannot be reached; a section named here without a link is in it. The guide's source is in the <a href="https://github.com/Bonham-Technologies/corelata">Corelata repository</a>.</p>
 </div>

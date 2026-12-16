@@ -322,11 +322,12 @@ function checkIcons() {
     log(`ok   icons: ${ICON_FILES.length} files generated from ${MARK}, linked from every page`);
 }
 
-// The home page's search copy (CRL-200): the title and description fit in a result without being
-// cut, and the title, description and the text right under the h1 name what buyers search for.
+// Search copy (CRL-200, CRL-243): the home page's title and description fit in a result without
+// being cut, and the title, description and the text right under the h1 name what buyers search
+// for; the sample page's description fits too.
+const SEARCH_DESCRIPTION_PAGES = ["index.html", "sample/index.html"];
+
 function checkSearchCopy() {
-  const where = "index.html";
-  const html = readFileSync(join(ROOT, "index.html"), "utf-8");
   const text = (s) =>
     (s ?? "")
       .split(/<[^>]*>/)
@@ -334,14 +335,21 @@ function checkSearchCopy() {
       .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z]+);/gi, "x")
       .replace(/\s+/g, " ")
       .trim();
+  const descriptionOf = (html) =>
+    text(html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1]);
+  for (const page of SEARCH_DESCRIPTION_PAGES) {
+    const description = descriptionOf(readFileSync(join(ROOT, page), "utf-8"));
+    if (description.length < 150 || description.length > 160)
+      fail(page, `meta description is ${description.length} characters, not 150 to 160`);
+  }
+  const where = "index.html";
+  const html = readFileSync(join(ROOT, where), "utf-8");
   const title = text(html.match(/<title>([\s\S]*?)<\/title>/)?.[1]);
-  const description = text(html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1]);
+  const description = descriptionOf(html);
   const underH1 = text(html.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1]);
   if (title.length >= 60) fail(where, `title is ${title.length} characters, not under 60`);
   for (const term of ["Corelata", "ICD 203"])
     if (!title.includes(term)) fail(where, `title does not name ${term}`);
-  if (description.length < 150 || description.length > 160)
-    fail(where, `meta description is ${description.length} characters, not 150 to 160`);
   for (const term of ["ICD 203", "air-gapped"])
     if (!description.includes(term)) fail(where, `meta description does not name ${term}`);
   const firstSentence = underH1.split(/(?<=\.)\s/)[0];

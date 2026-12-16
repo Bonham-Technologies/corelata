@@ -11,14 +11,14 @@ and archival: PDF/UA-1 and PDF/A-2a), HTML, Markdown and a JSON trace.
 
 It runs unattended. The web app and the command line queue a run in a Postgres job queue; a worker
 picks it up, writes, checks and revises the report, and stores the result. The whole stack runs on
-one Linux host under Docker and never needs the internet: the only servers it talks to are your own
-OpenAI-compatible model servers.
+one Linux host under Docker, or under Podman as systemd services ("Install with Podman"), and never
+needs the internet: the only servers it talks to are your own OpenAI-compatible model servers.
 
 ### The bundle
 
 ```
 corelata-<version>/
-  images/                              the Docker images
+  images/                              the container images (Docker or Podman loads them)
   config/corelata.example.yaml         the template for your configuration
   config/corelata.demo.yaml            the configuration the demo uses
   config/packs.example/icd203-base/    the base standards pack (ICD 203 and ICD 206 rules)
@@ -26,6 +26,8 @@ corelata-<version>/
   compose.yaml                         the services: database, migrate, worker, API with the web app
   compose.demo.yaml                    adds a synthetic model server, to try the stack
   install.sh  backup.sh  restore.sh    install or upgrade, back up, restore
+  engine.sh                            what the three scripts share for Docker and Podman
+  podman/                              the Quadlet unit templates install.sh writes for Podman
   operator-guide.md                    this guide
   sbom/                                software bills of materials (CycloneDX)
   wheels/                              the shared Python package inside the app image, for your records
@@ -38,6 +40,17 @@ corelata-<version>/
 
 - **Host:** Linux x86_64 with Docker Engine 24 or newer and the Compose plugin 2.24 or newer.
   Check with `docker compose version`.
+- **Or, without Docker** (Red Hat Enterprise Linux ships Podman, not Docker): Podman 4.9 or newer
+  with systemd, no compose tool. Podman must use the netavark network backend with aardvark-dns
+  (`podman info --format '{{.Host.NetworkBackend}}'` prints `netavark`; the `aardvark-dns`
+  package), which RHEL 9 and 10 use by default. Rootless, the service user needs lingering
+  (`sudo loginctl enable-linger <user>`) and subordinate uids that reach uid 10001, the uid the
+  containers run as (`/etc/subuid`). "Install with Podman" has the steps. What is checked: the
+  project's CI installs each change's bundle under Podman 4.9 on Ubuntu 24.04 in its air-gap test
+  (sealed network, a full report, a backup and a restore), rootless when the CI runner allows it,
+  else as root; that job's log says which ran, so the other mode may not have been run. Not yet
+  verified: Red Hat Enterprise Linux (8.10, 9 or 10), and SELinux in enforcing mode, rootless or
+  as root (the units label the configuration mount for it, `:z`).
 - **Software on the host:** bash, coreutils and tar.
 - **Disk:** about 2 GB for the images, plus room for the bundle while you unpack it, your sources,
   the exports and your backups.
@@ -109,7 +122,7 @@ gh attestation verify corelata-<version>-linux-amd64.tar --repo Bonham-Technolog
    ```
 
    It checks every file against `SHA256SUMS`, checks for Docker Compose 2.24 or newer, loads the
-   two images into Docker, and creates three things if they do not exist: `config/corelata.yaml`
+   two images into Docker (on Podman, see "Install with Podman"), and creates three things if they do not exist: `config/corelata.yaml`
    (a copy of the example), `config/packs/` (a copy of `config/packs.example/`: your standards
    packs) and `.env` (a random database password, readable only by you). It never overwrites them,
    so it is safe to run again; they are not in `SHA256SUMS`, so your edits never fail the check.
@@ -156,11 +169,96 @@ gh attestation verify corelata-<version>-linux-amd64.tar --repo Bonham-Technolog
    `CORELATA_HTTP_BIND=127.0.0.1` to `.env`; `CORELATA_HTTP_PORT` changes the port. Apply either
    as in "Applying changes" (section 5).
 
+### Install with Podman
+
+On a host with Podman and no Docker, `./install.sh` installs Corelata as systemd services that
+Podman's Quadlet generator makes from unit files: no compose tool is needed. It picks Podman by
+itself when Docker Compose is missing or `docker` is Podman's `podman-docker` stand-in, and when
+the host already runs Corelata's units. To choose, set `CORELATA_ENGINE`:
+`CORELATA_ENGINE=podman ./install.sh` (or `docker`). It records the choice in `.engine`, which
+`backup.sh` and `restore.sh` read. A later run in the same directory keeps that engine, and stops
+if `CORELATA_ENGINE` names the other one: each engine keeps its own volumes, so the other would
+start with none of the data. To move, back up (section 8), install the bundle in a new directory
+with `CORELATA_ENGINE` set and restore there. A new directory on a host whose Docker already holds
+Corelata's database stays on Docker, even without Compose. The demo (section 4) runs on Docker
+only.
+
+On Podman, `install.sh` also records who the install runs as in `.podman-scope`: `user:<uid>`
+(rootless) or `system` (root). Each user's units, volumes and images are their own, and root's are
+separate again, so a later `install.sh`, `backup.sh` or `restore.sh` run as anyone else (`sudo` on
+a rootless install, for one) stops and names the user to run it as, instead of starting Corelata
+with none of its data. For the same reason `install.sh` stops when Corelata's units already exist
+in the other scope (in `/etc/containers/systemd/` for a rootless run, in a user's
+`~/.config/containers/systemd/` for a run as root).
+
+Rootless is the usual setup: an ordinary account, the service user, owns the bundle directory and
+runs everything, and the containers run in that user's own systemd and start at boot without a
+login. Run as root, the units are system services instead: everywhere below, drop `--user` from
+`systemctl --user` and `journalctl --user`.
+
+1. As root, once: let the service user's services run without a login, and give the user
+   subordinate uids if `/etc/subuid` has no line for it:
+
+   ```sh
+   sudo loginctl enable-linger corelata
+   sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 corelata
+   ```
+
+   Choose a range that no other line of `/etc/subuid` overlaps; `install.sh` stops with this
+   command when the uids are missing.
+
+2. Log in as the service user itself (ssh or the console): `sudo -u` and `su` start no systemd
+   session for the user, and `systemctl --user` then fails with "Failed to connect to bus". As
+   that user, check and unpack the bundle (section 3, step 1) in a directory whose path holds
+   only letters, digits and `. _ - + /` (the units name it).
+
+3. Run `./install.sh`. Besides what it does on Docker, it checks for Podman 4.9 or newer, for
+   netavark and aardvark-dns, and when rootless for lingering and the subordinate uids, each with
+   its fix; loads the images with `podman load`; writes `podman.env` (mode 600: the database
+   password and URL, derived from `.env` at every run); writes the units into
+   `~/.config/containers/systemd/` (`$XDG_CONFIG_HOME` is honoured), or `/etc/containers/systemd/`
+   as root; and runs `systemctl --user daemon-reload`. A `config/corelata.yaml` it creates names a
+   model server on this host `host.containers.internal`.
+
+4. Edit `config/corelata.yaml` (section 3, step 3), then start it and check it:
+
+   ```sh
+   systemctl --user restart corelata-postgres corelata-migrate corelata-api corelata-worker
+   podman exec corelata-api corelata doctor
+   ```
+
+The services are `corelata-postgres`, `corelata-migrate` (it runs at every start, as on Docker:
+`corelata-api` and `corelata-worker` require it, so they start only after it succeeded, and
+restarting it restarts them), `corelata-worker` and `corelata-api`, on the network `corelata`, with
+the volumes `corelata_pgdata` and `corelata_files`: the names Docker Compose gives them. Their
+logs go to the journal. `install.sh` writes the units from the templates in `podman/` at every run,
+so change a template, not a written unit, and run `./install.sh --units-only`, which only writes
+`podman.env` and the units again (no checksums, no images).
+
+The commands of this guide, on Podman:
+
+| On Docker | On Podman (rootless) |
+| --- | --- |
+| `docker compose up -d --wait` | `systemctl --user restart corelata-postgres corelata-migrate corelata-api corelata-worker` |
+| `docker compose ps` | `systemctl --user status corelata-postgres corelata-api corelata-worker` and `podman ps` |
+| `docker compose logs -f worker` | `journalctl --user -u corelata-worker -f` |
+| `docker compose exec api corelata doctor` | `podman exec corelata-api corelata doctor` |
+| `docker compose exec -T postgres psql -U corelata -d corelata` | `podman exec -i corelata-postgres psql -U corelata -d corelata` |
+| `docker compose cp FILE api:/data/files/FILE` | `podman cp FILE corelata-api:/data/files/FILE` |
+| `docker compose up -d --wait --force-recreate migrate api worker` | after a change to `config/`: `systemctl --user restart corelata-migrate corelata-api corelata-worker`; after a change to `.env`, run `./install.sh --units-only` first |
+| `docker compose down` | `systemctl --user stop corelata-api corelata-worker corelata-migrate corelata-postgres` |
+| `docker compose down -v` | the line above, then `podman volume rm corelata_pgdata corelata_files` |
+| `docker image ls corelata/app` | `podman image ls corelata/app` |
+
+`.env` is read by Podman's `--env-file`, which keeps quotes as part of a value: write
+`KEY=value`, not `KEY="value"`.
+
 ## 4. Try it first (demo)
 
 The demo needs no model server. It uses a synthetic model that answers every request with a
 placeholder, so the reports are structurally complete but say nothing true. It is for seeing the
-stack work.
+stack work. It runs on Docker only; on Podman, install as in "Install with Podman" and point
+`config/corelata.yaml` at a model server.
 
 Compose needs the database password, and the demo needs the images. Run `./install.sh` first (it
 loads the images and creates `.env` with the password, which Compose reads from the current
@@ -237,8 +335,10 @@ backends:
   `/chat/completions` and `/models` to it, which would land inside a query, so such a URL is a
   configuration error, as is one without `http://` or `https://` and a host, or one that
   already ends in `/chat/completions` or `/models`. From inside a container, a server running on
-  the host itself is at `host.docker.internal` (the compose file maps it); a server elsewhere is
-  at its own address.
+  the host itself is at `host.docker.internal` (the compose file maps it); on Podman it is at
+  `host.containers.internal`, which Podman maps itself (Podman before 5.3 does not map
+  `host.docker.internal`; an install on Podman writes the right name into a new config). A
+  server elsewhere is at its own address.
 - `api_key_env` names an environment variable that holds the key. Add the variable to `.env`
   (`CORELATA_LOCAL_KEY=...`), not to the YAML. A name with no matching variable is a configuration
   error. Leave it out for a server that needs no key.
@@ -1121,6 +1221,17 @@ runs before `api` and `worker`, and it validates the configuration. If the file 
 `migrate` fails and `api` and `worker` stay down; the reason is in `docker compose logs migrate`.
 Fix the file and run the command again.
 
+On Podman ("Install with Podman"), after editing `config/corelata.yaml`:
+
+```sh
+systemctl --user restart corelata-migrate corelata-api corelata-worker
+```
+
+After editing `.env`, run `./install.sh --units-only` first: the units take the database
+password, `CORELATA_HTTP_BIND` and `CORELATA_HTTP_PORT` from it only when they are written. If
+`migrate` fails, `journalctl --user -u corelata-migrate` has the reason, and `corelata-api` and
+`corelata-worker` stay down.
+
 ## 6. Users, access and the reverse proxy
 
 With `auth: { mode: none }` (the default) there are no users: **anyone who can reach the port can
@@ -1250,6 +1361,18 @@ docker compose logs --tail 100 api
 
 Services restart on their own after a crash or a reboot (`unless-stopped`); logs rotate at 50 MB
 times 5 files per service.
+
+On Podman ("Install with Podman" has the table of commands), the same with systemd:
+
+```sh
+systemctl --user status corelata-postgres corelata-api corelata-worker
+journalctl --user -u corelata-worker -f
+podman exec corelata-api corelata status <run-id>
+```
+
+The units restart after a crash and start at boot (rootless: thanks to lingering); the journal keeps
+their logs. `corelata-migrate` shows `active (exited)` once it has succeeded. Every
+`docker compose exec api` below is `podman exec corelata-api` there.
 
 The command line is inside the containers. These work against the running stack:
 
@@ -1443,6 +1566,7 @@ measurement, not a gate. A run of either set makes several dozen model calls.
 (uploaded sources, reference documents, exports). They belong to the Compose project `corelata`,
 not to the directory, so moving or renaming the bundle directory keeps them (`docker volume ls`
 shows them as `corelata_pgdata` and `corelata_files`). `config/` and `.env` are in the directory.
+On Podman the volumes have the same names (`podman volume ls`) and belong to the user who installed.
 
 **Housekeeping.** A task in the worker runs every minute: it re-queues the jobs of a worker that
 stopped responding (after `worker.stalled_after_s`), marks runs whose job was lost as failed, and
@@ -1746,8 +1870,8 @@ structurer a model with a larger context (`roles.structurer`).
 ./backup.sh [DIR]
 ```
 
-Run it from the bundle directory while Corelata is running. It writes two files into `DIR`
-(default `./backups`) with the same timestamp:
+Run it from the bundle directory while Corelata is running; on rootless Podman, as the service
+user. It writes two files into `DIR` (default `./backups`) with the same timestamp:
 
 - `corelata-db-<stamp>.dump`, the database (a `pg_dump` custom-format dump);
 - `corelata-files-<stamp>.tar.gz`, the files volume.
@@ -1764,7 +1888,7 @@ A crontab entry (one line), at 02:00 every day, keeping 14 days:
 
 An upgrade unpacks a new directory, and the cron entry keeps pointing at the old one. Update the path in the crontab at each upgrade, or point a stable symlink at the current release directory (for example `ln -sfn /opt/corelata-1.0.1 /opt/corelata`, which the cron line above assumes) and move the link as the last step of an upgrade.
 
-The files backup streams the volume through a one-shot container, which is slow for very large volumes (many gigabytes); run it off-hours.
+The files backup streams the volume through a one-shot container, which is slow for very large volumes (many gigabytes); run it off-hours. On Podman that container runs the bundle's app image with the files volume and no network (`podman run --rm`), and the database dump runs in `corelata-postgres` (`podman exec`); the crontab line works the same in the service user's crontab.
 
 **What a backup does not hold:** `config/corelata.yaml`, `config/packs/` and `.env`. They are
 yours and small; keep a copy beside the backups (`cp -R config .env /srv/backups/corelata/`) and
@@ -1795,6 +1919,11 @@ If the script cannot list the database's schemas it stops before changing anythi
 psql's own message under `psql said:` (for example a refused connection or a database that does
 not accept connections).
 
+On Podman, run it as the service user. It starts `corelata-postgres` if it is down, stops
+`corelata-api`, `corelata-worker` and `corelata-migrate`, and afterwards restarts
+`corelata-migrate` (which brings an older backup's schema forward) and starts the other two,
+waiting up to 5 minutes for the API.
+
 **On a new host:**
 
 1. Unpack the same bundle or a newer one, and run `./install.sh`.
@@ -1803,6 +1932,9 @@ not accept connections).
 3. `docker compose up -d --wait`
 4. `./restore.sh --yes corelata-db-<stamp>.dump corelata-files-<stamp>.tar.gz`
 5. `docker compose exec api corelata doctor`
+
+On Podman, after step 2 run `./install.sh --units-only` (the copied `.env` holds the password),
+and use the commands of "Install with Podman" for steps 3 and 5.
 
 A newer bundle brings the schema forward by itself: `migrate` runs when the stack restarts. A
 lost `.env` is not a problem: the dump holds no database roles or passwords, so the `.env` that
@@ -1829,6 +1961,14 @@ your `config/corelata.yaml` you configure again from the example.
 
 `migrate` upgrades the database schema before `api` and `worker` start, so the new version never
 sees an old schema. Your packs are untouched: the new version uses what is in `config/packs/`.
+
+**On Podman** the steps are the same, as the service user, with these differences. Skip step 4:
+in step 5, `./install.sh` in the new directory finds the units pointing at the old one, says so,
+stops them (the volumes stay) and writes them for the new directory; then start and check with
+`systemctl --user restart corelata-postgres corelata-migrate corelata-api corelata-worker` and
+`podman exec corelata-api corelata doctor`. In step 7 use `podman image ls corelata/app` and
+`podman image rm`. To go back, run `./install.sh` in the old directory, which takes the units back,
+then `./restore.sh` there as below.
 
 **From 0.1.3.** Migration 0005 runs inside `migrate` and changes no schema. It deletes `return`
 events whose rerun was never linked (a return interrupted under 0.1.3) and rewrites every
@@ -1914,7 +2054,7 @@ with the state before the upgrade and starts the old version.
 | `doctor` fails on a backend or a model | The URL (ends in `/v1`; reachable from a container), the model id (the fix suggests up to five ids the server serves with the same prefix; the whole list is `curl <base_url>/models` from a host that can reach the server; the image has no curl) or `api_key_env` (the variable must be in `.env`; recreate the services). "json_schema request failed: … invalid_json_schema" means the server rejects the schema a run sends: set that model's `structured_output` to `json_object`. A `model <key> auditor schema` line failing with "json_schema request failed" under a passing `model <key>` line means the server accepts the gate's small schema but not the auditor's larger one (one required property per rule): set that model's `structured_output` to `json_object`. "the AuditByRule reply was cut …" is the same as the GateVerdict case (an AuditByRule needs about 60 tokens per rule plus any reasoning): raise `max_output_tokens`, or, when the message says the server's default output limit cut it, set `max_output_tokens` above that default. A request that timed out or overflowed the context is not a schema problem: follow the fix the line prints. The auditor line is absent under `--no-probe` and after a failed test completion. "the GateVerdict reply was cut at max_tokens=N" means the `max_output_tokens` you set for that model cut the reply (a GateVerdict needs about 150 tokens plus any reasoning the model emits first): raise it or unset it. A `json_object` model that answers with JSON that is not a GateVerdict should be set to `structured_output: none`, or replaced by a model that follows a JSON schema. A line that says "works after one repair turn" is a warning, not a failure: the model's first reply was not the requested JSON and its repaired one was; runs work, with a second request on such calls. "did not return the requested JSON …, even after one repair turn" means the repaired reply was wrong too: follow that line's fix. |
 | `doctor`'s `model <key> context window` line fails: "did not see the start marker …" | The server's real window is smaller than that model's `context_window`, and it cuts a longer prompt without an error, so runs would read only part of the sources. Raise the server's window to the configured one (Ollama `OLLAMA_CONTEXT_LENGTH` or a Modelfile's `PARAMETER num_ctx`, llama.cpp `-c`, vLLM `--max-model-len`) or lower `context_window` to the server's (section 5, "Model servers", context windows), then run doctor again. "overflowed the server's context" is the same mismatch on a server that refuses instead. A warning "the reply lacks … though the server counted … about all of it" is a model that did not copy the markers back, or a server that counts the prompt before it cuts it: check both. "server reports M" under a larger configured window: lower `context_window` to M or raise the server's. "window not checked" is a warning: follow its fix and run doctor again. |
 | `run ./install.sh first` | `.env` is missing, so there is no database password. Run `./install.sh`, or on an upgrade copy the old `.env`. |
-| Port 8080 is taken | Set `CORELATA_HTTP_PORT=8081` (or another) in `.env` and recreate `api`. `CORELATA_HTTP_BIND=127.0.0.1` in the same file publishes the port on the loopback address only (behind a reverse proxy or an SSH tunnel). |
+| Port 8080 is taken | Set `CORELATA_HTTP_PORT=8081` (or another) in `.env` and recreate `api` (on Podman: `./install.sh --units-only`, then restart `corelata-api`). `CORELATA_HTTP_BIND=127.0.0.1` in the same file publishes the port on the loopback address only (behind a reverse proxy or an SSH tunnel). |
 | Permission errors on `config/` | The containers run as uid 10001: `chmod -R a+rX config`. |
 | `install.sh` says the bundle is damaged | A file differs from `SHA256SUMS`. Copy the bundle again and check it with `sha256sum -c corelata-<version>-linux-amd64.tar.sha256`. |
 | `password authentication failed` in `docker compose logs migrate` | After an upgrade, `.env` was not copied, so `install.sh` wrote a new random password while the existing `corelata_pgdata` volume still holds the old one. Copy the old directory's `.env` into the new one, then run the command from "Applying changes". Do not use `down -v`: it deletes the data. |
@@ -1938,6 +2078,13 @@ with the state before the upgrade and starts the old version.
 | The web app shows "could not be reached" | The API is down or restarting: `docker compose ps api`, `docker compose logs api`. Behind a proxy, check the proxy too. |
 | 401 "missing X-Remote-User" | `auth.mode` is `trusted_header` and the request did not come through the proxy, or the header name differs. |
 | A report says the process writing it stopped responding | Its worker died. Any running worker re-queues it within about a minute of `worker.stalled_after_s`; if the message stays, no worker is running: `docker compose ps worker`. **Stop now…** or `corelata cancel <run-id>` ends it at once. |
+| `systemctl --user` or `install.sh` says "Failed to connect to bus" (Podman) | A rootless install needs the service user's own systemd, which `sudo -u` and `su` do not start. Log in as that user directly (ssh or the console), with lingering on (`sudo loginctl enable-linger <user>`); `XDG_RUNTIME_DIR` must be `/run/user/<uid>`. |
+| `doctor` cannot reach a model server on the host (`host.containers.internal`, Podman) | `host.docker.internal` does not resolve on Podman before 5.3: use `host.containers.internal`. The server must listen on an address the containers reach (0.0.0.0, not 127.0.0.1 only), and firewalld must let the traffic in (for example `sudo firewall-cmd --add-port=11434/tcp --permanent` and `sudo firewall-cmd --reload` for Ollama's port). |
+| A value in `.env` keeps its quotes (Podman) | Podman's `--env-file` reads `KEY="value"` as the value `"value"`, quotes included. Remove the quotes, then run `./install.sh --units-only` and restart the services. |
+| `corelata-migrate` failed with "the database did not accept connections within 300 s" (Podman) | The database was slow to start, often at boot on a busy host. Start it again: `systemctl --user restart corelata-migrate corelata-api corelata-worker`. |
+| `install.sh`, `backup.sh` or `restore.sh` says "this install runs as ..." (Podman) | `.podman-scope` names the user the install runs as, or `system` for root, and the run came from someone else: often `sudo` on a rootless install. Run it as that user, logged in directly (not with `sudo -u` or `su`), or as root for `system`. |
+| `corelata-api` or `corelata-worker` did not start (Podman) | They need `corelata-migrate` to succeed: `journalctl --user -u corelata-migrate` names the problem; fix it and run `systemctl --user restart corelata-migrate corelata-api corelata-worker`. |
+| `./install.sh --units-only` says ".env is missing" | It never creates a password, since the database already has one. Run `./install.sh` for a new install, or copy the old directory's `.env` on an upgrade, then run it again. |
 | Clicking a claim does not highlight it in the report, or the report shows without its layout; the console shows "Refused to execute inline script" or "Refused to apply inline style" | A proxy `Content-Security-Policy` whose `script-src` or `style-src` lacks `'unsafe-inline'`, or lists a nonce or hash, reaches the report frame. Start from the sample policy in section 6, "Content-Security-Policy": the end-to-end tests run behind it. |
 
 ## 12. Uninstall
@@ -1951,6 +2098,19 @@ docker image rm corelata/app:<version> postgres:16-alpine
 Then remove the bundle directory. To stop the stack and keep the data, use `docker compose down`
 without `-v`. If you ran the demo, remove it too:
 `docker compose -f compose.yaml -f compose.demo.yaml down -v` (the project `corelata-demo`).
+
+On Podman, as the service user: stop the services, remove the units and the data, then the
+images and the bundle directory, with its `.engine` and `.podman-scope` (as root, the units are in
+`/etc/containers/systemd/`):
+
+```sh
+systemctl --user stop corelata-api corelata-worker corelata-migrate corelata-postgres
+rm ~/.config/containers/systemd/corelata*
+systemctl --user daemon-reload
+podman volume rm corelata_pgdata corelata_files
+podman network rm corelata
+podman image rm corelata/app:<version> postgres:16-alpine
+```
 
 ## 13. What is inside
 
@@ -1985,7 +2145,7 @@ without `-v`. If you ran the demo, remove it too:
 Short answers, each from the section it names.
 
 **Does Corelata need internet access?** No, not at install and not at run time. The whole stack
-runs on one Linux host under Docker, and the only servers it talks to are your own
+runs on one Linux host under Docker or Podman, and the only servers it talks to are your own
 OpenAI-compatible model servers (sections 1 and 2).
 
 **Which model servers does it work with?** Anything that exposes an OpenAI-compatible `/v1` API:
@@ -2025,7 +2185,7 @@ is yours to change, and a team profile adapts a pack without editing it ("Standa
 **What does a report export as?** DOCX, PDF (PDF/UA-1 and PDF/A-2a), HTML, Markdown and a JSON
 trace (section 1).
 
-**What happens to my data on an upgrade?** It stays in the two Docker volumes. `migrate` upgrades
+**What happens to my data on an upgrade?** It stays in the two volumes (Docker's or Podman's). `migrate` upgrades
 the database schema before the API and the worker start, and your packs are untouched. Take a
 backup first: migrations only go forward (section 10).
 

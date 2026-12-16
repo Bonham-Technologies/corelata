@@ -4,13 +4,29 @@
 
 import argparse
 import asyncio
+import json
+import re
 import sys
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from corelata import removal, service
-from corelata.config import ConfigError, CorelataConfig, default_config_path, load_config
+from corelata.audit_log import (
+    Selection,
+    format_event,
+    read_events,
+    start_audit_log,
+    uuid_or_none,
+)
+from corelata.config import (
+    ConfigError,
+    CorelataConfig,
+    audit_file,
+    default_config_path,
+    load_config,
+)
 from corelata.exports import ExportError, dump_json, write_outputs
 from corelata.ingest.base import MAX_UNITS, IngestError
 from corelata.ingest.ocr import OcrSettings
@@ -151,6 +167,36 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     _config_arg(delete_project)
     delete_project.add_argument("project", help="the project's name")
     delete_project.add_argument("--yes", action="store_true", help="do not ask to confirm")
+
+    project_groups = sub.add_parser(
+        "project-groups",
+        help="print, set or clear the groups a project is restricted to (auth.groups_header)",
+    )
+    _config_arg(project_groups)
+    project_groups.add_argument("project", help="the project's name")
+    change = project_groups.add_mutually_exclusive_group()
+    change.add_argument(
+        "--set",
+        nargs="+",
+        metavar="GROUP",
+        help="restrict the project to these groups, as the sign-in proxy names them",
+    )
+    change.add_argument("--clear", action="store_true", help="open the project to everyone")
+
+    audit = sub.add_parser(
+        "audit",
+        help="print the access audit's events: who opened, downloaded and decided on what "
+        "(audit.sink: file)",
+    )
+    _config_arg(audit)
+    audit.add_argument(
+        "--since",
+        help="from this date or time (ISO 8601, UTC unless it names a zone), or this long ago: "
+        "30m, 12h, 7d",
+    )
+    audit.add_argument("--user", help="only this user's events (as the proxy names them)")
+    audit.add_argument("--project", help="only this project's events: its id, or its name")
+    audit.add_argument("--json", action="store_true", help="print each event as its JSON line")
 
     doctor = sub.add_parser("doctor", help="check the installation")
     _config_arg(doctor)
@@ -574,23 +620,36 @@ def _delete(
     go: Callable[[Database, Storage, removal.Removal], Awaitable[removal.Removal]],
     word: Callable[[removal.Removal], str],
     *,
+    action: str,
+    source: uuid.UUID | None = None,
     with_runs: bool = True,
 ) -> int:
     """Show what goes, refuse what may not, ask, delete what was shown (or nothing, should it
     have changed meanwhile) and log the audit line."""
     cfg = _load(args)
     storage = build_storage(cfg.storage)
-    found = _with_db(cfg, plan)
-    removal.check(found, with_runs=with_runs)  # refused before asking; checked again under lock
-    _show_removal(found)
-    if not _confirmed(args, word(found)):
-        print("not confirmed; nothing was deleted", file=sys.stderr)
-        return EXIT_FAILED
-    handler = configure_json_logging()  # the audit line, as JSON on stderr
+    audit = start_audit_log(cfg)  # the access audit's event (CRL-216)
     try:
-        done = _with_db(cfg, lambda db: go(db, storage, found))
+        found: removal.Removal | None = None
+        try:
+            found = _with_db(cfg, plan)
+            # refused before asking; checked again under lock
+            removal.check(found, with_runs=with_runs)
+        except (NotFoundError, service.ConflictError) as e:
+            removal.audit_event(action, removal.failure_outcome(e), found, source=source)
+            raise
+        _show_removal(found)
+        if not _confirmed(args, word(found)):
+            print("not confirmed; nothing was deleted", file=sys.stderr)
+            return EXIT_FAILED
+        handler = configure_json_logging()  # the audit line, as JSON on stderr
+        try:
+            done = _with_db(cfg, lambda db: go(db, storage, found))
+        finally:
+            remove_json_logging(handler)
     finally:
-        remove_json_logging(handler)
+        if audit is not None:
+            audit.stop()
     print(f"deleted {removal.summary(done)}")
     return EXIT_OK
 
@@ -604,6 +663,8 @@ def _delete_source(args: argparse.Namespace) -> int:
             db, storage, source_id, with_runs=args.with_runs, expected=found
         ),
         lambda _: "delete",
+        action=removal.SOURCE_ACTION,
+        source=source_id,
         with_runs=args.with_runs,
     )
 
@@ -616,7 +677,82 @@ def _delete_project(args: argparse.Namespace) -> int:
             db, storage, args.project, expected=found
         ),
         lambda found: found.project,
+        action=removal.PROJECT_ACTION,
     )
+
+
+_SPAN = re.compile(r"(\d{1,5})([mhd])")  # at most 273 years back
+_SPAN_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
+
+
+def _project_groups(args: argparse.Namespace) -> int:
+    """`corelata project-groups` (CRL-214): the operator's view of a project's groups, never
+    filtered by them."""
+    cfg = _load(args)
+    values = [] if args.clear else args.set
+    delimiter = cfg.auth.groups_delimiter
+    groups = _with_db(
+        cfg, lambda db: service.set_project_groups(db, args.project, values, delimiter)
+    )
+    if groups is None:
+        shown = "groups unreadable, so only admin_groups open it; --set or --clear them"
+    else:
+        shown = f"groups {', '.join(groups)}" if groups else "open to everyone"
+    print(f"project {args.project}: {shown}")
+    if cfg.auth.groups_header is None:
+        print(
+            "warning: auth.groups_header is not set: a project's groups are stored but not "
+            "enforced, and every signed-in user reads every project",
+            file=sys.stderr,
+        )
+    return EXIT_OK
+
+
+def _since(text: str, now: datetime | None = None) -> datetime:
+    """`--since`: an ISO 8601 date or time (UTC unless it names a zone), or a span back from
+    now such as 30m, 12h or 7d."""
+    now = now or datetime.now(UTC)
+    if span := _SPAN.fullmatch(text.strip()):
+        return now - timedelta(**{_SPAN_UNITS[span[2]]: int(span[1])})
+    try:
+        when = datetime.fromisoformat(text.strip())
+    except ValueError:
+        raise ConfigError(
+            f"--since {text!r}: give a date or time (2026-12-01, 2026-12-01T09:00) or a span "
+            "back from now (30m, 12h, 7d)"
+        ) from None
+    return when if when.tzinfo is not None else when.replace(tzinfo=UTC)
+
+
+def _audit(args: argparse.Namespace) -> int:
+    """`corelata audit` (CRL-216): the file sink's events that match, oldest first."""
+    cfg = _load(args)
+    path = audit_file(cfg)
+    if cfg.audit.sink != "file" or path is None:
+        raise ConfigError(
+            "audit.sink is stderr: the events are in the API's log (docker compose logs api); "
+            "set audit.sink: file to keep them in a file this command reads"
+        )
+    since = _since(args.since) if args.since is not None else None
+    project = args.project
+    if project is not None and uuid_or_none(project) is None:
+        name = project
+        project = str(_with_db(cfg, lambda db: service.project_id_by_name(db, name)))
+    selection = Selection(since=since, user=args.user, project=uuid_or_none(project) or project)
+    try:
+        reading = read_events(path, selection)
+    except FileNotFoundError:
+        print(f"no audit events yet: {path} does not exist", file=sys.stderr)
+        return EXIT_OK
+    for event in reading.events:
+        print(json.dumps(event, ensure_ascii=False) if args.json else format_event(event))
+    if reading.unreadable:
+        n = reading.unreadable
+        print(
+            f"warning: skipped {n} unreadable line{'' if n == 1 else 's'} in {path}",
+            file=sys.stderr,
+        )
+    return EXIT_OK
 
 
 def _doctor(args: argparse.Namespace) -> int:
@@ -644,9 +780,11 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "review": _review,
     "export": _export,
     "doctor": _doctor,
+    "audit": _audit,
     "sources": _sources,
     "delete-source": _delete_source,
     "delete-project": _delete_project,
+    "project-groups": _project_groups,
     "queue-run": _queue_run,  # `corelata run --project`, dispatched by cli.py
     "queue-discover": _queue_discover,  # `corelata discover --project`
 }

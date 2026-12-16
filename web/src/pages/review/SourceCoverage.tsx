@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { ApiError } from "../../api/client";
 import { type PassageList, useSourcePassages } from "../../api/reports";
 import type { CoverageCounts, PassageView, SourceSummary } from "../../api/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
@@ -90,6 +91,14 @@ function Passages({
 }) {
   const pages = useSourcePassages(runId, sourceId, which);
   if (pages.isPending) return <Loading what="Loading passages" />;
+  if (pages.error instanceof ApiError && pages.error.status === 404) {
+    // CRL-220: the server's detail names the engine's words; this says it plainly
+    return (
+      <p role="alert" className="error">
+        These passages are no longer available. Reload the page to see the report as it is now.
+      </p>
+    );
+  }
   if (pages.error) return <ErrorMessage error={pages.error} />;
   const items = pages.data.pages.flatMap((p) => p.items);
   return (

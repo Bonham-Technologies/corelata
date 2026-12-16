@@ -233,8 +233,11 @@ for (const theme of ["light", "dark"] as const) {
     await expectAccessible(page, `the Standards tab (${theme})`);
     await page.getByRole("tab", { name: "Process" }).click();
     await expect(page.getByRole("table", { name: "Stage timeline" })).toBeVisible();
-    // CRL-171: the passages the dev stack's ranker chose
-    await expect(page.getByRole("table", { name: "Passages chosen by fake-model" })).toBeVisible();
+    // CRL-171: the passages the dev stack's ranker chose, each named by its source (CRL-233)
+    const ranked = page.getByRole("table", { name: "Passages chosen by fake-model" });
+    await expect(ranked).toBeVisible();
+    await expect(ranked.locator(".ranked-line").first()).toBeVisible();
+    await expect(ranked).toContainText("port.txt · src1/u");
     await expectAccessible(page, `the Process tab (${theme})`);
     await page.getByRole("tab", { name: "Sources" }).click();
     await expect(page.getByRole("table", { name: "Sources" })).toContainText("port.txt");

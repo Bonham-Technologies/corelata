@@ -9,8 +9,9 @@ from corelata.exports import render_outputs
 from corelata.ingest.units import source_from_html
 from corelata.llm.agent import CallLog
 from corelata.llm.payload import parse_input
+from corelata.llm.prompt_cut import PROMPT_CUT
 from corelata.llm.types import ContextOverflowError, PermanentBackendError
-from corelata.pipeline import RunOptions, discover, run_report
+from corelata.pipeline import DEGRADATION_CHARS, RunOptions, discover, run_report
 from corelata.prompts.library import PromptLibrary
 from corelata.render.outline import DEGRADATION_TITLE
 from corelata.schema import ReportStatus, RunState, SourceStatement, Verdict
@@ -641,3 +642,88 @@ async def test_a_run_without_stated_values_traces_as_before(run):
     dumped = rec.model_dump(mode="json")
     assert "stated" not in dumped["sources"][0]
     assert "stated" not in summarize(rec).model_dump(mode="json")["sources"][0]
+
+
+# CRL-239: a model server that cuts prompts without an error, seen at delivery
+
+ONE_MODEL = {r: {"model": "model-a"} for r in ("gate", "writer", "conveyor", "auditor")}
+
+
+def _sent_bytes(fake_backend, task: str) -> list[int]:
+    return [
+        sum(len(m.content.encode("utf-8")) for m in r.messages)
+        for r in fake_backend.requests
+        if f'"task": "{task}"' in r.messages[1].content
+    ]
+
+
+async def test_a_server_that_caps_prompts_is_named_once_at_the_end_of_the_degradations(
+    run, fake_backend, make_config
+):
+    """One model across two roles: one line, after the stage that was skipped, so the report
+    is `findings_open` and the outline lists it under the stages incomplete at delivery."""
+    fake_backend.cap_prompt_tokens = 1024
+    fake_backend.script("conveyor", *[BAD] * 4)
+    rec = await run(cfg=make_config(roles=ONE_MODEL))
+    # the rule needs 2+ prompts of at least 2048 estimated tokens; a prompt edit that shrinks
+    # these fails here rather than un-flagging the run silently
+    assert min(_sent_bytes(fake_backend, "writer") + _sent_bytes(fake_backend, "auditor")) >= 8192
+    assert rec.state is RunState.COMPLETED and rec.status is ReportStatus.FINDINGS_OPEN
+    skipped, cut = rec.report.metadata.degradations
+    assert skipped.startswith("conveyance skipped after 2 attempts")
+    # every prompt over 2048 estimated tokens is counted at the cap, under half its estimate:
+    # the writer's, the auditor's and all four of the conveyor's turns (its v6 prompt, CRL-247,
+    # puts its first turn over 2048 too)
+    ests = [
+        (b + 3) // 4
+        for t in ("writer", "conveyor", "auditor")
+        for b in _sent_bytes(fake_backend, t)
+    ]
+    over = [e for e in ests if e > 2048]
+    assert len(over) == 6
+    assert cut == (
+        f"{PROMPT_CUT}: model-a counted ~1024 tokens on 6 prompts of {min(over)}+ tokens; "
+        "raise the server's context length"
+    )
+    files = render_outputs(rec, load_pack("icd203-base"), with_claim_ids=False, formats=["md"])
+    assert f"## {DEGRADATION_TITLE}\n\n- {skipped}\n- {cut}\n" in files["report.md"]
+
+
+async def test_a_capped_server_alone_turns_a_clean_report_findings_open(
+    run, fake_backend, make_config
+):
+    fake_backend.cap_prompt_tokens = 1024
+    rec = await run(cfg=make_config(roles=ONE_MODEL))
+    assert rec.status is ReportStatus.FINDINGS_OPEN and rec.report.metadata.open_findings == []
+    [cut] = rec.report.metadata.degradations
+    # the writer's, the conveyor's and the auditor's prompts
+    assert cut.startswith(f"{PROMPT_CUT}: model-a counted ~1024 tokens on 3 prompts of ")
+    fake_backend.cap_prompt_tokens = None
+    uncapped = await run(cfg=make_config(roles=ONE_MODEL))
+    assert uncapped.status is ReportStatus.CLEAN and uncapped.report.metadata.degradations == []
+
+
+async def test_non_latin_sources_and_a_repair_turn_raise_no_line_on_the_default_fake(
+    run, fake_backend, make_config
+):
+    """The fake counts the bytes a run sizes, so an uncut server is never flagged, whatever the
+    script, a repair turn's larger prompt included."""
+    fake_backend.script("writer", BAD)
+    cyrillic = "Пристанището на Варна разшири капацитета си за контейнери през 2025 година."
+    rec = await run(text_source("src1", *PORT, *[cyrillic] * 40), cfg=make_config(roles=ONE_MODEL))
+    writer = _sent_bytes(fake_backend, "writer")
+    assert len(writer) == 2 and writer[1] > writer[0] >= 8192  # the repair turn
+    assert rec.state is RunState.COMPLETED
+    assert not any(d.startswith(PROMPT_CUT) for d in rec.report.metadata.degradations)
+
+
+async def test_a_long_model_name_gives_a_line_cut_to_the_degradation_length(
+    run, fake_backend, make_config
+):
+    fake_backend.cap_prompt_tokens = 1024
+    name = "hf.co/" + "x" * 294
+    models = {"model-a": {"backend": "fake", "context_window": 32768, "name": name}}
+    rec = await run(cfg=make_config(models=models, roles=ONE_MODEL))
+    [cut] = rec.report.metadata.degradations
+    assert len(cut) == DEGRADATION_CHARS and cut.endswith("…")
+    assert cut.startswith(f"{PROMPT_CUT}: hf.co/xxx")

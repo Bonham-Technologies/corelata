@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from corelata.llm.payload import parse_input
 from corelata.testing.synthetic import (
+    capped_prompt_tokens,
     chat_completion,
     synthetic_embeddings,
     synthetic_rerank,
@@ -39,6 +40,7 @@ class _Server(ThreadingHTTPServer):
     context_window: int | None
     truncate_at: int | None
     reported_window: int | None
+    cap_prompt_tokens: int | None
     requests: list[dict[str, Any]]
     keep_requests: bool
     delay_s: float
@@ -102,11 +104,13 @@ class _Handler(BaseHTTPRequestHandler):
                 {"error": {"message": f"This model's maximum context length is {window} tokens"}},
             )
             return
-        counted = None  # the prompt's token count, for the window probe only (CRL-211)
+        texts = [m.get("content") or "" for m in body.get("messages", [])]
+        # CRL-239: the prompt's realistic count, at most `cap_prompt_tokens`; the window probe
+        # counts in words (CRL-211)
+        counted = capped_prompt_tokens(texts, self.server.cap_prompt_tokens)
         try:
             payload = parse_input(body["messages"])
             if payload.get("task") == "window":
-                texts = [m.get("content") or "" for m in body["messages"]]
                 echo, counted = synthetic_window(texts, payload, self.server.truncate_at)
             else:
                 echo = synthetic_response(payload)
@@ -127,9 +131,7 @@ class _Handler(BaseHTTPRequestHandler):
             mode = None  # Qwen3's switch, sent through models.<key>.request_extra
         if mode == "think":
             content = f"<think>\n{FAKE_REASONING}\n</think>\n\n{content}"
-        completion = chat_completion(content, finish_reason=reason)
-        if counted is not None:
-            completion["usage"]["prompt_tokens"] = counted
+        completion = chat_completion(content, finish_reason=reason, prompt_tokens=counted)
         if mode in ("reasoning", "reasoning_content"):
             completion["choices"][0]["message"][mode] = FAKE_REASONING
         if body.get("stream") is True:
@@ -222,6 +224,7 @@ class FakeOpenAIServer:
         chunk_chars: int = CHUNK_CHARS,
         truncate_at: int | None = None,
         reported_window: int | None = None,
+        cap_prompt_tokens: int | None = None,
     ) -> None:
         self._server = _Server((host, port), _Handler)
         self._server.models = list(models)
@@ -230,6 +233,9 @@ class FakeOpenAIServer:
         # error (Ollama past its window), and list `max_model_len` (vLLM's reported window)
         self._server.truncate_at = truncate_at
         self._server.reported_window = reported_window
+        # CRL-239: report at most this many prompt tokens, as a server that cuts a longer prompt
+        # without an error does (the window probe excepted)
+        self._server.cap_prompt_tokens = cap_prompt_tokens
         self._server.requests = []
         self._server.keep_requests = keep_requests
         self._server.delay_s = delay_s
@@ -251,6 +257,10 @@ class FakeOpenAIServer:
     @property
     def requests(self) -> list[dict[str, Any]]:
         return self._server.requests
+
+    @property
+    def cap_prompt_tokens(self) -> int | None:
+        return self._server.cap_prompt_tokens
 
     @property
     def max_in_flight(self) -> int:
