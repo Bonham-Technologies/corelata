@@ -9,8 +9,9 @@ sentence. With the lexicon's `likelihood_alternates`, `unlisted_probability_word
 Matching ignores case, treats any run of whitespace as one space and takes whole words only, so
 "likely" is not found inside "unlikely". At each place in the text the longest listed phrase
 wins, so "very likely" is one term, not "likely", and "almost certainly" is the lexicon's
-"almost certain" rather than the unlisted "certainly". A likelihood term or alternate also
-matches its adverb ("almost certain" -> "almost certainly", "probable" -> "probably"), the
+"almost certain" rather than the unlisted "certainly". A band's synonym (CRL-173: the PHIA
+Yardstick's "probable" for "likely") counts as its term. A likelihood term, synonym or alternate
+also matches its adverb ("almost certain" -> "almost certainly", "probable" -> "probably"), the
 "(ly)" forms of the ICD 203 table. A sentence ends at ".", "!" or "?" followed by whitespace,
 except a period after an abbreviation followed by a lowercase word (CRL-159) or a capitalised one
 that does not start sentences (CRL-180): single letters ("U.S.", "e.g.") or a short known one
@@ -113,6 +114,7 @@ def _adverb(term: str) -> str | None:
 class Found:
     kind: WordKind
     phrase: str  # the listed phrase, normalised (a term's adverb is reported as the term)
+    band: str = ""  # a TERM's likelihood term, normalised: the term itself, or its synonym's
 
 
 class WordingCheck:
@@ -120,18 +122,20 @@ class WordingCheck:
 
     def __init__(self, lexicon: Lexicon) -> None:
         forms: dict[str, Found] = {}
+        bands = [(w, t.term) for t in lexicon.likelihood for w in (t.term, *t.synonyms)]
         listed = [
-            (WordKind.TERM, [t.term for t in lexicon.likelihood], True),
-            (WordKind.ALTERNATE, lexicon.likelihood_alternates, True),
-            (WordKind.UNLISTED, lexicon.unlisted_probability_words, False),
-            (WordKind.CONFIDENCE, lexicon.confidence_phrases, False),
+            (WordKind.TERM, bands, True),
+            (WordKind.ALTERNATE, [(w, "") for w in lexicon.likelihood_alternates], True),
+            (WordKind.UNLISTED, [(w, "") for w in lexicon.unlisted_probability_words], False),
+            (WordKind.CONFIDENCE, [(w, "") for w in lexicon.confidence_phrases], False),
         ]
         for kind, phrases, with_adverb in listed:  # earlier lists win a phrase listed twice
-            for phrase in map(_norm, phrases):
+            for listed_phrase, band in phrases:
+                phrase = _norm(listed_phrase)
                 adverb = _adverb(phrase) if with_adverb else None
                 for form in (phrase, adverb):
                     if form:
-                        forms.setdefault(form, Found(kind, phrase))
+                        forms.setdefault(form, Found(kind, phrase, _norm(band)))
         self.forms = forms
         alternatives = [
             r"\s+".join(map(re.escape, form.split()))
@@ -163,7 +167,7 @@ class WordingCheck:
         off = _unique(f.phrase for f in found if f.kind in (WordKind.ALTERNATE, WordKind.UNLISTED))
         if off:
             out.append(f"uses probability wording outside the lexicon ({_quoted(off)})")
-        terms = {f.phrase for f in found if f.kind is WordKind.TERM}
+        terms = {f.band for f in found if f.kind is WordKind.TERM}
         if likelihood_term is not None and _norm(likelihood_term) not in terms:
             out.append(f"does not use its likelihood term '{likelihood_term}' in its text")
         return out

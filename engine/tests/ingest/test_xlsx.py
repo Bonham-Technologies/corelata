@@ -184,6 +184,35 @@ def test_only_a_percent_sign_that_scales_makes_a_percentage(tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    ("value", "number_format", "shown"),
+    [
+        (-0.125, "0%;(0.0%)", "-12.5%"),  # the negative section's places, minus sign kept
+        (-0.125, "0.0%;0%", "-13%"),  # fewer places in the negative section
+        (0.125, "0%;(0.0%)", "13%"),  # a positive value keeps the first section's
+        (-0.125, "0.0%", "-12.5%"),  # one section: unchanged
+        (-0.125, "0%", "-13%"),
+        (0.0, "0%;0.0%;0.00%", "0%"),  # zero is not negative: the first section
+        (-0.125, "0%;(0.0%);0.00%", "-12.5%"),  # a third section does not matter to a negative
+        (-0.125, '0%;"a; b "0.0%', "-12.5%"),  # a quoted semicolon does not split sections
+        (-0.125, "0%;0.0\\%", "-13%"),  # an escaped % is text: the first section's places
+        (-0.125, "0.0%;0", "-12.5%"),  # a negative section that is no percentage: the first's
+        (-0.00001, "0%;(0.0%)", "0.0%"),  # never "-0.0%"
+        (-0.125, "0%;[Red]-0.0%", "-12.5%"),  # a colour is no section text
+        (-0.125, "[Red]0.0%;[Blue](0%)", "-13%"),
+        (-0.125, "0%;", "-13%"),  # an empty negative section: the first's places
+        (-0.125, "[<0]0.0%;0%", "-12.5%"),  # a condition, not the sign, picks the section
+    ],
+)
+def test_a_negative_percent_uses_its_own_number_format_section(
+    tmp_path, value, number_format, shown
+):
+    """CRL-237: a negative percentage reads to the decimal places of the format's second section
+    when it has one, always with a minus sign and never with parentheses."""
+    path = _formatted(tmp_path / "n.xlsx", {"v": (value, number_format)})
+    assert ingest_file(path).blocks[0].text == f"v: {shown}"
+
+
 def test_a_percent_of_no_finite_number_reads_as_stored():
     """CRL-183: an infinity or NaN under a percent format reads as stored, never failing."""
     assert tabular._cell_text(float("inf"), 0) == "inf"

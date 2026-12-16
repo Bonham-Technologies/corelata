@@ -63,10 +63,10 @@
             <p class="lede">How to install Corelata on one air-gapped Linux host, connect your own model servers, write a first ICD 203 assessment and tune the standards it is held to.</p>
 <h2 id="what-corelata-is">What Corelata is</h2>
 <p>Corelata turns source documents and an analyst's value statement (what the report is for and why it matters) into an intelligence assessment shaped by ICD 203: key judgments with likelihood and confidence language, sourcing, alternatives and gaps. Every claim is traced back to the passages of the sources that support it, and the whole run (each model call, each rule check, each revision) is kept so a reviewer can see how the report came to be. Reports export as DOCX, PDF (accessible and archival: PDF/UA-1 and PDF/A-2a), HTML, Markdown and a JSON trace.</p>
-<p>It runs unattended. The web app and the command line queue a run in a Postgres job queue; a worker picks it up, writes, checks and revises the report, and stores the result. The whole stack runs on one Linux host under Docker and never needs the internet: the only servers it talks to are your own OpenAI-compatible model servers.</p>
+<p>It runs unattended. The web app and the command line queue a run in a Postgres job queue; a worker picks it up, writes, checks and revises the report, and stores the result. The whole stack runs on one Linux host under Docker, or under Podman as systemd services ("<a href="/docs/install/#install-with-podman">Install with Podman</a>"), and never needs the internet: the only servers it talks to are your own OpenAI-compatible model servers.</p>
 <h3 id="the-bundle">The bundle</h3>
 <div class="code" role="region" aria-label="Example 1" tabindex="0"><pre><code>corelata-&lt;version&gt;/
-  images/                              the Docker images
+  images/                              the container images (Docker or Podman loads them)
   config/corelata.example.yaml         the template for your configuration
   config/corelata.demo.yaml            the configuration the demo uses
   config/packs.example/icd203-base/    the base standards pack (ICD 203 and ICD 206 rules)
@@ -74,6 +74,8 @@
   compose.yaml                         the services: database, migrate, worker, API with the web app
   compose.demo.yaml                    adds a synthetic model server, to try the stack
   install.sh  backup.sh  restore.sh    install or upgrade, back up, restore
+  engine.sh                            what the three scripts share for Docker and Podman
+  podman/                              the Quadlet unit templates install.sh writes for Podman
   operator-guide.md                    this guide
   sbom/                                software bills of materials (CycloneDX)
   wheels/                              the shared Python package inside the app image, for your records
@@ -116,6 +118,12 @@
       <div class="wrap">
         <p>© 2026 <a href="https://bonham.tech/">Bonham Technologies, LLC</a></p>
         <p><a href="/">corelata.tech</a> · <a href="/docs/">Docs</a></p>
+        <p class="site-footer-more">
+          More from Bonham Technologies: <a href="https://unvarnish.tech/">Unvarnish</a> ·
+          <a href="https://coglossa.tech/">Coglossa</a> ·
+          <a href="https://escapesuite.tech/">ESCAPE Suite</a> ·
+          <a href="https://bonham.tech/">bonham.tech</a>
+        </p>
       </div>
     </footer>
   </body>

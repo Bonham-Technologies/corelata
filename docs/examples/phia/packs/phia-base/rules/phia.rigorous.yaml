@@ -1,0 +1,22 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.rigorous
+title: Rigorous
+source: "PHIA Common Analytical Standards (2025), Rigorous"
+text: >
+  Analysts should use processes, methods, tools and techniques appropriate to the intelligence
+  requirement in order to be able to show logical and coherent reasoning upon which the
+  resulting judgements are based.
+
+  Analysts should identify and systematically evaluate differing hypotheses, especially when
+  judgements contain significant levels of uncertainty or complexity (such as forecasting
+  future trends), or when low probability outcomes would have high impact results. This
+  activity should be recorded in a discoverable format for the audit trail.
+severity: major
+checkability: verifiable
+applies_to: [writer, auditor]
+evidence_required: >
+  The reasoning from cited evidence to each key judgement can be followed; the draft states
+  each differing hypothesis it considered in its alternatives and says how the evidence bears on
+  it, unless every key judgement is held with high confidence.
+route_to: writer

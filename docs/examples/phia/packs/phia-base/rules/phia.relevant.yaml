@@ -1,0 +1,20 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.relevant
+title: Relevant
+source: "PHIA Common Analytical Standards (2025), Relevant"
+text: >
+  Analytical products should provide information and insights that are relevant to UK or allied
+  customers. Customarily, a product should explicitly reference a customer requirement to which
+  the assessment responds.
+
+  Assessments should address the questions posed. Occasionally, assessment bodies may anticipate
+  a customer requirement and produce an assessment without an explicit tasking, especially in
+  the realm of early warning.
+severity: major
+checkability: verifiable
+applies_to: [writer, conveyor, auditor]
+evidence_required: >
+  The key judgements answer the question in the analyst's value statement, and the scope note
+  names the requirement the assessment responds to.
+route_to: conveyor

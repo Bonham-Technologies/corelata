@@ -1,0 +1,30 @@
+# Creates or upgrades the database schema, then exits (CRL-215): the migrate service of
+# compose.yaml. corelata-api and corelata-worker require it, so they start only once it has
+# succeeded, and restarting it restarts them. install.sh renders it for the bundle in @DIR@.
+[Unit]
+Description=Corelata database migrations
+Requires=corelata-postgres.service
+After=corelata-postgres.service
+
+[Container]
+ContainerName=corelata-migrate
+Image=docker.io/corelata/app:@VERSION@
+Pull=never
+Network=corelata.network
+Exec=corelata migrate
+# .env holds model-server keys; podman.env comes second, so its database URL wins
+EnvironmentFile=@DIR@/.env
+EnvironmentFile=@DIR@/podman.env
+Volume=@DIR@/config:/etc/corelata:ro,z
+Volume=corelata-files.volume:/data/files
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The database container counts as started before it accepts connections: wait for it, at
+# most 300 s (150 tries 2 s apart), as compose.yaml's health check does.
+ExecStartPre=/bin/sh -c 'i=0; until podman exec corelata-postgres pg_isready -q -h 127.0.0.1 -U corelata -d corelata; do i=$$((i + 1)); if [ $$i -ge 150 ]; then echo "the database did not accept connections within 300 s" >&2; exit 1; fi; sleep 2; done'
+TimeoutStartSec=900
+
+[Install]
+WantedBy=@WANTED_BY@

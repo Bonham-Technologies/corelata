@@ -1,0 +1,19 @@
+# Quoted from Explaining Uncertainty in UK Intelligence Assessment, published 24 March 2025:
+# https://www.gov.uk/government/publications/explaining-uncertainty-in-uk-intelligence-assessment/explaining-uncertainty-in-uk-intelligence-assessment
+id: phia.yardstick
+title: Uses the PHIA Probability Yardstick
+source: "Explaining Uncertainty in UK Intelligence Assessment (2025), PHIA Probability Yardstick"
+text: >
+  The Professional Head of Intelligence Assessment (PHIA) Probability Yardstick splits the
+  probability scale into seven ranges. Terms are assigned to each probability range.
+
+  The rigorous use of a Yardstick also ensures that analysts themselves make clear judgements
+  and avoid the inappropriate use of terms that imply a judgement without being clear what it is
+  (e.g. “if X were to occur then Y might happen”).
+severity: major
+checkability: verifiable
+applies_to: [writer, conveyor, auditor]
+evidence_required: >
+  Each judgement that implies a probability states it with a likelihood term from the lexicon,
+  rather than with a conditional or a hedge that leaves the judgement unclear.
+route_to: writer
