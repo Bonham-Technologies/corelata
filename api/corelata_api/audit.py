@@ -3,7 +3,8 @@
 refused for want of a signed-in user. A pure ASGI middleware, so streamed responses pass through
 unbuffered; the event is logged when the response starts (a progress stream is recorded when it
 opens, not when it closes), and never fails or holds up the request beyond one cached lookup of
-a run's project.
+a run's project (an id with no run is remembered for `MISSING_TTL_S`, so repeating it costs no
+query: CRL-255).
 
 What a line carries is in `corelata.audit_log`: the user (the trusted header's, `anonymous`
 with `auth.mode: none`, null when refused), the action named below, the outcome from the HTTP
@@ -13,6 +14,7 @@ but the user name is ever read into it."""
 
 import asyncio
 import logging
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from typing import Annotated, Any
@@ -66,6 +68,7 @@ REFUSED = "auth.refused"  # a 401: no signed-in user (or no proxy secret); `atte
 
 NOTE_KEY = "corelata.audit"
 LOOKUP_TIMEOUT_S = 2.0  # a slow database never holds a response back for longer
+MISSING_TTL_S = 30.0  # an id found to name no run or discovery is not looked up again for this long
 _IDS = ("project", "run", "source", "discovery")
 
 
@@ -107,17 +110,30 @@ def audit_route(request: Request) -> None:
 
 
 class ProjectCache:
-    """Each run's and discovery's project, looked up once: neither ever moves."""
+    """Each run's and discovery's project, looked up once: neither ever moves. An id that names
+    none is remembered for `missing_ttl_s`, so a client repeating it costs no query each time.
+    Both are bounded, the oldest going first; the event loop is the only thread that uses them."""
 
-    def __init__(self, size: int = 4096) -> None:
+    def __init__(
+        self, size: int = 4096, missing_size: int = 4096, missing_ttl_s: float = MISSING_TTL_S
+    ) -> None:
         self.size = size
+        self.missing_size = missing_size
+        self.missing_ttl_s = missing_ttl_s
         self._known: OrderedDict[tuple[str, str], str] = OrderedDict()
+        # (kind, id) -> when to look it up again (time.monotonic); one TTL, so oldest first
+        self._missing: OrderedDict[tuple[str, str], float] = OrderedDict()
 
     async def project(self, scope: Scope, kind: str, key: str) -> str | None:
         found = self._known.get((kind, key))
         if found is not None:
             self._known.move_to_end((kind, key))
             return found
+        until = self._missing.get((kind, key))
+        if until is not None:
+            if time.monotonic() < until:
+                return None
+            del self._missing[(kind, key)]
         ctx = getattr(scope["app"].state, "ctx", None)
         if ctx is None:
             return None
@@ -131,6 +147,9 @@ class ProjectCache:
             log.warning("audit: the project of %s %s was not looked up: %s", kind, key, e)
             return None
         if project is None:
+            self._missing[(kind, key)] = time.monotonic() + self.missing_ttl_s
+            while len(self._missing) > self.missing_size:
+                self._missing.popitem(last=False)
             return None
         self._known[(kind, key)] = str(project)
         while len(self._known) > self.size:
