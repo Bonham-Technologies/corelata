@@ -13,10 +13,11 @@ or branch one, a sequence the sum of its parts', an alternation its longest bran
 step at a time, so its work there is at most paths times steps; a pattern whose paths exceed
 `MAX_PATHS` (`(?:a{0,50}){0,50}`, `(?:a?){30}`) or whose paths times steps exceed `MAX_WORK`
 (`(?:\\w?){13}(?:\\w{50}){10}Z`, `(?:(?:\\b\\b\\b.){50}){50}Z`) is refused. Matching one sentence
-then takes at most `MAX_WORK` steps per character, linear in its length. Three kinds of part are
-refused outright: a pattern that can only match empty text (`^`, `\\b`), which finds nothing; a
-repeat of a part that matches no text (`(?:\\b){50}`), whose rounds find nothing; and a repeat of
-none (`a{0}`, `a{0,0}`), which is pointless.
+then takes at most `MAX_WORK` steps per character, linear in its length, and the check reads at
+most `MAX_SENTENCE` characters of a sentence (CRL-256), so no one sentence takes long. Three
+kinds of part are refused outright: a pattern that can only match empty text (`^`, `\\b`), which
+finds nothing; a repeat of a part that matches no text (`(?:\\b){50}`), whose rounds find
+nothing; and a repeat of none (`a{0}`, `a{0,0}`), which is pointless.
 
 The check is an allow-list parser, not `re`'s own: whatever it does not recognise is refused, so
 it is never more lenient than `re`, and every pattern it accepts is compiled by `re` before it is
@@ -37,6 +38,7 @@ MAX_LENGTH = 200
 MAX_REPEAT = 50
 MAX_PATHS = 10_000
 MAX_WORK = 10_000  # paths times the most steps one path takes
+MAX_SENTENCE = 5_000  # the most characters of one sentence a pattern check reads (CRL-256)
 _CAP = MAX_PATHS + 1  # every count above the bound is the same refusal; keep the numbers small
 _LONG = MAX_WORK + 1  # likewise for steps and lengths
 _CLASS_ESCAPES = frozenset("dDwWsS")
