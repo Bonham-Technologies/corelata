@@ -5,10 +5,12 @@ import pytest
 from corelata.llm.agent import StructuredOutputError
 from corelata.schema import Finding, FindingOut, ReportBody, Verdict
 from corelata.stages import audit_schema
-from corelata.stages.write import run_writer, select_writer_units
+from corelata.stages.write import report_validator, run_writer, select_writer_units
 from corelata.testing.sources import text_source
 from corelata.testing.synthetic import synthetic_response
 from tests.stages.conftest import PORT
+from tests.standards.test_phia_example import _draft as phia_draft
+from tests.standards.test_phia_example import _phia
 
 
 def _writer_payload(ctx):
@@ -293,3 +295,14 @@ async def test_a_writer_reply_without_the_marker_answers_false(make_ctx, make_co
     fake_backend.script("writer", json.dumps(reply))
     body = await run_writer(ctx, iteration=0, prior=None, findings=[])
     assert body.claims and all(c.derived is False for c in body.claims)
+
+
+def test_the_writer_is_told_to_record_the_bands_term_for_a_synonym(make_ctx):
+    ctx = make_ctx()
+    ctx.pack = _phia()
+    errors = report_validator(ctx)(phia_draft("Growth is probable.", "It is probable.", "probable"))
+    assert (
+        "likelihood term 'probable' is another word for 'likely': set likelihood_term to "
+        "'likely'; the claim's text may use either"
+    ) in errors
+    assert not any("not in the lexicon" in e for e in errors)

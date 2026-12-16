@@ -14,6 +14,8 @@
   that ship, and puts it in its SHA256SUMS; nothing reads the dependency graph, which describes
   the default branch, and the notes say what the SBOM covers.
 - Every Postgres service image in ci.yml is bundle.sh's digest-pinned POSTGRES_IMAGE (CRL-115).
+- bundle.sh runs the syft image for the bundle's SBOMs pinned by sha256 digest, at the version
+  release.yml's SYFT_VERSION pins, so one release's SBOMs all come from one syft (CRL-242).
 - Every `playwright install --with-deps` retries once after refreshing the apt index, so a mirror
   caught mid-sync (a 404 on a package the index still lists) does not fail the job (CRL-144).
 - The engine job runs `make pdf-validate`, and the Makefile's veraPDF image is pinned by digest,
@@ -25,6 +27,14 @@
   these jobs installs from, cannot fail `apt-get update` (CRL-244).
 - The operator guide's section 3 names exactly the assets release.yml publishes, so an operator
   checking a download before carrying it into an air gap knows every file (CRL-188).
+- The hosted demo's docs (deploy/hosted/README.md and hosted.yml's comments) name no required
+  reviewer and no wait for the owner's approval, since deploys run unattended; the README gives
+  the demo's address, its `CORELATA_SITE_URL` variable and the Modal proxy-token step (CRL-241).
+- The airgap job installs the bundle under Docker, then the same bundle under Podman (CRL-215),
+  and an empty bundle path fails that step instead of letting the Podman test build its own.
+- No test script under deploy/tests that sets `pipefail` pipes into `grep -q`: grep stops reading
+  at its first match, the writer can then die of SIGPIPE, and pipefail turns that match into a
+  failure on long output. Such a check greps a file or a here-string instead (CRL-257).
 
 Reads the workflow files as text, so it needs nothing beyond Python's standard library."""
 
@@ -36,8 +46,24 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 CHECKED = ("ci.yml", "hosted.yml", "release.yml")
 BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
 MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
+TEST_SCRIPTS = Path(__file__).resolve().parent
+# A pipe (`|` or `|&`, not `||`) into grep, with the option words that follow it.
+PIPE_INTO_GREP = re.compile(r"(?<!\|)\|(?!\|)&?\s*grep((?:\s+-\S+)*)")
+# Quoted strings and comments, blanked before looking for a pipe, so a die message or a
+# comment that names `| grep -q` is not one.
+SHELL_STRING_OR_COMMENT = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|(?:^|(?<=\s))#.*")
+SETS_PIPEFAIL = re.compile(r"\s*set\s[^#]*-\w*o\s+pipefail\b")
 GUIDE = Path(__file__).resolve().parents[2] / "docs" / "operator-guide.md"
+HOSTED_README = Path(__file__).resolve().parents[1] / "hosted" / "README.md"
+# What the hosted docs must not claim, and what the README must name (CRL-241).
+HOSTED_STALE = ("required reviewer", "waits for the owner's approval")
+HOSTED_NAMED = (
+    "https://demo.corelata.tech",
+    "CORELATA_SITE_URL",
+    "modal workspace proxy-tokens allow",
+)
 VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
+SYFT_PIN = re.compile(r"^anchore/syft:v(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}$")
 # The release gate's query and its pick of the newest GitHub Actions ci-status run (CRL-191).
 CI_STATUS_QUERY = "check-runs?check_name=ci-status&app_id=15368&filter=all&per_page=100"
 CI_STATUS_PICK = (
@@ -125,6 +151,27 @@ def postgres_pin() -> str:
     tag = re.search(r"^POSTGRES_TAG=(\S+)$", text, re.M)
     digest = re.search(r"^POSTGRES_IMAGE=\$POSTGRES_TAG@(sha256:[0-9a-f]{64})$", text, re.M)
     return f"{tag.group(1)}@{digest.group(1)}" if tag and digest else "(no pin in bundle.sh)"
+
+
+def check_syft_pin(lines: list[str]) -> list[str]:
+    """bundle.sh's syft image is pinned by digest at release.yml's SYFT_VERSION (CRL-242)."""
+    pins = re.findall(r"^SYFT_IMAGE=(.*)$", BUNDLE.read_text(), re.M)
+    if len(pins) != 1:
+        return [f"bundle.sh: expected one SYFT_IMAGE= line, found {len(pins)} (CRL-242)"]
+    errors = []
+    if not SYFT_PIN.match(pins[0]):
+        errors.append(
+            f"bundle.sh: SYFT_IMAGE={pins[0]} is not anchore/syft:v<x.y.z>@sha256:<64 hex>,"
+            " pinned by digest (CRL-242)"
+        )
+    tagged = re.match(r"anchore/syft:v(\d+\.\d+\.\d+)(?=@|$)", pins[0])
+    release = re.search(r"^\s+SYFT_VERSION:\s*(\d+\.\d+\.\d+)\s*$", "\n".join(lines), re.M)
+    if tagged and release and tagged.group(1) != release.group(1):
+        errors.append(
+            f"bundle.sh: SYFT_IMAGE is syft {tagged.group(1)}, but release.yml's SYFT_VERSION is"
+            f" {release.group(1)}; the two pins move together (CRL-242)"
+        )
+    return errors
 
 
 def check_release(lines: list[str]) -> list[str]:
@@ -229,11 +276,28 @@ def check(name: str) -> list[str]:
     if name == "release.yml":
         errors += check_release(lines)
         errors += check_release_docs(lines)
+        errors += check_syft_pin(lines)
+    if name == "hosted.yml":
+        errors += check_hosted_docs(lines)
     if name == "ci.yml":
         errors += check_pdf_validation(lines)
         errors += check_pdf_libraries(lines)
         errors += check_apt_sources(lines)
+        errors += check_airgap_engines(lines)
     return errors
+
+
+def check_airgap_engines(lines: list[str]) -> list[str]:
+    code = [re.sub(r"(^|\s)#.*", "", line) for line in jobs(lines).get("airgap", [])]
+    docker = next((i for i, line in enumerate(code) if re.search(r"make airgap-test\b", line)), None)
+    podman = next((i for i, line in enumerate(code) if "make airgap-podman-test" in line), None)
+    if docker is None or podman is None or podman < docker:
+        return ["ci.yml: the airgap job must run `make airgap-test`, then `make airgap-podman-test` (CRL-215)"]
+    if "AIRGAP_KEEP_BUNDLE=" not in code[docker] or "BUNDLE=" not in code[podman]:
+        return ["ci.yml: the Podman air-gap test must reuse the bundle airgap-test kept (CRL-215)"]
+    if not any('test -n "$BUNDLE"' in line for line in code[docker + 1 : podman]):
+        return ['ci.yml: the Podman air-gap step must fail on an empty bundle path (`test -n "$BUNDLE"`) (CRL-215)']
+    return []
 
 
 def check_pdf_validation(lines: list[str]) -> list[str]:
@@ -308,8 +372,54 @@ def check_release_docs(lines: list[str]) -> list[str]:
     return errors
 
 
+def check_hosted_docs(lines: list[str]) -> list[str]:
+    """Deploys need no approval: the docs must not say they wait for one (CRL-241)."""
+    errors = []
+    readme = HOSTED_README.read_text()
+    # Whitespace collapsed, so a phrase that wraps across lines still matches.
+    texts = {
+        "deploy/hosted/README.md": " ".join(readme.split()),
+        "hosted.yml": " ".join(" ".join(lines).split()),
+    }
+    for where, text in texts.items():
+        for phrase in HOSTED_STALE:
+            if phrase in text:
+                errors.append(f"{where}: still says {phrase!r}; hosted deploys need no approval")
+    for phrase in HOSTED_NAMED:
+        if phrase not in readme:
+            errors.append(f"deploy/hosted/README.md: does not name {phrase!r}")
+    return errors
+
+
+def pipes_into_quiet_grep(line: str) -> bool:
+    """Whether a shell line pipes into `grep -q`, `-iq`, `-i -q` or `--quiet`/`--silent`."""
+    code = SHELL_STRING_OR_COMMENT.sub("''", line)
+    for match in PIPE_INTO_GREP.finditer(code):
+        for word in match.group(1).split():
+            if word in ("--quiet", "--silent") or (word[1:2] != "-" and "q" in word[1:]):
+                return True
+    return False
+
+
+def check_script_pipes(scripts: list[Path]) -> list[str]:
+    """Name each line of a `pipefail` script that pipes into `grep -q` (CRL-257)."""
+    errors = []
+    for script in scripts:
+        lines = script.read_text().splitlines()
+        if not any(SETS_PIPEFAIL.match(line) for line in lines):
+            continue
+        for number, line in enumerate(lines, 1):
+            if pipes_into_quiet_grep(line):
+                errors.append(
+                    f"deploy/tests/{script.name}:{number} pipes into grep -q under pipefail; "
+                    "grep a file or a here-string instead"
+                )
+    return errors
+
+
 def main() -> None:
     errors = [e for name in CHECKED for e in check(name)]
+    errors += check_script_pipes(sorted(TEST_SCRIPTS.glob("*.sh")))
     for e in errors:
         print(f"check_workflows: {e}", file=sys.stderr)
     if errors:

@@ -9,6 +9,7 @@
 !api/corelata_api/
 !web/
 !docs/examples/
+docs/examples/phia/
 web/node_modules/
 web/dist/
 web/coverage/

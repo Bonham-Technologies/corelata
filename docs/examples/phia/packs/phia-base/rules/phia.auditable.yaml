@@ -1,0 +1,18 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.auditable
+title: Auditable
+source: "PHIA Common Analytical Standards (2025), Auditable"
+text: >
+  Analysts should produce and retain a fully referenced version of their products for audit
+  purposes. The main evidence underpinning each judgement, as well as contradictory information
+  that affects a judgement, should be footnoted and/or endnoted. Analysts should record the use
+  of any methods or techniques and may make reference to them in the product.
+severity: blocking
+checkability: verifiable
+applies_to: [writer, auditor]
+evidence_required: >
+  Every claim cites at least one source unit whose text actually supports it, and information
+  that contradicts a judgement is cited where the draft states it. Cite the claim ids and unit
+  refs you checked.
+route_to: writer
