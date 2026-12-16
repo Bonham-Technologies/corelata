@@ -168,6 +168,21 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     delete_project.add_argument("project", help="the project's name")
     delete_project.add_argument("--yes", action="store_true", help="do not ask to confirm")
 
+    project_groups = sub.add_parser(
+        "project-groups",
+        help="print, set or clear the groups a project is restricted to (auth.groups_header)",
+    )
+    _config_arg(project_groups)
+    project_groups.add_argument("project", help="the project's name")
+    change = project_groups.add_mutually_exclusive_group()
+    change.add_argument(
+        "--set",
+        nargs="+",
+        metavar="GROUP",
+        help="restrict the project to these groups, as the sign-in proxy names them",
+    )
+    change.add_argument("--clear", action="store_true", help="open the project to everyone")
+
     audit = sub.add_parser(
         "audit",
         help="print the access audit's events: who opened, downloaded and decided on what "
@@ -670,6 +685,29 @@ _SPAN = re.compile(r"(\d{1,5})([mhd])")  # at most 273 years back
 _SPAN_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
 
 
+def _project_groups(args: argparse.Namespace) -> int:
+    """`corelata project-groups` (CRL-214): the operator's view of a project's groups, never
+    filtered by them."""
+    cfg = _load(args)
+    values = [] if args.clear else args.set
+    delimiter = cfg.auth.groups_delimiter
+    groups = _with_db(
+        cfg, lambda db: service.set_project_groups(db, args.project, values, delimiter)
+    )
+    if groups is None:
+        shown = "groups unreadable, so only admin_groups open it; --set or --clear them"
+    else:
+        shown = f"groups {', '.join(groups)}" if groups else "open to everyone"
+    print(f"project {args.project}: {shown}")
+    if cfg.auth.groups_header is None:
+        print(
+            "warning: auth.groups_header is not set: a project's groups are stored but not "
+            "enforced, and every signed-in user reads every project",
+            file=sys.stderr,
+        )
+    return EXIT_OK
+
+
 def _since(text: str, now: datetime | None = None) -> datetime:
     """`--since`: an ISO 8601 date or time (UTC unless it names a zone), or a span back from
     now such as 30m, 12h or 7d."""
@@ -746,6 +784,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "sources": _sources,
     "delete-source": _delete_source,
     "delete-project": _delete_project,
+    "project-groups": _project_groups,
     "queue-run": _queue_run,  # `corelata run --project`, dispatched by cli.py
     "queue-discover": _queue_discover,  # `corelata discover --project`
 }
