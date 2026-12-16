@@ -491,6 +491,41 @@ function checkFormats() {
   if (!missing.length && !extra.length) log(`ok   source formats: ${formats.join(", ")}`);
 }
 
+// The home page links the public release (CRL-196): its "Run it" section links the repository's
+// latest release, and that link's text names the engine version, read from
+// engine/corelata/__init__.py as deploy/check-release-tag.sh reads it, so a version bump that
+// leaves the site naming the old one fails here.
+const RELEASE_URL = `${REPO_URL}/releases/latest`;
+const ENGINE_INIT = join(HERE, "..", "engine", "corelata", "__init__.py");
+
+function checkReleaseLink() {
+  const where = "index.html";
+  const version = readFileSync(ENGINE_INIT, "utf-8").match(/^__version__ = "(.*)"$/m)?.[1];
+  if (!version) {
+    fail("check.mjs", 'could not read __version__ = "…" in engine/corelata/__init__.py');
+    return;
+  }
+  const html = readFileSync(join(ROOT, where), "utf-8");
+  const links = [...html.matchAll(/<a\b[^>]*\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)]
+    .filter((m) => decode(m[1]).replace(/\/$/, "") === RELEASE_URL)
+    .map((m) =>
+      decode(m[2].split(/<[^>]*>/).join(""))
+        .replace(/\s+/g, " ")
+        .trim(),
+    );
+  if (links.length === 0) {
+    fail(where, `no link to ${RELEASE_URL}`);
+    return;
+  }
+  // The version as a whole word: 0.1.9 is not named by 0.1.90, 10.1.9 or 0.1.9-rc1.
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const named = new RegExp(`(?<![\\w.-])${escaped}(?![\\w-]|\\.\\w)`);
+  const wrong = links.filter((text) => !named.test(text));
+  for (const text of wrong)
+    fail(where, `the link to ${RELEASE_URL} reads "${text}", which does not name ${version}`);
+  if (!wrong.length) log(`ok   release link: names engine version ${version}`);
+}
+
 // The docs (CRL-203): built from docs/operator-guide.md by site/tools/build-docs.mjs, each page
 // listed in docs.json with its own title, description, trailing-slash canonical and sitemap entry.
 const DOCS = JSON.parse(readFileSync(join(HERE, "docs.json"), "utf-8"));
@@ -752,8 +787,14 @@ async function checkPage(browser, base, file) {
         const target = new URL(url, base + pathname);
         if (target.origin !== new URL(base).origin) {
           if (what !== "A") problems.push(`${what} loads from another origin: ${url}`);
-          // The only GitHub link the site may carry is the public repository itself.
-          if (target.hostname === "github.com" && target.href.replace(/\/$/, "") !== REPO_URL)
+          // The only GitHub links the site may carry are the public repository itself and, on the
+          // home page alone, its latest release (CRL-196).
+          const github = target.href.replace(/\/$/, "");
+          if (
+            target.hostname === "github.com" &&
+            github !== REPO_URL &&
+            !(pathname === "/" && github === RELEASE_URL)
+          )
             problems.push(`links to GitHub other than the repository: ${url}`);
           continue;
         }
@@ -850,6 +891,7 @@ checkJsonLd();
 checkSearchCopy();
 checkDocs();
 checkSiblingLinks();
+checkReleaseLink();
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}`;
 log(`serving site/public at ${base}`);
