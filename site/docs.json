@@ -18,7 +18,8 @@
         "## 2. Requirements",
         { "heading": "## 3. Install", "subsections": false },
         "### Verify the release",
-        "### Install the bundle"
+        "### Install the bundle",
+        "### Install with Podman"
       ]
     },
     {

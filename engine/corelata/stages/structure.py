@@ -249,14 +249,21 @@ async def run_structurer(ctx: StageContext, report: Source) -> ReportBody:
     # R-CRL94-4: a summary or a comparison the report lacks is never the structurer's to write;
     # whatever a server without a schema sent for them is dropped, as are key assumptions and
     # indicators (R-CRL147-3) and the hypotheses matrix (CRL-149; a check's pack has no section
-    # for it, so `shape_reply` drops the alternatives' columns too)
-    shaped = shape_reply(ctx, parsed).model_copy(
+    # for it, so `shape_reply` drops the alternatives' columns too); and the claims' `derived`
+    # marker, which only a writer answers (CRL-232): a structured claim has none, so the figure
+    # check reads its wording as it did before the marker
+    shaped = shape_reply(ctx, parsed)
+    shaped = shaped.model_copy(
         update={
             "source_summary": None,
             "changes_from_previous": [],
             "assumptions": [],
             "indicators": [],
             "main_judgment_evidence": None,
+            "claims": [
+                c if c.derived is None else c.model_copy(update={"derived": None})
+                for c in shaped.claims
+            ],
         }
     )
     return canonical(shaped, sentences)

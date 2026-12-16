@@ -5,6 +5,10 @@ Markers in source text steer it so tests and demos have something to find:
 - BADTERM: the writer puts the word BADTERM in a key judgment; the auditor fails icd203.tc.2.
 - FIGUREDRIFT (CRL-212): the writer adds fact claim c96, which states a figure its cited unit
   does not give ("14,800 containers"), until findings are routed back.
+- DERIVEDFIGURE (CRL-232): the writer adds fact claim c95, citing the unit that says
+  DERIVEDFIGURE, which states a figure worked out from that unit's figures (DERIVED_FIGURE_CLAIM,
+  "6,250": the sum of 3,300 and 2,950, which the unit is to give) and marks it `derived`. Every
+  other claim of the writer is marked not derived.
 - MIXEDWORDING: the writer's judgment c0 gives a confidence level and its likelihood in one
   sentence, and OFFLEXICON: c0 adds "probably", a word off the lexicon's row, until findings are
   routed back (CRL-136: the engine fails icd203.tc.2; the auditor does not).
@@ -84,6 +88,8 @@ ASSUMED_FIGURE_CLAIM = "Synthetic assumption: the port keeps handling 3,000 cont
 OVERREACH = "OVERREACH"
 FIGUREDRIFT = "FIGUREDRIFT"
 FIGURE_CLAIM = "The source counts 14,800 containers."
+DERIVEDFIGURE = "DERIVEDFIGURE"
+DERIVED_FIGURE_CLAIM = "The two months came to 6,250 containers."
 OVERREACH_CLAIM = "Synthetic overreach: an assertion its cited passage does not make."
 _MARKING = re.compile(r"^[A-Z]+(//[A-Z][A-Z /,-]*)+$")
 _NUMBERED = re.compile(r"^\d+\.\s")
@@ -209,6 +215,18 @@ def _writer(p: Payload) -> Payload:
                 "likelihood_term": None,
             }
         )
+    derives = [u for u in citable if DERIVEDFIGURE in u["text"]]
+    if derives:
+        claims.append(
+            {
+                "id": "c95",
+                "text": DERIVED_FIGURE_CLAIM,
+                "kind": "fact",
+                "evidence": [derives[0]["ref"]],
+                "likelihood_term": None,
+                "derived": True,
+            }
+        )
     if p.get("evidence_quotes"):
         _quote(claims, {u["ref"]: u["text"] for u in units}, statement, fixing)
     if FIGUREDRIFT in texts and not fixing and cited:
@@ -231,6 +249,8 @@ def _writer(p: Payload) -> Payload:
                 "likelihood_term": None,
             }
         )
+    for c in claims:  # CRL-232: the writer answers the marker for every claim
+        c.setdefault("derived", False)
     kj_text = statement if (fixing or BADTERM not in texts) else f"{statement} {BADTERM}"
     changes = [
         {

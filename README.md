@@ -6,9 +6,10 @@ against the sources, drafts an ICD 203-shaped assessment, reviews it for the rea
 it rule by rule against a replaceable standards pack, and delivers the report with every
 claim linked to its evidence.
 
-It runs on one Linux host under Docker Compose, needs no internet access, and talks only to your
-own OpenAI-compatible model servers (vLLM, Ollama, TGI, a llama.cpp server, LM Studio). ICD 203
-and ICD 206 ship as the base standards pack; you can tune it or replace it.
+It runs on one Linux host under Docker Compose or Podman (operator guide, "Install with
+Podman"), needs no internet access, and talks only to your own OpenAI-compatible model servers
+(vLLM, Ollama, TGI, a llama.cpp server, LM Studio). ICD 203 and ICD 206 ship as the base
+standards pack; you can tune it or replace it.
 
 [![The review screen: a finished report with each claim linked to its evidence](site/public/assets/walkthrough/04-claims-1280.webp)](https://corelata.tech/#demo)
 
@@ -22,7 +23,7 @@ Corelata reads these source files (by file extension):
 <!-- source-formats -->
 - Documents: Word `.docx`, PDF `.pdf` (scanned pages too, where OCR is switched on), PowerPoint `.pptx`
 - Spreadsheets and data: Excel `.xlsx`, `.csv`, `.json`
-- Web and email: HTML `.html` `.htm` `.xhtml`, saved email `.eml`
+- Web and email: HTML `.html` `.htm` `.xhtml`, saved email `.eml`, Outlook message `.msg`
 - Text: plain text `.txt`, Markdown `.md` `.markdown`
 <!-- /source-formats -->
 

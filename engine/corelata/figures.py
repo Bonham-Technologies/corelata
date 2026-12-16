@@ -24,9 +24,11 @@ hyphen that follows a letter (COVID-19, F-16, mid-1), except a year after "mid",
 "early", "late" or "end" ("mid-2025" is read), or, in a claim, after a label word (section 3, No. 5,
 ICD 203, Table 2; "source 2", "report 3", "claim 4" and "figure 5" only for a plain number of two
 digits at most and only as a noun, which is anywhere but after a subject: "they report 12 deaths",
-"officials also claim 40" and "reports 14,800" are figures, while "but source 2" and "the latest
-report 3" are labels). The evidence is read without the label rule, and number words are read
-only there: "two sources agree" is no figure in a claim, "Six trains" is one in evidence.
+"officials also claim 40", "they didn't report 12" and "reports 14,800" are figures, while "but
+source 2" and "the latest report 3" are labels; an irregular plural is no subject, so "police
+report 12" stays a label, as "the police report 2" must). The evidence is read without the label
+rule, and number words are read only there: "two sources agree" is no figure in a claim, "Six
+trains" is one in evidence.
 
 Soft values never fail a rule and are worded more gently on the Claims tab: every unmatched value
 of a `judgment` claim, every unmatched value of an `assumption` claim (CRL-221: an assumption may
@@ -34,7 +36,12 @@ state its own premise, "assuming throughput stays near 3,000 a day", and a value
 evidence is recorded for the reviewer like any other, since the check cannot tell a premise from
 a misread figure), and `derived` values, a number the claim works out from two of its
 evidence's numbers (sum, difference, ratio as a percent, percent change) at the precision it
-writes, when the claim says so with a word such as "fewer", "rose", "total" or "percent"."""
+writes. Whether a claim works a figure out is the writer's answer (`Claim.derived`, CRL-232): a
+claim marked true has its figure taken as derived only when the arithmetic checks out, else the
+figure is unmatched like any other; a claim marked false never derives one, whatever its
+wording. A claim with no answer (a record from before the marker, a claim the structurer of a
+check mapped, an edited sentence) is read as before: derived when it says so with a word such as
+"fewer", "rose", "total" or "percent"."""
 
 import re
 import unicodedata
@@ -103,11 +110,19 @@ _SHORT_LABELS = frozenset(["claim", "figure", "report", "source"])
 # or a plural ("officials claim 40", "Reuters report 12"), with an adverb between them allowed
 # ("they also report 12"). Anywhere else ("but source 2", "also source 2", "the latest report 3",
 # "the UN's report 3") it stays a label (CRL-222).
-_VERB_CONTEXT_WORDS = "i we you they who did do does may might can could will would should must"
+_VERB_CONTEXT_WORDS = (
+    "i we you they who did do does may might can cannot could will would should must"
+)
 _VERB_CONTEXT = frozenset(_VERB_CONTEXT_WORDS.split())
+# A contracted auxiliary is one too ("didn't", "can't", "they'd", "they'll") (CRL-261)
+_CONTRACTED = re.compile(r"(?:n['’]t|['’](?:d|ll))$", re.IGNORECASE)
 # Adverbs between a subject and its verb: the subject is the word before them ("they also
-# report 12"; "also source 2" has none)
-_ADVERB_WORDS = "also still now often not never"
+# report 12"; "also source 2" has none). None is an adjective ("the agencies' quarterly report
+# 3", "their first report 3"), so a possessive before one still makes a label (CRL-261).
+_ADVERB_WORDS = (
+    "also still now often not never again already always usually both each jointly"
+    " independently separately repeatedly reportedly"
+)
 _ADVERBS = frozenset(_ADVERB_WORDS.split())
 # Words ending in "s" that are no plural subject
 _S_WORDS_TEXT = (
@@ -213,16 +228,16 @@ def _labelled(words: list[str], head: str, digits: str, plain: bool) -> bool:
         return True
     if words[-1] not in _SHORT_LABELS or not plain or len(digits) > 2:
         return False
-    # the text before the label word: only a subject makes it a verb
+    # the text before the label word, and before an adverb there: only a subject makes it a verb
     before = _LAST_WORD.sub("", head.rstrip(" .")).rstrip()
+    adverb = _LAST_WORD.search(before)
+    if adverb and adverb.group().casefold() in _ADVERBS:
+        before = before[: adverb.start()].rstrip()
+    if _CONTRACTED.search(before):
+        return False
     if not before[-1:].isalpha() or before.endswith(("'s", "’s")):
         return True
-    ws = _previous_words(before, 2)
-    if ws[-1] in _ADVERBS:
-        ws = ws[:-1]
-    if not ws:
-        return True
-    w = ws[-1]
+    w = _previous_words(before, 1)[0]
     plural = w.endswith("s") and not w.endswith(("ss", "us", "is")) and w not in _S_WORDS
     return not (w in _VERB_CONTEXT or plural)
 
@@ -364,9 +379,10 @@ def _found(v: Value, ev: _Evidence) -> bool:
     )
 
 
-def _derived(v: Value, ev: _Evidence, cued: bool) -> bool:
-    """`v` is worked out from two of the evidence's numbers at the precision it is written."""
-    if v.kind != "number" or not cued or len(ev.counted) > DERIVED_LIMIT:
+def _derived(v: Value, ev: _Evidence, allowed: bool) -> bool:
+    """`v` is worked out from two of the evidence's numbers at the precision it is written;
+    never unless `allowed` (the claim is marked derived, or unmarked and cued)."""
+    if v.kind != "number" or not allowed or len(ev.counted) > DERIVED_LIMIT:
         return False
     for a, b in permutations(dict.fromkeys(ev.counted), 2):
         results = [a + b, abs(a - b)]
@@ -429,13 +445,15 @@ def check_claim(
     text = _normal(claim.text)
     words = {w.casefold() for w in _WORD.findall(text)}
     cued = bool(words & _CUES) or "%" in text
+    # CRL-232: the writer's marker decides; only a claim without one falls back on its wording
+    allowed = cued if claim.derived is None else claim.derived
     unmatched: list[str] = []
     derived: list[str] = []
     for v in claim_values(claim.text):
         if v.text in unmatched or _found(v, ev):
             continue
         unmatched.append(v.text)
-        if _derived(v, ev, cued):
+        if _derived(v, ev, allowed):
             derived.append(v.text)
     if not unmatched:
         return None

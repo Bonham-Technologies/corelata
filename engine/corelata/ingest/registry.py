@@ -14,6 +14,7 @@ from corelata.ingest.docx import DocxIngestor
 from corelata.ingest.eml import EmlIngestor
 from corelata.ingest.html import HtmlIngestor
 from corelata.ingest.markdown import MarkdownIngestor
+from corelata.ingest.msg import MsgIngestor
 from corelata.ingest.ocr import OcrSettings
 from corelata.ingest.pdf import PdfIngestor
 from corelata.ingest.pptx import PptxIngestor
@@ -31,7 +32,6 @@ SAVE_AS = {
     ".rtf": ".docx",
     ".ppt": ".pptx",
     ".pptm": ".pptx",
-    ".msg": ".eml",  # until a .msg reader lands (CRL-164): then drop this entry
 }
 
 
@@ -51,6 +51,7 @@ def available_ingestors(
         XlsxIngestor(max_units),
         PptxIngestor(),
         EmlIngestor(),
+        MsgIngestor(),
     ]
     ingestors += [ep.load()() for ep in entry_points(group="corelata.ingestors")]
     return ingestors

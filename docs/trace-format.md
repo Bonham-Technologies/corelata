@@ -71,8 +71,8 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
 - Loop: `iterations` (revisions performed), `max_iterations`.
 - Delivered: `report` — the final conveyed draft (the writer's when the conveyance was skipped)
   plus `metadata` (`run_id`, `pack_name`, `pack_hash`, `profile`, `iteration`, `status`,
-  `open_findings` ids, `degradations`: the stages it was delivered without, M11, and any model
-  server that cut its prompts, CRL-239, below; absent in older traces, read as empty; `prior_reports`, CRL-97, below; `marking`, CRL-169, below; `edits`, CRL-168, below).
+  `open_findings` ids, `degradations`: the stages it was delivered without, M11, any pattern
+  check cut short, CRL-256, below, and any model server that cut its prompts, CRL-239, below; absent in older traces, read as empty; `prior_reports`, CRL-97, below; `marking`, CRL-169, below; `edits`, CRL-168, below).
 - Edits (CRL-168): on a check of an edited report, `report.metadata.edits` says who wrote each
   sentence. `sentences[]` lists the edited report's sentences in order, each with `text`,
   `origin` (`model`: as delivered; `analyst_edited`: the analyst rewrote a delivered sentence;
@@ -131,6 +131,14 @@ present only when the run had `pipeline.evidence_quotes` set to `required` or `o
 the claim quotes something; an empty list is left out, so a run with `off` (and every older
 trace) has no `quotes` key at all. Read a missing key as empty.
 
+`derived` (CRL-232) is the writer's answer to whether the claim states a figure it worked out
+from figures in its cited units (a sum, a difference, a share or a percent change): `true` or
+`false` on every claim a writer (`writer` prompt version 11 and later) wrote, kept as the writer
+gave it through the conveyor's passes. A writer reply that left it out (a server that does not
+enforce the schema) is recorded as `false`. It is absent from a claim with no answer: every claim
+of an older trace, every claim the structurer of a check run mapped, and every sentence an
+analyst added or rewrote in an edited report. The figure check reads it (below).
+
 The engine checks every quote against its unit's `text` in `sources[]`, comparing words (case,
 whitespace, quote marks and other punctuation set aside; `pipeline.quote_match_threshold` below
 1.0 allows a fuzzy match). A failure is an engine finding on `icd203.tc.8`, and on `icd206.src.2`
@@ -141,7 +149,7 @@ starts with `engine check: ` and joins, with `; `, every problem with the rule's
 |---|---|
 | `claims without evidence: c4, c9` | the claims cite no unit (unchanged from earlier versions) |
 | `quote not found in src2/u14 (c3)` | claim c3 quotes words that unit src2/u14 does not contain |
-| `no quote from src1/u2 (c3)` | `required` only: claim c3 cites src1/u2 but quotes nothing from it (units of digested sources are exempt) |
+| `no quote from src1/u2 (c3)` | `required` only: claim c3 cites src1/u2 but quotes nothing from it (units of sources the writer of the draft had as digests are exempt; a check run goes by the sources it digested) |
 
 `claim_ids` lists the claims named, in report order. When the auditor already failed the rule,
 its verdict and recommendation stand; quote problems are appended to its evidence after `; `
@@ -352,7 +360,7 @@ each claim that states one its evidence does not give, in claim order:
 |---|---|
 | `claim_id` | the claim |
 | `unmatched_values` | every figure or date found nowhere in the claim's evidence, as the claim writes it, in order |
-| `derived_values` | those of `unmatched_values` the claim works out from two figures of its evidence (worded softly; never a failure) |
+| `derived_values` | those of `unmatched_values` the claim works out from two figures of its evidence (worded softly; never a failure): only on a claim whose `derived` is `true`, and only when the arithmetic checks out at the precision written; on a claim without `derived`, when its wording says so ("fewer", "rose", "total", "percent" and the like), as before CRL-232; never on a claim whose `derived` is `false` |
 | `judgment` | the claim is a `judgment`: all its values are estimates (worded softly; never a failure) |
 | `assumption` | the claim is an `assumption`: all its values are its own premise (worded softly; never a failure; CRL-221); absent unless true |
 
@@ -399,6 +407,22 @@ absent when the unit is not found or blank. Only the summary has it, never a sta
 run without a ranker, a check run and a discovery have no `ranking` stage, no `ranked_units` key
 and no `ranking` in the summary; their units are chosen by lexical overlap exactly as before.
 
+## Pattern checks cut short
+
+A pack rule's `pattern` engine check (CRL-217) reads at most the first 5,000 characters of each
+sentence (`MAX_SENTENCE`, CRL-256), so one long run of text without a sentence break cannot slow
+the audit. A match that reaches the last two characters read does not count, since `$` and `\b`
+there would test the cut rather than the sentence. At delivery, every run (report, check and
+edited-report check) adds one line to `metadata.degradations` for each such rule that read only
+part of a sentence of the delivered draft and found nothing in it, after the stages' own lines
+and before any prompt-cut line below, cut to 200 characters with "…":
+
+`pattern check cut short: rule <rule id> read only the first 5000 characters of a sentence in <where>, ...`
+
+`<where>` names each place once, as findings do ("the scope note", "key judgment 2"). A sentence
+the check failed is named in the rule's finding instead. The report is then `findings_open`, as
+for any degradation.
+
 ## Prompts cut by the model server
 
 A model server whose context length is below the configured `context_window` (Ollama's default,
@@ -440,10 +464,10 @@ model call.
 | `source_id` | the source |
 | `cited` | the refs of its units any claim of the delivered report cites, in document order |
 | `read` | `[{ref, score}]`: units a model read in full that no claim cites |
-| `not_read` | `[{ref, score, why}]`: units no model read in full; `why` is `summarised` (the source was digested and the writer knew the unit only from its digest) or `withheld` (the writer's `pipeline.writer_unit_budget_tokens` left it out) |
+| `not_read` | `[{ref, score, why}]`: units no model read in full; `why` is `summarised` (the writer of the delivered draft had the source's digest and knew the unit only from it) or `withheld` (that writer had the source in full and its `pipeline.writer_unit_budget_tokens` left the unit out). A source digested only after that draft was written (an overflow later in the run halves the budgets and digests again) keeps `withheld`: that writer never had its digest (CRL-220) |
 | `hidden` | units with `meta.hidden` (CRL-137), counted, never listed |
 | `suspect_uncited` | units with `meta.suspect` that no claim cites, counted, never listed (a cited suspect unit is in `cited`) |
-| `ordered_by` | `ranker` or `lexical` (the run's `ranking` method): `read` and `not_read` go highest `score` first, document order breaking a tie, `score` rounded to six decimals; `document`: no ranker, document order, no `score` key |
+| `ordered_by` | `ranker` or `lexical` (the run's `ranking` method): `read` and `not_read` go highest `score` first, document order breaking a tie, `score` rounded to six decimals; a unit the ranking did not score has no `score` key and goes after the scored ones (CRL-220; before it, such a unit read `0`); `document`: no ranker, document order, no `score` key |
 
 Each unit is in exactly one place, in this precedence: hidden, cited, suspect and not cited, read,
 not read. "Read" means read in full by the gate, the writer (any iteration), the auditor or the

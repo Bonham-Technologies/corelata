@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from corelata import __version__
+from corelata.checks import pattern_cut_lines
 from corelata.config import CorelataConfig, config_hash
 from corelata.coverage import source_coverage
 from corelata.ingest.units import UnitIndex, model_view
@@ -637,9 +638,14 @@ class _Run:
         edits: ReportEdits | None = None,
     ) -> None:
         """`rendering`: the delivered report with the engine's metadata, then `completed`. A
-        model whose server cut its prompts (CRL-239) gets a line after the stages' own."""
+        pattern check that read only part of a sentence of the delivered draft (CRL-256), then a
+        model whose server cut its prompts (CRL-239), gets a line after the stages' own."""
         rec = self.record
-        degradations = [*degradations, *map(_short, prompt_cut_lines(self.log.sizes))]
+        degradations = [
+            *degradations,
+            *map(_short, pattern_cut_lines(self.ctx.pack, draft)),
+            *map(_short, prompt_cut_lines(self.log.sizes)),
+        ]
         marking = None
         if self.checked is None:
             # CRL-169: derived again from the delivered draft, whichever stage wrote it last
@@ -693,7 +699,7 @@ class _Run:
             self.record.sources,  # every unit, the hidden ones included
             cited={ref for claim in report.claims for ref in claim.evidence},
             read=self.ctx.read_refs,
-            digested=self.ctx.digests.keys(),
+            digested=self.ctx.drafted_digests(),  # CRL-220: those the delivered draft's writer had
             scores=None if ranking is None else ranking.scores,
             method="ranker" if ranking is None else ranking.method,
         )

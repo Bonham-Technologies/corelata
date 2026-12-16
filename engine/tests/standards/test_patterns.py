@@ -11,6 +11,7 @@ from corelata.standards import patterns
 from corelata.standards.patterns import (
     MAX_LENGTH,
     MAX_PATHS,
+    MAX_SENTENCE,
     MAX_WORK,
     PatternRefused,
     check_pattern,
@@ -187,24 +188,63 @@ def test_a_pattern_re_refuses_is_refused_whatever_the_parser_says(monkeypatch, e
         check_pattern("abc")
 
 
-@pytest.mark.parametrize(
-    "worst",
-    [
-        r"(?:\w?){4}(?:\w{50}){10}Z",  # few paths, each as long as a sentence
-        r"(?:\w?){8}(?:\w{19})Z",  # many paths of middling length
-        r"\w{0,49}(?:\w{50}){3}Z",  # at the bound exactly
-        r"(?:\w?){9}Z",  # many short paths
-        r"(?:\b\w\b){50}Z",  # zero-width steps between the characters it matches
-        "(?:(?:" + "\\b" * 47 + ".){10}){20}Z",  # mostly zero-width steps, near the bound
-        r"(?:\b|$|^|\w){4}(?:\b\w){7}Z",  # zero-width alternatives, many paths
-    ],
-)
-def test_the_worst_accepted_patterns_match_a_long_sentence_quickly(worst):
+# What a clock may add to a fast measurement on a busy runner, in seconds
+NOISE = 0.005
+
+
+def _took(pattern: re.Pattern[str], sentence: str, clock) -> float:
+    """The fastest of three searches of `sentence`, as the check searches it."""
+    best = float("inf")
+    for _ in range(3):
+        started = clock()
+        next((m for m in pattern.finditer(sentence) if m.group()), None)
+        best = min(best, clock() - started)
+    return best
+
+
+def _linear(pattern: re.Pattern[str], clock=time.perf_counter) -> bool:
+    """Whether searching a sentence of `MAX_SENTENCE` characters, the most the check reads, takes
+    at most ten times as long as one a quarter as long. Linear work takes four times as long, or
+    a little more where a long pattern runs into the end of the shorter sentence, and quadratic
+    work sixteen. Each sentence is the other's baseline on the same runner, so a slow one, or
+    coverage tracing, slows both alike (CRL-256)."""
+    for unit in ("a", "a ", "ab", "a-"):
+        short = unit * (MAX_SENTENCE // 4 // len(unit))
+        long = unit * (MAX_SENTENCE // len(unit))
+        if _took(pattern, long, clock) > 10 * _took(pattern, short, clock) + NOISE:
+            return False
+    return True
+
+
+WORST = [
+    r"(?:\w?){4}(?:\w{50}){10}Z",  # few paths, each as long as a sentence
+    r"(?:\w?){8}(?:\w{19})Z",  # many paths of middling length
+    r"\w{0,49}(?:\w{50}){3}Z",  # at the bound exactly
+    r"(?:\w?){9}Z",  # many short paths
+    r"(?:\b\w\b){50}Z",  # zero-width steps between the characters it matches
+    "(?:(?:" + "\\b" * 47 + ".){10}){20}Z",  # mostly zero-width steps, near the bound
+    r"(?:\b|$|^|\w){4}(?:\b\w){7}Z",  # zero-width alternatives, many paths
+]
+
+
+@pytest.mark.parametrize("worst", WORST)
+def test_the_worst_accepted_patterns_match_a_long_sentence_in_linear_time(worst):
     """Paths times the longest match bounds the work at each position of the sentence, so
     matching stays linear in its length (CRL-217)."""
     check_pattern(worst)
-    pattern = re.compile(worst, re.IGNORECASE)  # as the check matches (`corelata.checks`)
-    for sentence in ("a" * 10_000, "a " * 5_000, "ab" * 5_000, "a-" * 5_000):
-        started = time.perf_counter()
-        assert next((m for m in pattern.finditer(sentence) if m.group()), None) is None
-        assert time.perf_counter() - started < 2
+    assert _linear(re.compile(worst, re.IGNORECASE))  # as the check matches (`corelata.checks`)
+
+
+def test_the_linear_time_test_holds_on_a_slow_runner():
+    """CRL-256: a runner twenty times slower, as a clock twenty times faster shows it, still
+    passes: no bound in seconds that a slow runner or coverage tracing could cross."""
+    fast_clock = lambda: 20 * time.perf_counter()  # noqa: E731
+    assert _linear(re.compile(WORST[1], re.IGNORECASE), fast_clock)
+
+
+def test_the_linear_time_test_fails_quadratic_work():
+    """A pattern outside the allow-list whose work grows with the square of the sentence's
+    length fails it, so the test still tells linear from not."""
+    with pytest.raises(PatternRefused):
+        check_pattern(r"\w*Z")
+    assert not _linear(re.compile(r"\w*Z", re.IGNORECASE))

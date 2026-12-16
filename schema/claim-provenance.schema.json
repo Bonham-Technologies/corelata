@@ -2,6 +2,19 @@
   "$defs": {
     "Claim": {
       "properties": {
+        "derived": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "true only when the claim states a figure computed from figures in its cited units (a sum, difference, share or percent change); false otherwise",
+          "title": "Derived"
+        },
         "evidence": {
           "description": "Unit refs (<source_id>/<unit_id>) the claim rests on",
           "items": {

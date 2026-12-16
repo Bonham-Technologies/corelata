@@ -1,0 +1,25 @@
+# Corelata's database (CRL-215), the postgres service of compose.yaml. install.sh renders it
+# for the bundle in @DIR@; the password is in @DIR@/podman.env, which install.sh derives from
+# .env.
+[Unit]
+Description=Corelata database (PostgreSQL)
+
+[Container]
+ContainerName=corelata-postgres
+# the bundle loads this tag from images/postgres.tar (bundle.sh pulls it by digest)
+Image=docker.io/library/postgres:16-alpine
+Pull=never
+Network=corelata.network
+PodmanArgs=--network-alias postgres
+Volume=corelata-pgdata.volume:/var/lib/postgresql/data
+EnvironmentFile=@DIR@/podman.env
+HealthCmd=pg_isready -h 127.0.0.1 -U corelata -d corelata
+HealthInterval=5s
+HealthTimeout=5s
+HealthRetries=30
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=@WANTED_BY@

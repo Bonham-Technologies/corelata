@@ -226,6 +226,18 @@
       },
       "Claim": {
         "properties": {
+          "derived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true only when the claim states a figure computed from figures in its cited units (a sum, difference, share or percent change); false otherwise",
+            "title": "Derived"
+          },
           "evidence": {
             "description": "Unit refs (<source_id>/<unit_id>) the claim rests on",
             "items": {
@@ -1334,6 +1346,13 @@
             "title": "Low",
             "type": "integer"
           },
+          "synonyms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Synonyms",
+            "type": "array"
+          },
           "term": {
             "title": "Term",
             "type": "string"
@@ -1532,7 +1551,7 @@
                 "type": "null"
               }
             ],
-            "description": "Its score; absent when the run had no ranker",
+            "description": "Its score; absent when the run had no ranker or the ranking did not score it",
             "title": "Score"
           },
           "text": {

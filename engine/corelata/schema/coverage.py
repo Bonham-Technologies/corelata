@@ -29,7 +29,8 @@ class CoveredPassage(BaseModel):
         None,
         exclude_if=_none,
         description="Its score against the value statement (the ranker's, or the lexical "
-        "weighting's on its fallback); absent when the run had no ranker",
+        "weighting's on its fallback); absent when the run had no ranker or the ranking did not "
+        "score it",
     )
 
 
@@ -102,7 +103,9 @@ class PassageView(BaseModel):
     locator: str = Field(description="Where it is in its source")
     text: str = Field(description="Its text, as ingested")
     score: float | None = Field(
-        None, exclude_if=_none, description="Its score; absent when the run had no ranker"
+        None,
+        exclude_if=_none,
+        description="Its score; absent when the run had no ranker or the ranking did not score it",
     )
     why: NotReadWhy | None = Field(
         None, exclude_if=_none, description="Why no model read it in full; on `not_read` only"

@@ -33,8 +33,8 @@ What we're working on, what's next, and what shipped recently. Plans change; the
   correctly by screen readers.
 - A prompt order that lets model servers reuse their cache across a run's calls.
 - PDF export renders arrows, comparison signs and check marks.
-- Later: Outlook `.msg` sources, audio and image sources described by your own models,
-  and a second standards pack for UK-style assessments.
+- Later: audio and image sources described by your own models, and a second standards
+  pack for UK-style assessments.
 - Docs: what Corelata reads and writes in the README, how changelog fragments work in
   CONTRIBUTING, and the system libraries the test suite needs.
 - corelata.tech: a link to the public release, an up-to-date list of source formats, and
@@ -61,5 +61,6 @@ These are on `main` and go out in the next release.
   hidden text kept from the models, and older Office formats refused with the format to
   save as.
 - Uploads say how many passages a file gave, how many are hidden and what was not read.
+- Outlook `.msg` sources, read like saved emails.
 - Faster report re-render after each review mark.
 - The operator guide covers every release file and how to verify its attestation.
