@@ -3,15 +3,46 @@
 from typing import Literal
 
 from corelata.doctor import run_doctor
+from corelata.groups import group_name_error
 from corelata.schema import DoctorReport
 from corelata.version import build_version
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from corelata_api.access import Caller, Who
 from corelata_api.auth import User
 from corelata_api.context import Ctx
 
 router = APIRouter(tags=["system"])
+
+
+# The groups header has no count limit (`parse_groups_header`): the list the picker offers is
+# capped, after the names a project cannot take are left out (CRL-253). A name past the cap is
+# still accepted by `POST /api/projects`.
+MAX_CALLER_GROUPS = 200
+
+
+class CallerGroups(BaseModel):
+    """What the new-project screen needs to offer a project's groups (CRL-253)."""
+
+    groups: list[str] = Field(
+        description=(
+            "The caller's own groups, as the sign-in proxy names them in `auth.groups_header`, "
+            f"that a project can be restricted to: sorted, at most {MAX_CALLER_GROUPS}."
+        ),
+    )
+    admin: bool = Field(
+        description=(
+            "The caller is in one of `auth.admin_groups`, so may restrict a project to any group."
+        ),
+    )
+
+    @classmethod
+    def of(cls, who: Caller, delimiter: str) -> "CallerGroups | None":
+        if who.groups is None:
+            return None
+        offered = sorted(g for g in who.groups if group_name_error(g, delimiter) is None)
+        return cls(groups=offered[:MAX_CALLER_GROUPS], admin=who.admin)
 
 
 class SystemInfo(BaseModel):
@@ -35,10 +66,19 @@ class SystemInfo(BaseModel):
             "when it is set."
         ),
     )
+    project_groups: CallerGroups | None = Field(
+        None,
+        description=(
+            "Project groups are on (`auth.groups_header` is set, CRL-214): the caller's groups "
+            "and whether they are an admin, for the new-project screen's group picker "
+            "(CRL-253). Left out while project groups are off."
+        ),
+        exclude_if=lambda v: v is None,
+    )
 
 
 @router.get("/system/info")
-async def get_info(ctx: Ctx, user: User) -> SystemInfo:
+async def get_info(ctx: Ctx, user: User, who: Who) -> SystemInfo:
     cfg = ctx.cfg
     return SystemInfo(
         version=build_version(),
@@ -50,6 +90,7 @@ async def get_info(ctx: Ctx, user: User) -> SystemInfo:
         default_profile=cfg.standards.default_profile,
         max_iterations=cfg.pipeline.max_iterations,
         logout_url=cfg.auth.logout_url,
+        project_groups=CallerGroups.of(who, cfg.auth.groups_delimiter),
     )
 
 

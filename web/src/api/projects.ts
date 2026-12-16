@@ -113,11 +113,19 @@ export function useProject(projectId: string | null) {
   });
 }
 
+/** A new project; `groups` restricts it (CRL-253) and is sent only when it names some, so with
+ * project groups off the request is the name alone, as before. */
+export type NewProject = { name: string; groups?: string[] };
+
 export function useCreateProject() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (name: string) =>
-      unwrap<ProjectView>(client.POST("/api/projects", { body: { name } })),
+    mutationFn: ({ name, groups }: NewProject) =>
+      unwrap<ProjectView>(
+        client.POST("/api/projects", {
+          body: groups && groups.length > 0 ? { name, groups } : { name },
+        }),
+      ),
     onSuccess: () => refreshProjects(queryClient),
   });
 }
