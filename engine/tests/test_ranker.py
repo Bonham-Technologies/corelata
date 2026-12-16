@@ -80,17 +80,20 @@ PIPELINE = {"digest_threshold_tokens": 500, "gate_unit_budget_tokens": 500}
 # text, the auditor's payload order) and the trace's prompt versions; config_hash and every other
 # request are unchanged. Re-pinned for CRL-247, whose conveyor version (5 -> 6) changes the
 # conveyor's requests (its prompt text and payload order) and the trace's prompt versions, and
-# nothing else.
+# nothing else. Re-pinned for CRL-232, whose writer version (10 -> 11) adds one bullet to the
+# writer's prompt and a required `derived` boolean to its schema's claim, and whose synthetic
+# writer answers it, so every claim in a payload, a reply and the trace carries `"derived": false`
+# and the trace's writer prompt version is 11; config_hash and nothing else changes.
 PINNED = {
     "off": (
         "ae2aeddabb9d6d24",
-        "f2d1cf1034713ae86b7b249555b48cf88314f59e6493d163bd652fd45d71e378",
-        "dd54d666ef3957ad70ed7c9d8cd5bd461118ade42c8772d266f896813a517b1b",
+        "7d549976f24c7dd80dea5d5fb7e91431679f5e2e92679c71bfa0b54136b1ddce",
+        "8d3ff36be6e27aa0206d25dd22fec128ab8460e1b59b138f00cdd76e2f16dd82",
     ),
     "required": (
         "2bbc4479e681a7c5",
-        "a1cb622dc356e49063ef6ce4a0d7ba47881e7ede24b10f279b33cc6e51218d89",
-        "1560b7eacfa7f82ef68c4bf82260789a99b3c06a82cd7a496955b636c552ebc8",
+        "e7a742253c5cb99874c2011786d7c328cfc177270b6544af792267904e73edbe",
+        "f8df6e6c3a66cb54939b3dfa86af2fa2d79173542b212d7cdb72c269edfa597f",
     ),
 }
 

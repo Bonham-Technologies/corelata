@@ -172,4 +172,16 @@ async def run_conveyor(
         schema=report_schema(ctx, [c.id for c in draft.claims]),
         validate=check,
     )
-    return keep_stated(ctx, shape_reply(ctx, parsed))
+    return keep_stated(ctx, keep_derived(draft, shape_reply(ctx, parsed)))
+
+
+def keep_derived(draft: ReportBody, body: ReportBody) -> ReportBody:
+    """`body` with each claim's `derived` marker the draft's claim of that id gave (CRL-232): the
+    conveyor is not asked for it, so whatever its reply says (nothing on a `json_schema` server,
+    an echo or a change on one that does not enforce the schema) is the writer's answer, as the
+    analyst's stated source values are the analyst's (`keep_stated`)."""
+    marker = {c.id: c.derived for c in draft.claims}
+    if all(c.derived is marker.get(c.id) for c in body.claims):
+        return body
+    claims = [c.model_copy(update={"derived": marker.get(c.id)}) for c in body.claims]
+    return body.model_copy(update={"claims": claims})
