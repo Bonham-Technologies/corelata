@@ -16,6 +16,7 @@ from corelata.config import CorelataConfig, config_hash
 from corelata.coverage import source_coverage
 from corelata.ingest.units import UnitIndex, model_view
 from corelata.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
+from corelata.llm.prompt_cut import prompt_cut_lines
 from corelata.llm.types import OVERSIZE_ERRORS, Backend
 from corelata.prompts.check import check_prompt_ids, probe_prompt_ids, run_prompt_ids
 from corelata.prompts.library import PromptLibrary
@@ -84,6 +85,11 @@ RANKER_FALLBACK = "ranker unavailable, passages chosen by lexical weighting"
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def _short(line: str) -> str:
+    """R-M11-7: a degradation line cut to `DEGRADATION_CHARS`, marked with "…" when cut."""
+    return line if len(line) <= DEGRADATION_CHARS else line[: DEGRADATION_CHARS - 1] + "…"
 
 
 @dataclass
@@ -425,9 +431,7 @@ class _Run:
             if s.stage == state.value and s.iteration == iteration and not s.ok
         )
         # R-M11-7: one short line; the full text stays in the failed stage row and the trace
-        first = " ".join(str(error).split("; ")[0].split())
-        if len(first) > DEGRADATION_CHARS:
-            first = first[: DEGRADATION_CHARS - 1] + "…"
+        first = _short(" ".join(str(error).split("; ")[0].split()))
         return f"{what} after {n} attempt{'' if n == 1 else 's'}: {first}"
 
     async def execute(self) -> RunRecord:
@@ -587,10 +591,9 @@ class _Run:
             raise
         self.ctx.ranking = ranking
         if ranking.error is not None:
-            line = f"{RANKER_FALLBACK}: {' '.join(ranking.error.split())}"
-            if len(line) > DEGRADATION_CHARS:
-                line = line[: DEGRADATION_CHARS - 1] + "…"
-            self.ranker_degradation = line
+            self.ranker_degradation = _short(
+                f"{RANKER_FALLBACK}: {' '.join(ranking.error.split())}"
+            )
         result = StageResult(
             stage=RANKING_STAGE,
             iteration=0,
@@ -633,8 +636,10 @@ class _Run:
         iteration: int,
         edits: ReportEdits | None = None,
     ) -> None:
-        """`rendering`: the delivered report with the engine's metadata, then `completed`."""
+        """`rendering`: the delivered report with the engine's metadata, then `completed`. A
+        model whose server cut its prompts (CRL-239) gets a line after the stages' own."""
         rec = self.record
+        degradations = [*degradations, *map(_short, prompt_cut_lines(self.log.sizes))]
         marking = None
         if self.checked is None:
             # CRL-169: derived again from the delivered draft, whichever stage wrote it last
@@ -688,7 +693,7 @@ class _Run:
             self.record.sources,  # every unit, the hidden ones included
             cited={ref for claim in report.claims for ref in claim.evidence},
             read=self.ctx.read_refs,
-            digested=self.ctx.digests.keys(),
+            digested=self.ctx.writer_digested,  # CRL-220: those the delivered draft's writer had
             scores=None if ranking is None else ranking.scores,
             method="ranker" if ranking is None else ranking.method,
         )
@@ -836,7 +841,9 @@ class _Run:
                         self._degradation(AUDIT_INCOMPLETE, RunState.AUDITING, 0, e)
                     )
             carried = set(aligned.carried)
-            merged = merge_findings(self.ctx.pack, audited, delivered.findings, carried)
+            merged = merge_findings(
+                self.ctx.pack, audited, delivered.findings, carried, delivered.report
+            )
             # the engine's own checks run on the whole report (spec §8.4 invariant 1); a rule
             # neither audit has a finding for still gets the engine's failure (R-M11-6)
             figures = self.ctx.figure_problems(draft)

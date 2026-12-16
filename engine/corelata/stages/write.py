@@ -329,7 +329,7 @@ async def run_writer(
             "task": "writer",
             "value_statement": ctx.value_statement,
             "template": ctx.pack.template.model_dump(),
-            "rules": [r.model_dump() for r in ctx.pack.rules_for("writer")],
+            "rules": [r.model_view() for r in ctx.pack.rules_for("writer")],
             "lexicon": ctx.pack.lexicon.model_view(),
             "digests": ctx.digest_payload(),
             "units": ctx.unit_payload(units),
@@ -347,6 +347,7 @@ async def run_writer(
         validate=check,
     )
     ctx.read_refs.update(units)  # CRL-213: only once the writer answered
+    ctx.writer_digested = set(ctx.digests)  # CRL-220: the digests this draft's writer had
     return keep_stated(ctx, shape_reply(ctx, parsed))
 
 

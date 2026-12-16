@@ -9,6 +9,12 @@ from corelata.schema import Source
 from corelata.schema.coverage import CoveredPassage, SourceCoverage, UnreadPassage
 
 
+def _by_score(item: tuple[int, CoveredPassage]) -> tuple[bool, float, int]:
+    """Scored first, highest score first, then document order."""
+    position, passage = item
+    return (passage.score is None, -(passage.score or 0.0), position)
+
+
 def source_coverage(
     sources: Sequence[Source],
     *,
@@ -23,7 +29,9 @@ def source_coverage(
     suspect and not cited (counted), read (a model answered a request carrying its full text),
     not read (`summarised` when its source was digested, else `withheld` by the writer's budget).
     With `scores` (a ranking, or its lexical fallback) the read and unread lists go highest score
-    first, document order breaking ties; without, document order."""
+    first, document order breaking ties; a unit the ranking did not score has no score (CRL-220:
+    never 0, which would read as scored zero) and goes after the scored ones. Without, document
+    order."""
     cited, read, digested = set(cited), set(read), set(digested)
     out: list[SourceCoverage] = []
     for source in sources:
@@ -40,14 +48,15 @@ def source_coverage(
             elif unit.meta.get("suspect"):
                 suspect += 1
             else:
-                score = None if scores is None else round(scores.get(ref, 0.0), 6)
+                found = None if scores is None else scores.get(ref)
+                score = None if found is None else round(found, 6)
                 if ref in read:
                     read_list.append((position, CoveredPassage(ref=ref, score=score)))
                 else:
                     unread.append((position, UnreadPassage(ref=ref, score=score, why=why)))
         if scores is not None:
-            read_list.sort(key=lambda item: (-(item[1].score or 0.0), item[0]))
-            unread.sort(key=lambda item: (-(item[1].score or 0.0), item[0]))
+            read_list.sort(key=_by_score)
+            unread.sort(key=_by_score)
         out.append(
             SourceCoverage(
                 source_id=source.id,

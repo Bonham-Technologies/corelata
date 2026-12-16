@@ -2,7 +2,8 @@
 headings, each table cell a unit of its own, grouped shapes in place), located `slide:N`, then
 the slide's speaker notes, located `slide:N/notes`. The text of a slide hidden from the slide show
 and of a shape hidden on its slide is marked hidden (CRL-137): the trace keeps it and no model
-reads it. Charts, SmartArt and pictures are not read."""
+reads it. Pictures, charts, SmartArt, embedded objects, video, audio and comments are not read;
+the upload's notices report them (CRL-208, `ingest.notices`)."""
 
 import posixpath
 import zipfile
@@ -15,6 +16,7 @@ from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.shapes.group import GroupShape
 
 from corelata.ingest.base import IngestError, check_package, error_reason, file_sha256, make_blocks
+from corelata.ingest.notices import pptx_notices
 from corelata.schema import BlockKind, SourceDocument
 
 Item = tuple[BlockKind, str, str | None]
@@ -150,4 +152,5 @@ class PptxIngestor:
             format=self.format,
             sha256=file_sha256(path),
             blocks=make_blocks(str(path), items, hidden),
+            notices=pptx_notices(deck),
         )

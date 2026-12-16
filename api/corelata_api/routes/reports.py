@@ -19,6 +19,8 @@ from corelata.store.runs import NotFoundError
 from corelata.trace import ClaimProvenance, RunTrace
 from fastapi import APIRouter, Path, Query, Response
 
+from corelata_api.access import ReadableRun
+from corelata_api.audit import AuditNote
 from corelata_api.context import ApiContext, Ctx
 from corelata_api.headers import REPORT_CSP, REPORT_FRAME_OPTIONS
 from corelata_api.uploads import content_disposition
@@ -58,8 +60,9 @@ def _file(content: bytes, *, media: str, filename: str, attachment: bool) -> Res
 async def _record_with_report(ctx: ApiContext, run_id: uuid.UUID) -> RunRecord:
     """The record a re-render reads, without the model calls' stored request and response: no
     report format renders them, and "How this report was produced" reads only each call's role,
-    model and outcome (CRL-156)."""
-    record = await service.get_run_record(ctx.db, run_id, with_io=False)
+    model and outcome (CRL-156); nor the `rendering` output's coverage lists, which no format
+    renders (CRL-219)."""
+    record = await service.get_run_record(ctx.db, run_id, with_io=False, with_coverage=False)
     if record.report is None:
         raise InvalidRunStateError(f"run {run_id} has no report (state {record.state.value})")
     return record
@@ -128,8 +131,9 @@ async def _re_render(
     responses={200: {"content": {MEDIA[f]: {} for f in ("json", "md", "html", "docx", "pdf")}}},
 )
 async def get_report(
-    run_id: uuid.UUID,
+    run_id: ReadableRun,
     ctx: Ctx,
+    audit: AuditNote,
     format: Format = "html",
     with_claim_ids: bool = False,
     download: bool = False,
@@ -140,6 +144,9 @@ async def get_report(
     completed before the PDF export existed has its PDF rendered from the stored record, once
     (CRL-172). 409 while the run has no report, or when the requested format's export failed (a
     failed PDF never blocks the DOCX, nor the reverse)."""
+    attachment = download or format in DOCUMENT_FORMATS
+    # the access audit tells a download, by format, from a view (CRL-216)
+    audit.update(action="report.download" if attachment else "report.view", format=format)
     progress = await service.run_progress(ctx.db, run_id)  # an unknown run is a plain 404
     if progress.state is not RunState.COMPLETED:
         raise InvalidRunStateError(f"run {run_id} has no report (state {progress.state.value})")
@@ -161,7 +168,7 @@ async def get_report(
         content,
         media=MEDIA[format],
         filename=f"report-{str(run_id)[:8]}.{format}",
-        attachment=download or format in DOCUMENT_FORMATS,
+        attachment=attachment,
     )
 
 
@@ -170,7 +177,7 @@ async def get_report(
     response_class=Response,
     responses={200: {"content": {media: {} for media in MEDIA.values()}}},
 )
-async def get_export(run_id: uuid.UUID, name: ExportName, ctx: Ctx) -> Response:
+async def get_export(run_id: ReadableRun, name: ExportName, ctx: Ctx) -> Response:
     """A file the worker stored for the run, as stored (the trace JSON download among them); the
     trace also carries the review marks made since, when there are any (CRL-139)."""
     content = await service.stored_export(ctx.db, ctx.storage, run_id, name)
@@ -186,7 +193,7 @@ async def get_export(run_id: uuid.UUID, name: ExportName, ctx: Ctx) -> Response:
 
 
 @router.get("/runs/{run_id}/trace")
-async def get_trace(run_id: uuid.UUID, ctx: Ctx) -> RunTrace:
+async def get_trace(run_id: ReadableRun, ctx: Ctx) -> RunTrace:
     """Summary, draft-to-draft changes and model calls (spec §10.3 Process tab), any state."""
     # The calls are summaries without their bodies: the stored request and response are not
     # read (CRL-103), nor the sources' units (CRL-124). The docstrings here are the OpenAPI
@@ -195,14 +202,14 @@ async def get_trace(run_id: uuid.UUID, ctx: Ctx) -> RunTrace:
 
 
 @router.get("/runs/{run_id}/findings")
-async def get_findings(run_id: uuid.UUID, ctx: Ctx) -> list[Finding]:
+async def get_findings(run_id: ReadableRun, ctx: Ctx) -> list[Finding]:
     """Every audit finding, all iterations (spec §10.3 Audit tab)."""
     # the finding rows alone (CRL-103)
     return await service.get_findings(ctx.db, run_id)
 
 
 @router.get("/runs/{run_id}/claims/{claim_id}")
-async def get_claim(run_id: uuid.UUID, claim_id: str, ctx: Ctx) -> ClaimProvenance:
+async def get_claim(run_id: ReadableRun, claim_id: str, ctx: Ctx) -> ClaimProvenance:
     """A claim with its evidence units (spec §10.3 Provenance tab). 409 without a report, 404
     for a claim the report does not have."""
     # the report and the sources' units alone (CRL-103)
@@ -217,7 +224,7 @@ PASSAGES_OFFSET_MAX = 1_000_000_000
 
 @router.get("/runs/{run_id}/sources/{source_id}/passages")
 async def get_source_passages(
-    run_id: uuid.UUID,
+    run_id: ReadableRun,
     source_id: Annotated[str, Path(pattern=r"^src[1-9][0-9]{0,5}$")],
     ctx: Ctx,
     which: Literal["read", "not_read"] = "read",

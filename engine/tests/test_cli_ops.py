@@ -3,13 +3,16 @@ import json
 import logging
 import re
 import uuid
+from datetime import UTC, datetime
 
 import psycopg
 import pytest
 import yaml
 from docx import Document
 
+from corelata import removal, service
 from corelata.cli import main
+from corelata.cli_ops import _since
 from corelata.exports import FINDINGS_SHEET, OUTPUT_FILES
 from corelata.testing.fake_openai import FakeOpenAIServer
 from corelata.testing.postgres import create_test_database, drop_test_database
@@ -54,7 +57,7 @@ def _cli(capsys, *argv) -> tuple[int, str, str]:
 def test_migrate_is_idempotent_and_redacts_the_url(setup, capsys):
     config, _ = setup
     code, out, _ = _cli(capsys, "migrate", "--config", str(config))
-    assert code == 0 and "at revision 0013" in out and "corelata:corelata@" not in out
+    assert code == 0 and "at revision 0014" in out and "corelata:corelata@" not in out
 
 
 def test_migrate_unreachable_database(setup, capsys, monkeypatch):
@@ -577,7 +580,9 @@ def test_delete_source_refuses_a_used_one_then_takes_its_runs_with_with_runs(
     assert code == 0 and line.endswith("used by 1 run     port.txt")
     code, out, err = _cli(capsys, "delete-source", source_id, "--yes", *args)
     assert code == 2 and out == ""
-    assert err.strip() == (
+    refused, err = err.strip().split("\n", 1)  # the access audit's event first (CRL-216)
+    assert json.loads(refused)["outcome"] == "refused"
+    assert err == (
         f"error: source {source_id} (port.txt) was used by 1 run: {run_id}; add --with-runs "
         "to delete those runs and their reports too"
     )
@@ -587,8 +592,13 @@ def test_delete_source_refuses_a_used_one_then_takes_its_runs_with_with_runs(
     assert out.splitlines()[-1] == (
         f"deleted source {source_id} (port.txt) of project 'p': 1 source, 1 run, 0 discoveries"
     )
-    audit = json.loads(err.strip().splitlines()[-1])
-    assert audit["logger"] == "corelata.removal" and run_id in audit["message"]
+    lines = [json.loads(line) for line in err.strip().splitlines() if line.startswith("{")]
+    [audit] = [line for line in lines if line["logger"] == "corelata.removal"]
+    assert run_id in audit["message"]
+    # CRL-216: the access audit's events, refused then allowed, on stderr (its default sink)
+    [event] = [line for line in lines if line["logger"] == "corelata.audit"]
+    assert (event["user"], event["action"], event["outcome"]) == ("cli", "source.remove", "allowed")
+    assert (event["source"], event["sources"], event["runs"]) == (source_id, 1, 1)
     code, _, err = _cli(capsys, "status", run_id, *args)
     assert code == 2 and f"no run or discovery {run_id}" in err
     files = tmp_path / "files"
@@ -637,3 +647,191 @@ def test_delete_source_asks_for_the_word_delete(setup, capsys, monkeypatch):
     code, out, _ = _cli(capsys, "delete-source", source_id, *args)
     assert code == 0 and "Type 'delete' to go on" in out
     assert _cli(capsys, "sources", "--project", "p", *args)[1] == ""
+
+
+def _audit_config(config, path) -> None:
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["audit"] = {"sink": "file", "path": str(path)}
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def _events(path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_removals_are_access_audit_events_with_their_outcome(setup, capsys, tmp_path, pg_url):
+    """CRL-216: each removal, refused, unknown or done, is an event in the file sink."""
+    config, doc = setup
+    events = tmp_path / "audit.jsonl"
+    _audit_config(config, events)
+    args = ["--config", str(config)]
+    _cli(capsys, "run", str(doc), "--project", "p", "--statement", STATEMENT, *args)
+    with psycopg.connect(pg_url) as conn:
+        [(project_id,)] = conn.execute("SELECT id FROM project").fetchall()
+        [(source_id,)] = conn.execute("SELECT id FROM source").fetchall()
+    assert _cli(capsys, "delete-project", "p", "--yes", *args)[0] == 2  # its run has not ended
+    assert _cli(capsys, "delete-source", str(source_id), "--yes", *args)[0] == 2  # used by it
+    missing = uuid.uuid4()
+    assert _cli(capsys, "delete-source", str(missing), "--yes", *args)[0] == 2
+    assert _cli(capsys, "worker", "--burst", *args)[0] == 0
+    assert _cli(capsys, "delete-project", "p", "--yes", *args)[0] == 0
+    assert _cli(capsys, "delete-project", "p", "--yes", *args)[0] == 2
+    seen = [
+        (e["user"], e["action"], e["outcome"], e["project"], e["source"]) for e in _events(events)
+    ]
+    assert seen == [
+        ("cli", "project.remove", "refused", str(project_id), None),
+        ("cli", "source.remove", "refused", str(project_id), str(source_id)),
+        ("cli", "source.remove", "not_found", None, str(missing)),
+        ("cli", "project.remove", "allowed", str(project_id), None),
+        ("cli", "project.remove", "not_found", None, None),
+    ]
+    assert _events(events)[3]["runs"] == 1
+
+
+def test_a_removal_refused_under_the_lock_names_its_project(
+    setup, capsys, tmp_path, pg_url, monkeypatch
+):
+    """CRL-216: a removal the check refuses again under the lock, after the operator confirmed
+    it and before any row went, is recorded with the confirmed plan's project and source."""
+    config, doc = setup
+    events = tmp_path / "audit.jsonl"
+    _audit_config(config, events)
+    args = ["--config", str(config)]
+    [source_id] = _cli(capsys, "ingest", str(doc), "--project", "p", *args)[1].split()
+    with psycopg.connect(pg_url) as conn:
+        [(project_id,)] = conn.execute("SELECT id FROM project").fetchall()
+    real_check = removal.check
+    calls: list[int] = []
+
+    def check_then_refuse(found, **kwargs) -> None:
+        calls.append(1)
+        if len(calls) > 1:  # the check under the lock: something changed meanwhile
+            raise service.ConflictError("a run started meanwhile")
+        real_check(found, **kwargs)
+
+    monkeypatch.setattr(removal, "check", check_then_refuse)
+    code, _, err = _cli(capsys, "delete-project", "p", "--yes", *args)
+    assert code == 2 and "a run started meanwhile" in err
+    calls.clear()
+    code, _, err = _cli(capsys, "delete-source", source_id, "--yes", *args)
+    assert code == 2 and "a run started meanwhile" in err
+    seen = [(e["action"], e["outcome"], e["project"], e["source"]) for e in _events(events)]
+    assert seen == [
+        ("project.remove", "refused", str(project_id), None),
+        ("source.remove", "refused", str(project_id), source_id),
+    ]
+    with psycopg.connect(pg_url) as conn:
+        assert conn.execute("SELECT count(*) FROM source").fetchone() == (1,)
+
+
+def test_audit_prints_the_file_sinks_events(setup, capsys, tmp_path, pg_url):
+    """CRL-216: `corelata audit --since --user --project` reads what the file sink kept."""
+    config, doc = setup
+    args = ["--config", str(config)]
+    code, _, err = _cli(capsys, "audit", *args)
+    assert code == 2 and "audit.sink is stderr: the events are in the API's log" in err
+    events = tmp_path / "audit.jsonl"
+    _audit_config(config, events)
+    code, out, err = _cli(capsys, "audit", *args)
+    assert code == 0 and out == "" and f"no audit events yet: {events} does not exist" in err
+    assert _cli(capsys, "ingest", str(doc), "--project", "p", *args)[0] == 0
+    assert _cli(capsys, "ingest", str(doc), "--project", "q", *args)[0] == 0
+    with psycopg.connect(pg_url) as conn:
+        ids = dict(conn.execute("SELECT name, id FROM project").fetchall())
+    p, q = str(ids["p"]), str(ids["q"])
+    lines = [
+        {"ts": "2026-12-01T09:00:00+00:00", "user": "ana", "action": "report.view", "project": p},
+        {
+            "ts": "2026-12-10T09:00:00+00:00",
+            "user": "bo",
+            "action": "report.download",
+            "outcome": "allowed",
+            "project": p,
+            "format": "pdf",
+        },
+        {"ts": "2026-12-11T09:00:00+00:00", "user": "ana", "action": "trace.view", "project": q},
+    ]
+    events.write_text(
+        "".join(json.dumps(line) + "\n" for line in lines) + "garbage\n", encoding="utf-8"
+    )
+    code, out, err = _cli(capsys, "audit", *args)
+    assert code == 0 and len(out.splitlines()) == 3
+    assert "warning: skipped 1 unreadable line in" in err
+    assert out.splitlines()[1] == (
+        f"2026-12-10T09:00:00+00:00  bo  report.download  allowed  project={p}  format=pdf"
+    )
+    code, out, _ = _cli(capsys, "audit", "--project", "p", "--user", "ana", "--json", *args)
+    assert [json.loads(line) for line in out.splitlines()] == [lines[0]]
+    code, out, _ = _cli(capsys, "audit", "--project", q, "--since", "2026-12-05", *args)
+    assert [line.split()[2] for line in out.splitlines()] == ["trace.view"]
+    code, out, _ = _cli(capsys, "audit", "--since", "2026-12-10T12:00+03:00", *args)
+    assert [line.split()[1] for line in out.splitlines()] == ["bo", "ana"]
+    code, out, _ = _cli(capsys, "audit", "--since", "36500d", *args)
+    assert code == 0 and len(out.splitlines()) == 3
+    now = datetime(2026, 12, 15, 12, tzinfo=UTC)
+    assert _since("30m", now) == datetime(2026, 12, 15, 11, 30, tzinfo=UTC)
+    assert _since("12h", now) == _since("2026-12-15", now) == datetime(2026, 12, 15, tzinfo=UTC)
+    assert _since("7d", now) == datetime(2026, 12, 8, 12, tzinfo=UTC)
+    code, _, err = _cli(capsys, "audit", "--since", "last week", *args)
+    assert code == 2 and "--since 'last week': give a date or time" in err
+    code, _, err = _cli(capsys, "audit", "--project", "nope", *args)
+    assert code == 2 and "project 'nope' not found" in err
+    events.write_text(json.dumps(lines[0]) + "\n", encoding="utf-8")
+    code, out, err = _cli(capsys, "audit", *args)
+    assert code == 0 and len(out.splitlines()) == 1 and err == ""
+
+
+def test_with_the_audit_off_a_removal_records_no_event(setup, capsys, tmp_path):
+    config, doc = setup
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["audit"] = {"events": False}
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    args = ["--config", str(config)]
+    assert _cli(capsys, "ingest", str(doc), "--project", "p", *args)[0] == 0
+    code, _, err = _cli(capsys, "delete-project", "p", "--yes", *args)
+    assert code == 0 and "corelata.audit" not in err and "corelata.removal" in err
+
+
+def _groups_config(config) -> None:
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["auth"] = {
+        "mode": "trusted_header",
+        "groups_header": "X-Forwarded-Groups",
+        "groups_delimiter": ";",
+    }
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def test_project_groups_prints_sets_and_clears_a_projects_groups(setup, capsys, pg_url):
+    """CRL-214: `corelata project-groups` is the operator's: it prints the groups, sets them
+    (cleaned as the API cleans them) or clears them, and warns while groups_header is unset,
+    since nothing then enforces them."""
+    config, doc = setup
+    args = ["--config", str(config)]
+    assert _cli(capsys, "ingest", str(doc), "--project", "p", *args)[0] == 0
+    code, out, err = _cli(capsys, "project-groups", "p", *args)
+    assert code == 0 and out == "project p: open to everyone\n"
+    assert "warning: auth.groups_header is not set" in err
+    code, out, err = _cli(capsys, "project-groups", "p", "--set", " red", "blue", "red", *args)
+    assert code == 0 and out == "project p: groups blue, red\n"
+    assert "not enforced" in err
+    with psycopg.connect(pg_url) as conn:
+        assert conn.execute("SELECT groups FROM project").fetchone()[0] == ["blue", "red"]
+    _groups_config(config)
+    code, out, err = _cli(capsys, "project-groups", "p", *args)
+    assert (code, out, err) == (0, "project p: groups blue, red\n", "")
+    code, _, err = _cli(capsys, "project-groups", "p", "--set", "a;b", *args)
+    assert code == 2 and "contains the delimiter ';'" in err
+    code, out, _ = _cli(capsys, "project-groups", "p", "--clear", *args)
+    assert code == 0 and out == "project p: open to everyone\n"
+    with psycopg.connect(pg_url) as conn:
+        assert conn.execute("SELECT groups FROM project").fetchone()[0] is None
+    with psycopg.connect(pg_url) as conn:  # written by hand: read as admins only
+        conn.execute("""UPDATE project SET groups = '"red"'::jsonb""")
+    code, out, _ = _cli(capsys, "project-groups", "p", *args)
+    assert code == 0 and out.startswith("project p: groups unreadable, so only admin_groups")
+    code, _, err = _cli(capsys, "project-groups", "nope", *args)
+    assert code == 2 and "project 'nope' not found" in err
+    with pytest.raises(SystemExit):  # --set and --clear are one or the other
+        main(["project-groups", "p", "--set", "red", "--clear", *args])
