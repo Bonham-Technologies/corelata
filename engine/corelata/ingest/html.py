@@ -11,8 +11,14 @@ of its own marked hidden (CRL-137): the trace keeps them and no model reads them
 HTML mail layouts that close the gaps between columns that way.
 A style is read as CSS reads it (`corelata.ingest.css`, CRL-210): escapes decoded, the last
 `font` or `font-size` declaration deciding the size, `calc()` worked out, and any overflow that
-clips counted; a value it cannot work out reads as hiding. CRL-184's reading is kept as a floor:
-text is shown only where both readings show it.
+clips counted; a value it cannot work out reads as hiding. So do (CRL-248) a zero
+`font-size-adjust`, `content-visibility:hidden`, a `transform`, `scale` or `rotate` that
+flattens the element or turns it edge-on (`scale(0)`, a singular `matrix()`, `rotateX(90deg)`),
+a `clip-path` that leaves no area of the box (`inset(50%)`, `circle(at 0 0)`, a polygon on one
+line; `url()` and `path()`, which are not worked out), and a zero width with an overflow that
+clips, on a table cell too, whose used width depends on the table (so the truncated-cell idiom
+`max-width:0;overflow:hidden` reads as hidden). CRL-184's reading is kept as a floor: text is
+shown only where both readings show it.
 Stylesheets and classes are not evaluated, so text hidden only by a stylesheet stays visible."""
 
 import re

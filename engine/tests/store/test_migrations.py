@@ -32,7 +32,7 @@ OUR_TABLES = {
     "discovery_source",
     "discovery_candidate",
 }
-HEAD = "0013"
+HEAD = "0014"
 
 
 def _tables(url):
@@ -866,6 +866,36 @@ def test_0013_adds_a_nullable_derived_from_run_id_and_the_downgrade_drops_it(pg_
         with engine.connect() as conn:
             assert "derived_from_run_id" not in _columns(conn, "run")
             assert conn.execute(text("SELECT count(*) FROM run")).scalar_one() == 1
+    finally:
+        engine.dispose()
+        drop_test_database(pg_admin, url)
+
+
+def test_0014_adds_a_nullable_groups_column_and_the_downgrade_drops_it(pg_admin):
+    """A 0013 database with a project: the upgrade adds the nullable `project.groups` (CRL-214),
+    NULL on the existing project, which reads as open to everyone; nothing is backfilled; the
+    downgrade drops the column and keeps the project."""
+    url = create_test_database(pg_admin)
+    engine = create_engine(to_sqlalchemy_url(url), poolclass=NullPool)
+    try:
+        upgrade(url, "0013")
+        project = uuid.uuid4()
+        at = datetime(2026, 12, 15, 9, tzinfo=UTC)
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO project (id, name, created_at) VALUES (:id, 'p', :at)"),
+                {"id": project, "at": at},
+            )
+            assert "groups" not in _columns(conn, "project")
+        upgrade(url, "0014")
+        with engine.begin() as conn:
+            assert _columns(conn, "project")["groups"] == "YES"
+            assert conn.execute(text("SELECT groups FROM project")).scalar_one() is None
+            conn.execute(text("""UPDATE project SET groups = '["red"]'::jsonb"""))
+        downgrade(url, "0013")
+        with engine.connect() as conn:
+            assert "groups" not in _columns(conn, "project")
+            assert conn.execute(text("SELECT count(*) FROM project")).scalar_one() == 1
     finally:
         engine.dispose()
         drop_test_database(pg_admin, url)

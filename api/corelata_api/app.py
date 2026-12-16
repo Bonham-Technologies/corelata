@@ -13,6 +13,7 @@ from typing import Any
 import corelata
 import httpx
 from corelata import service
+from corelata.audit_log import start_audit_log
 from corelata.config import CorelataConfig
 from corelata.integrations.coglossa import MAX_EXPORT_BYTES, CoglossaClient
 from corelata.prompts.library import PromptLibrary
@@ -24,6 +25,7 @@ from corelata.worker.app import ProcrastinateQueue, open_app
 from corelata.worker.kick import KickingQueue, build_kicker
 from fastapi import APIRouter, Depends, FastAPI, Request, Response
 
+from corelata_api.audit import AuditMiddleware, audit_route, route_actions
 from corelata_api.auth import current_user
 from corelata_api.context import ApiContext
 from corelata_api.doctor_cache import DoctorCache
@@ -100,6 +102,16 @@ def create_app(
 ) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        audit = start_audit_log(cfg)  # the access audit's sink (CRL-216); None when off
+        try:
+            async with _serving(app):
+                yield
+        finally:
+            if audit is not None:
+                audit.stop()
+
+    @contextlib.asynccontextmanager
+    async def _serving(app: FastAPI) -> AsyncIterator[None]:
         db = Database(database_url(cfg))
         stalled_after_s = cfg.worker.stalled_after_s
         feed = ProgressFeed(
@@ -169,12 +181,17 @@ def create_app(
         # validate_config refused an unset variable; the middleware refuses an empty one anyway
         secret = os.environ.get(cfg.auth.proxy_secret_env, "")
         app.add_middleware(ProxySecretMiddleware, secret=secret)
+    if cfg.audit.events:
+        # outside the proxy-secret check, so a request it refuses is recorded too (CRL-216)
+        routes = route_actions("/api", ROUTERS)
+        app.add_middleware(AuditMiddleware, auth=cfg.auth, routes=routes)
     # added last, so outermost: a refused request's 401 carries the headers too
     app.add_middleware(SecurityHeadersMiddleware)
     app.include_router(health)
     protected = APIRouter(
         prefix="/api",
-        dependencies=[Depends(current_user)],
+        # audit_route first: a request current_user refuses is recorded with its route (CRL-216)
+        dependencies=[Depends(audit_route), Depends(current_user)],
         responses={
             401: {"model": ErrorBody, "description": "missing trusted header"},
             404: {"model": ErrorBody, "description": "not found"},

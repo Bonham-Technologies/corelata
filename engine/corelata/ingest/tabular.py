@@ -152,21 +152,35 @@ _FORMAT_LITERAL = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]')
 # The codes of a date format that show a part of a date rather than of a time of day.
 _DATE_CODE = re.compile(r"[ydegb]", re.IGNORECASE)
 _TIME_CODE = re.compile(r"[hs]", re.IGNORECASE)
+# A bracketed condition (`[<0]`, `[>=100]`): a format with one picks its sections by the
+# conditions, not by sign, so the second section is not simply the negative one.
+_FORMAT_CONDITION = re.compile(r"\[[<>=]")
+
+
+def _format_sections(code: str) -> list[str]:
+    """A number format's sections (positive; negative; zero; text) without their literals."""
+    return _FORMAT_LITERAL.sub("", code).split(";")
 
 
 def _format_section(code: str) -> str:
     """A number format's first section, the one a positive number shows in, without its
     literals."""
-    return _FORMAT_LITERAL.sub("", code).split(";")[0]
+    return _format_sections(code)[0]
 
 
-def _percent_places(code: str) -> int | None:
+def _percent_places(code: str, negative: bool = False) -> int | None:
     """The decimal places a number format shows a percentage with, or None when the format's
     first section is not a percentage: a `%` that is quoted or escaped (`0\\%`) shows as text and
-    does not scale the number."""
+    does not scale the number. With `negative`, the places a negative number shows with (CRL-237):
+    those of the second section when the format has one that is a percentage too, else the
+    first's. A format with a condition (`[<0]`) keeps the first section's places for every
+    value."""
     section = _format_section(code)
     if "%" not in section:
         return None
+    sections = _format_sections(code)
+    if negative and len(sections) > 1 and "%" in sections[1] and not _FORMAT_CONDITION.search(code):
+        section = sections[1]
     decimals = re.search(r"\.([0#?]+)", section)
     return len(decimals.group(1)) if decimals else 0
 
@@ -223,14 +237,21 @@ def _number(value: float) -> str:
     return plain.rstrip("0").rstrip(".") if "." in plain else plain
 
 
-def _cell_text(value: object, percent_places: int | None = None, time_of_day: bool = False) -> str:
+def _cell_text(
+    value: object,
+    percent_places: int | None = None,
+    time_of_day: bool = False,
+    negative_places: int | None = None,
+) -> str:
     """A cell's cached value as text, never what a formula would compute. Of its number format
     only these are applied (CRL-183): a percentage shows as the sheet shows it, to the format's
-    decimal places; a date reads as YYYY-MM-DD, a date and time as YYYY-MM-DDTHH:MM:SS, a time
-    of day (`time_of_day`: a format showing only a time, whatever the cell's whole days) as
-    HH:MM:SS and an elapsed time (`[h]`, `[m]` or `[s]` formats) as hours:mm:ss. Any
-    other number reads as its stored value, as Excel's General format shows it (`_number`,
-    CRL-226): no thousands separator, currency, fixed decimals or other format text is applied."""
+    decimal places (a negative one to its negative section's, `negative_places`, always with a
+    minus sign, never parentheses); a date reads as YYYY-MM-DD, a date and time as
+    YYYY-MM-DDTHH:MM:SS, a time of day (`time_of_day`: a format showing only a time, whatever
+    the cell's whole days) as HH:MM:SS and an elapsed time (`[h]`, `[m]` or `[s]` formats) as
+    hours:mm:ss. Any other number reads as its stored value, as Excel's General format shows it
+    (`_number`, CRL-226): no thousands separator, currency, fixed decimals or other format text is
+    applied."""
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -242,25 +263,32 @@ def _cell_text(value: object, percent_places: int | None = None, time_of_day: bo
     if isinstance(value, dt.timedelta):
         return _elapsed(value)
     if percent_places is not None and isinstance(value, (int, float)):
+        if value < 0 and negative_places is not None:
+            return _percent(value, negative_places)
         return _percent(value, percent_places)
     if isinstance(value, float):
         return _number(value)
     return strip_nul(str(value)).strip()
 
 
-def _style_formats(workbook: Any) -> Callable[[int], tuple[int | None, bool]]:
+def _style_formats(workbook: Any) -> Callable[[int], tuple[int | None, bool, int | None]]:
     """What a cell style's number format applies: the decimal places it shows a percentage with
-    (None for a format that is not a percentage) and whether it shows only a time of day; neither
-    for a style the workbook does not have. Each style is looked up once."""
+    (None for a format that is not a percentage), whether it shows only a time of day, and the
+    places it shows a negative percentage with (CRL-237); none of them for a style the workbook
+    does not have. Each style is looked up once."""
     styles = workbook._cell_styles
     custom = dict(enumerate(workbook._number_formats, BUILTIN_FORMATS_MAX_SIZE))
-    shown: dict[int, tuple[int | None, bool]] = {}
+    shown: dict[int, tuple[int | None, bool, int | None]] = {}
 
-    def lookup(style: int) -> tuple[int | None, bool]:
+    def lookup(style: int) -> tuple[int | None, bool, int | None]:
         if style not in shown:
             fmt = styles[style].numFmtId if style < len(styles) else 0
             code = custom.get(fmt) or BUILTIN_FORMATS.get(fmt, "")
-            shown[style] = (_percent_places(code), _time_of_day(code))
+            shown[style] = (
+                _percent_places(code),
+                _time_of_day(code),
+                _percent_places(code, negative=True),
+            )
         return shown[style]
 
     return lookup

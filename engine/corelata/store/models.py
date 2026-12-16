@@ -87,6 +87,9 @@ class Project(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(unique=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    # CRL-214 (migration 0014): the groups the project is restricted to when auth.groups_header
+    # is set; NULL or [] is open to everyone. Read through corelata.groups.stored_groups.
+    groups: Mapped[JsonList | None]
 
 
 class SourceRow(Base):

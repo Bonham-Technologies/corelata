@@ -1,5 +1,9 @@
 """DOCX ingestion in true document order (paragraphs and tables interleaved).
-Footnotes, headers and text boxes are not read in M1. Text hidden from the reader (`w:vanish`,
+Body text Word shows a reader is read through its wrappers (content controls, tracked insertions,
+moved-here text, simple fields, smart tags: `ingest.docx_body`, CRL-251); deletions and moved-away
+text are not. Headers, footers, footnotes, endnotes, comments, text boxes, nested tables,
+pictures, charts and other objects are not read; the upload's notices report them (CRL-208,
+`ingest.notices`). Text hidden from the reader (`w:vanish`,
 set on the run, its character style or its paragraph's style) becomes a block of its own marked
 hidden, after the paragraph or cell it sits in (CRL-137): the trace keeps it and no model reads
 it."""
@@ -21,6 +25,8 @@ from corelata.ingest.base import (
     make_blocks,
     source_meta,
 )
+from corelata.ingest.docx_body import body_content, cell_paragraphs, paragraph_runs
+from corelata.ingest.notices import docx_notices
 from corelata.schema import BlockKind, SourceDocument
 
 Item = tuple[BlockKind, str, str | None]
@@ -63,7 +69,7 @@ def _split(paragraph: Paragraph, default: bool = False) -> tuple[str, str]:
     visible: list[str] = []
     hidden: list[list[str]] = []
     was_hidden = False
-    for r in paragraph._p.xpath("w:r | w:hyperlink/w:r"):
+    for r in paragraph_runs(paragraph):
         run = Run(r, paragraph)
         flag = run.font.hidden
         if flag is None and r.rPr is not None and r.rPr.rStyle is not None:
@@ -105,7 +111,7 @@ def _table_items(table: Table, table_no: int, out: _Items) -> None:
             if any(tc is s for s in seen):  # merged cells repeat the same underlying element
                 continue
             seen.append(tc)
-            parts = [_split(p, out.default_hidden) for p in cell.paragraphs]
+            parts = [_split(p, out.default_hidden) for p in cell_paragraphs(cell)]
             text = "\n".join(v for v, _ in parts).strip()
             hidden = " ".join(h for _, h in parts if h)
             out.add(BlockKind.TABLE_CELL, text, f"table {table_no} row {r} col {c}", hidden)
@@ -160,7 +166,7 @@ class DocxIngestor:
             raise IngestError(f"{path.name} is not a readable DOCX file ({e})") from e
         out = _Items(_default_hidden(document))
         table_no = 0
-        for part in document.iter_inner_content():
+        for part in body_content(document):
             if isinstance(part, Table):
                 table_no += 1
                 _table_items(part, table_no, out)
@@ -175,4 +181,5 @@ class DocxIngestor:
             sha256=file_sha256(path),
             blocks=make_blocks(str(path), out.items, out.hidden),
             meta=docx_meta(document),
+            notices=docx_notices(document),
         )

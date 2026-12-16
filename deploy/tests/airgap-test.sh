@@ -2,6 +2,8 @@
 # The air-gap test (spec §12, §14 M5): build the bundle, install it on a network with no route
 # out, run a full report against the fake model, change the config and a pack, back up, upgrade
 # to a second site, restore over a newer schema. Needs Docker, about 5 GB of disk, ~15 minutes.
+# AIRGAP_KEEP_BUNDLE=DIR keeps a copy of the bundle it built (and its .sha256) in DIR, for
+# deploy/tests/airgap-podman-test.sh --bundle (CRL-215); without it nothing is kept.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 tests=$repo/deploy/tests
@@ -36,6 +38,11 @@ step "1. build the bundle"
 "$repo/deploy/bundle.sh" --version "$version" --out "$tmp/dist" --allow-dirty
 tar=$tmp/dist/corelata-$version-linux-amd64.tar
 "$tests/check-bundle.sh" "$tar"
+if [ -n "${AIRGAP_KEEP_BUNDLE:-}" ]; then
+  mkdir -p "$AIRGAP_KEEP_BUNDLE"
+  cp "$tar" "$tar.sha256" "$AIRGAP_KEEP_BUNDLE/"
+  echo "kept $AIRGAP_KEEP_BUNDLE/$(basename "$tar")"
+fi
 
 step "2. a damaged bundle is refused"
 mkdir "$tmp/damaged" && tar -C "$tmp/damaged" -xf "$tar"
@@ -133,7 +140,8 @@ echo "nonsense: 1" >>config/corelata.yaml
 if compose up -d --wait --wait-timeout 300 --force-recreate migrate api worker >"$tmp/bad.log" 2>&1; then
   die "the stack started with an invalid config"
 fi
-compose logs migrate | grep -qi "nonsense" || die "migrate's log does not name the bad key: $(compose logs migrate | tail -5)"
+compose logs migrate >"$tmp/migrate.log" || die "could not read migrate's log"
+grep -qi "nonsense" "$tmp/migrate.log" || die "migrate's log does not name the bad key: $(tail -5 "$tmp/migrate.log")"
 [ -z "$(compose ps -q --status running api worker)" ] || die "api or worker kept running with an invalid config"
 cp "$tmp/good.yaml" config/corelata.yaml
 compose up -d --wait --wait-timeout 300 --force-recreate migrate api worker

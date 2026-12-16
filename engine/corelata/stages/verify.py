@@ -1,8 +1,9 @@
 """The optional verifier (CRL-145): after conveyance, one small call per claim asks whether the
-passages the claim cites support it. Off unless `roles.verifier` is set; unset, no request, prompt
-or payload of the run changes. A `not_supported` verdict becomes an engine finding under
-`icd203.tc.8` (`verifier_problems`, applied by `stages.audit.apply_engine_checks`), routed to the
-writer like the engine's other checks; `partly` is shown to the reviewer and fails nothing."""
+passages the claim cites support it; the claims are asked about together (CRL-228). Off unless
+`roles.verifier` is set; unset, no request, prompt or payload of the run changes. A
+`not_supported` verdict becomes an engine finding under `icd203.tc.8` (`verifier_problems`,
+applied by `stages.audit.apply_engine_checks`), routed to the writer like the engine's other
+checks; `partly` is shown to the reviewer and fails nothing."""
 
 from typing import Any
 
@@ -10,6 +11,7 @@ from corelata.config import EvidenceQuotes
 from corelata.schema import Claim, ReportBody
 from corelata.schema.verify import ClaimSupport, ClaimVerification, SupportVerdict
 from corelata.stages.context import StageContext, unit_flags
+from corelata.stages.together import Call, answered, calls_in_order, first_failure
 
 PROMPT_ID = "verifier"
 ROLE = "verifier"
@@ -64,23 +66,39 @@ async def run_verifier(
 ) -> list[ClaimVerification]:
     """A verdict for every claim of `draft` that cites a unit, in claim order; a claim that cites
     none is the engine's unsourced check's, and is not asked about. `done` keeps the verdicts
-    already returned, so the stage's retry asks only about the claims still open."""
+    already returned, so the stage's retry asks only about the claims still open. CRL-228: the
+    claims are asked about together, at most the verifier backend's `max_concurrency` at a time,
+    and read back in claim order (`calls_in_order`), so the verdicts, the trace and the usage are
+    those of one call at a time. A claim whose call fails cancels the others and fails the stage
+    with its error (the first in claim order); the verdicts already returned are kept in `done`,
+    in claim order, first."""
     done = {} if done is None else done
     key = ctx.model_key(ROLE)
     model = ctx.cfg.models[key]
     version = ctx.runner.prompts.resolve(PROMPT_ID)[0]
-    for claim in draft.claims:
-        refs = cited_refs(ctx, claim)
-        if not refs or claim.id in done:
-            continue
-        support = await ctx.runner.run(
+    open_claims = [
+        (claim, refs)
+        for claim in draft.claims
+        for refs in [cited_refs(ctx, claim)]
+        if refs and claim.id not in done
+    ]
+
+    def ask(claim: Claim) -> Call[ClaimSupport]:
+        payload = verifier_payload(claim, cited_unit_payload(ctx, claim))
+        return lambda runner: runner.run(
             role=ROLE,
             model_key=key,
             prompt_id=PROMPT_ID,
             prompt_vars={"evidence_quotes": ctx.evidence_quotes.value},
-            payload=verifier_payload(claim, cited_unit_payload(ctx, claim)),
+            payload=payload,
             output_type=ClaimSupport,
         )
+
+    tasks = await calls_in_order(ctx, key, [ask(claim) for claim, _ in open_claims])
+    for (claim, refs), task in zip(open_claims, tasks, strict=True):
+        if not answered(task):
+            continue
+        support = task.result()
         ctx.read_refs.update(refs)  # CRL-213: only once the verifier answered
         done[claim.id] = ClaimVerification(
             claim_id=claim.id,
@@ -92,6 +110,10 @@ async def run_verifier(
             prompt_version=version,
             model=model.name or key,
         )
+    if (failure := first_failure(tasks)) is not None:
+        raise failure
+    for task in tasks:  # a call that cancelled itself is raised, as one at a time would raise it
+        task.result()
     return [done[c.id] for c in draft.claims if c.id in done]
 
 
