@@ -595,6 +595,22 @@ export interface components {
             /** Tokens Out */
             tokens_out: number | null;
         };
+        /**
+         * CallerGroups
+         * @description What the new-project screen needs to offer a project's groups (CRL-253).
+         */
+        CallerGroups: {
+            /**
+             * Admin
+             * @description The caller is in one of `auth.admin_groups`, so may restrict a project to any group.
+             */
+            admin: boolean;
+            /**
+             * Groups
+             * @description The caller's own groups, as the sign-in proxy names them in `auth.groups_header`, that a project can be restricted to: sorted, at most 200.
+             */
+            groups: string[];
+        };
         /** CandidateStatement */
         CandidateStatement: {
             /** Audience */
@@ -2093,6 +2109,8 @@ export interface components {
             max_iterations: number;
             /** Max Upload Mb */
             max_upload_mb: number;
+            /** @description Project groups are on (`auth.groups_header` is set, CRL-214): the caller's groups and whether they are an admin, for the new-project screen's group picker (CRL-253). Left out while project groups are off. */
+            project_groups?: components["schemas"]["CallerGroups"] | null;
             /** User */
             user: string | null;
             /** Version */

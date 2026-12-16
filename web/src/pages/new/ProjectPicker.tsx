@@ -1,7 +1,12 @@
 import { useId, useState } from "react";
+import { ApiError } from "../../api/client";
 import { useCreateProject, useProjects } from "../../api/projects";
-import { ErrorMessage } from "../../components/ErrorMessage";
+import { useInfo } from "../../api/system";
+import type { SystemInfo } from "../../api/types";
+import { ErrorMessage, messageOf } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
+
+type CallerGroups = NonNullable<SystemInfo["project_groups"]>;
 
 /** New report without a project (M18 spec §5.1): choose one, or create one. */
 export function ProjectPicker({
@@ -14,25 +19,48 @@ export function ProjectPicker({
 }) {
   const projects = useProjects();
   const create = useCreateProject();
+  const info = useInfo();
+  // project groups on (CRL-253): the caller's groups to offer; absent, the form is as before
+  const offer = info.data?.project_groups ?? null;
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [added, setAdded] = useState<string[]>([]);
   const selectId = useId();
   const nameId = useId();
+  // Any 422 to a request that named groups belongs to the group field: the API's group errors
+  // do not all start with "groups:" (a name with the delimiter, too many groups).
+  const sentGroups = (create.variables?.groups?.length ?? 0) > 0;
+  const groupError =
+    sentGroups && create.error instanceof ApiError && create.error.status === 422
+      ? create.error
+      : null;
+
+  function clearGroups() {
+    setChosen([]);
+    setAdded([]);
+  }
 
   function cancel() {
     setCreating(false);
     create.reset();
+    clearGroups();
   }
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    create.mutate(name.trim(), {
-      onSuccess: (project) => {
-        setCreating(false);
-        setName("");
-        onChange(project.id, true);
+    create.mutate(
+      { name: name.trim(), groups: offer ? [...chosen].sort() : undefined },
+      {
+        onSuccess: (project) => {
+          setCreating(false);
+          setName("");
+          create.reset();
+          clearGroups();
+          onChange(project.id, true);
+        },
       },
-    });
+    );
   }
 
   return (
@@ -77,7 +105,21 @@ export function ProjectPicker({
             onChange={(event) => setName(event.target.value)}
             dir="auto"
           />
-          <button type="submit" className="primary" disabled={!name.trim() || create.isPending}>
+          {offer ? (
+            <ProjectGroups
+              offer={offer}
+              chosen={chosen}
+              added={added}
+              onChoose={setChosen}
+              onAdd={setAdded}
+              error={groupError}
+            />
+          ) : null}
+          <button
+            type="submit"
+            className="primary"
+            disabled={!name.trim() || create.isPending || info.isPending}
+          >
             Create
           </button>
           <button type="button" onClick={cancel}>
@@ -85,7 +127,96 @@ export function ProjectPicker({
           </button>
         </form>
       ) : null}
-      {create.error ? <ErrorMessage error={create.error} /> : null}
+      {create.error && !groupError ? <ErrorMessage error={create.error} /> : null}
     </section>
+  );
+}
+
+/** Who can open the new project (CRL-253): the caller's own groups, and for an admin any group
+ * they type. None chosen leaves it open to every signed-in user, as the API does. */
+function ProjectGroups({
+  offer,
+  chosen,
+  added,
+  onChoose,
+  onAdd,
+  error,
+}: {
+  offer: CallerGroups;
+  chosen: string[];
+  added: string[];
+  onChoose: (groups: string[]) => void;
+  onAdd: (groups: string[]) => void;
+  error: ApiError | null;
+}) {
+  const [another, setAnother] = useState("");
+  const anotherId = useId();
+  const errorId = useId();
+  const options = [...offer.groups, ...added];
+
+  function toggle(group: string, on: boolean) {
+    onChoose(on ? [...chosen, group] : chosen.filter((g) => g !== group));
+  }
+
+  function addAnother() {
+    const group = another.trim();
+    if (!group) return;
+    if (!options.includes(group)) onAdd([...added, group]);
+    if (!chosen.includes(group)) onChoose([...chosen, group]);
+    setAnother("");
+  }
+
+  return (
+    <fieldset className="project-groups" aria-describedby={error ? errorId : undefined}>
+      <legend>Who can open it</legend>
+      {options.length === 0 && !offer.admin ? (
+        <p className="muted">You are in no groups, so every signed-in user can open it.</p>
+      ) : (
+        <p className="muted">None chosen: every signed-in user can open it.</p>
+      )}
+      {options.length > 0 ? (
+        <ul className="group-list">
+          {options.map((group) => (
+            <li key={group}>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={chosen.includes(group)}
+                  onChange={(event) => toggle(group, event.target.checked)}
+                />
+                <span dir="auto">{group}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {offer.admin ? (
+        <div className="row">
+          <label htmlFor={anotherId} className="muted">
+            Another group
+          </label>
+          <input
+            id={anotherId}
+            value={another}
+            maxLength={100}
+            dir="auto"
+            onChange={(event) => setAnother(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault(); // Enter here adds the group; it does not create the project
+              addAnother();
+            }}
+          />
+          <button type="button" disabled={!another.trim()} onClick={addAnother}>
+            Add
+          </button>
+        </div>
+      ) : null}
+      {error ? (
+        <p role="alert" id={errorId} className="error">
+          {messageOf(error)}
+        </p>
+      ) : null}
+    </fieldset>
   );
 }

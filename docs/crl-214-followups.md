@@ -70,11 +70,19 @@ amendment, and §15 "User management", which the owner's approval of 2026-12-10 
 - The operator guide's text for criterion 7 (nginx and oauth2-proxy examples, the proxy
   overwriting both headers, `project-groups`, the limits above) goes in a separate docs PR, which
   also regenerates the published site's copy; the ticket is not done until it merges.
-- Projects created in the web app are open to everyone until the operator runs
-  `corelata project-groups`: the web app has no group picker. — CRL-253
+- ~~Projects created in the web app are open to everyone until the operator runs
+  `corelata project-groups`: the web app has no group picker.~~ — CRL-253: the New project form
+  offers the caller's groups (`system/info` `project_groups`), and an admin may type any group.
 - R-CRL214-6: the 409 on a name a hidden project holds; an owner's decision. — CRL-254
 
 ## Later
+
+- CRL-253: the web app reads the caller's groups once per page load (`system/info`,
+  `staleTime: Infinity`), so a change in membership shows in the group picker only after a
+  reload. Cosmetic: the API still refuses a group the caller is no longer in.
+- CRL-253: the picker offers at most 200 of the caller's groups (sorted; names a project cannot
+  take are left out first). A member of more can still name the others through the API or ask an
+  admin, who may type any group.
 
 - A project whose stored groups are unreadable (R-CRL214-7) shows no `groups` in `ProjectView`
   to the admins who can read it; `corelata project-groups` names it.
