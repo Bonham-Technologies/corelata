@@ -3,7 +3,7 @@ of its own sources against the value statement once, after ingest, and records i
 of one stage named `ranking`; the gate's and the writer's choices are recorded with their stages'
 outputs (`ranked_units`), so nothing needs a column of its own. No index outlives the run."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -14,14 +14,31 @@ RANKING_STAGE = "ranking"
 RANKED_UNITS = "ranked_units"  # the key a gating or drafting stage output lists them under
 
 
+FIRST_LINE_MAX = 160  # characters of a ranked unit's first line the trace summary carries
+
+
 def _none(value: str | None) -> bool:
     return value is None
+
+
+def first_line(text: str) -> str:
+    """A unit's first non-blank line with its whitespace collapsed, cut at `FIRST_LINE_MAX`
+    characters with an ellipsis (CRL-233)."""
+    line = next((" ".join(ln.split()) for ln in text.splitlines() if ln.strip()), "")
+    return line if len(line) <= FIRST_LINE_MAX else line[: FIRST_LINE_MAX - 1].rstrip() + "…"
 
 
 class RankedUnit(BaseModel):
     ref: str = Field(description="The unit chosen, `<source_id>/<unit_id>`")
     score: float = Field(description="Its score: the ranker's, or the lexical weighting's")
     rank: int = Field(description="Its place among the units it was chosen from, from 1")
+    first_line: str | None = Field(
+        None,
+        exclude_if=_none,
+        description="The trace summary's only: the unit's first line of text, cut at "
+        f"{FIRST_LINE_MAX} characters (CRL-233); absent from a stage's output, and when the "
+        "unit is not found",
+    )
 
 
 class RankingOutput(BaseModel):
@@ -74,3 +91,34 @@ def ranking_of(stages: Sequence[StageResult]) -> RankingSummary | None:
                 writer_units=_last_ranked(stages, RunState.DRAFTING),
             )
     return None
+
+
+def ranked_refs(ranking: RankingSummary | None) -> set[str]:
+    """The refs of the units the summary's ranking lists, gate's and writer's."""
+    if ranking is None:
+        return set()
+    return {u.ref for u in [*ranking.gate_units, *ranking.writer_units]}
+
+
+def with_first_lines(
+    ranking: RankingSummary | None, texts: Mapping[str, str]
+) -> RankingSummary | None:
+    """The ranking with each listed unit's `first_line` from `texts` (its text by ref), so the
+    Process tab can say what a passage is (CRL-233); a unit `texts` lacks keeps none."""
+    if ranking is None:
+        return None
+
+    def lined(units: Iterable[RankedUnit]) -> list[RankedUnit]:
+        return [
+            u.model_copy(update={"first_line": first_line(texts[u.ref]) or None})
+            if u.ref in texts
+            else u
+            for u in units
+        ]
+
+    return ranking.model_copy(
+        update={
+            "gate_units": lined(ranking.gate_units),
+            "writer_units": lined(ranking.writer_units),
+        }
+    )

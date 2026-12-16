@@ -584,6 +584,88 @@ def test_prior_judgments_default_and_bounds():
             build_config(pipeline={"prior_judgments": bad})
 
 
+# CRL-214: auth.groups_header, groups_delimiter and admin_groups (project groups)
+
+GROUPS = {"mode": "trusted_header", "groups_header": "X-Forwarded-Groups"}
+
+
+def test_project_groups_are_off_by_default_and_leave_the_dump_and_the_hash(make_config):
+    """Unset, the three settings leave the dump a run's `config_snapshot` stores, so it keeps
+    the keys and the hash it had before them (golden values from before CRL-214)."""
+    cfg = make_config()
+    assert cfg.auth.groups_header is None
+    assert cfg.auth.groups_delimiter == ","
+    assert cfg.auth.admin_groups == []
+    assert cfg.model_dump(mode="json")["auth"] == {
+        "mode": "none",
+        "header": "X-Remote-User",
+        "logout_url": None,
+        "proxy_secret_env": None,
+    }
+    assert config_hash(cfg) == "b3eb47f1434ecf39"
+    on = make_config(auth={**GROUPS, "groups_delimiter": ";", "admin_groups": ["ops"]})
+    assert on.model_dump(mode="json")["auth"] == {
+        "mode": "trusted_header",
+        "header": "X-Remote-User",
+        "logout_url": None,
+        "proxy_secret_env": None,
+        "groups_header": "X-Forwarded-Groups",
+        "groups_delimiter": ";",
+        "admin_groups": ["ops"],
+    }
+    assert config_hash(on) == config_hash(cfg)  # auth is operational
+
+
+@pytest.mark.parametrize(
+    ("auth", "message"),
+    [
+        # any client could send the header with nobody signing them in
+        ({"groups_header": "X-Forwarded-Groups"}, "needs auth.mode: trusted_header"),
+        ({**GROUPS, "groups_header": "x-remote-user"}, "must differ from auth.header"),
+        (
+            {**GROUPS, "groups_header": "X-Corelata-Proxy-Secret"},
+            "must differ from X-Corelata-Proxy-Secret",
+        ),
+        ({**GROUPS, "groups_header": "bad header"}, "HTTP header name"),
+        ({"mode": "trusted_header", "admin_groups": ["ops"]}, "admin_groups needs groups_header"),
+        ({**GROUPS, "groups_delimiter": ""}, "one printable ASCII character"),
+        ({**GROUPS, "groups_delimiter": ",;"}, "one printable ASCII character"),
+        ({**GROUPS, "groups_delimiter": " "}, "one printable ASCII character"),
+        ({**GROUPS, "groups_delimiter": "\t"}, "one printable ASCII character"),
+        ({**GROUPS, "groups_delimiter": "a"}, "not a letter, a digit or -"),
+        ({**GROUPS, "groups_delimiter": "7"}, "not a letter, a digit or -"),
+        ({**GROUPS, "groups_delimiter": "-"}, "not a letter, a digit or -"),
+        ({**GROUPS, "groups_delimiter": "é"}, "one printable ASCII character"),
+        ({**GROUPS, "admin_groups": ["ops,sec"]}, "contains the delimiter"),
+        ({**GROUPS, "admin_groups": [" ops"]}, "space or tab at either end"),
+        ({**GROUPS, "admin_groups": [""]}, "empty"),
+        ({**GROUPS, "admin_groups": ["o\nps"]}, "control character"),
+    ],
+)
+def test_project_group_settings_are_checked_when_the_config_is_read(make_config, auth, message):
+    """The rules hold in the model itself, not only in validate_config: the API's OpenAPI
+    document and the tests build configs without load_config."""
+    with pytest.raises(ValidationError, match=message):
+        CorelataConfig.model_validate({**BASE_CONFIG, "auth": auth})
+
+
+def test_project_group_settings_load(tmp_path):
+    path = _write(
+        tmp_path,
+        {**BASE_CONFIG, "auth": {**GROUPS, "groups_delimiter": ";", "admin_groups": ["ops"]}},
+    )
+    cfg, issues = load_config(path)
+    assert (cfg.auth.groups_header, cfg.auth.groups_delimiter, cfg.auth.admin_groups) == (
+        "X-Forwarded-Groups",
+        ";",
+        ["ops"],
+    )
+    assert issues == []
+    path = _write(tmp_path, {**BASE_CONFIG, "auth": {"groups_header": "X-Forwarded-Groups"}})
+    with pytest.raises(ConfigError, match="auth: .*needs auth.mode: trusted_header"):
+        load_config(path)
+
+
 # CRL-235: operators start from the bundle's example file, so each optional block it documents
 # must load once uncommented. (first line of the block, exact up to the end of its key)
 _EXAMPLE_BLOCKS = {

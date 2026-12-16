@@ -49,6 +49,18 @@ it("shows each key judgment's writer term next to its re-estimates", () => {
   expect(screen.getByText(/re-estimated 3 times by auditor-model/)).toBeInTheDocument();
 });
 
+it("marks its column headers and each key judgment as a row header", () => {
+  render(<LikelihoodProbeTable probe={probe} />);
+  const table = screen.getByRole("table", { name: "Likelihood stability" });
+  const cols = within(table).getAllByRole("columnheader");
+  expect(cols).toHaveLength(4);
+  cols.forEach((c) => expect(c).toHaveAttribute("scope", "col"));
+  const rowHeaders = within(table).getAllByRole("rowheader");
+  expect(rowHeaders).toHaveLength(2);
+  expect(rowHeaders[0]).toHaveTextContent("1. It is ___ that Varna will expand.");
+  rowHeaders.forEach((r) => expect(r).toHaveAttribute("scope", "row"));
+});
+
 it("says so when no key judgment was probed, and shows nothing without a probe", () => {
   const { rerender } = render(
     <LikelihoodProbeTable probe={{ ...probe, samples: 1, judgments: [] }} />,

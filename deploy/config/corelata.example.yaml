@@ -1,10 +1,12 @@
 # Corelata configuration (operator guide, "Configuration"). install.sh copies this file to
 # config/corelata.yaml once and never overwrites it. Edit that copy, then apply it with
 #   docker compose up -d --wait --force-recreate migrate api worker
+# or, on Podman: systemctl --user restart corelata-migrate corelata-api corelata-worker
 # Any OpenAI-compatible server works: vLLM, Ollama, TGI, llama.cpp server, LM Studio.
 backends:
   local:
     base_url: http://host.docker.internal:8000/v1   # a server on this host; or http://<server>:8000/v1
+    #   on Podman the host is host.containers.internal (install.sh writes that into a new config)
     # api_key_env: CORELATA_LOCAL_KEY    # name of a variable in .env, if the server needs a key
     max_concurrency: 4
     timeout_s: 120                 # one request; with stream: true, the longest gap between chunks
