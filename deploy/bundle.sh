@@ -84,6 +84,11 @@ find "$stage/config/packs.example" -name '__pycache__' -prune -exec rm -rf {} +
 cp "$repo/docs/examples/"* "$stage/examples/"
 cp "$repo/deploy/install.sh" "$repo/deploy/backup.sh" "$repo/deploy/restore.sh" "$stage/"
 chmod 755 "$stage"/*.sh
+# CRL-215: the Podman path. engine.sh is sourced by the three scripts, never run on its own;
+# podman/ holds the Quadlet templates install.sh renders.
+cp "$repo/deploy/engine.sh" "$stage/"
+chmod 644 "$stage/engine.sh"
+cp -R "$repo/deploy/podman" "$stage/podman"
 cp "$repo/docs/operator-guide.md" "$stage/operator-guide.md"
 echo "$version" >"$stage/VERSION"
 chmod -R a+rX "$stage/config" "$stage/examples" # the containers run as uid 10001
