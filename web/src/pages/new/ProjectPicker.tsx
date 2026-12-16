@@ -26,6 +26,8 @@ export function ProjectPicker({
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
   const [added, setAdded] = useState<string[]>([]);
+  // an admin's typed group not yet added: Create adds it, so it is never dropped (fails closed)
+  const [another, setAnother] = useState("");
   const selectId = useId();
   const nameId = useId();
   // Any 422 to a request that named groups belongs to the group field: the API's group errors
@@ -39,6 +41,18 @@ export function ProjectPicker({
   function clearGroups() {
     setChosen([]);
     setAdded([]);
+    setAnother("");
+  }
+
+  /** The groups to send: those checked, and a typed group Add was not pressed for. */
+  function groupsToSend(offered: string[]): string[] {
+    const typed = another.trim();
+    if (!typed) return [...chosen].sort();
+    if (!offered.includes(typed) && !added.includes(typed)) setAdded([...added, typed]);
+    const groups = chosen.includes(typed) ? chosen : [...chosen, typed];
+    setChosen(groups);
+    setAnother("");
+    return [...groups].sort();
   }
 
   function cancel() {
@@ -50,7 +64,7 @@ export function ProjectPicker({
   function submit(event: React.FormEvent) {
     event.preventDefault();
     create.mutate(
-      { name: name.trim(), groups: offer ? [...chosen].sort() : undefined },
+      { name: name.trim(), groups: offer ? groupsToSend(offer.groups) : undefined },
       {
         onSuccess: (project) => {
           setCreating(false);
@@ -110,8 +124,10 @@ export function ProjectPicker({
               offer={offer}
               chosen={chosen}
               added={added}
+              another={another}
               onChoose={setChosen}
               onAdd={setAdded}
+              onAnother={setAnother}
               error={groupError}
             />
           ) : null}
@@ -138,18 +154,22 @@ function ProjectGroups({
   offer,
   chosen,
   added,
+  another,
   onChoose,
   onAdd,
+  onAnother,
   error,
 }: {
   offer: CallerGroups;
   chosen: string[];
   added: string[];
+  /** The admin's typed group, kept by the form so that Create sends it too. */
+  another: string;
   onChoose: (groups: string[]) => void;
   onAdd: (groups: string[]) => void;
+  onAnother: (text: string) => void;
   error: ApiError | null;
 }) {
-  const [another, setAnother] = useState("");
   const anotherId = useId();
   const errorId = useId();
   const options = [...offer.groups, ...added];
@@ -174,7 +194,7 @@ function ProjectGroups({
     if (!group) return;
     if (!options.includes(group)) onAdd([...added, group]);
     if (!chosen.includes(group)) onChoose([...chosen, group]);
-    setAnother("");
+    onAnother("");
   }
 
   return (
@@ -186,8 +206,10 @@ function ProjectGroups({
       <legend>Who can open it</legend>
       {options.length === 0 && !offer.admin ? (
         <p className="muted">You are in no groups, so every signed-in user can open it.</p>
-      ) : (
+      ) : chosen.length === 0 ? (
         <p className="muted">None chosen: every signed-in user can open it.</p>
+      ) : (
+        <p className="muted">Only the groups checked, and admins, can open it.</p>
       )}
       {options.length > 0 ? (
         <ul className="group-list">
@@ -215,7 +237,7 @@ function ProjectGroups({
             value={another}
             maxLength={100}
             dir="auto"
-            onChange={(event) => setAnother(event.target.value)}
+            onChange={(event) => onAnother(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== "Enter") return;
               event.preventDefault(); // Enter here adds the group; it does not create the project

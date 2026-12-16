@@ -217,6 +217,11 @@ describe("project groups (CRL-253)", () => {
     expect(within(group).getByText("baltic-desk")).toHaveAttribute("dir", "auto");
     expect(within(group).queryByRole("textbox")).toBeNull(); // only admins type a group
     await user.click(box);
+    // once a group is checked, the hint says who can open it
+    expect(within(group).queryByText(/None chosen/)).toBeNull();
+    expect(
+      within(group).getByText("Only the groups checked, and admins, can open it."),
+    ).toBeVisible();
     await clickCreate(user);
     await waitFor(() => expect(router.state.location.search).toBe(`?project=${other.id}`));
     expect(posted).toEqual([{ name: "Baltic", groups: ["baltic-desk"] }]);
@@ -314,6 +319,28 @@ describe("project groups (CRL-253)", () => {
     const again = await openForm(user, "");
     expect(within(again).queryByRole("checkbox", { name: "kyiv-desk" })).toBeNull();
     expect(within(again).getByRole("checkbox", { name: "ops" })).not.toBeChecked();
+  });
+
+  it("sends an admin's typed group with Create even without Add (fails closed)", async () => {
+    groupsOn(["ops"], true);
+    const posted = serveCreate({ status: 422, detail: "groups: kept for a second try" });
+    const { user } = renderApp("/new");
+    const group = await openForm(user);
+    const another = within(group).getByRole("textbox", { name: "Another group" });
+    await user.type(another, " kyiv-desk ");
+    await clickCreate(user);
+    await within(group).findByRole("alert");
+    expect(posted).toEqual([{ name: "Baltic", groups: ["kyiv-desk"] }]);
+    // the typed group is now listed and checked, so the second try sends it again
+    expect(another).toHaveValue("");
+    expect(within(group).getByRole("checkbox", { name: "kyiv-desk" })).toBeChecked();
+    // a typed group that is offered and already checked is sent once
+    await user.click(within(group).getByRole("checkbox", { name: "ops" }));
+    await user.type(another, "ops");
+    await clickCreate(user);
+    await waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]).toEqual({ name: "Baltic", groups: ["kyiv-desk", "ops"] });
+    expect(within(group).getAllByRole("checkbox", { name: "ops" })).toHaveLength(1);
   });
 
   it("waits for system/info before Create", async () => {
