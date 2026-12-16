@@ -27,7 +27,8 @@ MAX_SIDE_PX = 10_000  # a poster-sized page is rendered smaller, so memory stays
 PAGE_TIMEOUT_S = 300.0
 # A picture is refused unread past these (CRL-174), before Pillow decodes it: a small compressed
 # file can declare a huge image. 40 million pixels is a 7,300 x 5,500 photograph; decoded, it
-# holds at most 160 MB (RGBA) and its greyscale copy 40 MB, a picture per CPU at a time.
+# holds at most 160 MB (RGBA), and its greyscale copies bring the peak to about 370 MB, a picture
+# per CPU at a time.
 MAX_PICTURE_BYTES = 25 * 1024 * 1024
 MAX_PICTURE_PIXELS = 40_000_000
 # The most pictures of one document (a PPTX) that are read (CRL-174); the rest are reported unread.
@@ -146,18 +147,33 @@ def picture_image(data: bytes) -> bytes:
             if width * height > MAX_PICTURE_PIXELS:
                 raise PictureError(f"has more than {MAX_PICTURE_PIXELS:,} pixels")
             image.seek(0)  # the first frame of a GIF
-            upright = ImageOps.exif_transpose(image)
-            if "A" in upright.getbands() or "transparency" in upright.info:
-                rgba = upright.convert("RGBA")
-                upright = Image.alpha_composite(Image.new("RGBA", rgba.size, "white"), rgba)
-            grey = upright.convert("L")
+            image.draft("L", image.size)  # a colour JPEG is decoded straight to greyscale
+            grey = _grey_on_white(image)
+            grey.info = dict(image.info)  # its EXIF (and XMP) orientation
+        ImageOps.exif_transpose(grey, in_place=True)  # turned once it is greyscale: less memory
     except (PictureError, MemoryError):
         raise
-    except Image.DecompressionBombError as e:  # past Pillow's own limit, before the check above
+    # Past Pillow's own limits, which it checks as it opens the picture, before the check above:
+    # the warning is an error under the tests' `filterwarnings = error`, and only a warning here.
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning) as e:
         raise PictureError(f"has more than {MAX_PICTURE_PIXELS:,} pixels") from e
     except Exception as e:  # Pillow raises many unrelated types for a damaged picture
         raise PictureError("is not a readable PNG, JPEG, GIF or BMP picture") from e
     return b"P5\n%d %d\n255\n" % grey.size + grey.tobytes()
+
+
+def _grey_on_white(image: Image.Image) -> Image.Image:
+    """The decoded picture as 8-bit greyscale, transparent pixels on white paper. It makes one
+    copy of at most two bytes a pixel beside the decoded picture, so a picture at the pixel cap
+    stays within a few hundred MB."""
+    if image.mode.startswith("I"):  # 16-bit greyscale: scaled, as a plain conversion clips at 255
+        return image.point(lambda v: v / 257).convert("L")
+    if "A" not in image.getbands() and "transparency" not in image.info:
+        return image.convert("L")
+    la = image.convert("LA")  # greyscale with its alpha, palette transparency included
+    grey = Image.new("L", la.size, 255)
+    grey.paste(la, (0, 0), la)  # the alpha band is the mask
+    return grey
 
 
 def read_picture(data: bytes, languages: tuple[str, ...]) -> list[OcrParagraph]:

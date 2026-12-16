@@ -170,6 +170,31 @@ def test_transparent_pixels_are_read_as_white_paper():
     assert ocr.picture_image(png((1, 1), "L", 0)) == b"P5\n1 1\n255\n\x00"  # opaque black
 
 
+def test_a_picture_past_pillows_warning_limit_is_refused_for_its_pixels():
+    # 100 million pixels: Pillow warns (an error under the tests' filterwarnings) rather than
+    # refusing, and the answer is the same either way
+    with pytest.raises(ocr.PictureError, match=r"^has more than 40,000,000 pixels$"):
+        ocr.picture_image(_declared_png(10_000, 10_000))
+
+
+def test_a_picture_is_turned_upright_by_its_exif_orientation_on_every_path():
+    exif = Image.Exif()
+    exif[0x0112] = 6  # rotated 90 degrees clockwise
+    for mode, color in (("RGB", "black"), ("RGBA", (0, 0, 0, 255))):
+        out = io.BytesIO()
+        Image.new(mode, (3, 1), color).save(out, format="PNG", exif=exif.tobytes())
+        assert ocr.picture_image(out.getvalue()) == b"P5\n1 3\n255\n\x00\x00\x00"
+
+
+def test_16_bit_greyscale_is_scaled_not_clipped():
+    picture = Image.new("I;16", (3, 1))
+    picture.putpixel((1, 0), 128 * 257)
+    picture.putpixel((2, 0), 65535)
+    out = io.BytesIO()
+    picture.save(out, format="PNG")
+    assert ocr.picture_image(out.getvalue()) == b"P5\n3 1\n255\n\x00\x80\xff"
+
+
 def test_ocr_pictures_skips_unreadable_ones_and_names_the_failing_one(monkeypatch):
     stub_ocr(monkeypatch)
     out = ocr.ocr_pictures([("slide:1/image:1", png()), ("slide:1/image:2", b"x")], OcrSettings())
