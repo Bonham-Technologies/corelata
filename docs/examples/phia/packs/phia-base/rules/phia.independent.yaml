@@ -1,0 +1,18 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.independent
+title: Independent
+source: "PHIA Common Analytical Standards (2025), Independent"
+text: >
+  Assessments should be free from external and/or political influence; they should not be
+  distorted by, nor shaped for, a particular agenda or policy/operational viewpoint or
+  preference. Analysts should avoid being influenced by policy or operational objectives and
+  must resist any pressure, or perceived pressure, deliberate or not, to mould information and
+  analysis to a desired assessment.
+severity: major
+checkability: advisory
+applies_to: [writer, conveyor, auditor]
+evidence_required: >
+  Note whether the draft assesses what its sources support rather than arguing for a policy or
+  operational outcome, and avoids loaded or one-sided language.
+route_to: writer

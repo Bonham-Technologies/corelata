@@ -1,0 +1,27 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.clear.4
+title: "Clear: explain change"
+source: "PHIA Common Analytical Standards (2025), Clear: Explain change"
+text: >
+  Analysts should state how their key judgements are consistent with, or represent a change
+  from, those in previously published assessments. Significant differences in analytical
+  judgement, such as between two government departments or intelligence organisations, should
+  be considered and communicated to customers where concurrence cannot be achieved.
+severity: minor
+checkability: advisory
+applies_to: [writer, auditor]
+evidence_required: >
+  Without earlier reports to compare with, attest, and note whether the scope note says this is
+  initial coverage.
+route_to: writer
+with_prior_reports:
+  checkability: verifiable
+  evidence_required: >
+    INPUT_JSON.prior_reports holds the key judgements of this project's earlier accepted
+    reports. Pass when the draft's changes_from_previous says, for each earlier judgement on the
+    topic of one of its key judgements, whether the draft is consistent with it or changes it
+    and why, and states the earlier judgement accurately; or when no earlier judgement bears on
+    the draft's topic and the scope note says this is initial coverage. Fail when a key
+    judgement departs from an earlier judgement on its topic without saying so, or when an entry
+    misstates the earlier judgement.

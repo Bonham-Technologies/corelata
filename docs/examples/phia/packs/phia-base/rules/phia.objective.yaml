@@ -1,0 +1,21 @@
+# Quoted from PHIA Common Analytical Standards, published 24 March 2025:
+# https://www.gov.uk/government/publications/phia-common-analytical-standards/phia-common-analytical-standards
+id: phia.objective
+title: Objective
+source: "PHIA Common Analytical Standards (2025), Objective"
+text: >
+  Analysts should demonstrate awareness of their own assumptions, biases and reasoning. Analysts
+  should be able to conceive of information or events that, in principle, would contradict their
+  hypothesis and should reconsider their judgements in light of new developments or
+  information. Analytical judgements should be falsifiable (empirically testable as opposed to
+  tautological or truistic), containing a hypothesis, verbal probability, and timeframe.
+  Analysts should consider the use of structured techniques that promote objectivity and
+  de-biasing. They should present the outcomes of their analysis honestly, even if the
+  assessments are contentious.
+severity: major
+checkability: verifiable
+applies_to: [writer, conveyor, auditor]
+evidence_required: >
+  Each key judgement states what is assessed, a likelihood term and a timeframe, so it could be
+  shown wrong; the draft names information that would contradict its main judgement.
+route_to: writer

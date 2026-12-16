@@ -1,0 +1,20 @@
+name: phia-probably-on-the-yardstick
+description: >-
+  A judgement adds "probably". Under the ICD 203 base pack that is a word off the lexicon's row
+  (the synthetic set's offlexicon-fixed-one-loop); the PHIA Yardstick's "Likely or Probable"
+  band accepts it, so the report is clean in one pass.
+statement: Varna port capacity expansion matters to shippers
+sources:
+  - id: src1
+    paragraphs:
+      - The port of Varna expanded its container capacity in 2025.
+      - Capacity expansion was financed by a state bank.
+      - Container traffic through Varna rose 40 percent.
+      - OFFLEXICON appears in the Varna coverage.
+expect:
+  state: completed
+  status: clean
+  iterations: 0
+  failing_rules:
+    0: []
+  open_findings: []

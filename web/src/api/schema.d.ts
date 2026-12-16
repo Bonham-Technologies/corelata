@@ -1096,6 +1096,8 @@ export interface components {
             high: number;
             /** Low */
             low: number;
+            /** Synonyms */
+            synonyms?: string[];
             /** Term */
             term: string;
         };
@@ -1179,7 +1181,7 @@ export interface components {
             ref: string;
             /**
              * Score
-             * @description Its score; absent when the run had no ranker
+             * @description Its score; absent when the run had no ranker or the ranking did not score it
              */
             score?: number | null;
             /**

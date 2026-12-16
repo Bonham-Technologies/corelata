@@ -57,6 +57,9 @@ def test_builtin_pack_matches_golden():
         GOLDEN.write_text(json.dumps(resolved, indent=2, sort_keys=True) + "\n")
     assert resolved == json.loads(GOLDEN.read_text())
     assert pack_hash(pack) == pack_hash(load_pack("icd203-base"))
+    # CRL-173: pinned, so an additive pack format change (likelihood synonyms) is proved not to
+    # move a run's snapshot of the base pack
+    assert pack_hash(pack) == "746210afa5d4919a"
 
 
 def test_tc7_is_checked_only_against_earlier_reports():

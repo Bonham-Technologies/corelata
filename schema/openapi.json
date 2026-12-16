@@ -1334,6 +1334,13 @@
             "title": "Low",
             "type": "integer"
           },
+          "synonyms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Synonyms",
+            "type": "array"
+          },
           "term": {
             "title": "Term",
             "type": "string"
@@ -1532,7 +1539,7 @@
                 "type": "null"
               }
             ],
-            "description": "Its score; absent when the run had no ranker",
+            "description": "Its score; absent when the run had no ranker or the ranking did not score it",
             "title": "Score"
           },
           "text": {

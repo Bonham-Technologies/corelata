@@ -1,0 +1,27 @@
+# Corelata's worker (CRL-215): the worker service of compose.yaml. install.sh renders it for
+# the bundle in @DIR@.
+[Unit]
+Description=Corelata worker
+Requires=corelata-migrate.service
+After=corelata-migrate.service
+
+[Container]
+ContainerName=corelata-worker
+Image=docker.io/corelata/app:@VERSION@
+Pull=never
+Network=corelata.network
+Exec=corelata worker
+EnvironmentFile=@DIR@/.env
+EnvironmentFile=@DIR@/podman.env
+Volume=@DIR@/config:/etc/corelata:ro,z
+Volume=corelata-files.volume:/data/files
+# up to 5 minutes to finish the running stage when stopped, as compose.yaml's
+# stop_grace_period; systemd waits a little longer before it kills the unit
+PodmanArgs=--stop-timeout 300
+
+[Service]
+Restart=always
+TimeoutStopSec=330
+
+[Install]
+WantedBy=@WANTED_BY@
