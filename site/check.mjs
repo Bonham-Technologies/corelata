@@ -430,7 +430,10 @@ function checkJsonLd() {
   const free = (o) =>
     o?.["@type"] === "Offer" && String(o.price) === "0" && o.priceCurrency === "USD";
   if (offers.length === 0 || !offers.every(free))
-    fail(where, 'SoftwareApplication offers is not an Offer with price "0" and priceCurrency "USD"');
+    fail(
+      where,
+      'SoftwareApplication offers is not an Offer with price "0" and priceCurrency "USD"',
+    );
   const version = engineVersion();
   if (version && app.softwareVersion !== version)
     fail(
@@ -517,7 +520,8 @@ const ENGINE_INIT = join(HERE, "..", "engine", "corelata", "__init__.py");
 
 function engineVersion() {
   const version = readFileSync(ENGINE_INIT, "utf-8").match(/^__version__ = "(.*)"$/m)?.[1];
-  if (!version) fail("check.mjs", 'could not read __version__ = "…" in engine/corelata/__init__.py');
+  if (!version)
+    fail("check.mjs", 'could not read __version__ = "…" in engine/corelata/__init__.py');
   return version;
 }
 
