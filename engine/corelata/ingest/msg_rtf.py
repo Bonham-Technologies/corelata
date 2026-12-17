@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 # The most bytes a body decompresses to. LZFu writes at most 17 bytes for every 2 it reads, so
 # the output is also bounded by 8.5 times the compressed stream, itself bounded by the reader's
 # stream budget; this bounds the time the pure-Python decompressor and tokenizer take on a
-# hostile file to a few seconds.
+# hostile file to a few seconds (the units read from it then cost what any reader's do).
 MAX_RTF_BYTES = 4 * 1024 * 1024
 # The deepest groups nest: Word nests a few dozen deep; each level costs a saved state.
 MAX_GROUP_DEPTH = 512
@@ -129,7 +129,8 @@ _SKIPPED = frozenset(
     b"datastore latentstyles listtable listoverridetable rsidtbl generator xmlnstbl mmathPr "
     b"pgdsctbl filetbl revtbl fldinst header headerl headerr headerf footer footerl footerr "
     b"footerf footnote annotation atnid atnauthor bkmkstart bkmkend shpinst shppict "
-    b"nonshppict private mhtmltag xe tc ftnsep ftnsepc aftnsep aftnsepc ftncn aftncn".split()
+    b"nonshppict private mhtmltag xe tc ftnsep ftnsepc aftnsep aftnsepc ftncn aftncn listtext "
+    b"pntext nonesttables shprslt".split()
 )
 # Control words that end a paragraph (a table's cells and rows each give one), and those that
 # stand for a character.
@@ -232,12 +233,13 @@ class _Reader:
         self.chunks.clear()
         self.chunk_hidden.clear()
 
+    def blank(self) -> bool:
+        """No text has been read yet."""
+        return not (self.pending or self.chunks or self.paragraphs)
+
     def to_html(self) -> None:
-        """`\\fromhtml1`: what follows is the HTML; RTF's own header held no text."""
+        """`\\fromhtml1`, in a header that held no text: what follows is the HTML."""
         self.html = True
-        self.pending.clear()
-        self.chunks.clear()
-        self.chunk_hidden.clear()
 
 
 def _whole(text: str) -> str:
@@ -293,7 +295,7 @@ def read_rtf(rtf: bytes, codec_for: Callable[[int | None], str], codepage: int |
             if star and not (word == b"htmltag" and reader.html):
                 state.skip = True
             star = False
-            pos = _word(reader, state, word, value, rtf, pos)
+            pos = _word(reader, state, word, value, rtf, pos, len(stack))
             if word == b"u" and value is not None:
                 skip_chars = state.uc
         star = False
@@ -305,17 +307,22 @@ def read_rtf(rtf: bytes, codec_for: Callable[[int | None], str], codepage: int |
 
 
 def _word(
-    reader: _Reader, state: _State, word: bytes, value: int | None, rtf: bytes, pos: int
+    reader: _Reader, state: _State, word: bytes, value: int | None, rtf: bytes, pos: int, depth: int
 ) -> int:
-    """Apply one control word; gives where reading goes on (after `\\binN`'s data)."""
+    """Apply one control word at group depth `depth`; gives where reading goes on (after
+    `\\binN`'s data)."""
     if word in _SKIPPED:
         state.skip = True
     elif word == b"bin":
         return pos + max(value or 0, 0)
     elif word == b"htmltag":
         state.tag = True
-    elif word == b"fromhtml" and value == 1 and not reader.html:
-        reader.to_html()
+    elif word == b"fromhtml":
+        # Honoured only in the header (MS-OXRTFEX): in the document's own group, outside any
+        # skipped destination, before any text. Anywhere else it would stop `\v` text being
+        # marked hidden, or drop the text before it.
+        if value == 1 and depth == 1 and not state.skip and not reader.html and reader.blank():
+            reader.to_html()
     elif word == b"ansicpg" and value is not None:
         reader.flush()
         reader.codec = reader.codec_for(value)

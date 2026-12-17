@@ -51,13 +51,18 @@ rewritten, and `.msg` leaves its "save it as" list, as it left `SAVE_AS`.
   the repository (`ingest/msg_rtf.py`, MS-OXRTFCP: LZFu with its CRC checked, or MELA stored as is;
   no new dependency). The compressed stream is read under the stream budget like any other; the
   output is capped at `MAX_RTF_BYTES`, 4 MB, which on a hostile body of the costliest tokens took
-  about 3 seconds here (decompression and tokenizing), and is not counted against the stream
-  budget, since RTF often compresses better than the budget's four to one. RTF that encapsulates
-  HTML (`\fromhtml1`, MS-OXRTFEX) gives that HTML, read as the HTML body is, with CRL-137's hidden
+  about 3 seconds here to decompress and tokenize (the units read from it then cost what any
+  reader's units do, refused only past the 50,000-unit cap: CRL-273), and is not counted against
+  the stream budget, since RTF often compresses better than the budget's four to one. RTF that
+  encapsulates HTML (`\fromhtml1` in its header, MS-OXRTFEX: in the document's own group, outside
+  any skipped destination, before any text; anywhere else it is ignored, so it cannot stop `\v`
+  text being marked hidden or drop the text before it) gives that HTML, read as the HTML body is, with CRL-137's hidden
   text; `\htmlrtf` text, which only an RTF reader shows, and `\*\mhtmltag` copies are left out.
   Other RTF is read conservatively: the destinations that are RTF's own or not read elsewhere
   either (font, colour and style tables, document info, pictures, objects, headers, footers,
-  footnotes, annotations, field instructions, shapes, index and table-of-contents entries, and
+  footnotes, annotations, field instructions, shapes and their results, index and
+  table-of-contents entries, list numbers, the copy of a nested table for readers without
+  nesting, and
   any unknown `\*` destination, a line end between `\*` and its word included) are left out,
   `\binN` data skipped, each paragraph, table cell and row is a unit (`para:N`), whitespace is
   collapsed, and hidden text (`\v`, or `\fs0`, a zero font size, as HTML's `font-size:0`) is kept
@@ -87,11 +92,11 @@ rewritten, and `.msg` leaves its "save it as" list, as it left `SAVE_AS`.
   and sample `.msg` files on the internet carry no clear licence or provenance and may hold real
   people's mail, so none was downloaded. The fixtures stay generated: `corelata.testing.msgfile`
   follows MS-CFB and MS-OXMSG, and the decompressor is checked against MS-OXRTFCP's own two
-  examples. See Later.
+  examples. See Later (CRL-274).
 
 ## Later
 
-- Outlook-saved fixtures (item 6): someone with Outlook saves synthetic messages (no real people;
+- Outlook-saved fixtures (item 6, CRL-274, needs-operator): someone with Outlook saves synthetic messages (no real people;
   `example.org` addresses) of each kind the reader handles (plain text, HTML, RTF only, clear-signed
   with no body properties, with an attached file and an attached Outlook item, with an inline
   picture) into `engine/tests/ingest/fixtures/`, with a note of who saved them, with which Outlook
@@ -102,3 +107,7 @@ rewritten, and `.msg` leaves its "save it as" list, as it left `SAVE_AS`.
   (ASN.1) parser.
 - RTF that switches code page by font (`\fcharset` in the font table, such as a Cyrillic or CJK font
   in a Western `\ansicpg`) reads its `\'hh` bytes in the document's code page, not the font's.
+- Units are counted against the 50,000-unit cap only after a reader has built them all, so a
+  hostile 4 MB RTF body of 1.39 million paragraphs took 23 seconds and 2.6 GB before it was refused
+  (QC's measurement; the MSG, EML and HTML readers share it, as before this change): CRL-273 stops
+  each reader as it passes the cap, as `tabular.py` does.
