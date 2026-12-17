@@ -54,8 +54,10 @@ cd engine && uv run corelata fake-openai   # synthetic model on 127.0.0.1:8000 f
 
 Tests that touch Postgres read `CORELATA_TEST_DATABASE_URL`
 (`postgresql://corelata:corelata@127.0.0.1:55433/postgres`; the make targets set it). A single
-file: `cd engine && CORELATA_TEST_DATABASE_URL=... uv run pytest tests/x.py --no-cov -q`. Do not run
-the full pytest and Vitest suites concurrently; both are timing-sensitive.
+file: `cd engine && CORELATA_TEST_DATABASE_URL=... uv run pytest tests/x.py --no-cov -q`. The engine
+suite runs in parallel with pytest-xdist (`-n auto`, one database per worker; `-n 0` runs it serially,
+CRL-238); a test that can't share the machine gets `@pytest.mark.xdist_group`. Do not run the full
+pytest and Vitest suites concurrently; both are timing-sensitive.
 
 ## Gates
 

@@ -47,6 +47,7 @@ dev = [
   "ruff>=0.7",
   "boto3>=1.36,<2",
   "moto[s3]>=5.0,<6",
+  "pytest-xdist>=3.6",
 ]
 
 [build-system]
