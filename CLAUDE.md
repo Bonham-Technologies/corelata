@@ -93,8 +93,9 @@ the full pytest and Vitest suites concurrently; both are timing-sensitive.
 - Anything the API serves is generated into `schema/openapi.json` and the web client together.
   Anything that walks the filesystem or parses on a request path runs in `asyncio.to_thread`.
 - The version lives in `engine/pyproject.toml`, `api/pyproject.toml`, `web/package.json`, both
-  `uv.lock` files, `engine/corelata/__init__.py`, `schema/openapi.json` and the "Run it" release
-  link's text in `site/public/index.html`, which `make site-check` holds to the engine version;
+  `uv.lock` files, `engine/corelata/__init__.py`, `schema/openapi.json` and, in
+  `site/public/index.html`, the "Run it" release link's text and the structured data's
+  `softwareVersion`, which `make site-check` holds to the engine version;
   bump, then `uv lock`, `uv sync` and `make schema`. A `v<version>` tag on main publishes the
   bundle.
 - Commit messages: conventional prefix (`feat:`, `fix:`, `docs:`, `chore:`), the Jira key in the
