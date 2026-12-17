@@ -1,8 +1,12 @@
 """Outlook .msg files built in code for the MSG ingestor's tests (CRL-164): a small compound file
 writer (MS-CFB version 3: 512-byte sectors, streams under 4,096 bytes in the mini stream) and the
-MS-OXMSG layout of a message's properties, so no binary fixture is checked in."""
+MS-OXMSG layout of a message's properties, so no binary fixture is checked in. It ships in the
+package so the app image's office smoke test can build a message too (CRL-258), as
+`corelata.testing.pdf` builds a PDF. `compress_rtf` writes an MS-OXRTFCP compressed RTF body and
+`wide_directory` a hostile file of many empty streams."""
 
 import struct
+import zlib
 
 SECTOR, MINI_SECTOR, CUTOFF = 512, 64, 4096
 FREE, END, FAT_SECTOR, NONE = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD, 0xFFFFFFFF
@@ -34,6 +38,8 @@ ATTACH_METHOD = 0x37050003
 ATTACH_MIME_TAG = 0x370E001F
 ATTACH_CONTENT_ID = 0x3712001F
 ATTACHMENT_HIDDEN = 0x7FFE000B
+ATTACH_DATA = 0x37010102
+RTF_COMPRESSED = 0x10090102
 
 _FIXED = {0x0003: "<i", 0x000B: "<H", 0x0040: "<q"}
 
@@ -54,20 +60,25 @@ def compound_file(tree: dict) -> bytes:
     """A compound file holding `tree`: a dict of names to bytes (a stream) or to a dict (a
     storage)."""
     entries: list[dict] = []
-
-    def add(name: str, node) -> int:
+    # In document order, as a recursive walk would add them, but in a loop: a test's chain of
+    # attached messages is nested deeper than Python's recursion limit.
+    pending: list[tuple[str, object, int | None]] = [("Root Entry", tree, None)]
+    kids: dict[int, list[int]] = {}
+    while pending:
+        name, node, parent = pending.pop()
         index = len(entries)
         entry = {"name": name, "left": NONE, "right": NONE, "child": NONE, "start": END, "size": 0}
         entries.append(entry)
+        if parent is not None:
+            kids[parent].append(index)
         if isinstance(node, dict):
             entry["type"], entry["data"] = 1, None
-            kids = [add(k, v) for k, v in node.items()]
-            entry["child"] = _siblings(entries, kids)
+            kids[index] = []
+            pending.extend((k, v, index) for k, v in reversed(node.items()))
         else:
             entry["type"], entry["data"] = 2, bytes(node)
-        return index
-
-    add("Root Entry", tree)
+    for index, children in kids.items():
+        entries[index]["child"] = _siblings(entries, children)
     entries[0]["type"] = 5
 
     mini, minifat = bytearray(), []
@@ -211,17 +222,121 @@ def _object(props: dict, header_size: int) -> dict:
     return tree
 
 
-def message(props: dict, attachments: list[dict] = (), *, extra: dict | None = None) -> bytes:
-    """An Outlook message: `props` by tag (a str for a Unicode string, bytes for a string8 or
-    binary value, an int for a fixed-size one); each attachment a dict of its own properties,
-    with an optional `embedded` dict of the attached item's."""
-    tree = _object(props, 32)
+def _attachments(tree: dict, attachments) -> None:
     for n, att in enumerate(attachments):
         att = dict(att)
         embedded = att.pop("embedded", None)
         storage = _object(att, 8)
         if embedded is not None:
-            storage["__substg1.0_3701000D"] = _object(embedded, 24)
+            embedded = dict(embedded)
+            inner = embedded.pop("attachments", ())
+            item = _object(embedded, 24)
+            _attachments(item, inner)
+            storage["__substg1.0_3701000D"] = item
         tree[f"__attach_version1.0_#{n:08X}"] = storage
+
+
+def message(props: dict, attachments: list[dict] = (), *, extra: dict | None = None) -> bytes:
+    """An Outlook message: `props` by tag (a str for a Unicode string, bytes for a string8 or
+    binary value, an int for a fixed-size one); each attachment a dict of its own properties,
+    with an optional `embedded` dict of the attached item's, which may hold `attachments` of its
+    own."""
+    tree = _object(props, 32)
+    _attachments(tree, attachments)
     tree.update(extra or {})
     return compound_file(tree)
+
+
+# MS-OXRTFCP 2.1.3.1.1: what the compressor's dictionary holds before the first byte.
+RTF_PREBUF = (
+    b"{\\rtf1\\ansi\\mac\\deff0\\deftab720{\\fonttbl;}{\\f0\\fnil \\froman \\fswiss "
+    b"\\fmodern \\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier"
+    b"{\\colortbl\\red0\\green0\\blue0\r\n\\par \\pard\\plain\\f0\\fs20\\b\\i\\u\\tab\\tx"
+)
+
+
+def rtf_crc(data: bytes) -> int:
+    """MS-OXRTFCP's CRC: CRC-32's table with no inversion before or after."""
+    return zlib.crc32(data, 0xFFFFFFFF) ^ 0xFFFFFFFF
+
+
+def compress_rtf(raw: bytes) -> bytes:
+    """`raw` as an LZFu compressed RTF stream (MS-OXRTFCP), greedily matched against what the
+    dictionary holds; a match never overlaps the bytes it writes."""
+    ring = bytearray(RTF_PREBUF.ljust(4096, b"\0"))
+    write, filled = len(RTF_PREBUF), len(RTF_PREBUF)
+    body = bytearray()
+    i, done = 0, False
+    while not done:
+        flags, group = 0, bytearray()
+        for bit in range(8):
+            if i >= len(raw):  # the end: a reference to where the next byte would be written
+                flags |= 1 << bit
+                group += struct.pack(">H", write << 4)
+                done = True
+                break
+            best = None
+            for length in range(min(17, len(raw) - i), 1, -1):
+                at = ring.find(raw[i : i + length], 0, filled)
+                while at >= 0 and (at <= write < at + length or write <= at < write + length):
+                    at = ring.find(raw[i : i + length], at + 1, filled)
+                if at >= 0:
+                    best = (at, length)
+                    break
+            taken = raw[i : i + best[1]] if best else raw[i : i + 1]
+            if best:
+                flags |= 1 << bit
+                group += struct.pack(">H", best[0] << 4 | (best[1] - 2))
+            else:
+                group += taken
+            for byte in taken:
+                ring[write] = byte
+                write = (write + 1) % 4096
+            filled = min(4096, filled + len(taken))
+            i += len(taken)
+        body += bytes([flags]) + group
+    return struct.pack("<II4sI", len(body) + 12, len(raw), b"LZFu", rtf_crc(bytes(body))) + body
+
+
+def wide_directory(streams: int) -> bytes:
+    """A compound file of 4,096-byte sectors whose root holds `streams` empty streams and nothing
+    else: a directory of `streams + 1` entries, every one of them reachable."""
+    sector = 4096
+    entries = [
+        {"name": "Root Entry", "type": 5, "child": NONE, "start": END, "size": 0},
+        *(
+            {"name": f"s{i:07d}", "type": 2, "child": NONE, "start": END, "size": 0}
+            for i in range(streams)
+        ),
+    ]
+    for entry in entries:
+        entry["left"] = entry["right"] = NONE
+    entries[0]["child"] = _siblings(entries, list(range(1, streams + 1)))
+    n_dir = _ceil(len(entries), sector // 128)
+    n_fat = _ceil(n_dir + _ceil(n_dir, sector // 4), sector // 4)
+    assert n_fat <= 109
+    fat = [FAT_SECTOR] * n_fat + [n_fat + i + 1 for i in range(n_dir - 1)] + [END]
+    fat += [FREE] * (n_fat * (sector // 4) - len(fat))
+    header = struct.pack(
+        "<8s16sHHHHH6sIIIIIIIII",
+        MAGIC,
+        b"\0" * 16,
+        0x3E,
+        4,
+        0xFFFE,
+        12,
+        6,
+        b"\0" * 6,
+        n_dir,
+        n_fat,
+        n_fat,
+        0,
+        CUTOFF,
+        END,
+        0,
+        END,
+        0,
+    )
+    header += struct.pack("<109I", *(list(range(n_fat)) + [FREE] * (109 - n_fat)))
+    directory = b"".join(_direntry(e) for e in entries).ljust(n_dir * sector, b"\0")
+    return header.ljust(sector, b"\0") + struct.pack(f"<{len(fat)}I", *fat) + directory

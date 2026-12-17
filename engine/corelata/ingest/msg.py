@@ -8,23 +8,32 @@ plain-text body. Attachments are named in one unit (`attachments`) and never rea
 Outlook item included; notices count the attached files and the inline pictures apart (CRL-182).
 The transport headers' `Date` and `From`, else the submit time and the sender's name and address,
 become the source's date and origin hints (CRL-96). An encrypted (S/MIME) or rights-protected
-(IRM) message is refused, and so is one whose text holds a PGP message."""
+(IRM) message is refused, and so is one whose text holds a PGP message.
+CRL-258: a message with neither body is read from its compressed RTF body (`ingest.msg_rtf`); a
+signed one (`IPM.Note.SMIME.MultipartSigned`, `IPM.Note.Secure.Sign`) with neither is read from
+its signed part, the multipart/signed MIME Outlook keeps as its one attachment, by the EML
+reader. A body or a signed part that cannot be read is named in a notice. The directory is read
+in a loop, never past an attached item's own streams, and a file whose directory holds more than
+`MAX_DIRECTORY_ENTRIES` entries is refused before any of them is loaded."""
 
 import codecs
 import email
 import hashlib
 import io
 import struct
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import olefile
 
+from corelata.ingest import msg_rtf
 from corelata.ingest.base import (
     MAX_UNPACKED_BYTES,
     IngestError,
     error_reason,
+    is_scene_break,
     make_blocks,
     plural,
     source_meta,
@@ -37,10 +46,13 @@ from corelata.ingest.eml import (
     _date,
     _is_armoured,
     _plain_items,
+    _Reader,
+    _Scope,
     _unshown,
     header,
 )
 from corelata.ingest.html import html_document
+from corelata.ingest.notices import kinds_notice
 from corelata.schema import BlockKind, NoticeCode, SourceDocument, SourceNotice
 
 Item = tuple[BlockKind, str, str | None]
@@ -50,6 +62,7 @@ _SUBJECT = 0x0037
 _MESSAGE_CLASS = 0x001A
 _BODY = 0x1000
 _BODY_HTML = 0x1013
+_RTF_COMPRESSED = 0x1009
 _TRANSPORT_HEADERS = 0x007D
 _CLIENT_SUBMIT_TIME = 0x0039
 _DELIVERY_TIME = 0x0E06
@@ -61,6 +74,7 @@ _ATTACH_LONG_FILENAME = 0x3707
 _ATTACH_FILENAME = 0x3704
 _DISPLAY_NAME = 0x3001
 _ATTACH_METHOD = 0x3705
+_ATTACH_DATA = 0x3701
 _ATTACH_MIME_TAG = 0x370E
 _ATTACH_CONTENT_ID = 0x3712
 _ATTACHMENT_HIDDEN = 0x7FFE
@@ -78,7 +92,10 @@ _ATTACHMENT_PREFIX = "__attach_version1.0_#"
 # A message Outlook cannot show without a key (S/MIME encrypted or opaque-signed; the older
 # Exchange security) or without the rights server (IRM): its class, or IRM's one attachment.
 _ENCRYPTED_CLASSES = ("ipm.note.smime", "ipm.note.secure")
-_SIGNED_CLASS = "ipm.note.smime.multipartsigned"  # clear-signed: the body is readable
+# Signed, not encrypted: S/MIME clear-signed, and the older Exchange security's signed class.
+_SIGNED_CLASSES = ("ipm.note.smime.multipartsigned", "ipm.note.secure.sign")
+_SIGNED_MIME = "multipart/signed"
+_SIGNED_NAME = "smime.p7m"
 _RIGHTS_CLASS = "ipm.note.rpmsg"
 _RIGHTS_ATTACHMENT = "message.rpmsg"
 
@@ -133,15 +150,84 @@ class _Reads:
         self.left -= entry.size
 
 
+# The most entries the directory may hold (CRL-258). olefile keeps an object of about 1.2 KB for
+# each entry it loads, so 1.5 million entries, which fit in the upload limit, would take about
+# 1.8 GB; this bounds them to about 120 MB, as `_Reads` bounds the streams. A real message holds
+# a few dozen entries for itself and each attachment, a few thousand with hundreds of attachments.
+MAX_DIRECTORY_ENTRIES = 100_000
+# How deep in the storages the directory is loaded: the message (0), an attachment (1), an
+# attached Outlook item (2) and the streams of each. The reader never reads deeper, so an
+# attached item's own attachments are not loaded, however deep a chain of them nests (CRL-258).
+_LOADED_DEPTH = 3
+
+
 class _Ole(olefile.OleFileIO):
     """olefile checks each stream's first sector against a list of every stream seen so far,
     while it reads the directory: quadratic in the entries, so a hostile file of small streams
     holds a worker for hours (1.5 million entries fit in the upload limit). Two entries sharing a
     chain cost nothing here, since each read is checked against the file's size and the shared
-    budget (`_Reads`)."""
+    budget (`_Reads`). The directory is loaded as olefile loads it, with its checks, but bounded
+    (`loaddirectory`)."""
 
     def _check_duplicate_stream(self, first_sect: int, minifat: bool = False) -> None:
         return None
+
+    def loaddirectory(self, sect: int) -> None:
+        """olefile's, but a directory of more than `MAX_DIRECTORY_ENTRIES` entries is refused
+        from the length of its sector chain, before any entry is loaded, and the tree of
+        storages is walked in a loop, to `_LOADED_DEPTH`: olefile walks it recursively, so a
+        chain of a few hundred attached messages, a file of a few hundred kilobytes, ran out of
+        stack at a depth that depends on the caller's."""
+        per_sector = self.sectorsize // 128
+        sectors, at = 0, sect
+        for _ in range(min(len(self.fat), MAX_DIRECTORY_ENTRIES // per_sector + 1)):
+            if at == olefile.ENDOFCHAIN or not 0 <= at < len(self.fat):
+                break
+            sectors += 1
+            at = self.fat[at]
+        if sectors * per_sector > MAX_DIRECTORY_ENTRIES:
+            raise OSError(f"its directory holds more than {MAX_DIRECTORY_ENTRIES:,} entries")
+        self.directory_fp = self._open(sect, force_FAT=True)
+        self.direntries = [None] * (self.directory_fp.size // 128)
+        self.root = self._load_direntry(0)
+        self._build_tree()
+
+    def _build_tree(self) -> None:
+        """olefile's `build_storage_tree` from the root, in a loop: each storage's children in
+        the order of their red-black tree, each entry once, then each child's own; a storage
+        deeper than `_LOADED_DEPTH` keeps no children."""
+        tasks: list[tuple[str, Any, Any, int]] = [("storage", self.root, None, 0)]
+        while tasks:
+            task, entry, child, depth = tasks.pop()
+            if task == "storage":
+                if entry.sid_child != olefile.NOSTREAM and depth < _LOADED_DEPTH:
+                    tasks.append(("sort", entry, None, depth))
+                    tasks.append(("kid", entry, entry.sid_child, depth))
+            elif task == "sort":
+                entry.kids.sort()
+            elif task == "append":
+                name = child.name.lower()
+                if name in entry.kids_dict:
+                    self._raise_defect(
+                        olefile.DEFECT_INCORRECT, "Duplicate filename in OLE storage"
+                    )
+                entry.kids.append(child)
+                entry.kids_dict[name] = child
+            elif child != olefile.NOSTREAM:  # "kid": the tree node `child` of storage `entry`
+                if not 0 <= child < len(self.direntries):
+                    self._raise_defect(olefile.DEFECT_INCORRECT, "OLE DirEntry index out of range")
+                    continue
+                kid = self._load_direntry(child)
+                if kid.used:
+                    self._raise_defect(
+                        olefile.DEFECT_INCORRECT, "OLE Entry referenced more than once"
+                    )
+                    continue
+                kid.used = True
+                tasks.append(("storage", kid, None, depth + 1))
+                tasks.append(("kid", entry, kid.sid_right, depth))
+                tasks.append(("append", entry, kid, depth))
+                tasks.append(("kid", entry, kid.sid_left, depth))
 
 
 class _Object:
@@ -243,17 +329,30 @@ def _html(msg: _Object) -> bytes | None:
     return raw
 
 
+# The parts that are not read and are not attached files, in the order a notice names them: an
+# inline picture (CRL-182), and (CRL-258) an RTF body or a signed part that could not be read,
+# and the pictures and other parts of a signed message that has been read.
+_PART_KINDS = (
+    ("inline picture", "inline pictures"),
+    ("RTF body", "RTF bodies"),
+    ("signed part", "signed parts"),
+    ("other part of the signed message", "other parts of the signed message"),
+)
+
+
 class _Attachments:
     """The message's attachments, named and never read: an attached file, an attached Outlook
     item, and an inline picture (hidden from the attachment list, or shown from the HTML body by
-    its content id), which counts as another part (CRL-182)."""
+    its content id), which counts as another part (CRL-182); a signed part that could not be
+    read, and the parts of one that was (CRL-258)."""
 
     def __init__(self) -> None:
         self.names: list[str] = []
         self.attached = 0
-        self.other = 0
+        self.parts: Counter[str] = Counter()
+        self.signed_notices: list[SourceNotice] = []
 
-    def add(self, att: _Object) -> None:
+    def add(self, att: _Object, *, signed: bool = False) -> None:
         name = (
             att.string(_ATTACH_LONG_FILENAME)
             or att.string(_ATTACH_FILENAME)
@@ -269,10 +368,22 @@ class _Attachments:
         inline = att.flag(_ATTACHMENT_HIDDEN) or (
             bool(att.string(_ATTACH_CONTENT_ID)) and mime.startswith("image/")
         )
-        if inline:
-            self.other += 1
+        if signed:
+            self.parts["signed part"] += 1
+        elif inline:
+            self.parts["inline picture"] += 1
         else:
             self.attached += 1
+
+    def signed(self, reader: _Reader) -> None:
+        """What the EML reader left unread of the signed part it read: its attached files, its
+        other parts, and its characters no charset could read (CRL-229)."""
+        self.names += reader.names
+        self.attached += reader.attached
+        self.parts["other part of the signed message"] += reader.other
+        self.signed_notices = [
+            n for n in reader.notices() if n.code == NoticeCode.UNREADABLE_CHARACTERS
+        ]
 
     def notices(self) -> list[SourceNotice]:
         out = []
@@ -285,16 +396,17 @@ class _Attachments:
                     text=f"{plural(self.attached, 'attachment')} {was} not read",
                 )
             )
-        if self.other:
-            was = "was" if self.other == 1 else "were"
-            out.append(
-                SourceNotice(
-                    code=NoticeCode.PARTS_NOT_READ,
-                    count=self.other,
-                    text=f"{plural(self.other, 'inline picture')} {was} not read",
-                )
+        found = [(n, one, many) for one, many in _PART_KINDS if (n := self.parts[one])]
+        if len(found) == 1:  # one kind: named alone, as "2 inline pictures were not read"
+            n, one, many = found[0]
+            was = "was" if n == 1 else "were"
+            text = f"{plural(n, one, many)} {was} not read"
+            out.append(SourceNotice(code=NoticeCode.PARTS_NOT_READ, count=n, text=text))
+        else:
+            out += kinds_notice(
+                NoticeCode.PARTS_NOT_READ, ("part", "parts"), _PART_KINDS, self.parts
             )
-        return out
+        return out + self.signed_notices
 
     def unit(self) -> Item | None:
         if not self.names:
@@ -307,15 +419,14 @@ class _Attachments:
         return (BlockKind.PARAGRAPH, text, "attachments")
 
 
-def _refuse_protected(msg: _Object, attachments: list[_Object], name: str) -> None:
-    cls = (msg.string(_MESSAGE_CLASS) or "").strip().lower()
+def _refuse_protected(cls: str, attachments: list[_Object], name: str) -> None:
     if cls.startswith(_RIGHTS_CLASS) or any(
         (a.string(_ATTACH_LONG_FILENAME) or a.string(_ATTACH_FILENAME) or "").strip().lower()
         == _RIGHTS_ATTACHMENT
         for a in attachments
     ):
         raise IngestError(f"{name} is rights-protected; remove the protection and retry")
-    if cls.startswith(_ENCRYPTED_CLASSES) and not cls.startswith(_SIGNED_CLASS):
+    if cls.startswith(_ENCRYPTED_CLASSES) and not cls.startswith(_SIGNED_CLASSES):
         raise IngestError(f"{name} is encrypted; decrypt it and retry")
 
 
@@ -345,6 +456,96 @@ def _body(msg: _Object, name: str) -> tuple[list[Item], set[int]]:
         hidden |= set(range(len(items), len(items) + len(extra)))
         items += extra
     return items, hidden
+
+
+def _rtf_body(msg: _Object, name: str) -> tuple[list[Item], set[int]] | None:
+    """The compressed RTF body's units and which of them are hidden (CRL-258): the HTML it
+    encapsulates, read as the HTML body is, or its paragraphs; none when there is no RTF body,
+    and None when there is one that cannot be read."""
+    raw = msg.binary(_RTF_COMPRESSED)
+    if raw is None:
+        return [], set()
+    try:
+        rtf = msg_rtf.read_rtf(msg_rtf.decompress(raw), _codec, msg.codepage)
+    except msg_rtf.RtfError:
+        return None
+    items: list[Item] = []
+    hidden: set[int] = set()
+    if rtf.html is not None:
+        if _is_armoured(rtf.html, True):
+            raise IngestError(f"{name} is encrypted; decrypt it and retry")
+        for n, b in enumerate(html_document(rtf.html.encode("utf-8"), name, "").blocks, 1):
+            if b.provenance.hidden:
+                hidden.add(len(items))
+            items.append((b.kind, b.text, f"para:{n}"))
+        return items, hidden
+    if _is_armoured("\n".join(text for text, _ in rtf.paragraphs), False):
+        raise IngestError(f"{name} is encrypted; decrypt it and retry")
+    for n, (text, is_hidden) in enumerate(rtf.paragraphs, 1):
+        if is_hidden:
+            hidden.add(len(items))
+        kind = BlockKind.BREAK if is_scene_break(text) else BlockKind.PARAGRAPH
+        items.append((kind, text, f"para:{n}"))
+    return items, hidden
+
+
+def _signed_part(attachments: list[_Object]) -> _Object | None:
+    """The attachment a signed message keeps its signed MIME in (MS-OXOSMIME): typed
+    multipart/signed, or named smime.p7m."""
+    for att in attachments:
+        mime = (att.string(_ATTACH_MIME_TAG) or "").strip().lower()
+        filename = att.string(_ATTACH_LONG_FILENAME) or att.string(_ATTACH_FILENAME) or ""
+        if mime == _SIGNED_MIME or filename.strip().lower() == _SIGNED_NAME:
+            return att
+    return None
+
+
+def _read_signed(att: _Object, path: Path) -> _Reader | None:
+    """The signed part read by the EML reader, as an .eml file of the same MIME would be: the
+    signed content as a mail client shows it, and its attached files (a signature sent as an
+    attachment among them) named; None when it is no multipart/signed MIME (an opaque
+    signature, or no data) or holds nothing to read."""
+    data = att.binary(_ATTACH_DATA)
+    if not data:
+        return None
+    mime = email.message_from_bytes(data, policy=_POLICY)
+    if mime.get_content_type() != _SIGNED_MIME or not mime.is_multipart():
+        return None
+    reader = _Reader(path)
+    reader.message(mime, _Scope("", 0))
+    reader.unnamed_attachments(mime)
+    return reader if reader.items or reader.names else None
+
+
+def _read_body(
+    msg: _Object, cls: str, attachments: list[_Object], path: Path, named: _Attachments
+) -> tuple[list[Item], set[int], list[str]]:
+    """The body's units and which of them are hidden, and what could not be read of it: the
+    HTML and plain-text bodies; else, for a signed message, its signed part (CRL-258); else the
+    compressed RTF body. Names the attachments in `named`, but not a signed part that was read,
+    whose own attachments are named in its place."""
+    items, hidden = _body(msg, path.name)
+    unread: list[str] = []
+    signed = reader = None
+    if not items and cls.startswith(_SIGNED_CLASSES):
+        signed = _signed_part(attachments)
+        reader = _read_signed(signed, path) if signed is not None else None
+        if reader is not None:
+            items, hidden = reader.items, reader.hidden
+            named.signed(reader)
+        elif signed is not None:
+            unread.append("its signed part")
+    for att in attachments:
+        if att is not signed or reader is None:
+            named.add(att, signed=att is signed)
+    if not items:
+        rtf = _rtf_body(msg, path.name)
+        if rtf is None:
+            named.parts["RTF body"] += 1
+            unread.append("its RTF body")
+        else:
+            items, hidden = rtf
+    return items, hidden, unread
 
 
 def _hints(msg: _Object) -> dict[str, str]:
@@ -390,24 +591,24 @@ class MsgIngestor:
                     for key, entry in sorted(msg.storages.items())
                     if key.startswith(_ATTACHMENT_PREFIX)
                 ]
-                _refuse_protected(msg, attachments, path.name)
+                cls = (msg.string(_MESSAGE_CLASS) or "").strip().lower()
+                _refuse_protected(cls, attachments, path.name)
                 items: list[Item] = []
                 subject = (msg.string(_SUBJECT) or "").strip()
                 if subject:
                     items.append((BlockKind.HEADING, subject, "subject"))
-                body, body_hidden = _body(msg, path.name)
+                named = _Attachments()
+                body, body_hidden, unread = _read_body(msg, cls, attachments, path, named)
                 hidden = {i + len(items) for i in body_hidden}
                 items += body
-                named = _Attachments()
-                for att in attachments:
-                    named.add(att)
                 meta = _hints(msg)
         except OSError as e:  # olefile's own errors (OleFileError) are OSErrors
             raise IngestError(f"{path.name} is not a readable MSG file ({error_reason(e)})") from e
         except RecursionError as e:
             raise IngestError(f"{path.name} is nested too deeply to read") from e
         if not items:  # names of files it does not read are no source's text
-            raise IngestError(f"{path.name} contains no usable text")
+            reason = f": {' and '.join(unread)} could not be read" if unread else ""
+            raise IngestError(f"{path.name} contains no usable text{reason}")
         unit = named.unit()
         if unit is not None:
             items.append(unit)
