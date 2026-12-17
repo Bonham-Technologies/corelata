@@ -372,8 +372,14 @@ function checkSearchCopy() {
 }
 
 // The home page's structured data (CRL-98): one JSON-LD block naming the publisher and the product.
+// The product node carries what Google's software rich results read (CRL-201): a free offer, the
+// engine version, the latest release to download, the Open Graph card as its image and the
+// repository as sameAs; the publisher's logo is the parent site's square 192 px icon, not its
+// 1200x630 social card.
 const ORG_URL = "https://bonham.tech/";
+const ORG_LOGO = "https://bonham.tech/icon-192.png";
 const APACHE = "https://www.apache.org/licenses/LICENSE-2.0";
+const APP_IMAGE = `${ORIGIN}/og.png`;
 
 function checkJsonLd() {
   const where = "index.html JSON-LD";
@@ -403,7 +409,8 @@ function checkJsonLd() {
   const org = orgs[0];
   if (!filled(org.name)) fail(where, "Organization has no name");
   if (org.url !== ORG_URL) fail(where, `Organization url is ${org.url}, not ${ORG_URL}`);
-  if (!isUrl(org.logo)) fail(where, "Organization has no https logo");
+  if (org.logo !== ORG_LOGO)
+    fail(where, `Organization logo is ${org.logo}, not the square ${ORG_LOGO}`);
 
   const apps = ofType("SoftwareApplication");
   if (apps.length !== 1) return fail(where, `${apps.length} SoftwareApplication nodes, not 1`);
@@ -419,16 +426,29 @@ function checkJsonLd() {
   const named = org["@id"] && publisher["@id"] === org["@id"];
   if (!named && publisher.url !== ORG_URL)
     fail(where, "SoftwareApplication publisher is not the Organization");
-  if (app.offers !== undefined) {
-    const offers = Array.isArray(app.offers) ? app.offers : [app.offers];
-    const valid = (o) =>
-      o?.["@type"] === "Offer" &&
-      o.price !== undefined &&
-      o.price !== null &&
-      filled(o.priceCurrency);
-    if (offers.length === 0 || !offers.every(valid))
-      fail(where, "SoftwareApplication offers is not an Offer with a price and a currency");
-  }
+  const offers = app.offers === undefined ? [] : [app.offers].flat();
+  const free = (o) =>
+    o?.["@type"] === "Offer" && String(o.price) === "0" && o.priceCurrency === "USD";
+  if (offers.length === 0 || !offers.every(free))
+    fail(
+      where,
+      'SoftwareApplication offers is not an Offer with price "0" and priceCurrency "USD"',
+    );
+  const version = engineVersion();
+  if (version && app.softwareVersion !== version)
+    fail(
+      where,
+      `SoftwareApplication softwareVersion is ${app.softwareVersion}, not the engine's ${version}`,
+    );
+  if (app.downloadUrl !== RELEASE_URL)
+    fail(where, `SoftwareApplication downloadUrl is ${app.downloadUrl}, not ${RELEASE_URL}`);
+  if (app.image !== APP_IMAGE)
+    fail(where, `SoftwareApplication image is ${app.image}, not ${APP_IMAGE}`);
+  else if (!existsSync(join(ROOT, new URL(APP_IMAGE).pathname)))
+    fail(where, `SoftwareApplication image ${APP_IMAGE} is not a file under site/public`);
+  const sameAs = app.sameAs === undefined ? [] : [app.sameAs].flat();
+  if (!sameAs.some((url) => url === REPO_URL))
+    fail(where, `SoftwareApplication sameAs does not name ${REPO_URL}`);
   log(`ok   JSON-LD: ${org.name}; ${app.name}`);
 }
 
@@ -498,13 +518,17 @@ function checkFormats() {
 const RELEASE_URL = `${REPO_URL}/releases/latest`;
 const ENGINE_INIT = join(HERE, "..", "engine", "corelata", "__init__.py");
 
+function engineVersion() {
+  const version = readFileSync(ENGINE_INIT, "utf-8").match(/^__version__ = "(.*)"$/m)?.[1];
+  if (!version)
+    fail("check.mjs", 'could not read __version__ = "…" in engine/corelata/__init__.py');
+  return version;
+}
+
 function checkReleaseLink() {
   const where = "index.html";
-  const version = readFileSync(ENGINE_INIT, "utf-8").match(/^__version__ = "(.*)"$/m)?.[1];
-  if (!version) {
-    fail("check.mjs", 'could not read __version__ = "…" in engine/corelata/__init__.py');
-    return;
-  }
+  const version = engineVersion();
+  if (!version) return;
   const html = readFileSync(join(ROOT, where), "utf-8");
   const links = [...html.matchAll(/<a\b[^>]*\shref="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g)]
     .filter((m) => decode(m[1]).replace(/\/$/, "") === RELEASE_URL)

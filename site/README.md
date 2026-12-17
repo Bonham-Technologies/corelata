@@ -29,7 +29,8 @@ names the owner for `site/`.
 The repository went public on 2026-11-18 (CRL-80). The Licence section links it, and the only
 GitHub links the check allows are the repository (`REPO_URL` in `check.mjs`) and, on the home page
 only, its latest release (`RELEASE_URL`, CRL-196), which the "Run it" section links; the check holds
-that link's text to the engine version in `engine/corelata/__init__.py`.
+that link's text, and the structured data's `softwareVersion` (CRL-201), to the engine version in
+`engine/corelata/__init__.py`.
 
 ## Design
 
