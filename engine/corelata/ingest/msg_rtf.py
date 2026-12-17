@@ -1,0 +1,346 @@
+"""An Outlook message's compressed RTF body (`PR_RTF_COMPRESSED`, CRL-258), read when the message
+has neither a plain-text nor an HTML body. The stream is decompressed as MS-OXRTFCP says (LZFu,
+its CRC checked, or MELA, stored as is), to at most `MAX_RTF_BYTES`. RTF that encapsulates HTML
+(`\\fromhtml1`, MS-OXRTFEX) gives back that HTML, for the HTML reader to read with its hidden
+text marked; any other RTF (`\\fromtext`, or RTF written as RTF) gives its paragraphs, read
+conservatively: text in RTF-only destinations (the font and colour tables, pictures, objects,
+headers, footers, footnotes, field instructions, and any `\\*` destination it does not know) is
+left out, hidden text (`\\v`, or a font size of zero) is kept apart and marked hidden, and the
+characters are decoded in the RTF's own code page (`\\ansicpg`) or the message's. Nothing here
+recurses: groups are a stack, at most `MAX_GROUP_DEPTH` deep."""
+
+import re
+import struct
+import zlib
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+# The most bytes a body decompresses to. LZFu writes at most 17 bytes for every 2 it reads, so
+# the output is also bounded by 8.5 times the compressed stream, itself bounded by the reader's
+# stream budget; this bounds the time the pure-Python decompressor and tokenizer take on a
+# hostile file to a few seconds (the units read from it then cost what any reader's do).
+MAX_RTF_BYTES = 4 * 1024 * 1024
+# The deepest groups nest: Word nests a few dozen deep; each level costs a saved state.
+MAX_GROUP_DEPTH = 512
+
+# MS-OXRTFCP 2.1.3.1.1: what the dictionary holds before the first byte is decompressed.
+_PREBUF = (
+    b"{\\rtf1\\ansi\\mac\\deff0\\deftab720{\\fonttbl;}{\\f0\\fnil \\froman \\fswiss "
+    b"\\fmodern \\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier"
+    b"{\\colortbl\\red0\\green0\\blue0\r\n\\par \\pard\\plain\\f0\\fs20\\b\\i\\u\\tab\\tx"
+)
+_LZFU, _MELA = b"LZFu", b"MELA"
+
+
+class RtfError(ValueError):
+    """The body cannot be read; the message says why."""
+
+
+def decompress(data: bytes, limit: int = MAX_RTF_BYTES) -> bytes:
+    """The RTF an MS-OXRTFCP stream holds. Refused: a header that is cut off, a compression type
+    it does not know, a body that does not match its CRC, and one that says it holds more than
+    `limit` bytes; the output is never longer than its header says."""
+    if len(data) < 16:
+        raise RtfError("its header is cut off")
+    comp_size, raw_size, kind, crc = struct.unpack_from("<II4sI", data)
+    if raw_size > limit:
+        raise RtfError(f"it decompresses to more than {limit // (1024 * 1024)} MB")
+    if kind == _MELA:  # stored uncompressed
+        body = data[16 : 16 + raw_size]
+        if len(body) < raw_size:
+            raise RtfError("it is cut off")
+        return body
+    if kind != _LZFU:
+        raise RtfError("its compression is of a kind Outlook does not write")
+    body = data[16 : 4 + comp_size]
+    if comp_size < 12 or len(body) != comp_size - 12:
+        raise RtfError("it is cut off")
+    if zlib.crc32(body, 0xFFFFFFFF) ^ 0xFFFFFFFF != crc:  # no inversion before or after
+        raise RtfError("it does not match its checksum")
+    ring = bytearray(_PREBUF.ljust(4096, b"\0"))
+    write = len(_PREBUF)
+    out = bytearray()
+    at, end = 0, len(body)
+    while at < end and len(out) < raw_size:
+        flags = body[at]
+        at += 1
+        if not flags and at + 8 <= end and len(out) + 8 <= raw_size:  # eight literal bytes
+            chunk = body[at : at + 8]
+            at += 8
+            out += chunk
+            write = _put(ring, write, chunk)
+            continue
+        for bit in range(8):
+            if at >= end or len(out) >= raw_size:
+                break
+            if not flags >> bit & 1:  # a literal byte
+                chunk = body[at : at + 1]
+                at += 1
+            else:  # a reference to what the dictionary holds
+                if at + 1 >= end:
+                    raise RtfError("it is cut off")
+                ref = body[at] << 8 | body[at + 1]
+                at += 2
+                offset, length = ref >> 4, min((ref & 0xF) + 2, raw_size - len(out))
+                if offset == write:  # the end of the stream
+                    return bytes(out)
+                chunk = _copied(ring, offset, write, length)
+            out += chunk
+            write = _put(ring, write, chunk)
+    return bytes(out)
+
+
+def _put(ring: bytearray, write: int, chunk: bytes) -> int:
+    """Write `chunk` into the dictionary at `write`, wrapping at its end; gives the next."""
+    first = min(len(chunk), 4096 - write)
+    ring[write : write + first] = chunk[:first]
+    ring[: len(chunk) - first] = chunk[first:]
+    return (write + len(chunk)) & 0xFFF
+
+
+def _copied(ring: bytearray, offset: int, write: int, length: int) -> bytes:
+    """The `length` bytes a reference to `offset` copies: a slice when it neither wraps nor
+    reads what the copy itself writes, else byte by byte as MS-OXRTFCP copies them."""
+    dest_end = write + length
+    overlaps = (write < offset + length and offset < dest_end) or offset < dest_end - 4096
+    if offset + length <= 4096 and not overlaps:
+        return bytes(ring[offset : offset + length])
+    copied = bytearray()
+    for _ in range(length):
+        copied.append(ring[offset])
+        ring[write] = ring[offset]
+        offset = (offset + 1) & 0xFFF
+        write = (write + 1) & 0xFFF
+    return bytes(copied)
+
+
+# A control word and its parameter, a hex byte, a control symbol, a brace, a line end (which
+# RTF ignores, so it neither ends a `\*` nor counts as a character a `\uN` skips), or a run
+# of text.
+_TOKEN = re.compile(
+    rb"\\([a-zA-Z]{1,32})(-?[0-9]{1,10})? ?|\\'([0-9a-fA-F]{2})|\\(.)|([{}])|([\r\n]+)"
+    rb"|([^\\{}\r\n]+)|\\",
+    re.DOTALL,
+)
+
+# Destinations whose text is RTF's own, or a part this reader does not read.
+_SKIPPED = frozenset(
+    b"fonttbl colortbl stylesheet info pict object objdata themedata colorschememapping "
+    b"datastore latentstyles listtable listoverridetable rsidtbl generator xmlnstbl mmathPr "
+    b"pgdsctbl filetbl revtbl fldinst header headerl headerr headerf footer footerl footerr "
+    b"footerf footnote annotation atnid atnauthor bkmkstart bkmkend shpinst shppict "
+    b"nonshppict private mhtmltag xe tc ftnsep ftnsepc aftnsep aftnsepc ftncn aftncn listtext "
+    b"pntext nonesttables shprslt".split()
+)
+# Control words that end a paragraph (a table's cells and rows each give one), and those that
+# stand for a character.
+_BREAKS = frozenset(b"par sect page cell row nestcell nestrow".split())
+_CHARACTERS = {
+    b"line": "\n",
+    b"tab": "\t",
+    b"emdash": "\u2014",
+    b"endash": "\u2013",
+    b"emspace": "\u2003",
+    b"enspace": "\u2002",
+    b"qmspace": "\u2005",
+    b"bullet": "\u2022",
+    b"lquote": "\u2018",
+    b"rquote": "\u2019",
+    b"ldblquote": "\u201c",
+    b"rdblquote": "\u201d",
+}
+_SYMBOLS = {b"~": "\u00a0", b"_": "\u2011", b"-": "", b"{": "{", b"}": "}", b"\\": "\\"}
+
+
+@dataclass
+class _State:
+    """A group's state, which its inner groups inherit and its end restores."""
+
+    skip: bool = False  # in a destination whose text is not read
+    hidden: bool = False  # `\v`
+    no_size: bool = False  # `\fs0`
+    uc: int = 1  # how many characters follow a `\uN` for readers that do not know it
+    rtf_only: bool = False  # `\htmlrtf`: RTF the HTML did not hold
+    tag: bool = False  # in an `\*\htmltag` destination: the HTML's own markup
+
+    def copy(self) -> "_State":
+        return _State(self.skip, self.hidden, self.no_size, self.uc, self.rtf_only, self.tag)
+
+
+@dataclass
+class RtfBody:
+    """What the RTF holds: the HTML it encapsulates, or its paragraphs, each with whether it is
+    hidden."""
+
+    html: str | None = None
+    paragraphs: list[tuple[str, bool]] = field(default_factory=list)
+
+
+class _Reader:
+    def __init__(self, codec_for: Callable[[int | None], str], codepage: int | None) -> None:
+        self.codec_for = codec_for
+        self.codec = codec_for(codepage)
+        self.html = False
+        self.chunks: list[str] = []  # the HTML, or the open paragraph's text
+        self.chunk_hidden: list[bool] = []
+        self.paragraphs: list[tuple[str, bool]] = []
+        self.pending = bytearray()  # text bytes not yet decoded, all in one state
+        self.pending_hidden = False
+
+    def shown(self, state: _State) -> bool:
+        if state.skip:
+            return False
+        return state.tag or not (self.html and state.rtf_only)
+
+    def text(self, state: _State, raw: bytes) -> None:
+        if not self.shown(state) or not raw:
+            return
+        hidden = state.hidden or state.no_size
+        if self.pending and hidden != self.pending_hidden:
+            self.flush()
+        self.pending += raw
+        self.pending_hidden = hidden
+
+    def char(self, state: _State, text: str) -> None:
+        if not self.shown(state):
+            return
+        self.flush()
+        self.chunks.append(text)
+        self.chunk_hidden.append(state.hidden or state.no_size)
+
+    def flush(self) -> None:
+        if self.pending:
+            self.chunks.append(self.pending.decode(self.codec, errors="replace"))
+            self.chunk_hidden.append(self.pending_hidden)
+            self.pending.clear()
+
+    def paragraph(self, state: _State) -> None:
+        if self.html:
+            self.char(state, "\r\n")
+            return
+        if not self.shown(state):
+            return
+        self.flush()
+        if not self.chunks:  # an empty paragraph: nothing to join
+            return
+        for hidden in (False, True):
+            text = "".join(
+                c for c, h in zip(self.chunks, self.chunk_hidden, strict=True) if h == hidden
+            )
+            text = " ".join(_whole(text).replace("\x00", "").split())
+            if text:
+                self.paragraphs.append((text, hidden))
+        self.chunks.clear()
+        self.chunk_hidden.clear()
+
+    def blank(self) -> bool:
+        """No text has been read yet."""
+        return not (self.pending or self.chunks or self.paragraphs)
+
+    def to_html(self) -> None:
+        """`\\fromhtml1`, in a header that held no text: what follows is the HTML."""
+        self.html = True
+
+
+def _whole(text: str) -> str:
+    """Text with each `\\uN` pair of surrogates joined into its character, and a lone one
+    replaced."""
+    return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+def read_rtf(rtf: bytes, codec_for: Callable[[int | None], str], codepage: int | None) -> RtfBody:
+    """The HTML an RTF body encapsulates, or its paragraphs. `codec_for` names the codec of a
+    Windows code page; `codepage` is the message's, for RTF that names none."""
+    reader = _Reader(codec_for, codepage)
+    state = _State()
+    stack: list[_State] = []
+    star = False  # the last token was `\*`: an unknown destination after it is skipped
+    skip_chars = 0  # characters still to skip after a `\uN`
+    pos, end = 0, len(rtf)
+    while pos < end:
+        token = _TOKEN.match(rtf, pos)
+        assert token is not None  # every byte starts one of the alternatives
+        pos = token.end()
+        word, param, hexbyte, symbol, brace, line_end, run = token.groups()
+        if line_end is not None:
+            continue
+        if hexbyte is not None or run is not None:
+            raw = bytes.fromhex(hexbyte.decode()) if hexbyte is not None else run
+            if skip_chars:
+                taken = min(skip_chars, len(raw)) if run is not None else 1
+                raw, skip_chars = raw[taken:], skip_chars - taken
+            reader.text(state, raw)
+            star = False
+            continue
+        skip_chars = 0
+        if brace == b"{":
+            if len(stack) >= MAX_GROUP_DEPTH:
+                raise RtfError(f"its groups nest more than {MAX_GROUP_DEPTH} deep")
+            stack.append(state)
+            state = state.copy()
+        elif brace == b"}":
+            reader.flush()
+            if stack:
+                state = stack.pop()
+        elif symbol is not None:
+            if symbol == b"*":
+                star = True
+                continue
+            if symbol in (b"\r", b"\n"):
+                reader.paragraph(state)
+            elif symbol in _SYMBOLS:
+                reader.char(state, _SYMBOLS[symbol])
+        elif word is not None:
+            value = None if param is None else int(param)
+            if star and not (word == b"htmltag" and reader.html):
+                state.skip = True
+            star = False
+            pos = _word(reader, state, word, value, rtf, pos, len(stack))
+            if word == b"u" and value is not None:
+                skip_chars = state.uc
+        star = False
+    reader.flush()
+    if reader.html:
+        return RtfBody(html=_whole("".join(reader.chunks)))
+    reader.paragraph(_State())
+    return RtfBody(paragraphs=reader.paragraphs)
+
+
+def _word(
+    reader: _Reader, state: _State, word: bytes, value: int | None, rtf: bytes, pos: int, depth: int
+) -> int:
+    """Apply one control word at group depth `depth`; gives where reading goes on (after
+    `\\binN`'s data)."""
+    if word in _SKIPPED:
+        state.skip = True
+    elif word == b"bin":
+        return pos + max(value or 0, 0)
+    elif word == b"htmltag":
+        state.tag = True
+    elif word == b"fromhtml":
+        # Honoured only in the header (MS-OXRTFEX): in the document's own group, outside any
+        # skipped destination, before any text. Anywhere else it would stop `\v` text being
+        # marked hidden, or drop the text before it.
+        if value == 1 and depth == 1 and not state.skip and not reader.html and reader.blank():
+            reader.to_html()
+    elif word == b"ansicpg" and value is not None:
+        reader.flush()
+        reader.codec = reader.codec_for(value)
+    elif word == b"htmlrtf":
+        reader.flush()
+        state.rtf_only = value != 0
+    elif word == b"v":
+        state.hidden = value != 0
+    elif word == b"fs":
+        state.no_size = value == 0
+    elif word == b"plain":
+        state.hidden = state.no_size = False
+    elif word == b"uc" and value is not None:
+        state.uc = max(value, 0)
+    elif word == b"u" and value is not None:
+        reader.char(state, chr(value % 65536))  # the caller skips the `\uc` characters after it
+    elif word in _BREAKS:
+        reader.paragraph(state)
+    elif word in _CHARACTERS:
+        reader.char(state, _CHARACTERS[word])
+    return pos

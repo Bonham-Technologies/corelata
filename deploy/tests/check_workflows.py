@@ -35,6 +35,9 @@
 - No test script under deploy/tests that sets `pipefail` pipes into `grep -q`: grep stops reading
   at its first match, the writer can then die of SIGPIPE, and pipefail turns that match into a
   failure on long output. Such a check greps a file or a here-string instead (CRL-257).
+- Every syft run, in the workflows, the Makefile and the deploy scripts, turns off syft's update
+  check (`SYFT_CHECK_FOR_APP_UPDATE=false`), so the bundle never calls out from a sealed network
+  and CI logs carry no update notice (CRL-259).
 
 Reads the workflow files as text, so it needs nothing beyond Python's standard library."""
 
@@ -64,6 +67,23 @@ HOSTED_NAMED = (
 )
 VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
 SYFT_PIN = re.compile(r"^anchore/syft:v(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}$")
+# A command that runs syft: the binary's scan (or older packages) subcommand or a bare scan of a
+# source scheme, its image by tag, digest or no tag (not a github.com/anchore/syft URL), the
+# SYFT_IMAGE variable in shell or Make form, anchore/sbom-action, or bundle.sh's syft command
+# array (CRL-259).
+SYFT_RUN = re.compile(
+    r'\bsyft"?\s+(?:scan|packages|attest\b|'
+    r"(?:dir|file|registry|docker|podman|docker-archive|oci-archive|oci-dir|singularity):)"
+    r"|\$[{(]?SYFT_IMAGE\b|anchore/syft(?=[:@\s\"']|$)|anchore/sbom-action@|\$\{syft\[@\]\}"
+)
+# The image's own assignment, in shell or Make form, which runs nothing.
+SYFT_IMAGE_ASSIGN = re.compile(r"""\s*(?:export\s+)?SYFT_IMAGE\s*[:?+]?=\s*["']?[^\s"']+["']?\s*$""")
+SYFT_NO_UPDATE = "SYFT_CHECK_FOR_APP_UPDATE"
+SYFT_NO_UPDATE_ENV = re.compile(r"""^\s+SYFT_CHECK_FOR_APP_UPDATE:\s*["']?false["']?\s*$""")
+SYFT_NO_UPDATE_SHELL = re.compile(
+    r"""(?:^|\s)(?:-e\s+|--env[ =])?["']?SYFT_CHECK_FOR_APP_UPDATE=["']?false\b"""
+)
+SHELL_FILES = (MAKEFILE, *sorted(BUNDLE.parent.glob("*.sh")), *sorted(TEST_SCRIPTS.glob("*.sh")))
 # The release gate's query and its pick of the newest GitHub Actions ci-status run (CRL-191).
 CI_STATUS_QUERY = "check-runs?check_name=ci-status&app_id=15368&filter=all&per_page=100"
 CI_STATUS_PICK = (
@@ -174,6 +194,86 @@ def check_syft_pin(lines: list[str]) -> list[str]:
     return errors
 
 
+def step_lines(lines: list[str], at: int) -> list[str]:
+    """The lines of the workflow step that holds line `at`, from its `- ` line to the next step."""
+    start = at
+    while start > 0 and not lines[start].lstrip().startswith("- "):
+        start -= 1
+    dash = indent(lines[start])
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or indent(lines[end]) > dash):
+        end += 1
+    return lines[start:end]
+
+
+def check_syft_update_check_workflow(name: str, lines: list[str]) -> list[str]:
+    """Each workflow step that runs syft sets SYFT_CHECK_FOR_APP_UPDATE: "false" (CRL-259)."""
+    errors = []
+    for job, body in jobs(lines).items():
+        code = [re.sub(r"(^|\s)#.*", "", line) for line in body]
+        # job-level env: the lines of `env:` at the job's own key indent, before `steps:`
+        head = code[: next((i for i, line in enumerate(code) if re.match(r"\s{4}steps:", line)), 0)]
+        job_env = any(SYFT_NO_UPDATE_ENV.match(line) for line in head)
+        for i, line in enumerate(code):
+            if not SYFT_RUN.search(line) or re.match(r"\s+SYFT_\w+:", line):
+                continue
+            step = step_lines(code, i)
+            if not (job_env or any(SYFT_NO_UPDATE_ENV.match(s) for s in step)):
+                errors.append(
+                    f"{name}: job {job} runs syft without {SYFT_NO_UPDATE}: \"false\" in its env (CRL-259)"
+                )
+                break
+    return errors
+
+
+def joined_commands(lines: list[str]) -> list[tuple[int, str]]:
+    """Each shell command's first line number and its text, comments dropped, a line continued
+    with a trailing backslash or inside an open `( ... )` array joined to the next."""
+    out: list[tuple[int, str]] = []
+    current, start, depth = "", 0, 0
+    for number, raw in enumerate(lines, 1):
+        code = re.sub(r"(^|\s)#.*", "", raw)
+        if not current:
+            start = number
+        if re.match(r"\s*\w+=\(", current + code):
+            depth += code.count("(") - code.count(")")
+        if code.rstrip().endswith("\\") or depth > 0:
+            current += code.rstrip().rstrip("\\") + " "
+            continue
+        out.append((start, current + code))
+        current, depth = "", 0
+    if current:
+        out.append((start, current))
+    return out
+
+
+def check_syft_update_check_scripts(files: tuple[Path, ...] = SHELL_FILES) -> list[str]:
+    """Each syft run in the Makefile and the deploy scripts turns its update check off (CRL-259).
+
+    A command continued with a trailing backslash counts as one line. bundle.sh runs syft through
+    its `syft=(docker run ...)` array, so a run through "${syft[@]}" needs the setting there."""
+    errors = []
+    root = MAKEFILE.parent
+    for path in files:
+        commands = joined_commands(path.read_text().splitlines())
+        array = next((c for _, c in commands if re.match(r"\s*syft=\(", c)), "")
+        array_ok = bool(SYFT_NO_UPDATE_SHELL.search(array))
+        for number, line in commands:
+            if not SYFT_RUN.search(line) or SYFT_IMAGE_ASSIGN.match(line):
+                continue
+            if SYFT_NO_UPDATE_SHELL.search(line):
+                continue
+            if "${syft[@]}" in line and array_ok:
+                continue
+            if re.match(r"\s*syft=\(", line) and array_ok:
+                continue
+            errors.append(
+                f"{path.relative_to(root)}:{number} runs syft without "
+                f"{SYFT_NO_UPDATE}=false (CRL-259)"
+            )
+    return errors
+
+
 def check_release(lines: list[str]) -> list[str]:
     errors = []
     perms = "\n".join(top_level(lines, "permissions"))
@@ -273,6 +373,7 @@ def check(name: str) -> list[str]:
         code = re.sub(r"(^|\s)#.*", "", line)
         if "playwright install --with-deps" in code and not re.search(PLAYWRIGHT_RETRY, code):
             errors.append(f"{name}:{lineno}: playwright install --with-deps without the apt retry")
+    errors += check_syft_update_check_workflow(name, lines)
     if name == "release.yml":
         errors += check_release(lines)
         errors += check_release_docs(lines)
@@ -420,6 +521,7 @@ def check_script_pipes(scripts: list[Path]) -> list[str]:
 def main() -> None:
     errors = [e for name in CHECKED for e in check(name)]
     errors += check_script_pipes(sorted(TEST_SCRIPTS.glob("*.sh")))
+    errors += check_syft_update_check_scripts()
     for e in errors:
         print(f"check_workflows: {e}", file=sys.stderr)
     if errors:
