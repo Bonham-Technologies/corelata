@@ -115,9 +115,10 @@ def _copied(ring: bytearray, offset: int, write: int, length: int) -> bytes:
 
 
 # A control word and its parameter, a hex byte, a control symbol, a brace, a line end (which
-# RTF ignores), or a run of text.
+# RTF ignores, so it neither ends a `\*` nor counts as a character a `\uN` skips), or a run
+# of text.
 _TOKEN = re.compile(
-    rb"\\([a-zA-Z]{1,32})(-?[0-9]{1,10})? ?|\\'([0-9a-fA-F]{2})|\\(.)|([{}])|[\r\n]+"
+    rb"\\([a-zA-Z]{1,32})(-?[0-9]{1,10})? ?|\\'([0-9a-fA-F]{2})|\\(.)|([{}])|([\r\n]+)"
     rb"|([^\\{}\r\n]+)|\\",
     re.DOTALL,
 )
@@ -128,7 +129,7 @@ _SKIPPED = frozenset(
     b"datastore latentstyles listtable listoverridetable rsidtbl generator xmlnstbl mmathPr "
     b"pgdsctbl filetbl revtbl fldinst header headerl headerr headerf footer footerl footerr "
     b"footerf footnote annotation atnid atnauthor bkmkstart bkmkend shpinst shppict "
-    b"nonshppict private mhtmltag".split()
+    b"nonshppict private mhtmltag xe tc ftnsep ftnsepc aftnsep aftnsepc ftncn aftncn".split()
 )
 # Control words that end a paragraph (a table's cells and rows each give one), and those that
 # stand for a character.
@@ -219,6 +220,8 @@ class _Reader:
         if not self.shown(state):
             return
         self.flush()
+        if not self.chunks:  # an empty paragraph: nothing to join
+            return
         for hidden in (False, True):
             text = "".join(
                 c for c, h in zip(self.chunks, self.chunk_hidden, strict=True) if h == hidden
@@ -256,7 +259,9 @@ def read_rtf(rtf: bytes, codec_for: Callable[[int | None], str], codepage: int |
         token = _TOKEN.match(rtf, pos)
         assert token is not None  # every byte starts one of the alternatives
         pos = token.end()
-        word, param, hexbyte, symbol, brace, run = token.groups()
+        word, param, hexbyte, symbol, brace, line_end, run = token.groups()
+        if line_end is not None:
+            continue
         if hexbyte is not None or run is not None:
             raw = bytes.fromhex(hexbyte.decode()) if hexbyte is not None else run
             if skip_chars:

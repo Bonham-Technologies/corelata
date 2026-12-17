@@ -57,8 +57,9 @@ rewritten, and `.msg` leaves its "save it as" list, as it left `SAVE_AS`.
   text; `\htmlrtf` text, which only an RTF reader shows, and `\*\mhtmltag` copies are left out.
   Other RTF is read conservatively: the destinations that are RTF's own or not read elsewhere
   either (font, colour and style tables, document info, pictures, objects, headers, footers,
-  footnotes, annotations, field instructions, shapes, and any unknown `\*` destination) are left
-  out, `\binN` data skipped, each paragraph, table cell and row is a unit (`para:N`), whitespace is
+  footnotes, annotations, field instructions, shapes, index and table-of-contents entries, and
+  any unknown `\*` destination, a line end between `\*` and its word included) are left out,
+  `\binN` data skipped, each paragraph, table cell and row is a unit (`para:N`), whitespace is
   collapsed, and hidden text (`\v`, or `\fs0`, a zero font size, as HTML's `font-size:0`) is kept
   apart as a hidden unit after its paragraph. Colours are not compared, as HTML's stylesheets are
   not evaluated. Characters are decoded in the RTF's `\ansicpg`, else the message's code page;
