@@ -447,7 +447,7 @@ function checkJsonLd() {
   else if (!existsSync(join(ROOT, new URL(APP_IMAGE).pathname)))
     fail(where, `SoftwareApplication image ${APP_IMAGE} is not a file under site/public`);
   const sameAs = app.sameAs === undefined ? [] : [app.sameAs].flat();
-  if (!sameAs.includes(REPO_URL))
+  if (!sameAs.some((url) => url === REPO_URL))
     fail(where, `SoftwareApplication sameAs does not name ${REPO_URL}`);
   log(`ok   JSON-LD: ${org.name}; ${app.name}`);
 }
