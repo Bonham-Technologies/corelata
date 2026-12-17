@@ -67,12 +67,22 @@ HOSTED_NAMED = (
 )
 VERAPDF_PIN = r"^VERAPDF_IMAGE := verapdf/cli@sha256:[0-9a-f]{64}$"
 SYFT_PIN = re.compile(r"^anchore/syft:v(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}$")
-# A command that runs syft: the binary's scan (or older packages) subcommand, its image, or
-# bundle.sh's syft command array (CRL-259).
-SYFT_RUN = re.compile(r'\bsyft"?\s+(?:scan|packages)\b|\$\{?SYFT_IMAGE\b|anchore/syft[:@]|\$\{syft\[@\]\}')
+# A command that runs syft: the binary's scan (or older packages) subcommand or a bare scan of a
+# source scheme, its image by tag, digest or no tag (not a github.com/anchore/syft URL), the
+# SYFT_IMAGE variable in shell or Make form, anchore/sbom-action, or bundle.sh's syft command
+# array (CRL-259).
+SYFT_RUN = re.compile(
+    r'\bsyft"?\s+(?:scan|packages|attest\b|'
+    r"(?:dir|file|registry|docker|podman|docker-archive|oci-archive|oci-dir|singularity):)"
+    r"|\$[{(]?SYFT_IMAGE\b|anchore/syft(?=[:@\s\"']|$)|anchore/sbom-action@|\$\{syft\[@\]\}"
+)
+# The image's own assignment, in shell or Make form, which runs nothing.
+SYFT_IMAGE_ASSIGN = re.compile(r"""\s*(?:export\s+)?SYFT_IMAGE\s*[:?+]?=\s*["']?[^\s"']+["']?\s*$""")
 SYFT_NO_UPDATE = "SYFT_CHECK_FOR_APP_UPDATE"
 SYFT_NO_UPDATE_ENV = re.compile(r"""^\s+SYFT_CHECK_FOR_APP_UPDATE:\s*["']?false["']?\s*$""")
-SYFT_NO_UPDATE_SHELL = re.compile(r"(?:^|\s)(?:-e\s+|--env[ =])?SYFT_CHECK_FOR_APP_UPDATE=false\b")
+SYFT_NO_UPDATE_SHELL = re.compile(
+    r"""(?:^|\s)(?:-e\s+|--env[ =])?["']?SYFT_CHECK_FOR_APP_UPDATE=["']?false\b"""
+)
 SHELL_FILES = (MAKEFILE, *sorted(BUNDLE.parent.glob("*.sh")), *sorted(TEST_SCRIPTS.glob("*.sh")))
 # The release gate's query and its pick of the newest GitHub Actions ci-status run (CRL-191).
 CI_STATUS_QUERY = "check-runs?check_name=ci-status&app_id=15368&filter=all&per_page=100"
@@ -249,7 +259,7 @@ def check_syft_update_check_scripts(files: tuple[Path, ...] = SHELL_FILES) -> li
         array = next((c for _, c in commands if re.match(r"\s*syft=\(", c)), "")
         array_ok = bool(SYFT_NO_UPDATE_SHELL.search(array))
         for number, line in commands:
-            if not SYFT_RUN.search(line) or re.match(r"\s*SYFT_IMAGE=", line):
+            if not SYFT_RUN.search(line) or SYFT_IMAGE_ASSIGN.match(line):
                 continue
             if SYFT_NO_UPDATE_SHELL.search(line):
                 continue
