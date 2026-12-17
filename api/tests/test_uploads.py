@@ -101,11 +101,11 @@ async def test_the_limit_is_still_checked_before_the_name_and_nothing_is_stored(
         project = (await api.client.post("/api/projects", json={"name": "big"})).json()
         response = await api.client.post(
             f"/api/projects/{project['id']}/sources",
-            files={"file": ("big.png", b"x" * (CHUNK + 1), "image/png")},
+            files={"file": ("big.svg", b"x" * (CHUNK + 1), "image/svg+xml")},
         )
-        assert response.status_code == 413  # not the 422 a .png gets within the limit
+        assert response.status_code == 413  # not the 422 a .svg gets within the limit
         assert response.json() == {
-            "detail": "big.png is larger than the 1 MB upload limit (api.max_upload_mb)"
+            "detail": "big.svg is larger than the 1 MB upload limit (api.max_upload_mb)"
         }
         assert not list(api.storage_root.rglob("*"))
 

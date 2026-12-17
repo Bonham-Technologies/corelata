@@ -3,7 +3,7 @@
 import hashlib
 import re
 import zipfile
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
 from typing import Protocol
 
@@ -132,16 +132,24 @@ def make_blocks(
     source_path: str,
     items: list[tuple[BlockKind, str, str | None]],
     hidden: Collection[int] = (),
+    ocr: Mapping[int, float] | None = None,
 ) -> list[Block]:
     """`hidden`: the indexes of the items whose text the document hides from its reader
-    (CRL-137)."""
+    (CRL-137). `ocr`: the indexes of the items OCR read from a picture, with their confidence
+    (CRL-174)."""
+    ocr = ocr or {}
     return [
         Block(
             id=f"b{i + 1}",
             kind=kind,
             text=text,
             provenance=Provenance(
-                source_path=source_path, index=i, locator=locator, hidden=i in hidden
+                source_path=source_path,
+                index=i,
+                locator=locator,
+                hidden=i in hidden,
+                ocr=i in ocr,
+                ocr_confidence=ocr.get(i),
             ),
         )
         for i, (kind, text, locator) in enumerate(items)

@@ -258,6 +258,8 @@ def test_a_scanned_source_says_ocr_recovered_its_text_in_every_render():
         "a.txt — open-source report (sha256 abcdef01; text recovered by OCR (2 pages))"
     )
     assert source_line(entry, one_page).endswith("; text recovered by OCR (1 page))")
+    picture = SOURCES[0].model_copy(update={"provenance": {"ocr_pictures": ["image"]}})
+    assert source_line(entry, picture).endswith("; text recovered by OCR (1 picture))")  # CRL-174
     sources = [scanned, *SOURCES[1:]]
     note = "text recovered by OCR (2 pages)"
     assert note in render_markdown(make_report(), PACK, sources)

@@ -23,6 +23,9 @@ export const ACCEPTED = [
   ".pptx",
   ".eml",
   ".msg",
+  ".png",
+  ".jpg",
+  ".jpeg",
   ".vtt",
   ".srt",
 ];

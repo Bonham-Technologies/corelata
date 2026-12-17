@@ -1985,6 +1985,8 @@ export interface components {
             name: string;
             /** Ocr Pages */
             ocr_pages: number;
+            /** Ocr Pictures */
+            ocr_pictures: number;
             /** Reliability Tier */
             reliability_tier?: string | null;
             /** Sha256 */

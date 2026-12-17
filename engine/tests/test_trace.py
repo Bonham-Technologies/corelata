@@ -37,6 +37,7 @@ async def test_summarize_clean_run(run):
             "coglossa_run_id": None,
             "reliability_tier": None,
             "ocr_pages": 0,
+            "ocr_pictures": 0,
             "hidden_units": 0,
             "suspect_units": 0,
         }
@@ -191,6 +192,10 @@ async def test_summary_counts_the_pages_ocr_read(run):
     s = summarize(await run(source))
     assert s.sources[0].ocr_pages == 2
     assert "  src1 src1.txt (txt, 3 units, text recovered by OCR (2 pages))" in format_summary(s)
+    pictures = {"ocr_pictures": ["slide:1/image:1", "slide:3/image:2"]}  # CRL-174
+    s = summarize(await run(source.model_copy(update={"provenance": pictures})))
+    assert (s.sources[0].ocr_pages, s.sources[0].ocr_pictures) == (0, 2)
+    assert "3 units, text recovered by OCR (2 pictures))" in format_summary(s)
 
 
 HIDDEN_PAGE = (

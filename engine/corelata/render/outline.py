@@ -10,7 +10,7 @@ numbers of those units' sources (`refs`), which each renderer shows as a supersc
 from dataclasses import dataclass
 from typing import ClassVar
 
-from corelata.ingest.units import ocr_note, ocr_page_count
+from corelata.ingest.units import ocr_note, ocr_page_count, ocr_picture_count
 from corelata.schema import (
     ChangeKind,
     Finding,
@@ -109,8 +109,8 @@ def source_line(entry: SourceEntry, source: Source | None) -> str:
     extra = f"sha256 {source.sha256[:8]}" if source else "sha256 unknown"
     if source and source.kind is SourceKind.COGLOSSA_EXPORT:
         extra += f"; Coglossa run {source.provenance.get('coglossa_run_id', 'unknown')}"
-    if source and (pages := ocr_page_count(source)):
-        extra += f"; {ocr_note(pages)}"
+    if source and (ocr_page_count(source) or ocr_picture_count(source)):
+        extra += f"; {ocr_note(ocr_page_count(source), ocr_picture_count(source))}"
     details = [
         f"{label}: {value}"
         for label, value in (
