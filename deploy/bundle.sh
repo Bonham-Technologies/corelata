@@ -110,11 +110,12 @@ got=$(sha256 "$stage/wheels/$keel_file" | cut -d' ' -f1)
 
 echo "== SBOMs (CycloneDX)"
 # syft runs as the caller (so the SBOMs are theirs) and unpacks every layer into /tmp, which is
-# a disk-backed directory under --out, not a tmpfs (RAM).
+# a disk-backed directory under --out, not a tmpfs (RAM). Its update check stays off, so it never
+# calls out from a sealed network (CRL-259).
 scratch=$(mktemp -d "$out/.syft-tmp.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 syft=(docker run --rm --user "$(id -u):$(id -g)" -v "$scratch:/tmp" -e HOME=/tmp -e XDG_CACHE_HOME=/tmp
-  -v "$stage/sbom:/sbom")
+  -e SYFT_CHECK_FOR_APP_UPDATE=false -v "$stage/sbom:/sbom")
 # sbom NAME SOURCE MOUNT [SYFT-ARG...]: no -q, which would hide syft's errors; an empty file is an error too
 sbom() {
   local name=$1 source=$2 mount=$3
