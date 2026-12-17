@@ -26,6 +26,8 @@ export const ACCEPTED = [
   ".png",
   ".jpg",
   ".jpeg",
+  ".vtt",
+  ".srt",
 ];
 
 /** A file type Corelata does not read, and the one to save it as (CRL-185). The engine keeps the

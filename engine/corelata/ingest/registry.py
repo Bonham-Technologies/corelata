@@ -20,6 +20,7 @@ from corelata.ingest.ocr import OcrSettings
 from corelata.ingest.pdf import PdfIngestor
 from corelata.ingest.pptx import PptxIngestor
 from corelata.ingest.tabular import CsvIngestor, JsonIngestor, XlsxIngestor
+from corelata.ingest.transcript import SrtIngestor, VttIngestor
 from corelata.ingest.txt import TextIngestor
 from corelata.schema import BlockKind, SourceDocument
 from corelata.text import clean_text
@@ -41,7 +42,8 @@ def available_ingestors(
 ) -> list[Ingestor]:
     """`ocr`: the settings of `ingest.ocr: auto`, or None when it is off: it reads a PDF's scanned
     pages and the text in pictures (CRL-174). `max_units`:
-    `ingest.max_units_per_source`, which the tabular formats stop reading at (CRL-177)."""
+    `ingest.max_units_per_source`, which the tabular formats and transcripts stop reading at
+    (CRL-177)."""
     ingestors: list[Ingestor] = [
         TextIngestor(),
         MarkdownIngestor(),
@@ -56,6 +58,8 @@ def available_ingestors(
         MsgIngestor(),
         PngIngestor(ocr),
         JpegIngestor(ocr),
+        VttIngestor(max_units),
+        SrtIngestor(max_units),
     ]
     ingestors += [ep.load()() for ep in entry_points(group="corelata.ingestors")]
     return ingestors
