@@ -1007,17 +1007,10 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   A PGP message in any text the email reads, a forwarded message's or a second text part's as
   much as the body's, refuses the whole email, as an encrypted one is.
   The `Date` and `From` headers become the source's date and origin hints, as a DOCX file's
-  properties do.
-- **MSG** (an Outlook message): read by the EML rules from the body Outlook kept, the HTML body
-  first, then the plain-text one. A message with neither is read from its compressed RTF body (the
-  HTML Outlook wrapped in it, read as HTML, or the RTF's own paragraphs, `\v` hidden text kept
-  hidden), and a signed one with neither from its signed part. An RTF body or a signed part that
-  cannot be read is named in the upload's notices, and an encrypted or rights-protected message
-  is refused. Attachments, an attached Outlook item among them, are named and never read; a
-  file whose directory holds more than 100,000 entries is refused.
-- Any other file type is refused. An older Office file is refused with the format to save it as,
-  in the upload page and in the API's and CLI's message alike: `.xls` and `.xlsm` as `.xlsx`,
-  `.doc` and `.rtf` as `.docx`, and `.ppt` and `.pptm` as `.pptx`.
+  properties do. Outlook `.msg` files are not read: save the message as `.eml` first.
+- Any other file type is refused. An older Office or Outlook file is refused with the format to
+  save it as, in the upload page and in the API's and CLI's message alike: `.xls` and `.xlsm` as
+  `.xlsx`, `.doc` and `.rtf` as `.docx`, `.ppt` and `.pptm` as `.pptx`, and `.msg` as `.eml`.
 - A password-protected or encrypted file (an Office file with a password, an S/MIME or PGP
   message) is refused: remove the password, or decrypt it, and upload it again. So is a file with
   no text, such as a workbook of empty sheets.

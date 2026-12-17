@@ -4,7 +4,8 @@ Follow-up to CRL-164 (`engine/corelata/ingest/msg.py`). The directory is walked 
 bounded, signed messages and compressed RTF bodies are read, and the app image's office smoke test
 reads two messages. The ticket's six items are ruled below; the one left open is item 6. The
 operator guide's MSG paragraph, stale since CRL-164 ("Outlook `.msg` files are not read"), is
-rewritten, and `.msg` leaves its "save it as" list, as it left `SAVE_AS`.
+rewritten in a pull request of its own, because corelata.tech's docs are built from the guide and
+site text waits for the owner's merge.
 
 ## Rulings
 
