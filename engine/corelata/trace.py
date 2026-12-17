@@ -9,7 +9,7 @@ from typing import NamedTuple
 
 from pydantic import BaseModel, Field, ValidationError
 
-from corelata.ingest.units import ocr_note, ocr_page_count
+from corelata.ingest.units import ocr_note, ocr_page_count, ocr_picture_count
 from corelata.schema import (
     Claim,
     Finding,
@@ -53,6 +53,7 @@ class SourceSummary(BaseModel):
     # CRL-96: a Coglossa export's lowest span reliability tier (`schema.reliability_tier`)
     reliability_tier: str | None = None
     ocr_pages: int  # pages whose text OCR recovered from a scan (CRL-95); 0 for none
+    ocr_pictures: int  # pictures OCR read text in (CRL-174); 0 for none
     # CRL-137: units the document hides from its reader, kept here and sent to no model, and
     # units whose text reads as an instruction to an AI system (`meta.suspect`)
     hidden_units: int
@@ -288,6 +289,7 @@ def summarize(
                 coglossa_run_id=s.provenance.get("coglossa_run_id"),
                 reliability_tier=units[s.id].reliability_tier,
                 ocr_pages=ocr_page_count(s),
+                ocr_pictures=ocr_picture_count(s),
                 hidden_units=units[s.id].hidden,
                 suspect_units=units[s.id].suspect,
                 stated=s.stated,
@@ -475,7 +477,8 @@ def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
         extra = f", Coglossa run {src.coglossa_run_id}" if src.coglossa_run_id else ""
         extra += f", reliability tier {src.reliability_tier}" if src.reliability_tier else ""
         extra += ", digested" if src.digested else ""
-        extra += f", {ocr_note(src.ocr_pages)}" if src.ocr_pages else ""
+        ocr = ocr_note(src.ocr_pages, src.ocr_pictures)
+        extra += f", {ocr}" if src.ocr_pages or src.ocr_pictures else ""
         extra += f", {hidden_note(src.hidden_units)}" if src.hidden_units else ""
         extra += f", {suspect_note(src.suspect_units)}" if src.suspect_units else ""
         out.append(f"  {src.id} {src.name} ({src.format}, {src.units} units{extra})")

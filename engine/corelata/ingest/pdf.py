@@ -49,7 +49,8 @@ def _join_hyphenated(match: re.Match[str]) -> str:
     return before + after if after.islower() else match.group(0)
 
 
-def _clean(raw: str) -> str:
+def clean_text_box(raw: str) -> str:
+    """A text box's or OCR paragraph's text: hyphenated line breaks joined, whitespace collapsed."""
     text = _HYPHENATED.sub(_join_hyphenated, strip_nul(raw))
     return _WHITESPACE.sub(" ", text).strip()
 
@@ -70,7 +71,7 @@ def _page_content(page: Any) -> tuple[list[str], bool]:
     has_image = False
     for element in _walk(page):
         if isinstance(element, LTTextContainer):
-            text = _clean(element.get_text())
+            text = clean_text_box(element.get_text())
             if _kept(text):
                 texts.append(text)
         elif isinstance(element, LTImage):
@@ -146,6 +147,8 @@ class PdfIngestor:
         except OcrError as e:
             raise IngestError(f"{path.name}: text recognition failed on {e}") from e
         return {
-            number: [(text, p.confidence) for p in paragraphs if _kept(text := _clean(p.text))]
+            number: [
+                (text, p.confidence) for p in paragraphs if _kept(text := clean_text_box(p.text))
+            ]
             for number, paragraphs in found.items()
         }

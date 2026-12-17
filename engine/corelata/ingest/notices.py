@@ -310,7 +310,7 @@ _LEGACY_COMMENTS_CT = "application/vnd.openxmlformats-officedocument.presentatio
 _MODERN_COMMENTS_CT = "application/vnd.ms-powerpoint.comments+xml"
 
 
-def _shape_kind(e: Any) -> str | None:
+def shape_kind(e: Any) -> str | None:
     """The kind of object a shape-tree child is, or None for one ingest reads or that holds
     nothing. Classified by element: python-pptx's `shape_type` raises on some shapes."""
     if e.tag == _q("p:pic"):
@@ -329,7 +329,7 @@ def _tree_objects(tree: Any, counts: Counter[str]) -> None:
     for e in tree:
         if e.tag == _q("p:grpSp"):
             _tree_objects(e, counts)
-        elif (kind := _shape_kind(e)) is not None:
+        elif (kind := shape_kind(e)) is not None:
             counts[kind] += 1
 
 
@@ -358,10 +358,12 @@ def _pptx_comments(deck: Any) -> int:
     return total
 
 
-def pptx_notices(deck: Any) -> list[SourceNotice]:
+def pptx_notices(deck: Any, pictures_read: int = 0) -> list[SourceNotice]:
     """What of a PPTX (a python-pptx `Presentation`) ingest does not read (CRL-208). Speaker
-    notes are read (CRL-142), so they give none."""
+    notes are read (CRL-142), so they give none, and so are the `pictures_read` pictures OCR
+    read (CRL-174)."""
     objects = _guarded(lambda: _pptx_objects(deck))
+    objects["picture"] = max(0, objects["picture"] - pictures_read)
     comments = _guarded(lambda: Counter(comment=_pptx_comments(deck)))
     return [
         *kinds_notice(NoticeCode.OBJECTS_NOT_READ, ("object", "objects"), OBJECT_KINDS, objects),

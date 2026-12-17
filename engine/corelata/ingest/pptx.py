@@ -1,9 +1,11 @@
 """PPTX ingestion (CRL-142): one unit per text frame in each slide's reading order (titles as
 headings, each table cell a unit of its own, grouped shapes in place), located `slide:N`, then
-the slide's speaker notes, located `slide:N/notes`. The text of a slide hidden from the slide show
-and of a shape hidden on its slide is marked hidden (CRL-137): the trace keeps it and no model
-reads it. Pictures, charts, SmartArt, embedded objects, video, audio and comments are not read;
-the upload's notices report them (CRL-208, `ingest.notices`)."""
+the slide's speaker notes, located `slide:N/notes`. With `ingest.ocr: auto`, each paragraph OCR
+finds in a picture is a unit in the picture's place, located `slide:N/image:K` (its K-th picture)
+and marked as OCR text (CRL-174). The text of a slide hidden from the slide show and of a shape
+hidden on its slide is marked hidden (CRL-137): the trace keeps it and no model reads it. Pictures
+not read, charts, SmartArt, embedded objects, video, audio and comments are not read; the upload's
+notices report them (CRL-208, `ingest.notices`)."""
 
 import posixpath
 import zipfile
@@ -16,10 +18,10 @@ from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.shapes.group import GroupShape
 
 from corelata.ingest.base import IngestError, check_package, error_reason, file_sha256, make_blocks
-from corelata.ingest.notices import pptx_notices
+from corelata.ingest.image import Item, place_pictures, read_pictures
+from corelata.ingest.notices import pptx_notices, shape_kind
+from corelata.ingest.ocr import OcrSettings
 from corelata.schema import BlockKind, SourceDocument
-
-Item = tuple[BlockKind, str, str | None]
 
 # python-pptx parses every XML part of a deck (slides, layouts, masters, notes, charts and their
 # relationships) into memory when it opens it, and builds an object per shape as the slides are
@@ -54,13 +56,28 @@ def _is_hidden(shape: Any) -> bool:
     return any(v in ("1", "true") for v in _HIDDEN(shape._element))
 
 
-def _shape_items(shapes: Any, locator: str, hidden: bool = False) -> list[tuple[Item, bool]]:
-    """Each text frame's item and whether it is hidden: a hidden group hides what it holds."""
+def _blob(picture: Any) -> bytes | None:
+    """A picture's bytes; None for one linked from outside the deck."""
+    try:
+        return picture.image.blob
+    except Exception:  # python-pptx raises several unrelated types for a missing image
+        return None
+
+
+def _shape_items(
+    shapes: Any, locator: str, pictures: dict[str, bytes | None], hidden: bool = False
+) -> list[tuple[Item, bool]]:
+    """Each text frame's item and whether it is hidden: a hidden group hides what it holds. A
+    picture gives an item with no text located at it, and its bytes in `pictures` (CRL-174)."""
     items: list[tuple[Item, bool]] = []
     for shape in shapes:
         shape_hidden = hidden or _is_hidden(shape)
         if isinstance(shape, GroupShape):
-            items += _shape_items(shape.shapes, locator, shape_hidden)
+            items += _shape_items(shape.shapes, locator, pictures, shape_hidden)
+        elif shape_kind(shape._element) == "picture":
+            at = f"{locator}/image:{len(pictures) + 1}"
+            pictures[at] = _blob(shape)
+            items.append(((BlockKind.PARAGRAPH, "", at), shape_hidden))
         elif shape.has_table:
             for row in shape.table.rows:
                 for cell in row.cells:
@@ -126,6 +143,9 @@ class PptxIngestor:
     format = "pptx"
     extensions = (".pptx",)
 
+    def __init__(self, ocr: OcrSettings | None = None) -> None:
+        self.ocr = ocr  # None: ingest.ocr is off, and pictures are not read
+
     def ingest(self, path: Path) -> SourceDocument:
         check_package(path, "PPTX")
         _check_xml(path)
@@ -136,21 +156,26 @@ class PptxIngestor:
             raise IngestError(f"{path.name} is not a readable PPTX file ({reason})") from e
         items: list[Item] = []
         hidden: set[int] = set()
+        pictures: dict[str, bytes | None] = {}
         for number, slide in enumerate(deck.slides, start=1):
-            found = _shape_items(slide.shapes, f"slide:{number}")
+            on_slide: dict[str, bytes | None] = {}
+            found = _shape_items(slide.shapes, f"slide:{number}", on_slide)
+            pictures |= on_slide
             if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
                 notes = slide.notes_slide.notes_text_frame.text
                 found.append(((BlockKind.PARAGRAPH, notes, f"slide:{number}/notes"), False))
             slide_hidden = slide._element.get("show") in ("0", "false")
             for (kind, text, locator), shape_hidden in found:
-                if text.strip():
+                if text.strip() or locator in on_slide:  # a picture's item has no text
                     if slide_hidden or shape_hidden:
                         hidden.add(len(items))
                     items.append((kind, text.strip(), locator))
+        read = read_pictures(path.name, list(pictures.items()), self.ocr)
+        items, hidden, ocr = place_pictures(items, hidden, read)
         return SourceDocument(
             source_path=str(path),
             format=self.format,
             sha256=file_sha256(path),
-            blocks=make_blocks(str(path), items, hidden),
-            notices=pptx_notices(deck),
+            blocks=make_blocks(str(path), items, hidden, ocr),
+            notices=pptx_notices(deck, len(read)),
         )

@@ -456,8 +456,8 @@ def test_unknown_and_malformed_ids(setup, capsys):
 
 def test_unsupported_input_and_missing_file(setup, capsys, tmp_path):
     config, _ = setup
-    bad = tmp_path / "x.png"
-    bad.write_bytes(b"\x89PNG")
+    bad = tmp_path / "x.svg"
+    bad.write_bytes(b"<svg/>")
     code, _, err = _cli(capsys, "ingest", str(bad), "--project", "p", "--config", str(config))
     assert code == 2 and "unsupported file type" in err
     code, _, err = _cli(

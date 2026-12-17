@@ -64,7 +64,8 @@ it("says when a source's text was recovered by OCR, alongside the summary note",
       ...runTrace.summary,
       sources: [
         { ...plain!, name: "scan.pdf", format: "pdf", ocr_pages: 1 },
-        { ...coglossa!, ocr_pages: 3 },
+        { ...coglossa!, ocr_pages: 3, ocr_pictures: 2 },
+        { ...plain!, name: "photo.png", format: "png", ocr_pictures: 1 },
       ],
     },
   };
@@ -74,7 +75,10 @@ it("says when a source's text was recovered by OCR, alongside the summary note",
   const rows = within(table).getAllByRole("row").slice(1);
   expect(rows[0]).toHaveTextContent("text recovered by OCR (1 page)");
   expect(rows[0]).not.toHaveTextContent("summarised");
-  expect(rows[1]).toHaveTextContent("summarised before drafting; text recovered by OCR (3 pages)");
+  expect(rows[1]).toHaveTextContent(
+    "summarised before drafting; text recovered by OCR (3 pages, 2 pictures)",
+  );
+  expect(rows[2]).toHaveTextContent("text recovered by OCR (1 picture)"); // CRL-174
   expectNoEngineWords(table);
 });
 
