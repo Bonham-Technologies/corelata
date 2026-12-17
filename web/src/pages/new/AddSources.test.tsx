@@ -307,6 +307,8 @@ it("words sizes and problems as Coglossa does", () => {
   expect(fileProblem(file("notes.markdown"), 1)).toBeNull();
   expect(fileProblem(file("page.XHTML"), 1)).toBeNull();
   expect(fileProblem(file("mail.MSG"), 1)).toBeNull(); // CRL-164
+  expect(fileProblem(file("call.vtt"), 1)).toBeNull(); // CRL-151
+  expect(fileProblem(file("call.SRT"), 1)).toBeNull();
   expect(uploadErrorText(new ApiError(413, "big.txt is larger than the 1 MB upload limit"))).toBe(
     "big.txt is larger than the 1 MB upload limit",
   );
