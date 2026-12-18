@@ -1068,3 +1068,12 @@ def test_an_html_body_far_past_the_cap_is_refused_in_bounded_time(tmp_path, monk
     # generous, for a loaded runner: 1 s here, 5 s under coverage
     assert time.monotonic() - started < 30
     assert len([kind for kind in built if kind is not BlockKind.BREAK]) == 50_001  # no further
+
+
+def test_an_rtf_body_that_cannot_be_read_counts_no_unit(tmp_path):
+    """Paragraphs counted before the RTF body fails to parse are not the message's units: it is
+    refused only when what it gives passes the cap."""
+    rtf = m.compress_rtf(b"{\\rtf1 One.\\par " + b"{" * (msg_rtf.MAX_GROUP_DEPTH + 2))
+    data = m.message({m.SUBJECT: "Port", m.RTF_COMPRESSED: rtf}, [{m.ATTACH_FILENAME: "m.pdf"}])
+    doc = msg_module.MsgIngestor(max_units=2).ingest(_write(tmp_path, data))
+    assert [b.text for b in doc.blocks] == ["Port", "Attachments (not read): m.pdf"]

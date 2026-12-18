@@ -473,9 +473,11 @@ def _rtf_body(msg: _Object, name: str, units: UnitCount) -> tuple[list[Item], se
     raw = msg.binary(_RTF_COMPRESSED)
     if raw is None:
         return [], set()
+    counted = units.count
     try:
         rtf = msg_rtf.read_rtf(msg_rtf.decompress(raw), _codec, msg.codepage, units)
     except msg_rtf.RtfError:
+        units.count = counted  # the paragraphs read before it failed are no units (CRL-273)
         return None
     items: list[Item] = []
     hidden: set[int] = set()

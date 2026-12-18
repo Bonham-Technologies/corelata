@@ -118,7 +118,10 @@ site text waits for the owner's merge.
   (`base.iter_paragraphs`), a forward's subject, sender and date, and an alternative's plain-text
   paragraphs once compared with the HTML; the RTF reader's paragraphs as it closes them; the subject
   and the attachments unit. Past the cap the file is refused with the same `too_many_units` error,
-  so a file is refused exactly when it was before. Measured here: that RTF body (1.4 million
+  so a file is refused exactly when it was before, but for one that also fails to read: a
+  message, or an RTF body that cannot be parsed, which passes the cap before its error is
+  reached is refused for its size, where before it gave that error or (an RTF body, passed
+  over) was read without the body. Measured here: that RTF body (1.4 million
   one-character paragraphs) is refused in 0.5 s at 155 MB (20 s and 2.6 GB before), a million HTML
   paragraphs in 0.9 s at 364 MB (lxml's tree of the whole page, which is still parsed first), and
   1.5 million plain-text email paragraphs in 0.8 s at 195 MB (17 s and 2.7 GB before). Still built
