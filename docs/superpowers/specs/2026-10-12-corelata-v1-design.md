@@ -784,24 +784,25 @@ section after the key judgments in all three renders, one item per entry: "Consi
 earlier analysis." or "Changed from earlier analysis.", the explanation, and the earlier judgment
 with the earlier report's title and acceptance date (never its run id).
 
-CRL-172 amendment: a fourth render, the PDF (`report.pdf`; `GET /runs/{id}/report?format=pdf`,
-the Download menu's "PDF (accessible, archival)", `corelata run` and `corelata report --format
-pdf --out FILE`). It is the HTML render's page printed by WeasyPrint (`render/pdf.py`), with no
-network and no host fonts: the vendored OFL fonts (Noto Serif and Noto Sans; Latin, Greek and
-Cyrillic) through a print-only stylesheet (`templates/report-print.css`), the handling marking at
-the top and bottom of every page and "page N of M" at the foot. The file declares PDF/A-2a and
-PDF/UA-1 in one XMP packet, with the report's title, the profile's language, tagged headings,
-lists and links, and the margin content marked as pagination artifacts; the in-flow markings stay
-as the tagged copy. Source reference superscripts link to their numbered source and show the
-HTML's numbers; claim ids appear only on an explicit request, as in the DOCX. Same record, same
-bytes: no dates, and HarfBuzz subsets the fonts. A report with a character the fonts lack is
-refused rather than drawn in a host font (wider scripts: CRL-209). The PDF and the DOCX are each
-rendered on their own; either failing is recorded in `export_error`, a line per format, and
-refuses only that format (409). The profile's `format.language` (BCP 47, default `en`),
-`format.author` and `format.subject` set the HTML's `lang`, the PDF's language and properties and
-the DOCX's core properties (and, for a language other than `en`, its default run language); all
-three are left out of the pack's dump at their defaults. CI validates a rendered fixture with
-veraPDF under both flavours (`make pdf-validate`).
+CRL-172 amendment: a fourth render, the PDF (`report.pdf`; `GET /runs/{id}/report?format=pdf`, the
+Download menu's "PDF (accessible, archival)", `corelata run` and `corelata report --format pdf --out
+FILE`). It is the HTML render's page printed by WeasyPrint (`render/pdf.py`), with no network and no
+host fonts: the vendored OFL fonts (Noto Serif and Noto Sans; Latin, Greek and Cyrillic; subsets of
+Noto Sans Symbols 2 and Noto Sans Math for arrows, math and comparison signs, check marks and
+geometric bullets) through a print-only stylesheet (`templates/report-print.css`), the handling
+marking at the top and bottom of every page and "page N of M" at the foot. The file declares
+PDF/A-2a and PDF/UA-1 in one XMP packet, with the report's title, the profile's language, tagged
+headings, lists and links, and the margin content marked as pagination artifacts; the in-flow
+markings stay as the tagged copy. Source reference superscripts link to their numbered source and
+show the HTML's numbers; claim ids appear only on an explicit request, as in the DOCX. Same record,
+same bytes: no dates, and HarfBuzz subsets the fonts. A report with a character the fonts lack is
+refused rather than drawn in a host font (CRL-209 added the symbol subsets; wider scripts are not
+covered). The PDF and the DOCX are each rendered on their own; either failing is recorded in
+`export_error`, a line per format, and refuses only that format (409). The profile's
+`format.language` (BCP 47, default `en`), `format.author` and `format.subject` set the HTML's
+`lang`, the PDF's language and properties and the DOCX's core properties (and, for a language other
+than `en`, its default run language); all three are left out of the pack's dump at their defaults.
+CI validates a rendered fixture with veraPDF under both flavours (`make pdf-validate`).
 
 ## §10 API, CLI and web
 

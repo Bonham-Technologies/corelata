@@ -8,9 +8,12 @@ vendored fonts, the handling marking at the top and bottom of every page and "pa
 in-flow markings stay, as the tagged copy a screen reader reads.
 
 Same inputs, same bytes: the file has no creation or modification date, and the fonts are the
-vendored ones, subset by HarfBuzz. Pango silently falls back to the host's fonts for a character
-the vendored ones lack, so such a report is refused (`RenderError`) instead (CRL-209: wider
-script coverage).
+vendored ones, subset by HarfBuzz: Noto Serif and Noto Sans (Latin, Greek and Cyrillic), then
+subsets of Noto Sans Symbols 2 and Noto Sans Math for arrows, math signs, check marks and
+geometric shapes (CRL-209, `scripts/build_symbol_fonts.py`). Pango silently falls back to the
+host's fonts for a character the vendored ones lack, so such a report is refused (`RenderError`)
+instead. U+F0B7, the bullet Word's Symbol font leaves in pasted lists, is drawn as U+2022: only
+in the page and title handed to WeasyPrint, so every other export keeps the source's character.
 
 WeasyPrint is imported on the first render, not with this module: a host without Pango loses the
 PDF (a `RenderError`) and nothing else. Renders run one at a time (`_LOCK`); the callers run them
@@ -38,7 +41,11 @@ FONT_FILES = (
     "NotoSerif-Bold.ttf",
     "NotoSans-Regular.ttf",
     "NotoSans-Bold.ttf",
+    "NotoSansSymbols2-Subset.ttf",  # CRL-209: geometric shapes, dingbats, misc. symbols
+    "NotoSansMath-Subset.ttf",  # CRL-209: arrows and math operators
 )
+# CRL-209: Word's Symbol-font bullet, a private-use character, drawn as the bullet it shows
+_PDF_ONLY = str.maketrans({"\uf0b7": "\u2022"})
 PRINT_CSS_PATH = _HERE / "templates" / "report-print.css"
 PDF_VARIANT = "pdf/a-2a"  # with pdfuaid:part 1 added to its XMP (render._weasy.Metadata)
 _LOCK = threading.Lock()
@@ -110,11 +117,11 @@ def render_pdf(
         production=production,
         lang=fmt.language,
         for_pdf=True,
-    )
+    ).translate(_PDF_ONLY)
     missing = missing_glyphs(lxml_html.document_fromstring(page).body.text_content())
     if missing:
         raise RenderError(
-            "the PDF's fonts (Latin, Greek and Cyrillic) have no glyph for "
+            "the PDF's fonts (Latin, Greek, Cyrillic and common symbols) have no glyph for "
             f"{_describe(missing)}; export the DOCX or HTML instead"
         )
     with _LOCK:
@@ -132,7 +139,7 @@ def render_pdf(
                 stylesheets=[css], font_config=fonts, pdf_variant=PDF_VARIANT
             )
             doc.metadata = wp.Metadata(
-                title=report.title,
+                title=report.title.translate(_PDF_ONLY),
                 lang=fmt.language,
                 authors=[fmt.author] if fmt.author else None,
                 description=fmt.subject or None,

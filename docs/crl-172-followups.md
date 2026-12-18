@@ -24,17 +24,18 @@ later. The owner chose option A: PDF/UA-1 and PDF/A-2a from the HTML render, wit
   `!important`.
 - **R-CRL172-4 (fonts and glyphs).** Every font family is overridden to the vendored Noto Serif
   and Noto Sans (regular and bold, Latin/Greek/Cyrillic, 1.8 MB, OFL) under family names no host
-  font has. Pango falls back to the host's fonts for a character they lack, so `render_pdf` first
-  checks the page's text against the fonts' character maps and refuses with a `RenderError` that
-  names the characters. — wider scripts: CRL-209
+  font has, followed by two symbol subsets (R-CRL172-12). Pango falls back to the host's fonts for
+  a character they all lack, so `render_pdf` first checks the page's text against the fonts'
+  character maps and refuses with a `RenderError` that names the characters. Wider scripts: see
+  "Later".
 - **R-CRL172-5 (reproducible bytes).** No creation or modification date is written, and fonts
   are subset by HarfBuzz: WeasyPrint's fontTools fallback stamps each subset with the time, so a
   host without `libharfbuzz-subset0` gets a `RenderError` instead of a PDF that differs on every
   render. Bytes are the same for the same record on the same image; a different Pango or HarfBuzz
   (another base image) may lay text out differently.
-- **R-CRL172-6 (nothing fetched).** The URL fetcher serves the four font files and refuses every
-  other URL; with `fail_on_errors` a refusal stops the render (a `RenderError`) instead of
-  leaving the resource out.
+- **R-CRL172-6 (nothing fetched).** The URL fetcher serves the six font files (`FONT_FILES`)
+  and refuses every other URL; with `fail_on_errors` a refusal stops the render (a
+  `RenderError`) instead of leaving the resource out.
 - **R-CRL172-7 (per-format export errors).** `export_error` stays one text column (no migration):
   a line per failed format, `DOCX export failed: ...` or `PDF export failed: ...`
   (`exports.export_failure`). The report route refuses a format only when its own line is there
@@ -58,15 +59,33 @@ later. The owner chose option A: PDF/UA-1 and PDF/A-2a from the HTML render, wit
   never left in); it replaces the styles' default run language only for a language other than
   `en`, so a reference's `en-GB` stays.
 - **R-CRL172-11 (page).** US Letter, 22 mm by 20 mm margins.
+- **R-CRL172-12 (symbols, CRL-209).** Two OFL subsets follow Noto Serif and Noto Sans in every font
+  stack, so no character those draw changes font: `NotoSansSymbols2-Subset.ttf` (Geometric Shapes,
+  Miscellaneous Symbols, Dingbats, Miscellaneous Symbols and Arrows: ■ ● ◆ ▪ ◦ ☐ ☑ ✓ ✕ ✗) and
+  `NotoSansMath-Subset.ttf` (Arrows, Mathematical Operators, Supplemental Arrows-A and -B: → ← ⇒ ≤ ≥
+  ≠ ≈ ∞), 87 KB and 57 KB. `engine/scripts/build_symbol_fonts.py` cuts them from the release zips it
+  pins by URL and SHA-256 (Noto Sans Symbols 2 v2.008, Noto Sans Math v3.000), without hinting and
+  with the timestamp kept, so `--check` rebuilds the committed bytes with the locked fontTools. The
+  MATH table is dropped (WeasyPrint does no math layout). Each subset keeps the common spaces its
+  source has (U+0020 and U+00A0; Math also the thin and zero-width spaces): Pango shapes a space
+  between two symbols in the symbol's font, and a subset without one made veraPDF fail PDF/A-2
+  6.2.11.4.1 and 6.2.11.8. The fonts have one weight, so bold symbols are synthesised by WeasyPrint;
+  veraPDF passes them. U+F0B7, the bullet Word's Symbol font leaves in pasted lists, becomes U+2022
+  in the page and the title handed to WeasyPrint only: the record, the trace, quote checks and the
+  DOCX, HTML and Markdown exports keep the source's character, so a cited passage in the PDF differs
+  from its source by that one code point. Other Symbol and Wingdings private-use code points
+  (U+F0A7, U+F0D8, ...) stay refused: their meaning depends on the font.
 
 ## Later
 
-- Wider character coverage — CRL-209. First step: vendor a symbols and math subset (Noto Sans
-  Symbols 2 and Noto Sans Math, or a subset of them) covering arrows (→ ←), comparison signs
-  (≤ ≥ ≠ ≈), geometric bullets (■ ● ◆), check marks (✓ ✗) and the private-use bullet U+F0B7
-  that Word lists leave in pasted text, since those will be the commonest refusals. Then scripts
-  beyond Latin, Greek and Cyrillic (CJK, Arabic, Hebrew, Indic) and emoji: vendor more Noto
-  fonts, mind the image size, and right-to-left layout.
+- Wider character coverage. Arrows, math signs, check marks and geometric bullets are in
+  (R-CRL172-12). Scripts beyond Latin, Greek and Cyrillic and emoji are not: vendor more Noto
+  fonts, mind the image size, and add right-to-left layout. Sizes of the upstream unhinted fonts,
+  measured for CRL-209: Hebrew about 70 KB (Noto Sans and Serif Hebrew, regular and bold, 17 to
+  19 KB each); Arabic about 600 KB (Noto Sans Arabic and Noto Naskh Arabic, regular and bold,
+  142 to 159 KB each) plus right-to-left work; CJK 16 to 17 MB a weight for one region's Noto Sans
+  CJK (8.3 MB for the SC-only subset, 19.5 MB a weight for all four regions), so 40 MB or more for
+  one region's sans and serif, regular and bold.
 - The page size as a profile setting (A4 for customers outside the US).
 - The pin `weasyprint>=70,<71` guards three uses of WeasyPrint internals (`render/_weasy.py`):
   the XMP generator, the finisher's reading of the tag map and the stream operators, and the URL

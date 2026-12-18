@@ -1413,17 +1413,21 @@ every page, "page N of M" at the foot, source references linked to the numbered 
 claim ids only when asked for (`with_claim_ids`, `--claim-ids`), as for the Word file. It is a
 tagged PDF/UA-1 file (title, language, headings, lists and links for screen readers) and a
 PDF/A-2a file (fonts embedded, nothing outside the file), rendered with no network from fonts
-that ship with Corelata: Noto Serif and Noto Sans, which cover Latin, Greek and Cyrillic. A report
-with a character outside them (Chinese, Arabic, Hebrew, emoji, ...) gets no PDF; the run's
-`export error` names the characters, and the Word, HTML and Markdown files are unaffected (wider
-script coverage: CRL-209). The same run always gives the same PDF bytes. When the PDF or the Word
-export fails, the run still completes: `corelata status` shows `export error: PDF export failed:
-...` (a line per format), and only that format's download answers 409. `corelata run`, `check`
-and `export` write every other file either way. A PDF failure alone is printed on stderr ("the
-PDF export failed: ...; every other file was written") and the command keeps its usual exit code
-(0, 3 with findings open, 4 gate rejected); a Word failure, which comes from the profile's
-reference document, makes it exit 1 naming the failed export, as before. A run made before this
-version has no stored PDF: its first PDF download renders it from the stored run.
+that ship with Corelata: Noto Serif and Noto Sans, which cover Latin, Greek and Cyrillic, and
+subsets of Noto Sans Symbols 2 and Noto Sans Math for arrows (→ ⇒), comparison and math signs
+(≤ ≥ ≠ ≈), check and cross marks (✓ ✕) and geometric bullets (■ ● ◆ ▪ ◦). The bullet Word lists
+leave in pasted text (U+F0B7, a private-use character) is drawn as • in the PDF; the run's record
+and the other files keep the source's character. A report with a character outside these fonts
+(Chinese, Arabic, Hebrew, emoji, ...) gets no PDF; the run's `export error` names the characters,
+and the Word, HTML and Markdown files are unaffected. The same run always gives the same PDF
+bytes. When the PDF or the Word export fails, the run still completes: `corelata status` shows
+`export error: PDF export failed: ...` (a line per format), and only that format's download
+answers 409. `corelata run`, `check` and `export` write every other file either way. A PDF
+failure alone is printed on stderr ("the PDF export failed: ...; every other file was written")
+and the command keeps its usual exit code (0, 3 with findings open, 4 gate rejected); a Word
+failure, which comes from the profile's reference document, makes it exit 1 naming the failed
+export, as before. A run made before this version has no stored PDF: its first PDF download
+renders it from the stored run.
 
 An accept is final: `review --return` (or **Return with note…**) on an accepted run is refused
 with "run … was accepted; start a new run to change it". Start a new run on the same sources
@@ -2080,7 +2084,7 @@ with the state before the upgrade and starts the old version.
 | `doctor` or a run cannot reach a model server on the host (`host.docker.internal`) | The server listens on 127.0.0.1 only (Ollama's default), which a container cannot reach, or the host firewall blocks the Docker subnet. Make the server listen on 0.0.0.0 or on the Docker bridge address (for Ollama, `OLLAMA_HOST=0.0.0.0`), or allow the Docker subnet through the firewall. |
 | An upload is refused with "needs OCR (needs_ocr)" | The PDF has scanned pages (pictures with no text layer). Set `ingest.ocr: auto` (section 5, "Scanned PDFs"). If it already is, the message says Tesseract is missing or names the language it could not load: run `corelata doctor` and follow its `ocr` line. |
 | A profile is refused as a draft | It has `draft: true`. Review it and remove the flag. |
-| `export error: PDF export failed: the PDF's fonts (Latin, Greek and Cyrillic) have no glyph for U+…` | The report has characters the PDF's fonts cannot draw (section 7, "The PDF"). Download the Word, HTML or Markdown file instead; nothing else about the run is affected. |
+| `export error: PDF export failed: the PDF's fonts (Latin, Greek, Cyrillic and common symbols) have no glyph for U+…` | The report has characters the PDF's fonts cannot draw (section 7, "The PDF"). Download the Word, HTML or Markdown file instead; nothing else about the run is affected. |
 | `export error: PDF export failed: the PDF export needs WeasyPrint and the Pango libraries …` or `… HarfBuzz's font subsetter …` | The image is not the one the bundle shipped, or was rebuilt without the Pango and HarfBuzz packages `deploy/docker/app.Dockerfile` installs. Load the bundle's image again. |
 | The web app shows "could not be reached" | The API is down or restarting: `docker compose ps api`, `docker compose logs api`. Behind a proxy, check the proxy too. |
 | 401 "missing X-Remote-User" | `auth.mode` is `trusted_header` and the request did not come through the proxy, or the header name differs. |
@@ -2128,7 +2132,8 @@ podman image rm corelata/app:<version> postgres:16-alpine
   `/opt/corelata/examples`. The same image runs `migrate`, `worker` and `api`; only the command
   differs. It also carries Tesseract and the language packs it was built with, for scanned PDFs
   (section 5, "Scanned PDFs"), and WeasyPrint with Pango, HarfBuzz's font subsetter and the Noto
-  fonts for the PDF export (section 7, "The PDF"): about 57 MB more than the image before it.
+  fonts for the PDF export (section 7, "The PDF"; the symbol and math subsets are 0.14 MB of
+  them): about 57 MB more than the image before it.
 - **The database image** is the official `postgres:16-alpine`, unchanged.
 - **`sbom/`** holds a software bill of materials in CycloneDX JSON for the app image
   (`app.cdx.json`), the database image (`postgres.cdx.json`) and the web app's dependencies

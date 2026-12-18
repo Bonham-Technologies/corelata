@@ -11,3 +11,10 @@ This product includes third-party software and fonts:
   The Noto Project Authors, SIL Open Font License, Version 1.1; shipped in
   engine/corelata/render/fonts/ with the license text (OFL.txt) and embedded, subset, in every
   PDF the product renders.
+- Noto Sans Symbols 2 (https://github.com/notofonts/symbols, release NotoSansSymbols2-v2.008),
+  Copyright 2022 The Noto Project Authors, and Noto Sans Math
+  (https://github.com/notofonts/math, release NotoSansMath-v3.000), Copyright 2022 The Noto
+  Project Authors and Copyright 2022 Google LLC; SIL Open Font License, Version 1.1. Shipped as
+  subsets (modified versions: arrows, math operators, check marks and geometric shapes) in
+  engine/corelata/render/fonts/ with the license text (OFL.txt), made by
+  engine/scripts/build_symbol_fonts.py, and embedded, subset, in every PDF that uses them.
