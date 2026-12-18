@@ -4,10 +4,10 @@
     cd engine && uv run python scripts/build_symbol_fonts.py --check   # rebuild and compare
 
 Each source is a release zip pinned by URL and SHA-256. The subsets are cut with fontTools (the
-version in `uv.lock`) from the unhinted TTF, as the vendored Noto Serif and Noto Sans are, with
-the timestamp kept, so the same zip and fontTools give the same bytes. The MATH table goes:
-WeasyPrint does no math layout. Each subset also keeps the spaces its source has: a space between
-two symbols is shaped in the symbol's font, and without a glyph of its own the PDF fails PDF/A-2
+version in `uv.lock`) from the unhinted TTF, as the vendored Noto Serif and Noto Sans are, with the
+timestamp kept, so the same zip and fontTools give the same bytes. The MATH table goes: WeasyPrint
+does no math layout. Each subset also keeps those of `SPACES` its source has: a space between two
+symbols is shaped in the symbol's font, and without a glyph of its own the PDF fails PDF/A-2
 (6.2.11.4.1, 6.2.11.8). Both fonts are under the SIL Open Font License 1.1 with no Reserved Font
 Name, so the subsets keep their names; `OFL.txt` carries their copyright lines."""
 
@@ -25,7 +25,8 @@ from fontTools.ttLib import TTFont
 
 FONTS_DIR = Path(__file__).resolve().parent.parent / "corelata" / "render" / "fonts"
 
-# The spaces kept where the source has them: Symbols 2 has U+0020 and U+00A0 only.
+# The spaces kept where the source has them (Symbols 2 has U+0020 and U+00A0 only); other spaces,
+# such as the en and em spaces Math has, are shaped in the text font.
 SPACES = (0x0020, 0x00A0, 0x2009, 0x200A, 0x202F, 0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF)
 
 

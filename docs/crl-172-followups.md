@@ -59,22 +59,22 @@ later. The owner chose option A: PDF/UA-1 and PDF/A-2a from the HTML render, wit
   never left in); it replaces the styles' default run language only for a language other than
   `en`, so a reference's `en-GB` stays.
 - **R-CRL172-11 (page).** US Letter, 22 mm by 20 mm margins.
-- **R-CRL172-12 (symbols, CRL-209).** Two OFL subsets follow Noto Serif and Noto Sans in every
-  font stack, so no character those draw changes font: `NotoSansSymbols2-Subset.ttf` (Geometric
-  Shapes, Miscellaneous Symbols, Dingbats, Miscellaneous Symbols and Arrows: ■ ● ◆ ▪ ◦ ☐ ☑ ✓ ✕ ✗)
-  and `NotoSansMath-Subset.ttf` (Arrows, Mathematical Operators, Supplemental Arrows-A and -B:
-  → ← ⇒ ≤ ≥ ≠ ≈ ∞), 87 KB and 57 KB. `engine/scripts/build_symbol_fonts.py` cuts them from the
-  release zips it pins by URL and SHA-256 (Noto Sans Symbols 2 v2.008, Noto Sans Math v3.000),
-  without hinting and with the timestamp kept, so `--check` rebuilds the committed bytes with the
-  locked fontTools. The MATH table is dropped (WeasyPrint does no math layout). Each subset keeps
-  the spaces its source has (U+0020 and U+00A0; Math also the thin and zero-width spaces): Pango
-  shapes a space between two symbols in the symbol's font, and a subset without one made veraPDF
-  fail PDF/A-2 6.2.11.4.1 and 6.2.11.8. The fonts have one weight, so bold symbols are synthesised
-  by WeasyPrint; veraPDF passes them. U+F0B7, the bullet Word's Symbol font leaves in pasted lists,
-  becomes U+2022 in the page and the title handed to WeasyPrint only: the record, the trace, quote
-  checks and the DOCX, HTML and Markdown exports keep the source's character, so a cited passage
-  in the PDF differs from its source by that one code point. Other Symbol and Wingdings
-  private-use code points (U+F0A7, U+F0D8, ...) stay refused: their meaning depends on the font.
+- **R-CRL172-12 (symbols, CRL-209).** Two OFL subsets follow Noto Serif and Noto Sans in every font
+  stack, so no character those draw changes font: `NotoSansSymbols2-Subset.ttf` (Geometric Shapes,
+  Miscellaneous Symbols, Dingbats, Miscellaneous Symbols and Arrows: ■ ● ◆ ▪ ◦ ☐ ☑ ✓ ✕ ✗) and
+  `NotoSansMath-Subset.ttf` (Arrows, Mathematical Operators, Supplemental Arrows-A and -B: → ← ⇒ ≤ ≥
+  ≠ ≈ ∞), 87 KB and 57 KB. `engine/scripts/build_symbol_fonts.py` cuts them from the release zips it
+  pins by URL and SHA-256 (Noto Sans Symbols 2 v2.008, Noto Sans Math v3.000), without hinting and
+  with the timestamp kept, so `--check` rebuilds the committed bytes with the locked fontTools. The
+  MATH table is dropped (WeasyPrint does no math layout). Each subset keeps the common spaces its
+  source has (U+0020 and U+00A0; Math also the thin and zero-width spaces): Pango shapes a space
+  between two symbols in the symbol's font, and a subset without one made veraPDF fail PDF/A-2
+  6.2.11.4.1 and 6.2.11.8. The fonts have one weight, so bold symbols are synthesised by WeasyPrint;
+  veraPDF passes them. U+F0B7, the bullet Word's Symbol font leaves in pasted lists, becomes U+2022
+  in the page and the title handed to WeasyPrint only: the record, the trace, quote checks and the
+  DOCX, HTML and Markdown exports keep the source's character, so a cited passage in the PDF differs
+  from its source by that one code point. Other Symbol and Wingdings private-use code points
+  (U+F0A7, U+F0D8, ...) stay refused: their meaning depends on the font.
 
 ## Later
 
