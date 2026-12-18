@@ -135,7 +135,23 @@ site text waits for the owner's merge.
   (ASN.1) parser.
 - RTF that switches code page by font (`\fcharset` in the font table, such as a Cyrillic or CJK font
   in a Western `\ansicpg`) reads its `\'hh` bytes in the document's code page, not the font's.
-- Units are counted against the 50,000-unit cap only after a reader has built them all, so a
+- ~~Units are counted against the 50,000-unit cap only after a reader has built them all, so a
   hostile 4 MB RTF body of 1.39 million paragraphs took 23 seconds and 2.6 GB before it was refused
-  (QC's measurement; the MSG, EML and HTML readers share it, as before this change): CRL-273 stops
-  each reader as it passes the cap, as `tabular.py` does.
+  (QC's measurement; the MSG, EML and HTML readers share it, as before this change)~~: CRL-273 stops
+  each reader as it passes the cap, as `tabular.py` does. The HTML, EML and MSG ingestors take
+  `max_units` from `ingest_file`, as the tabular ones do, and count each unit once as they build it
+  (`base.UnitCount`; a break is no unit, as `ingest_file` counts): the HTML reader's blocks, hidden
+  ones included; the EML and MSG readers' plain-text paragraphs, split one at a time
+  (`base.iter_paragraphs`), a forward's subject, sender and date, and an alternative's plain-text
+  paragraphs once compared with the HTML; the RTF reader's paragraphs as it closes them; the subject
+  and the attachments unit. Past the cap the file is refused with the same `too_many_units` error,
+  so a file is refused exactly when it was before, but for one that also fails to read: a
+  message, or an RTF body that cannot be parsed, which passes the cap before its error is
+  reached is refused for its size, where before it gave that error or (an RTF body, passed
+  over) was read without the body. Measured here: that RTF body (1.4 million
+  one-character paragraphs) is refused in 0.5 s at 155 MB (20 s and 2.6 GB before), a million HTML
+  paragraphs in 0.9 s at 364 MB (lxml's tree of the whole page, which is still parsed first), and
+  1.5 million plain-text email paragraphs in 0.8 s at 195 MB (17 s and 2.7 GB before). Still built
+  whole, as before: an alternative's plain-text paragraphs, split in full as strings before they are
+  compared, and breaks, which count as no unit, so a body of nothing but `<hr>` or `* * *` is not
+  stopped by the cap (not tracked).

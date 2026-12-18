@@ -11,7 +11,8 @@ with nothing to read are named in one unit (`attachments`) and never read; notic
 attachments and the other parts apart (CRL-182), and the characters no charset could read
 (CRL-229). `Date` and `From` become the source's date and origin hints (CRL-96). An encrypted
 message (S/MIME, PGP) is refused; a message that only quotes the PGP armour line is read
-(CRL-192)."""
+(CRL-192). Units are counted as they are built, and the message is refused as soon as it passes
+the reader's `max_units` (CRL-273)."""
 
 import codecs
 import email
@@ -27,12 +28,14 @@ from pathlib import Path
 from typing import Any
 
 from corelata.ingest.base import (
+    MAX_UNITS,
     IngestError,
+    UnitCount,
     is_scene_break,
+    iter_paragraphs,
     make_blocks,
     plural,
     source_meta,
-    split_paragraphs,
 )
 from corelata.ingest.html import html_document
 from corelata.schema import BlockKind, NoticeCode, SourceDocument, SourceNotice
@@ -269,11 +272,10 @@ def _part_text(part: EmailMessage, path: Path) -> tuple[str, int]:
     return text, unreadable
 
 
-def _plain_items(text: str) -> list[tuple[BlockKind, str]]:
-    return [
-        (BlockKind.BREAK if is_scene_break(p) else BlockKind.PARAGRAPH, p)
-        for p in split_paragraphs(text)
-    ]
+def _plain_items(text: str) -> Iterator[tuple[BlockKind, str]]:
+    """The plain text's paragraphs, one at a time, so a reader stops at its unit cap (CRL-273)."""
+    for p in iter_paragraphs(text):
+        yield (BlockKind.BREAK if is_scene_break(p) else BlockKind.PARAGRAPH, p)
 
 
 def _unshown(plain: list[Item], shown: list[str], budget: int) -> tuple[list[Item], int]:
@@ -346,8 +348,9 @@ class _Reader:
     every other part (a picture, an attachment, a part with nothing to read) named in the
     attachments unit."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, units: UnitCount) -> None:
         self.path = path
+        self.units = units  # counts each item as it is made (CRL-273)
         self.items: list[Item] = []
         self.hidden: set[int] = set()
         self.names: list[str] = []
@@ -465,7 +468,12 @@ class _Reader:
         else:
             self.name(part)
 
-    def _add(self, scope: _Scope, kind: BlockKind, text: str, hidden: bool = False) -> None:
+    def _add(
+        self, scope: _Scope, kind: BlockKind, text: str, hidden: bool = False, *, counted: bool
+    ) -> None:
+        """Add a body unit; `counted`: the HTML reader counted it as it built it."""
+        if not counted:
+            self.units.add(kind)
         scope.paras += 1
         if hidden:
             self.hidden.add(len(self.items))
@@ -474,14 +482,14 @@ class _Reader:
     def _text(self, part: EmailMessage, scope: _Scope) -> None:
         text, unreadable = _part_text(part, self.path)
         if part.get_content_type() == "text/html":
-            doc = html_document(text.encode("utf-8"), str(self.path), "")
+            doc = html_document(text.encode("utf-8"), str(self.path), "", units=self.units)
             if unreadable:  # the marks the reader sees, not the markup's (CRL-229)
                 unreadable = sum(b.text.count("\ufffd") for b in doc.blocks)
             for b in doc.blocks:
-                self._add(scope, b.kind, b.text, b.provenance.hidden)
+                self._add(scope, b.kind, b.text, b.provenance.hidden, counted=True)
         else:
             for kind, para in _plain_items(text):
-                self._add(scope, kind, para)
+                self._add(scope, kind, para, counted=False)
         self.unreadable += unreadable
 
     def _plain_parts(self, part: EmailMessage) -> Iterator[EmailMessage]:
@@ -559,6 +567,8 @@ class _Reader:
             if self._budget:
                 texts = [text for _, text, _ in self.items[start:]]
                 extra, self._budget = _unshown(plain, texts, self._budget)
+            for kind, _, _ in extra:
+                self.units.add(kind)
             self.hidden |= set(range(len(self.items), len(self.items) + len(extra)))
             self.items += extra
 
@@ -575,10 +585,12 @@ class _Reader:
             return
         inner = _Scope(f"{scope.prefix}forwarded:{scope.forwards}/", scope.depth + 1)
         if subject:
+            self.units.add(BlockKind.HEADING)
             self.items.append((BlockKind.HEADING, subject, f"{inner.prefix}subject"))
         for name in ("From", "Date"):
             value = (header(msg, name) or "").strip()
             if value:
+                self.units.add(BlockKind.PARAGRAPH)
                 self.items.append(
                     (BlockKind.PARAGRAPH, f"{name}: {value}", f"{inner.prefix}{name.lower()}")
                 )
@@ -589,15 +601,20 @@ class EmlIngestor:
     format = "eml"
     extensions = (".eml",)
 
+    def __init__(self, max_units: int = MAX_UNITS) -> None:
+        self.max_units = max_units  # read no further (CRL-273)
+
     def ingest(self, path: Path) -> SourceDocument:
+        units = UnitCount(path.name, self.max_units)
         data = path.read_bytes()
         try:
             msg = email.message_from_bytes(_sniff(path, data), policy=_POLICY)
             if msg.get_content_type() in _ENCRYPTED_TYPES:
                 raise IngestError(f"{path.name} is encrypted; decrypt it and retry")
-            reader = _Reader(path)
+            reader = _Reader(path, units)
             subject = (header(msg, "Subject") or "").strip()
             if subject:
+                units.add(BlockKind.HEADING)
                 reader.items.append((BlockKind.HEADING, subject, "subject"))
             reader.message(msg, _Scope("", 0))
             reader.unnamed_attachments(msg)
@@ -612,6 +629,7 @@ class EmlIngestor:
             text = "Attachments (not read): " + "; ".join(named)
             if more:
                 text += f"; and {more:,} more"
+            units.add(BlockKind.PARAGRAPH)
             items.append((BlockKind.PARAGRAPH, text, "attachments"))
         return SourceDocument(
             source_path=str(path),
