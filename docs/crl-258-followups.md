@@ -55,9 +55,9 @@ site text waits for the owner's merge.
   about 3 seconds here to decompress and tokenize (the units read from it then cost what any
   reader's units do, refused only past the 50,000-unit cap: CRL-273), and is not counted against
   the stream budget, since RTF often compresses better than the budget's four to one. RTF that
-  encapsulates HTML (`\fromhtml1` in its header, MS-OXRTFEX: in the document's own group, outside
-  any skipped destination, before any text; anywhere else it is ignored, so it cannot stop `\v`
-  text being marked hidden or drop the text before it) gives that HTML, read as the HTML body is, with CRL-137's hidden
+  encapsulates HTML (`\fromhtml1` in its header, MS-OXRTFEX: in the document's own group, the
+  first top-level one, outside any skipped destination, before any text; anywhere else it is
+  ignored, so it cannot stop `\v` text being marked hidden or drop the text before it) gives that HTML, read as the HTML body is, with CRL-137's hidden
   text; `\htmlrtf` text, which only an RTF reader shows, and `\*\mhtmltag` copies are left out.
   Other RTF is read conservatively: the destinations that are RTF's own or not read elsewhere
   either (font, colour and style tables, document info, pictures, objects, headers, footers,
@@ -69,7 +69,8 @@ site text waits for the owner's merge.
   collapsed, and hidden text (`\v`, or `\fs0`, a zero font size, as HTML's `font-size:0`) is kept
   apart as a hidden unit after its paragraph. Colours are not compared, as HTML's stylesheets are
   not evaluated. Characters are decoded in the RTF's `\ansicpg`, else the message's code page;
-  `\uN` (surrogate pairs joined) and `\ucN` are honoured. Groups nest at most 512 deep. A body that
+  `\uN` (surrogate pairs joined) and `\ucN` are honoured. Reading stops where the document's own
+  group closes (R-CRL275-1). Groups nest at most 512 deep. A body that
   cannot be read (cut off, of an unknown compression, failing its CRC, larger than 4 MB, or nested
   deeper) is counted as an "RTF body" in the parts notice, and a message with no other text is
   refused as "contains no usable text: its RTF body could not be read". A PGP message in the RTF
@@ -94,6 +95,32 @@ site text waits for the owner's merge.
   people's mail, so none was downloaded. The fixtures stay generated: `corelata.testing.msgfile`
   follows MS-CFB and MS-OXMSG, and the decompressor is checked against MS-OXRTFCP's own two
   examples. See Later (CRL-274).
+- **R-CRL275-1 (the document's closing brace; CRL-275).** An RTF reader stops where the
+  document's own group, the first top-level one, closes; this reader went on, so
+  `{\rtf1\ansi Shown.\par}{After close.\par}` gave both paragraphs, and a second top-level group
+  counted as the header for `\fromhtml1`, so `{\rtf1\ansi}{\fromhtml1 B{\v hid}}` was read as the
+  HTML `Bhid`. Reading now stops at that brace, and `\fromhtml1` is honoured only inside that
+  group. What follows it is read for nothing but whether it holds text, in a fresh state, as
+  plain RTF and no further than its first paragraph with text: when it does (hidden text
+  included), the parts notice counts a "part of the RTF body past its end" ("1 part of the RTF
+  body past its end was not read", or named among the other kinds, R-CRL258-5); when it holds
+  none (a line end or NULs Outlook leaves, an RTF-only destination, a stray brace), it is dropped
+  with no notice. A message whose only text is past that brace is refused as containing no
+  usable text, as one with an empty RTF body is. What follows that brace cannot make the body
+  unreadable: groups there nested past the 512 limit count as a part past its end, and the body
+  is still read. A body that never closes its group (cut off) is read to its end, as before. No notice code was added, so the API schema is unchanged.
+- **R-CRL275-2 (`\fromhtml1` after a leading byte of text; CRL-275).** Not honoured: a
+  `\fromhtml1` after any text, one byte of it in the header (`{\rtf1\ansi V\fromhtml1 ...}`) or
+  before the document's group (`V{\rtf1\ansi\fromhtml1 ...}`), leaves the RTF read as RTF, its
+  `\v` text marked hidden. This follows MS-OXRTFEX 2.2.3.1 (Recognizing RTF Containing
+  Encapsulation): a reader concludes the document is pure RTF if any token other than a begin
+  group mark or a control word comes before the `FROMHTML` control word, and the document should
+  start with `{\rtf1`; 2.1.3.1.2 places `\fromhtml1` after `\rtf1` and before `\fonttbl`. The
+  rule fails safe: read as RTF, hidden text stays marked hidden, where read as HTML the `\v` text
+  would be shown. The same section's limit of the first 10 tokens (a SHOULD, which Exchange 2019
+  sometimes looks past) is not applied: a `\fromhtml1` later in the header, before any text and
+  outside a skipped destination, is still honoured. Ruled from the specification's text alone;
+  the Outlook-saved fixtures of CRL-274 may revisit both points.
 
 ## Later
 

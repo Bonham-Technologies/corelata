@@ -6,8 +6,10 @@ text marked; any other RTF (`\\fromtext`, or RTF written as RTF) gives its parag
 conservatively: text in RTF-only destinations (the font and colour tables, pictures, objects,
 headers, footers, footnotes, field instructions, and any `\\*` destination it does not know) is
 left out, hidden text (`\\v`, or a font size of zero) is kept apart and marked hidden, and the
-characters are decoded in the RTF's own code page (`\\ansicpg`) or the message's. Nothing here
-recurses: groups are a stack, at most `MAX_GROUP_DEPTH` deep."""
+characters are decoded in the RTF's own code page (`\\ansicpg`) or the message's. Reading stops
+where the document's own group closes, as an RTF reader stops (CRL-275); what follows is only
+looked at for text, which is then reported as not read. Nothing here recurses: groups are a
+stack, at most `MAX_GROUP_DEPTH` deep."""
 
 import re
 import struct
@@ -173,16 +175,20 @@ class _State:
 @dataclass
 class RtfBody:
     """What the RTF holds: the HTML it encapsulates, or its paragraphs, each with whether it is
-    hidden."""
+    hidden; and whether there is text past the document's closing brace, which is not read."""
 
     html: str | None = None
     paragraphs: list[tuple[str, bool]] = field(default_factory=list)
+    past_end: bool = False
 
 
 class _Reader:
-    def __init__(self, codec_for: Callable[[int | None], str], codepage: int | None) -> None:
+    def __init__(
+        self, codec_for: Callable[[int | None], str], codepage: int | None, *, document: bool
+    ) -> None:
         self.codec_for = codec_for
         self.codec = codec_for(codepage)
+        self.document = document  # reading the document's own group, not what follows it
         self.html = False
         self.chunks: list[str] = []  # the HTML, or the open paragraph's text
         self.chunk_hidden: list[bool] = []
@@ -260,17 +266,45 @@ def read_rtf(
     codepage: int | None,
     units: UnitCount | None = None,
 ) -> RtfBody:
-    """The HTML an RTF body encapsulates, or its paragraphs. `codec_for` names the codec of a
+    """The HTML an RTF body encapsulates, or its paragraphs, read to where the document's own
+    group closes; and whether what follows it holds text. `codec_for` names the codec of a
     Windows code page; `codepage` is the message's, for RTF that names none. `units` counts the
-    paragraphs as they are read (CRL-273); the HTML is counted where it is read."""
-    reader = _Reader(codec_for, codepage)
+    document's paragraphs as they are read (CRL-273), never the tail's; the HTML is counted where
+    it is read."""
+    reader = _Reader(codec_for, codepage, document=True)
     reader.units = units
+    pos = _read(reader, rtf, 0)
+    reader.flush()
+    if reader.html:
+        body = RtfBody(html=_whole("".join(reader.chunks)))
+    else:
+        reader.paragraph(_State())
+        body = RtfBody(paragraphs=reader.paragraphs)
+    if pos < len(rtf):  # past the closing brace: looked at only for text, never as a header
+        tail = _Reader(codec_for, codepage, document=False)
+        try:
+            _read(tail, rtf, pos)
+        except RtfError:  # nested too deep: still not read, and no reason to refuse the body
+            body.past_end = True
+            return body
+        tail.flush()
+        tail.paragraph(_State())
+        body.past_end = bool(tail.paragraphs)
+    return body
+
+
+def _read(reader: _Reader, rtf: bytes, pos: int) -> int:
+    """Read `rtf` from `pos` into `reader`; gives where it stopped: past the brace that closes
+    the document's own group, or, past it (`reader.document` false), at the first paragraph
+    with text, else at the end."""
     state = _State()
     stack: list[_State] = []
     star = False  # the last token was `\*`: an unknown destination after it is skipped
     skip_chars = 0  # characters still to skip after a `\uN`
-    pos, end = 0, len(rtf)
+    end = len(rtf)
     while pos < end:
+        if not reader.document and reader.paragraphs:
+            break
         token = _TOKEN.match(rtf, pos)
         assert token is not None  # every byte starts one of the alternatives
         pos = token.end()
@@ -295,6 +329,8 @@ def read_rtf(
             reader.flush()
             if stack:
                 state = stack.pop()
+                if not stack and reader.document:  # the document's own group closed
+                    return pos
         elif symbol is not None:
             if symbol == b"*":
                 star = True
@@ -312,11 +348,7 @@ def read_rtf(
             if word == b"u" and value is not None:
                 skip_chars = state.uc
         star = False
-    reader.flush()
-    if reader.html:
-        return RtfBody(html=_whole("".join(reader.chunks)))
-    reader.paragraph(_State())
-    return RtfBody(paragraphs=reader.paragraphs)
+    return pos
 
 
 def _word(
@@ -331,10 +363,18 @@ def _word(
     elif word == b"htmltag":
         state.tag = True
     elif word == b"fromhtml":
-        # Honoured only in the header (MS-OXRTFEX): in the document's own group, outside any
-        # skipped destination, before any text. Anywhere else it would stop `\v` text being
-        # marked hidden, or drop the text before it.
-        if value == 1 and depth == 1 and not state.skip and not reader.html and reader.blank():
+        # Honoured only in the header (MS-OXRTFEX): in the document's own group (the first
+        # top-level one, not one past its closing brace), outside any skipped destination,
+        # before any text. Anywhere else it would stop `\v` text being marked hidden, or drop
+        # the text before it.
+        if (
+            value == 1
+            and depth == 1
+            and reader.document
+            and not state.skip
+            and not reader.html
+            and reader.blank()
+        ):
             reader.to_html()
     elif word == b"ansicpg" and value is not None:
         reader.flush()

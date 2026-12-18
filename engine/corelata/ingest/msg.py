@@ -335,10 +335,13 @@ def _html(msg: _Object) -> bytes | None:
 
 # The parts that are not read and are not attached files, in the order a notice names them: an
 # inline picture (CRL-182), and (CRL-258) an RTF body or a signed part that could not be read,
-# and the pictures and other parts of a signed message that has been read.
+# and the pictures and other parts of a signed message that has been read; and (CRL-275) text
+# past the RTF body's closing brace.
+_PAST_END = "part of the RTF body past its end"
 _PART_KINDS = (
     ("inline picture", "inline pictures"),
     ("RTF body", "RTF bodies"),
+    (_PAST_END, "parts of the RTF body past its end"),
     ("signed part", "signed parts"),
     ("other part of the signed message", "other parts of the signed message"),
 )
@@ -466,13 +469,16 @@ def _body(msg: _Object, name: str, units: UnitCount) -> tuple[list[Item], set[in
     return items, hidden
 
 
-def _rtf_body(msg: _Object, name: str, units: UnitCount) -> tuple[list[Item], set[int]] | None:
+def _rtf_body(
+    msg: _Object, name: str, units: UnitCount
+) -> tuple[list[Item], set[int], bool] | None:
     """The compressed RTF body's units and which of them are hidden (CRL-258): the HTML it
-    encapsulates, read as the HTML body is, or its paragraphs; none when there is no RTF body,
-    and None when there is one that cannot be read."""
+    encapsulates, read as the HTML body is, or its paragraphs; and whether there is text past
+    its closing brace, which is not read (CRL-275). No units when there is no RTF body, and None
+    when there is one that cannot be read."""
     raw = msg.binary(_RTF_COMPRESSED)
     if raw is None:
-        return [], set()
+        return [], set(), False
     counted = units.count
     try:
         rtf = msg_rtf.read_rtf(msg_rtf.decompress(raw), _codec, msg.codepage, units)
@@ -489,7 +495,7 @@ def _rtf_body(msg: _Object, name: str, units: UnitCount) -> tuple[list[Item], se
             if b.provenance.hidden:
                 hidden.add(len(items))
             items.append((b.kind, b.text, f"para:{n}"))
-        return items, hidden
+        return items, hidden, rtf.past_end
     if _is_armoured("\n".join(text for text, _ in rtf.paragraphs), False):
         raise IngestError(f"{name} is encrypted; decrypt it and retry")
     for n, (text, is_hidden) in enumerate(rtf.paragraphs, 1):
@@ -497,7 +503,7 @@ def _rtf_body(msg: _Object, name: str, units: UnitCount) -> tuple[list[Item], se
             hidden.add(len(items))
         kind = BlockKind.BREAK if is_scene_break(text) else BlockKind.PARAGRAPH
         items.append((kind, text, f"para:{n}"))
-    return items, hidden
+    return items, hidden, rtf.past_end
 
 
 def _signed_part(attachments: list[_Object]) -> _Object | None:
@@ -561,7 +567,8 @@ def _read_body(
             named.parts["RTF body"] += 1
             unread.append("its RTF body")
         else:
-            items, hidden = rtf
+            items, hidden, past_end = rtf
+            named.parts[_PAST_END] += past_end
     return items, hidden, unread
 
 
