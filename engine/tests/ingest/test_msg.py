@@ -1031,12 +1031,53 @@ def test_parts_of_several_kinds_not_read_share_one_notice(tmp_path):
         )
 
 
-def test_a_hostile_rtf_body_is_read_in_bounded_time(tmp_path):
-    """The largest body the reader decompresses, of the tokens that cost the most to read: a
-    few seconds, then nothing larger is read."""
-    raw = b"{\\rtf1 " + b"{}" * ((msg_rtf.MAX_RTF_BYTES - 8) // 2)
+def _hostile_rtf(tmp_path, size: int):
+    """A message whose RTF body is `size` bytes of the tokens that cost the most to read."""
+    raw = b"{\\rtf1 " + b"{}" * ((size - 8) // 2)
     body = b"".join(b"\0" + raw[i : i + 8] for i in range(0, len(raw), 8))
     data = m.message({m.SUBJECT: "S", m.RTF_COMPRESSED: _lzfu(body, len(raw))})
-    started = time.monotonic()
-    assert _texts(_write(tmp_path, data)) == [("S", "subject")]
-    assert time.monotonic() - started < 15
+    return _write(tmp_path, data, f"hostile-{size}.msg")
+
+
+# Seconds of jitter allowed on top of the ratio, for a quarter-size read that finishes quickly.
+RTF_NOISE = 0.05
+
+
+def _timed(read, arg):
+    """How long `read(arg)` took, in seconds, and what it returned."""
+    started = time.perf_counter()
+    result = read(arg)
+    return time.perf_counter() - started, result
+
+
+def _linear(small: float, large: float) -> bool:
+    """Whether a read of an input four times the size took at most ten times as long, `large`
+    seconds against `small`. Linear work takes four times as long and quadratic work sixteen.
+    Each read is the other's baseline on the same runner, so a slow or loaded one, or coverage
+    tracing, slows both alike (CRL-282, the pattern of CRL-256)."""
+    return large <= 10 * small + RTF_NOISE
+
+
+def test_a_hostile_rtf_body_is_read_in_linear_time(tmp_path):
+    """The largest body the reader decompresses, of the tokens that cost the most to read, takes
+    about four times as long to read as one a quarter its size."""
+    small = _hostile_rtf(tmp_path, msg_rtf.MAX_RTF_BYTES // 4)
+    large = _hostile_rtf(tmp_path, msg_rtf.MAX_RTF_BYTES)
+    small_took, small_texts = _timed(_texts, small)
+    large_took, large_texts = _timed(_texts, large)
+    assert small_texts == large_texts == [("S", "subject")]
+    assert _linear(small_took, large_took), (small_took, large_took)
+
+
+def _quadratic(n: int) -> int:
+    return sum(range((n // 512) ** 2))
+
+
+def _linear_work(n: int) -> int:
+    return sum(range(n * 4))
+
+
+def test_the_linear_time_check_catches_quadratic_work():
+    """Work that grows with the square of its input fails the check; linear work passes it."""
+    assert not _linear(_timed(_quadratic, 2**20)[0], _timed(_quadratic, 2**22)[0])
+    assert _linear(_timed(_linear_work, 2**20)[0], _timed(_linear_work, 2**22)[0])
