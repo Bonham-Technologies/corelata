@@ -268,7 +268,11 @@ def read_rtf(rtf: bytes, codec_for: Callable[[int | None], str], codepage: int |
         body = RtfBody(paragraphs=reader.paragraphs)
     if pos < len(rtf):  # past the closing brace: looked at only for text, never as a header
         tail = _Reader(codec_for, codepage, document=False)
-        _read(tail, rtf, pos)
+        try:
+            _read(tail, rtf, pos)
+        except RtfError:  # nested too deep: still not read, and no reason to refuse the body
+            body.past_end = True
+            return body
         tail.flush()
         tail.paragraph(_State())
         body.past_end = bool(tail.paragraphs)

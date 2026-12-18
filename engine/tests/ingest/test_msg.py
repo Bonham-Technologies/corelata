@@ -876,6 +876,11 @@ def test_fromhtml_outside_the_rtf_header_is_not_honoured(tmp_path, rtf):
         ),
         # a second top-level group is no header: its `\fromhtml1` reads nothing as HTML
         (rb"{\rtf1\ansi}{\fromhtml1 B{\v hid}}", [("Port", "subject")]),
+        # groups past it that nest too deep leave the body read, not refused
+        (
+            rb"{\rtf1\ansi Shown.\par}" + b"{" * (msg_rtf.MAX_GROUP_DEPTH + 1),
+            [("Port", "subject"), ("Shown.", "para:1")],
+        ),
     ],
 )
 def test_rtf_past_the_documents_closing_brace_is_not_read(tmp_path, rtf, units):

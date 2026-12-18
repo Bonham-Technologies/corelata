@@ -106,8 +106,9 @@ site text waits for the owner's merge.
   body past its end was not read", or named among the other kinds, R-CRL258-5); when it holds
   none (a line end or NULs Outlook leaves, an RTF-only destination, a stray brace), it is dropped
   with no notice. A message whose only text is past that brace is refused as containing no
-  usable text, as one with an empty RTF body is. A body that never closes its group (cut off) is
-  read to its end, as before. No notice code was added, so the API schema is unchanged.
+  usable text, as one with an empty RTF body is. What follows that brace cannot make the body
+  unreadable: groups there nested past the 512 limit count as a part past its end, and the body
+  is still read. A body that never closes its group (cut off) is read to its end, as before. No notice code was added, so the API schema is unchanged.
 - **R-CRL275-2 (`\fromhtml1` after a leading byte of text; CRL-275).** Not honoured: a
   `\fromhtml1` after any text, one byte of it in the header (`{\rtf1\ansi V\fromhtml1 ...}`) or
   before the document's group (`V{\rtf1\ansi\fromhtml1 ...}`), leaves the RTF read as RTF, its
