@@ -32,10 +32,10 @@ from corelata.ingest.base import (
     IngestError,
     UnitCount,
     is_scene_break,
+    iter_paragraphs,
     make_blocks,
     plural,
     source_meta,
-    split_paragraphs,
 )
 from corelata.ingest.html import html_document
 from corelata.schema import BlockKind, NoticeCode, SourceDocument, SourceNotice
@@ -272,11 +272,10 @@ def _part_text(part: EmailMessage, path: Path) -> tuple[str, int]:
     return text, unreadable
 
 
-def _plain_items(text: str) -> list[tuple[BlockKind, str]]:
-    return [
-        (BlockKind.BREAK if is_scene_break(p) else BlockKind.PARAGRAPH, p)
-        for p in split_paragraphs(text)
-    ]
+def _plain_items(text: str) -> Iterator[tuple[BlockKind, str]]:
+    """The plain text's paragraphs, one at a time, so a reader stops at its unit cap (CRL-273)."""
+    for p in iter_paragraphs(text):
+        yield (BlockKind.BREAK if is_scene_break(p) else BlockKind.PARAGRAPH, p)
 
 
 def _unshown(plain: list[Item], shown: list[str], budget: int) -> tuple[list[Item], int]:

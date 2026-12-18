@@ -3,7 +3,7 @@
 import hashlib
 import re
 import zipfile
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Protocol
 
@@ -142,8 +142,22 @@ def strip_nul(text: str) -> str:
 
 
 def split_paragraphs(text: str) -> list[str]:
+    return list(iter_paragraphs(text))
+
+
+def iter_paragraphs(text: str) -> Iterator[str]:
+    """The paragraphs `split_paragraphs` gives, one at a time, so a reader that stops at its
+    unit cap splits no further (CRL-273)."""
     normalized = strip_nul(text).replace("\r\n", "\n").replace("\r", "\n")
-    return [p.strip() for p in _BLANK_LINES_RE.split(normalized) if p.strip()]
+    start = 0
+    for blank in _BLANK_LINES_RE.finditer(normalized):
+        paragraph = normalized[start : blank.start()].strip()
+        start = blank.end()
+        if paragraph:
+            yield paragraph
+    paragraph = normalized[start:].strip()
+    if paragraph:
+        yield paragraph
 
 
 def make_blocks(

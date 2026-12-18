@@ -4,7 +4,7 @@ from html import escape
 import pytest
 
 from corelata.ingest import css
-from corelata.ingest.base import HINT_MAX_CHARS, IngestError, source_meta
+from corelata.ingest.base import HINT_MAX_CHARS, IngestError, UnitCount, source_meta
 from corelata.ingest.html import HtmlIngestor, collect_blocks, parse_html
 from corelata.ingest.registry import check_supported, ingest_file
 from corelata.render.docx import render_docx
@@ -927,12 +927,17 @@ def test_html_is_refused_as_soon_as_it_passes_the_cap(tmp_path, monkeypatch, htm
     assert read[-1] == last
 
 
-def test_an_html_page_far_past_the_cap_is_refused_in_bounded_time(tmp_path):
+def test_an_html_page_far_past_the_cap_is_refused_in_bounded_time(tmp_path, monkeypatch):
     """A million paragraphs: refused once 50,001 are built (22 s and 2 GB before CRL-273, when
     every one was built first)."""
     path = tmp_path / "huge.html"
     path.write_bytes(b"<p>a" * 1_000_000)
+    built = []
+    add = UnitCount.add
+    monkeypatch.setattr(UnitCount, "add", lambda self, kind: built.append(kind) or add(self, kind))
     started = time.monotonic()
     with pytest.raises(IngestError, match=r"^huge\.html holds more than 50,000 units"):
         ingest_file(path)
-    assert time.monotonic() - started < 10
+    # generous, for a loaded runner: 1 s here, 5 s under coverage
+    assert time.monotonic() - started < 30
+    assert len([kind for kind in built if kind is not BlockKind.BREAK]) == 50_001  # no further

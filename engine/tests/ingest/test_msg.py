@@ -1039,22 +1039,32 @@ def test_the_rtf_reader_counts_only_when_given_a_count():
         msg_rtf.read_rtf(rtf, lambda cp: "cp1252", None, UnitCount("m.msg", 1))
 
 
-def test_an_rtf_body_far_past_the_cap_is_refused_in_bounded_time(tmp_path):
+def test_an_rtf_body_far_past_the_cap_is_refused_in_bounded_time(tmp_path, monkeypatch):
     """The largest RTF body, of 1.4 million paragraphs of one character: refused once 50,001
     are read (20 s and 2.6 GB before CRL-273, when every one was read first)."""
     raw = (b"{\\rtf1 " + b"a\\\n" * 1_400_000)[: msg_rtf.MAX_RTF_BYTES]
     body = b"".join(b"\0" + raw[i : i + 8] for i in range(0, len(raw), 8))
     data = m.message({m.SUBJECT: "S", m.RTF_COMPRESSED: _lzfu(body, len(raw))})
+    built = []
+    add = UnitCount.add
+    monkeypatch.setattr(UnitCount, "add", lambda self, kind: built.append(kind) or add(self, kind))
     started = time.monotonic()
     with pytest.raises(IngestError, match=r"^m\.msg holds more than 50,000 units"):
         ingest_file(_write(tmp_path, data))
-    assert time.monotonic() - started < 10
+    # generous, for a loaded runner: 1 s here, 5 s under coverage
+    assert time.monotonic() - started < 30
+    assert len([kind for kind in built if kind is not BlockKind.BREAK]) == 50_001  # no further
 
 
-def test_an_html_body_far_past_the_cap_is_refused_in_bounded_time(tmp_path):
+def test_an_html_body_far_past_the_cap_is_refused_in_bounded_time(tmp_path, monkeypatch):
     """A million paragraphs in the HTML body: refused once 50,001 are built."""
     data = m.message({m.SUBJECT: "S", m.BODY_HTML: b"<p>a" * 1_000_000})
+    built = []
+    add = UnitCount.add
+    monkeypatch.setattr(UnitCount, "add", lambda self, kind: built.append(kind) or add(self, kind))
     started = time.monotonic()
     with pytest.raises(IngestError, match=r"^m\.msg holds more than 50,000 units"):
         ingest_file(_write(tmp_path, data))
-    assert time.monotonic() - started < 10
+    # generous, for a loaded runner: 1 s here, 5 s under coverage
+    assert time.monotonic() - started < 30
+    assert len([kind for kind in built if kind is not BlockKind.BREAK]) == 50_001  # no further

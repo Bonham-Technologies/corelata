@@ -8,7 +8,7 @@ from email.message import EmailMessage
 import pytest
 
 from corelata.ingest import eml
-from corelata.ingest.base import IngestError
+from corelata.ingest.base import IngestError, UnitCount
 from corelata.ingest.registry import ingest_file
 from corelata.ingest.units import make_source, read_source
 from corelata.schema import BlockKind, NoticeCode, SourceNotice
@@ -1425,12 +1425,17 @@ def test_each_eml_unit_is_counted_once(tmp_path):
         eml.EmlIngestor(max_units=units - 1).ingest(path)
 
 
-def test_an_email_far_past_the_cap_is_refused_in_bounded_time(tmp_path):
+def test_an_email_far_past_the_cap_is_refused_in_bounded_time(tmp_path, monkeypatch):
     """A million and a half paragraphs: refused once 50,001 are built (17 s and 2.7 GB before
     CRL-273, when every one was built first)."""
     path = tmp_path / "huge.eml"
     path.write_bytes(b"Subject: S\r\n\r\n" + b"a\n\n" * 1_500_000)
+    built = []
+    add = UnitCount.add
+    monkeypatch.setattr(UnitCount, "add", lambda self, kind: built.append(kind) or add(self, kind))
     started = time.monotonic()
     with pytest.raises(IngestError, match=r"^huge\.eml holds more than 50,000 units"):
         ingest_file(path)
-    assert time.monotonic() - started < 10
+    # generous, for a loaded runner: 1 s here, 5 s under coverage
+    assert time.monotonic() - started < 30
+    assert len([kind for kind in built if kind is not BlockKind.BREAK]) == 50_001  # no further
