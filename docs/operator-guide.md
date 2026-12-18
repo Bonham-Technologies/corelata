@@ -1419,14 +1419,15 @@ subsets of Noto Sans Symbols 2 and Noto Sans Math for arrows (→ ⇒), comparis
 leave in pasted text (U+F0B7, a private-use character) is drawn as • in the PDF; the run's record
 and the other files keep the source's character. A report with a character outside these fonts
 (Chinese, Arabic, Hebrew, emoji, ...) gets no PDF; the run's `export error` names the characters,
-and the Word, HTML and Markdown files are unaffected. The same run always gives the same PDF bytes. When the PDF or the Word
-export fails, the run still completes: `corelata status` shows `export error: PDF export failed:
-...` (a line per format), and only that format's download answers 409. `corelata run`, `check`
-and `export` write every other file either way. A PDF failure alone is printed on stderr ("the
-PDF export failed: ...; every other file was written") and the command keeps its usual exit code
-(0, 3 with findings open, 4 gate rejected); a Word failure, which comes from the profile's
-reference document, makes it exit 1 naming the failed export, as before. A run made before this
-version has no stored PDF: its first PDF download renders it from the stored run.
+and the Word, HTML and Markdown files are unaffected. The same run always gives the same PDF
+bytes. When the PDF or the Word export fails, the run still completes: `corelata status` shows
+`export error: PDF export failed: ...` (a line per format), and only that format's download
+answers 409. `corelata run`, `check` and `export` write every other file either way. A PDF
+failure alone is printed on stderr ("the PDF export failed: ...; every other file was written")
+and the command keeps its usual exit code (0, 3 with findings open, 4 gate rejected); a Word
+failure, which comes from the profile's reference document, makes it exit 1 naming the failed
+export, as before. A run made before this version has no stored PDF: its first PDF download
+renders it from the stored run.
 
 An accept is final: `review --return` (or **Return with note…**) on an accepted run is refused
 with "run … was accepted; start a new run to change it". Start a new run on the same sources
@@ -2131,7 +2132,7 @@ podman image rm corelata/app:<version> postgres:16-alpine
   `/opt/corelata/examples`. The same image runs `migrate`, `worker` and `api`; only the command
   differs. It also carries Tesseract and the language packs it was built with, for scanned PDFs
   (section 5, "Scanned PDFs"), and WeasyPrint with Pango, HarfBuzz's font subsetter and the Noto
-  fonts for the PDF export (section 7, "The PDF"; the symbol and math subsets are 0.15 MB of
+  fonts for the PDF export (section 7, "The PDF"; the symbol and math subsets are 0.14 MB of
   them): about 57 MB more than the image before it.
 - **The database image** is the official `postgres:16-alpine`, unchanged.
 - **`sbom/`** holds a software bill of materials in CycloneDX JSON for the app image
