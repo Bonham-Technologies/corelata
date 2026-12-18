@@ -1032,7 +1032,8 @@ def test_parts_of_several_kinds_not_read_share_one_notice(tmp_path):
 
 
 def _hostile_rtf(tmp_path, size: int):
-    """A message whose RTF body is `size` bytes of the tokens that cost the most to read."""
+    """The path of a message whose RTF body is `size` bytes of the tokens that cost the most to
+    read."""
     raw = b"{\\rtf1 " + b"{}" * ((size - 8) // 2)
     body = b"".join(b"\0" + raw[i : i + 8] for i in range(0, len(raw), 8))
     data = m.message({m.SUBJECT: "S", m.RTF_COMPRESSED: _lzfu(body, len(raw))})
@@ -1069,15 +1070,11 @@ def test_a_hostile_rtf_body_is_read_in_linear_time(tmp_path):
     assert _linear(small_took, large_took), (small_took, large_took)
 
 
-def _quadratic(n: int) -> int:
-    return sum(range((n // 512) ** 2))
-
-
-def _linear_work(n: int) -> int:
-    return sum(range(n * 4))
-
-
-def test_the_linear_time_check_catches_quadratic_work():
-    """Work that grows with the square of its input fails the check; linear work passes it."""
-    assert not _linear(_timed(_quadratic, 2**20)[0], _timed(_quadratic, 2**22)[0])
-    assert _linear(_timed(_linear_work, 2**20)[0], _timed(_linear_work, 2**22)[0])
+def test_the_linear_time_check_tells_linear_work_from_quadratic():
+    """At four times the input, linear work takes four times as long and passes the check, and
+    quadratic work sixteen times as long and fails it, whether the quarter-size read takes half a
+    second or, on a slow runner under coverage tracing, ten: the check holds no bound in seconds
+    (CRL-282)."""
+    for quarter in (0.5, 10.0):
+        assert _linear(quarter, 4 * quarter)
+        assert not _linear(quarter, 16 * quarter)
