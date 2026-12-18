@@ -17,6 +17,9 @@ import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from corelata.ingest.base import UnitCount, is_scene_break
+from corelata.schema import BlockKind
+
 # The most bytes a body decompresses to. LZFu writes at most 17 bytes for every 2 it reads, so
 # the output is also bounded by 8.5 times the compressed stream, itself bounded by the reader's
 # stream budget; this bounds the time the pure-Python decompressor and tokenizer take on a
@@ -192,6 +195,7 @@ class _Reader:
         self.paragraphs: list[tuple[str, bool]] = []
         self.pending = bytearray()  # text bytes not yet decoded, all in one state
         self.pending_hidden = False
+        self.units: UnitCount | None = None
 
     def shown(self, state: _State) -> bool:
         if state.skip:
@@ -235,6 +239,8 @@ class _Reader:
             )
             text = " ".join(_whole(text).replace("\x00", "").split())
             if text:
+                if self.units is not None:  # refused as soon as it passes the cap (CRL-273)
+                    self.units.add(BlockKind.BREAK if is_scene_break(text) else BlockKind.PARAGRAPH)
                 self.paragraphs.append((text, hidden))
         self.chunks.clear()
         self.chunk_hidden.clear()
@@ -254,11 +260,19 @@ def _whole(text: str) -> str:
     return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
 
-def read_rtf(rtf: bytes, codec_for: Callable[[int | None], str], codepage: int | None) -> RtfBody:
+def read_rtf(
+    rtf: bytes,
+    codec_for: Callable[[int | None], str],
+    codepage: int | None,
+    units: UnitCount | None = None,
+) -> RtfBody:
     """The HTML an RTF body encapsulates, or its paragraphs, read to where the document's own
     group closes; and whether what follows it holds text. `codec_for` names the codec of a
-    Windows code page; `codepage` is the message's, for RTF that names none."""
+    Windows code page; `codepage` is the message's, for RTF that names none. `units` counts the
+    document's paragraphs as they are read (CRL-273), never the tail's; the HTML is counted where
+    it is read."""
     reader = _Reader(codec_for, codepage, document=True)
+    reader.units = units
     pos = _read(reader, rtf, 0)
     reader.flush()
     if reader.html:

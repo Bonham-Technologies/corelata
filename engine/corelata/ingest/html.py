@@ -19,7 +19,9 @@ line; `url()` and `path()`, which are not worked out), and a zero width with an 
 clips, on a table cell too, whose used width depends on the table (so the truncated-cell idiom
 `max-width:0;overflow:hidden` reads as hidden). CRL-184's reading is kept as a floor: text is
 shown only where both readings show it.
-Stylesheets and classes are not evaluated, so text hidden only by a stylesheet stays visible."""
+Stylesheets and classes are not evaluated, so text hidden only by a stylesheet stays visible.
+Units are counted as they are built, and the page is refused as soon as it passes the reader's
+`max_units` (CRL-273)."""
 
 import re
 from pathlib import Path
@@ -29,7 +31,15 @@ import lxml.html
 from lxml import etree
 
 from corelata.ingest import css
-from corelata.ingest.base import file_sha256, is_scene_break, make_blocks, source_meta, strip_nul
+from corelata.ingest.base import (
+    MAX_UNITS,
+    UnitCount,
+    file_sha256,
+    is_scene_break,
+    make_blocks,
+    source_meta,
+    strip_nul,
+)
 from corelata.schema import BlockKind, SourceDocument
 
 Item = tuple[BlockKind, str, str | None]
@@ -272,9 +282,15 @@ def _normalize(text: str) -> str:
 
 class _Collector:
     def __init__(
-        self, locator: str | None, kind: BlockKind = BlockKind.PARAGRAPH, *, hiding: bool = False
+        self,
+        locator: str | None,
+        kind: BlockKind = BlockKind.PARAGRAPH,
+        *,
+        hiding: bool = False,
+        units: UnitCount | None = None,
     ) -> None:
         self.locator = locator
+        self.units = units  # counts each item as it is made, a hidden one too (CRL-273)
         self.items: list[Item] = []
         self.hidden: set[int] = set()  # indexes of the items the page hides (CRL-137)
         self._buffer: list[str] = []
@@ -299,6 +315,7 @@ class _Collector:
         self._zero_buffer.clear()
         text = _normalize(raw)
         if text:
+            self._count(self._kinds[-1])
             self._pending.append((self._kinds[-1], text, self.locator))
         if _LINE_BREAK in raw:
             self._buffer.append(_LINE_BREAK)
@@ -313,11 +330,17 @@ class _Collector:
             kind = self._kinds[-1]
             if kind is BlockKind.PARAGRAPH and is_scene_break(text):
                 kind = BlockKind.BREAK
+            self._count(kind)
             self.items.append((kind, text, self.locator))
         self._add_hidden(self._pending)
         self._pending = []
 
+    def _count(self, kind: BlockKind) -> None:
+        if self.units is not None:
+            self.units.add(kind)
+
     def _add_hidden(self, items: list[Item]) -> None:
+        """Place hidden items, already counted where they were made."""
         for item in items:
             self.hidden.add(len(self.items))
             self.items.append(item)
@@ -334,7 +357,7 @@ class _Collector:
             self._pending.extend(items)
 
     def _hidden_items(self, el: Any) -> list[Item]:
-        inner = _Collector(self.locator, self._kinds[-1], hiding=True)
+        inner = _Collector(self.locator, self._kinds[-1], hiding=True, units=self.units)
         inner.walk(el)
         inner.flush()
         return inner.items
@@ -457,8 +480,8 @@ def html_meta(root: Any) -> dict[str, str]:
     return source_meta(date, origin)
 
 
-def _collect(root: Any, locator: str | None) -> _Collector:
-    collector = _Collector(locator)
+def _collect(root: Any, locator: str | None, units: UnitCount | None = None) -> _Collector:
+    collector = _Collector(locator, units=units)
     collector.walk(root)
     collector.flush()
     return collector
@@ -468,12 +491,15 @@ def collect_blocks(root: Any, locator: str | None) -> list[Item]:
     return _collect(root, locator).items
 
 
-def html_document(data: bytes, source_path: str, sha256: str) -> SourceDocument:
-    """An HTML document's blocks, hidden text marked (CRL-137), and its `<meta>` hints."""
+def html_document(
+    data: bytes, source_path: str, sha256: str, *, units: UnitCount | None = None
+) -> SourceDocument:
+    """An HTML document's blocks, hidden text marked (CRL-137), and its `<meta>` hints. `units`
+    counts the blocks as they are built and refuses the document past its cap (CRL-273)."""
     root = parse_html(data)
     if root is None:
         return SourceDocument(source_path=source_path, format="html", sha256=sha256, blocks=[])
-    found = _collect(root, None)
+    found = _collect(root, None, units)
     return SourceDocument(
         source_path=source_path,
         format="html",
@@ -487,5 +513,9 @@ class HtmlIngestor:
     format = "html"
     extensions = (".html", ".htm", ".xhtml")
 
+    def __init__(self, max_units: int = MAX_UNITS) -> None:
+        self.max_units = max_units  # read no further (CRL-273)
+
     def ingest(self, path: Path) -> SourceDocument:
-        return html_document(path.read_bytes(), str(path), file_sha256(path))
+        units = UnitCount(path.name, self.max_units)
+        return html_document(path.read_bytes(), str(path), file_sha256(path), units=units)

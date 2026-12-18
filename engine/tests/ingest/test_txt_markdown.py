@@ -1,6 +1,6 @@
 import pytest
 
-from corelata.ingest.base import IngestError, is_scene_break, split_paragraphs
+from corelata.ingest.base import IngestError, is_scene_break, iter_paragraphs, split_paragraphs
 from corelata.ingest.markdown import MarkdownIngestor
 from corelata.ingest.txt import TextIngestor
 from corelata.ingest.units import units_from_document
@@ -15,6 +15,16 @@ def test_scene_breaks(line):
 @pytest.mark.parametrize("line", ["# Title", "Hello", "**bold**", "--", "- item"])
 def test_not_scene_breaks(line):
     assert not is_scene_break(line)
+
+
+def test_paragraphs_are_split_one_at_a_time():
+    """CRL-273: the same paragraphs, given lazily, so a reader stopped at its unit cap splits
+    no further; blank runs at either end, and blank lines of spaces, give none."""
+    text = "\n \nOne\r\n\r\n \t\n\nTwo\x00\nlines\r\rThree\n\n"
+    paragraphs = iter_paragraphs(text)
+    assert next(paragraphs) == "One"
+    assert list(paragraphs) == ["Two\nlines", "Three"]
+    assert split_paragraphs(text) == ["One", "Two\nlines", "Three"]
 
 
 def test_split_paragraphs_keeps_inner_line_breaks():

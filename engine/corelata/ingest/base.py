@@ -3,7 +3,7 @@
 import hashlib
 import re
 import zipfile
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Protocol
 
@@ -72,6 +72,24 @@ def too_many_units(name: str, max_units: int) -> IngestError:
     )
 
 
+class UnitCount:
+    """The units a reader has built so far, refused as soon as there are more than `max_units`
+    (CRL-273), so a body of millions of paragraphs is never held as millions of units. A break
+    is no unit, as `ingest_file` counts them; a reader counts each unit once, as it builds it."""
+
+    def __init__(self, name: str, max_units: int) -> None:
+        self.name = name
+        self.max_units = max_units
+        self.count = 0
+
+    def add(self, kind: BlockKind) -> None:
+        if kind is BlockKind.BREAK:
+            return
+        self.count += 1
+        if self.count > self.max_units:
+            raise too_many_units(self.name, self.max_units)
+
+
 def capped[T](items: Iterable[T], max_units: int, name: str) -> list[T]:
     """The items as a list, refused as soon as there are more than `max_units` (CRL-177), so a
     file of millions of rows is never held as a list of millions."""
@@ -124,8 +142,22 @@ def strip_nul(text: str) -> str:
 
 
 def split_paragraphs(text: str) -> list[str]:
+    return list(iter_paragraphs(text))
+
+
+def iter_paragraphs(text: str) -> Iterator[str]:
+    """The paragraphs `split_paragraphs` gives, one at a time, so a reader that stops at its
+    unit cap splits no further (CRL-273)."""
     normalized = strip_nul(text).replace("\r\n", "\n").replace("\r", "\n")
-    return [p.strip() for p in _BLANK_LINES_RE.split(normalized) if p.strip()]
+    start = 0
+    for blank in _BLANK_LINES_RE.finditer(normalized):
+        paragraph = normalized[start : blank.start()].strip()
+        start = blank.end()
+        if paragraph:
+            yield paragraph
+    paragraph = normalized[start:].strip()
+    if paragraph:
+        yield paragraph
 
 
 def make_blocks(

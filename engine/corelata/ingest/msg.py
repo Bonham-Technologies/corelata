@@ -14,7 +14,9 @@ signed one (`IPM.Note.SMIME.MultipartSigned`, `IPM.Note.Secure.Sign`) with neith
 its signed part, the multipart/signed MIME Outlook keeps as its one attachment, by the EML
 reader. A body or a signed part that cannot be read is named in a notice. The directory is read
 in a loop, never past an attached item's own streams, and a file whose directory holds more than
-`MAX_DIRECTORY_ENTRIES` entries is refused before any of them is loaded."""
+`MAX_DIRECTORY_ENTRIES` entries is refused before any of them is loaded. CRL-273: units are
+counted as each body is read, and the message is refused as soon as it passes the reader's
+`max_units`."""
 
 import codecs
 import email
@@ -30,8 +32,10 @@ import olefile
 
 from corelata.ingest import msg_rtf
 from corelata.ingest.base import (
+    MAX_UNITS,
     MAX_UNPACKED_BYTES,
     IngestError,
+    UnitCount,
     error_reason,
     is_scene_break,
     make_blocks,
@@ -433,9 +437,10 @@ def _refuse_protected(cls: str, attachments: list[_Object], name: str) -> None:
         raise IngestError(f"{name} is encrypted; decrypt it and retry")
 
 
-def _body(msg: _Object, name: str) -> tuple[list[Item], set[int]]:
+def _body(msg: _Object, name: str, units: UnitCount) -> tuple[list[Item], set[int]]:
     """The body's units and which of them are hidden: the HTML body's blocks when it has any,
-    and the plain-text body's paragraphs it does not carry, hidden; else the plain-text body."""
+    and the plain-text body's paragraphs it does not carry, hidden; else the plain-text body.
+    `units` counts them as they are built (CRL-273)."""
     plain = msg.string(_BODY) or ""
     html = _html(msg)
     if _is_armoured(plain, False) or (
@@ -444,9 +449,10 @@ def _body(msg: _Object, name: str) -> tuple[list[Item], set[int]]:
         raise IngestError(f"{name} is encrypted; decrypt it and retry")
     items: list[Item] = []
     hidden: set[int] = set()
-    blocks = html_document(html, name, "").blocks if html is not None else []
+    blocks = html_document(html, name, "", units=units).blocks if html is not None else []
     if not blocks:
         for n, (kind, text) in enumerate(_plain_items(plain), 1):
+            units.add(kind)
             items.append((kind, text, f"para:{n}"))
         return items, hidden
     for n, b in enumerate(blocks, 1):
@@ -456,12 +462,16 @@ def _body(msg: _Object, name: str) -> tuple[list[Item], set[int]]:
     paragraphs = [(k, t, f"plain:{n}") for n, (k, t) in enumerate(_plain_items(plain), 1)]
     if paragraphs:
         extra, _ = _unshown(paragraphs, [t for _, t, _ in items], PLAIN_MATCH_BUDGET_CHARS)
+        for kind, _, _ in extra:
+            units.add(kind)
         hidden |= set(range(len(items), len(items) + len(extra)))
         items += extra
     return items, hidden
 
 
-def _rtf_body(msg: _Object, name: str) -> tuple[list[Item], set[int], bool] | None:
+def _rtf_body(
+    msg: _Object, name: str, units: UnitCount
+) -> tuple[list[Item], set[int], bool] | None:
     """The compressed RTF body's units and which of them are hidden (CRL-258): the HTML it
     encapsulates, read as the HTML body is, or its paragraphs; and whether there is text past
     its closing brace, which is not read (CRL-275). No units when there is no RTF body, and None
@@ -469,16 +479,19 @@ def _rtf_body(msg: _Object, name: str) -> tuple[list[Item], set[int], bool] | No
     raw = msg.binary(_RTF_COMPRESSED)
     if raw is None:
         return [], set(), False
+    counted = units.count
     try:
-        rtf = msg_rtf.read_rtf(msg_rtf.decompress(raw), _codec, msg.codepage)
+        rtf = msg_rtf.read_rtf(msg_rtf.decompress(raw), _codec, msg.codepage, units)
     except msg_rtf.RtfError:
+        units.count = counted  # the paragraphs read before it failed are no units (CRL-273)
         return None
     items: list[Item] = []
     hidden: set[int] = set()
     if rtf.html is not None:
         if _is_armoured(rtf.html, True):
             raise IngestError(f"{name} is encrypted; decrypt it and retry")
-        for n, b in enumerate(html_document(rtf.html.encode("utf-8"), name, "").blocks, 1):
+        doc = html_document(rtf.html.encode("utf-8"), name, "", units=units)
+        for n, b in enumerate(doc.blocks, 1):
             if b.provenance.hidden:
                 hidden.add(len(items))
             items.append((b.kind, b.text, f"para:{n}"))
@@ -504,7 +517,7 @@ def _signed_part(attachments: list[_Object]) -> _Object | None:
     return None
 
 
-def _read_signed(att: _Object, path: Path) -> _Reader | None:
+def _read_signed(att: _Object, path: Path, units: UnitCount) -> _Reader | None:
     """The signed part read by the EML reader, as an .eml file of the same MIME would be: the
     signed content as a mail client shows it, and its attached files (a signature sent as an
     attachment among them) named; None when it is no multipart/signed MIME (an opaque
@@ -515,25 +528,31 @@ def _read_signed(att: _Object, path: Path) -> _Reader | None:
     mime = email.message_from_bytes(data, policy=_POLICY)
     if mime.get_content_type() != _SIGNED_MIME or not mime.is_multipart():
         return None
-    reader = _Reader(path)
+    reader = _Reader(path, units)
     reader.message(mime, _Scope("", 0))
     reader.unnamed_attachments(mime)
     return reader if reader.items or reader.names else None
 
 
 def _read_body(
-    msg: _Object, cls: str, attachments: list[_Object], path: Path, named: _Attachments
+    msg: _Object,
+    cls: str,
+    attachments: list[_Object],
+    path: Path,
+    named: _Attachments,
+    units: UnitCount,
 ) -> tuple[list[Item], set[int], list[str]]:
     """The body's units and which of them are hidden, and what could not be read of it: the
     HTML and plain-text bodies; else, for a signed message, its signed part (CRL-258); else the
     compressed RTF body. Names the attachments in `named`, but not a signed part that was read,
-    whose own attachments are named in its place."""
-    items, hidden = _body(msg, path.name)
+    whose own attachments are named in its place. `units` counts the units as they are built
+    (CRL-273): only a body that gave none is passed over for the next."""
+    items, hidden = _body(msg, path.name, units)
     unread: list[str] = []
     signed = reader = None
     if not items and cls.startswith(_SIGNED_CLASSES):
         signed = _signed_part(attachments)
-        reader = _read_signed(signed, path) if signed is not None else None
+        reader = _read_signed(signed, path, units) if signed is not None else None
         if reader is not None:
             items, hidden = reader.items, reader.hidden
             named.signed(reader)
@@ -543,7 +562,7 @@ def _read_body(
         if att is not signed or reader is None:
             named.add(att, signed=att is signed)
     if not items:
-        rtf = _rtf_body(msg, path.name)
+        rtf = _rtf_body(msg, path.name, units)
         if rtf is None:
             named.parts["RTF body"] += 1
             unread.append("its RTF body")
@@ -569,7 +588,11 @@ class MsgIngestor:
     format = "msg"
     extensions = (".msg",)
 
+    def __init__(self, max_units: int = MAX_UNITS) -> None:
+        self.max_units = max_units  # read no further (CRL-273)
+
     def ingest(self, path: Path) -> SourceDocument:
+        units = UnitCount(path.name, self.max_units)
         data = path.read_bytes()
         if not data.startswith(olefile.MAGIC):
             raise IngestError(f"{path.name} is not an Outlook message (no compound-file header)")
@@ -601,9 +624,10 @@ class MsgIngestor:
                 items: list[Item] = []
                 subject = (msg.string(_SUBJECT) or "").strip()
                 if subject:
+                    units.add(BlockKind.HEADING)
                     items.append((BlockKind.HEADING, subject, "subject"))
                 named = _Attachments()
-                body, body_hidden, unread = _read_body(msg, cls, attachments, path, named)
+                body, body_hidden, unread = _read_body(msg, cls, attachments, path, named, units)
                 hidden = {i + len(items) for i in body_hidden}
                 items += body
                 meta = _hints(msg)
@@ -616,6 +640,7 @@ class MsgIngestor:
             raise IngestError(f"{path.name} contains no usable text{reason}")
         unit = named.unit()
         if unit is not None:
+            units.add(unit[0])
             items.append(unit)
         return SourceDocument(
             source_path=str(path),
