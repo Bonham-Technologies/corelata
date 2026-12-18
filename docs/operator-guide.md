@@ -1011,9 +1011,8 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 - **MSG** (an Outlook message): read by the EML rules from the body Outlook kept, the HTML body
   first, then the plain-text one. A message with neither is read from its compressed RTF body (the
   HTML Outlook wrapped in it, read as HTML, or the RTF's own paragraphs, `\v` hidden text kept
-  hidden), and a signed one with neither from its signed part. An RTF body is read only to the
-  closing brace of its document, as an RTF reader reads it. An RTF body or a signed part that
-  cannot be read, and text past that brace, is named in the upload's notices, and an encrypted or rights-protected message
+  hidden), and a signed one with neither from its signed part. An RTF body or a signed part that
+  cannot be read is named in the upload's notices, and an encrypted or rights-protected message
   is refused. Attachments, an attached Outlook item among them, are named and never read; a
   file whose directory holds more than 100,000 entries is refused.
 - Any other file type is refused. An older Office file is refused with the format to save it as,
