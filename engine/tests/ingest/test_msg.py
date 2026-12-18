@@ -9,7 +9,7 @@ import pytest
 
 from corelata.ingest import msg as msg_module
 from corelata.ingest import msg_rtf
-from corelata.ingest.base import IngestError
+from corelata.ingest.base import IngestError, UnitCount
 from corelata.ingest.eml import HEADER_MAX_CHARS
 from corelata.ingest.registry import check_extension, ingest_file
 from corelata.ingest.units import make_source
@@ -985,3 +985,76 @@ def test_a_hostile_rtf_body_is_read_in_bounded_time(tmp_path):
     started = time.monotonic()
     assert _texts(_write(tmp_path, data)) == [("S", "subject")]
     assert time.monotonic() - started < 15
+
+
+# CRL-273: the reader counts units as it builds them and stops at the cap, as the tabular
+# formats do, instead of building every unit before `ingest_file` counts them.
+
+
+@pytest.mark.parametrize(
+    ("data", "units", "blocks"),
+    [
+        # the HTML body, the plain-text paragraphs it leaves out, and the attachments unit
+        (
+            m.message(
+                {
+                    m.SUBJECT: "Port",
+                    m.BODY: "Shown.\r\n\r\nPlain only.\r\n",
+                    m.BODY_HTML: b"<p>Shown.</p><hr><p hidden>Planted.</p>",
+                },
+                [{m.ATTACH_FILENAME: "m.pdf"}],
+            ),
+            5,
+            6,
+        ),
+        # the plain-text body alone
+        (m.message({m.BODY: "One.\r\n\r\n* * *\r\n\r\nTwo.\r\n"}), 2, 3),
+        # an RTF body's paragraphs, a hidden one and a break among them
+        (_rtf_message(rb"{\rtf1 One.\par * * *\par Two {\v hid}\par}"), 3, 4),
+        # an RTF body's HTML
+        (_rtf_message(_HTML_RTF), 2, 2),
+        # a signed part, read by the EML reader
+        (_signed_message({m.SUBJECT: "Varna"}, _signed_mime(_SIGNED_CONTENT)), 6, 6),
+    ],
+)
+def test_each_msg_unit_is_counted_once(tmp_path, data, units, blocks):
+    path = _write(tmp_path, data)
+    doc = msg_module.MsgIngestor().ingest(path)
+    assert (sum(b.kind is not BlockKind.BREAK for b in doc.blocks), len(doc.blocks)) == (
+        units,
+        blocks,
+    )
+    assert msg_module.MsgIngestor(max_units=units).ingest(path) == doc
+    with pytest.raises(IngestError, match=rf"^m\.msg holds more than {units - 1} units"):
+        msg_module.MsgIngestor(max_units=units - 1).ingest(path)
+
+
+def test_the_rtf_reader_counts_only_when_given_a_count():
+    rtf = b"{\\rtf1 One.\\par Two.\\par}"
+    assert msg_rtf.read_rtf(rtf, lambda cp: "cp1252", None).paragraphs == [
+        ("One.", False),
+        ("Two.", False),
+    ]
+    with pytest.raises(IngestError, match=r"^m\.msg holds more than 1 units"):
+        msg_rtf.read_rtf(rtf, lambda cp: "cp1252", None, UnitCount("m.msg", 1))
+
+
+def test_an_rtf_body_far_past_the_cap_is_refused_in_bounded_time(tmp_path):
+    """The largest RTF body, of 1.4 million paragraphs of one character: refused once 50,001
+    are read (20 s and 2.6 GB before CRL-273, when every one was read first)."""
+    raw = (b"{\\rtf1 " + b"a\\\n" * 1_400_000)[: msg_rtf.MAX_RTF_BYTES]
+    body = b"".join(b"\0" + raw[i : i + 8] for i in range(0, len(raw), 8))
+    data = m.message({m.SUBJECT: "S", m.RTF_COMPRESSED: _lzfu(body, len(raw))})
+    started = time.monotonic()
+    with pytest.raises(IngestError, match=r"^m\.msg holds more than 50,000 units"):
+        ingest_file(_write(tmp_path, data))
+    assert time.monotonic() - started < 10
+
+
+def test_an_html_body_far_past_the_cap_is_refused_in_bounded_time(tmp_path):
+    """A million paragraphs in the HTML body: refused once 50,001 are built."""
+    data = m.message({m.SUBJECT: "S", m.BODY_HTML: b"<p>a" * 1_000_000})
+    started = time.monotonic()
+    with pytest.raises(IngestError, match=r"^m\.msg holds more than 50,000 units"):
+        ingest_file(_write(tmp_path, data))
+    assert time.monotonic() - started < 10

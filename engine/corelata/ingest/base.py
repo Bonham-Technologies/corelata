@@ -72,6 +72,24 @@ def too_many_units(name: str, max_units: int) -> IngestError:
     )
 
 
+class UnitCount:
+    """The units a reader has built so far, refused as soon as there are more than `max_units`
+    (CRL-273), so a body of millions of paragraphs is never held as millions of units. A break
+    is no unit, as `ingest_file` counts them; a reader counts each unit once, as it builds it."""
+
+    def __init__(self, name: str, max_units: int) -> None:
+        self.name = name
+        self.max_units = max_units
+        self.count = 0
+
+    def add(self, kind: BlockKind) -> None:
+        if kind is BlockKind.BREAK:
+            return
+        self.count += 1
+        if self.count > self.max_units:
+            raise too_many_units(self.name, self.max_units)
+
+
 def capped[T](items: Iterable[T], max_units: int, name: str) -> list[T]:
     """The items as a list, refused as soon as there are more than `max_units` (CRL-177), so a
     file of millions of rows is never held as a list of millions."""

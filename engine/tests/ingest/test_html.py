@@ -1,7 +1,9 @@
+import time
 from html import escape
 
 import pytest
 
+from corelata.ingest import css
 from corelata.ingest.base import HINT_MAX_CHARS, IngestError, source_meta
 from corelata.ingest.html import HtmlIngestor, collect_blocks, parse_html
 from corelata.ingest.registry import check_supported, ingest_file
@@ -878,3 +880,59 @@ def test_an_mjml_layout_stays_visible(tmp_path):
         ("Column two", False),
         ("Large", False),
     ]
+
+
+# CRL-273: the reader counts units as it builds them and stops at the cap, as the tabular
+# formats do, instead of building every unit before `ingest_file` counts them.
+
+_EVERY_KIND = (
+    "<h1>Title</h1><p>One<span hidden>Planted</span> two</p><hr>"
+    '<p>Shown<span style="font-size:0">tiny</span></p>'
+    "<div hidden><p>A</p><hr><p>B</p></div>"
+    "<pre>code<span hidden>x</span></pre><p>* * *</p><ul><li>Item</li></ul>"
+)
+
+
+def test_each_html_unit_is_counted_once(tmp_path):
+    """Visible, hidden, zero-size and `<pre>` text each count once; a break is no unit."""
+    path = _write(tmp_path, _EVERY_KIND)
+    doc = HtmlIngestor().ingest(path)
+    units = sum(b.kind is not BR for b in doc.blocks)
+    assert (units, len(doc.blocks)) == (10, 13)
+    assert HtmlIngestor(max_units=units).ingest(path) == doc
+    with pytest.raises(IngestError, match=r"^page\.html holds more than 9 units"):
+        HtmlIngestor(max_units=units - 1).ingest(path)
+
+
+@pytest.mark.parametrize(
+    ("html", "last"),
+    [
+        ("".join(f'<p style="margin:{i}px">P{i}</p>' for i in range(1, 9)), "margin:4px"),
+        # past the cap inside a hidden element
+        (
+            '<div hidden style="margin:0">'
+            + "".join(f'<p style="margin:{i}px">P{i}</p>' for i in range(1, 9))
+            + "</div>",
+            "margin:4px",
+        ),
+    ],
+)
+def test_html_is_refused_as_soon_as_it_passes_the_cap(tmp_path, monkeypatch, html, last):
+    """Nothing past the unit that passes the cap is read."""
+    read = []
+    read_style = css.read_style
+    monkeypatch.setattr(css, "read_style", lambda style: read.append(style) or read_style(style))
+    with pytest.raises(IngestError, match=r"^page\.html holds more than 3 units \(paragraphs"):
+        HtmlIngestor(max_units=3).ingest(_write(tmp_path, html))
+    assert read[-1] == last
+
+
+def test_an_html_page_far_past_the_cap_is_refused_in_bounded_time(tmp_path):
+    """A million paragraphs: refused once 50,001 are built (22 s and 2 GB before CRL-273, when
+    every one was built first)."""
+    path = tmp_path / "huge.html"
+    path.write_bytes(b"<p>a" * 1_000_000)
+    started = time.monotonic()
+    with pytest.raises(IngestError, match=r"^huge\.html holds more than 50,000 units"):
+        ingest_file(path)
+    assert time.monotonic() - started < 10
