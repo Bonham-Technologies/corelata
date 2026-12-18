@@ -2,12 +2,17 @@
    render, its golden file and the review frame's CSP hash never see it. WeasyPrint applies it as a
    user stylesheet, below the report's own author styles, so each override here is !important.
    Every font is one of the vendored OFL fonts in ../fonts (Noto Serif and Noto Sans, Latin, Greek
-   and Cyrillic): the host's fonts are never used, so a report renders the same everywhere, and
-   render.pdf refuses a report with a character these fonts lack. */
+   and Cyrillic; after them, subsets of Noto Sans Symbols 2 and Noto Sans Math for arrows, math
+   signs, check marks and geometric shapes, CRL-209): the host's fonts are never used, so a report
+   renders the same everywhere, and render.pdf refuses a report with a character these fonts lack.
+   The two subsets come last in every stack, so no character the Noto Serif or Sans draws changes
+   font; they have one weight, and bold symbols are synthesised. */
 @font-face { font-family: "Corelata Serif"; font-weight: 400; src: url(../fonts/NotoSerif-Regular.ttf); }
 @font-face { font-family: "Corelata Serif"; font-weight: 700; src: url(../fonts/NotoSerif-Bold.ttf); }
 @font-face { font-family: "Corelata Sans"; font-weight: 400; src: url(../fonts/NotoSans-Regular.ttf); }
 @font-face { font-family: "Corelata Sans"; font-weight: 700; src: url(../fonts/NotoSans-Bold.ttf); }
+@font-face { font-family: "Corelata Symbols"; font-weight: 400; src: url(../fonts/NotoSansSymbols2-Subset.ttf); }
+@font-face { font-family: "Corelata Math"; font-weight: 400; src: url(../fonts/NotoSansMath-Subset.ttf); }
 
 /* The handling marking at the top and bottom of every page, and "page N of M". The in-flow
    p.marking blocks stay: they are the tagged copy a screen reader reads; these margin boxes are
@@ -15,14 +20,14 @@
 @page {
   size: letter;
   margin: 22mm 20mm;
-  @top-center { content: string(marking); font: 700 9pt "Corelata Sans", "Corelata Serif"; letter-spacing: .08em; }
-  @bottom-center { content: string(marking); font: 700 9pt "Corelata Sans", "Corelata Serif"; letter-spacing: .08em; }
-  @bottom-right { content: "page " counter(page) " of " counter(pages); font: 8pt "Corelata Sans", "Corelata Serif"; }
+  @top-center { content: string(marking); font: 700 9pt "Corelata Sans", "Corelata Serif", "Corelata Symbols", "Corelata Math"; letter-spacing: .08em; }
+  @bottom-center { content: string(marking); font: 700 9pt "Corelata Sans", "Corelata Serif", "Corelata Symbols", "Corelata Math"; letter-spacing: .08em; }
+  @bottom-right { content: "page " counter(page) " of " counter(pages); font: 8pt "Corelata Sans", "Corelata Serif", "Corelata Symbols", "Corelata Math"; }
 }
 p.marking { string-set: marking content(); }
 
-* { font-family: "Corelata Serif", "Corelata Sans" !important; }
-.marking, .marking *, sup.claim-ids, footer.meta { font-family: "Corelata Sans", "Corelata Serif" !important; }
+* { font-family: "Corelata Serif", "Corelata Sans", "Corelata Symbols", "Corelata Math" !important; }
+.marking, .marking *, sup.claim-ids, footer.meta { font-family: "Corelata Sans", "Corelata Serif", "Corelata Symbols", "Corelata Math" !important; }
 
 body.corelata-report { max-width: none !important; margin: 0 !important; padding: 0 !important; font-size: 10.5pt; }
 h1, h2 { break-after: avoid; }

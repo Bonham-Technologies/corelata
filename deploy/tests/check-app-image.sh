@@ -82,6 +82,7 @@ site=$(run python -c 'import corelata, pathlib; print(pathlib.Path(corelata.__fi
 for f in store/migrations/versions/0002_corelata_schema.py store/migrations/versions/0001_procrastinate_3_10_0.sql \
   prompts/templates/gate/v1.j2 render/templates/report.html.j2 render/templates/report.css \
   render/templates/report-print.css render/fonts/NotoSerif-Regular.ttf render/fonts/OFL.txt \
+  render/fonts/NotoSansSymbols2-Subset.ttf render/fonts/NotoSansMath-Subset.ttf \
   standards/packs/icd203-base/pack.yaml \
   ingest/vendor/coglossa-report-1.schema.json bench/scenarios/clean-single-source.yaml \
   bench/scenarios-real/corroborated-port-expansion.yaml; do

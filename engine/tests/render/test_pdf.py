@@ -8,6 +8,7 @@ import time
 
 import pypdfium2 as pdfium
 import pytest
+from fontTools.ttLib import TTFont
 from lxml import html as lxml_html
 from pdfminer.pdfdocument import PDFDocument
 from pdfminer.pdfpage import PDFPage
@@ -43,6 +44,24 @@ def long_report():
         for n in range(1, 7)
     ]
     return make_report().model_copy(update={"analysis": sections})
+
+
+# CRL-209: the symbols the two vendored subsets add, and the bullet Word's Symbol font leaves in
+# pasted lists (U+F0B7), which the PDF draws as U+2022.
+SYMBOLS = "→ ≤ ≥ ✓ ✕ ■ ● ◆ ▪ ◦"
+WORD_BULLET = "\uf0b7"
+
+
+def symbol_section() -> Section:
+    """The listed symbols in a heading (bold: the subsets have one weight, so bold is
+    synthesised) and in body text, with a Word bullet."""
+    return Section(
+        heading=f"Throughput {SYMBOLS}",
+        paragraphs=[
+            Paragraph(text=f"{WORD_BULLET} Berths 3 → 5; draft ≤ 12 m, ≥ 9 m.", claim_ids=["c1"]),
+            Paragraph(text=f"Checked ✓, refused ✕; bullets ■ ● ◆ ▪ ◦ {SYMBOLS}.", claim_ids=["c1"]),
+        ],
+    )
 
 
 @pytest.fixture(scope="module")
@@ -245,6 +264,7 @@ def test_pdf_fetches_nothing_but_its_fonts(monkeypatch, tmp_path):
 
 def test_pdf_refuses_characters_its_fonts_lack():
     assert missing_glyphs("Varna — “port” · Ωμέγα Москва\n\t") == []
+    assert missing_glyphs(f"{SYMBOLS} ← ↔ ⇒ ≠ ≈ ∞ ✔ ✗ □ ○ ◇ ▶ ☐ ☑ ★") == []
     assert missing_glyphs("港口 港 😀") == ["港", "口", "😀"]
     report = make_report().model_copy(update={"title": "瓦尔纳港"})
     with pytest.raises(RenderError, match=r"no glyph for U\+74E6 '瓦', U\+5C14 '尔'"):
@@ -252,3 +272,101 @@ def test_pdf_refuses_characters_its_fonts_lack():
     many = make_report().model_copy(update={"scope_note": "".join(map(chr, range(0x4E00, 0x4E0C)))})
     with pytest.raises(RenderError, match="and 2 more; export the DOCX or HTML instead"):
         render_pdf(many, PACK, SOURCES)
+
+
+VENDORED_FAMILIES = {"Noto Serif", "Noto Sans", "Noto Sans Symbols 2", "Noto Sans Math"}
+
+
+def _to_unicode(stream: PDFStream) -> dict[int, str]:
+    """A ToUnicode CMap's bfchar and bfrange entries (two-byte codes, as WeasyPrint writes)."""
+    text = stream.get_data().decode("latin-1")
+    out: dict[int, str] = {}
+
+    def uni(hexs: str) -> str:
+        return bytes.fromhex(hexs).decode("utf-16-be")
+
+    for block in re.findall(r"beginbfchar(.*?)endbfchar", text, re.S):
+        for code, dst in re.findall(r"<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]*)>", block):
+            out[int(code, 16)] = uni(dst)
+    for block in re.findall(r"beginbfrange(.*?)endbfrange", text, re.S):
+        for lo, hi, dst in re.findall(
+            r"<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>", block
+        ):
+            for i, code in enumerate(range(int(lo, 16), int(hi, 16) + 1)):
+                out[code] = chr(ord(uni(dst)) + i)
+    return out
+
+
+def _glyphs_drawn(data: bytes) -> list[tuple[str, str, int, bool]]:
+    """(embedded font's family, character, glyph id, has an outline) for every glyph a text
+    operator in the pages' content shows, read from each font's program and ToUnicode map."""
+    fonts: dict[str, tuple[str, TTFont, dict[int, int] | None, dict[int, str]]] = {}
+    out = []
+    for page in PDFPage.create_pages(_doc(data)):
+        for name, ref in resolve1(resolve1(page.resources).get("Font", {})).items():
+            font = resolve1(ref)
+            cid_font = resolve1(resolve1(font["DescendantFonts"])[0])
+            descriptor = resolve1(cid_font["FontDescriptor"])
+            # a host font may be OpenType with CFF outlines (FontFile3), never one of ours
+            embedded = resolve1(descriptor.get("FontFile2") or descriptor["FontFile3"])
+            program = TTFont(io.BytesIO(embedded.get_data()))
+            to_gid = resolve1(cid_font.get("CIDToGIDMap"))
+            gids = None
+            if isinstance(to_gid, PDFStream):
+                raw = to_gid.get_data()
+                gids = {i // 2: int.from_bytes(raw[i : i + 2]) for i in range(0, len(raw), 2)}
+            family = program["name"].getDebugName(1)
+            fonts[name] = (family, program, gids, _to_unicode(resolve1(font["ToUnicode"])))
+        current = None
+        for m in re.finditer(
+            rb"/(\S+) [\d.]+ Tf|\[([^\]]*)\]\s*TJ|<([0-9a-fA-F]*)>\s*Tj", _data(page)
+        ):
+            if m[1]:
+                current = fonts[m[1].decode()]
+                continue
+            assert current is not None
+            family, program, gids, uni = current
+            order = program.getGlyphOrder()
+            for hexs in re.findall(rb"<([0-9a-fA-F]*)>", m[2] or b"<" + m[3] + b">"):
+                for i in range(0, len(hexs), 4):
+                    code = int(hexs[i : i + 4], 16)
+                    gid = code if gids is None else gids.get(code, 0)
+                    real = 0 < gid < len(order)
+                    if real and "glyf" in program:
+                        real = program["glyf"][order[gid]].numberOfContours != 0
+                    out.append((family, uni.get(code, ""), gid, real))
+    return out
+
+
+def test_pdf_draws_arrows_comparisons_checks_and_bullets_with_its_own_fonts():
+    title = f"Varna port {WORD_BULLET} berths"
+    report = long_report().model_copy(update={"title": title, "analysis": [symbol_section()]})
+    data = render_pdf(report, PACK, SOURCES)
+    drawn = _glyphs_drawn(data)
+    assert {family for family, *_ in drawn} <= VENDORED_FAMILIES  # never a host font
+    for family, ch, gid, real in drawn:  # no .notdef, no glyph the program lacks
+        assert gid > 0 and (real or ch.isspace()), (family, ch, gid)
+    chars = {ch for _, ch, *_ in drawn}
+    assert set(SYMBOLS.replace(" ", "")) | {"•"} <= chars
+    assert WORD_BULLET not in chars  # the PDF draws Word's bullet as U+2022
+    by_family = {ch: family for family, ch, *_ in drawn if not ch.isspace()}
+    assert by_family["→"] == "Noto Sans Math" and by_family["✓"] == "Noto Sans Symbols 2"
+    assert _doc(data).info[0]["Title"].decode("utf-16") == "Varna port • berths"
+    texts = "".join(_page_texts(data))
+    assert "→" in texts and "✓" in texts and WORD_BULLET not in texts
+
+
+def test_pdf_symbol_subsets_keep_the_spaces_a_symbol_run_shapes():
+    # A space between two symbols is shaped in the symbol's font; without a space glyph of its
+    # own the PDF shows a glyph the program lacks (PDF/A-2 6.2.11.4.1, 6.2.11.8). Upstream Noto
+    # Sans Symbols 2 has only U+0020 and U+00A0; Noto Sans Math also has the thin and
+    # zero-width spaces.
+    cmaps = {n: set(TTFont(pdf_mod.FONTS_DIR / n).getBestCmap()) for n in pdf_mod.FONT_FILES[4:]}
+    assert set(cmaps) == {"NotoSansSymbols2-Subset.ttf", "NotoSansMath-Subset.ttf"}
+    assert all({0x20, 0xA0} <= cmap for cmap in cmaps.values())
+    assert {0x2009, 0x200A, 0x202F, 0x200B} <= cmaps["NotoSansMath-Subset.ttf"]
+    # missing_glyphs exempts white space (str.isspace) and control characters (Cc) only: a
+    # format character (Cf) such as U+200B is checked like any other, and passes because the
+    # vendored fonts draw it; one they lack (U+061C, the Arabic letter mark) is refused.
+    assert not "\u200b".isspace() and missing_glyphs("a\u200bb") == []
+    assert missing_glyphs("a\u061cb") == ["\u061c"]
