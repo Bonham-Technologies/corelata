@@ -73,6 +73,7 @@ def https_stub(directory: Path, *, require_client_cert: bool = False) -> Iterato
     client.private_key_and_cert_chain_pem.write_to_path(stub_files["client_both"])
 
     ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     server_cert.configure_cert(ctx)
     if require_client_cert:
         ca.configure_trust(ctx)

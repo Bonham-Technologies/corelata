@@ -76,6 +76,7 @@ def ssl_context(
     `client_cert` and `client_key` these are, for the messages; raises TlsFileError for a file
     that cannot be read or used."""
     ctx = ssl.create_default_context(cafile=certifi.where())
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     if env_file := os.environ.get("SSL_CERT_FILE"):
         _load_ca(ctx, "SSL_CERT_FILE", Path(env_file))
     if env_dir := os.environ.get("SSL_CERT_DIR"):

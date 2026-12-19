@@ -247,6 +247,12 @@ def test_the_public_cas_are_always_loaded():
     assert ctx.verify_mode is ssl.CERT_REQUIRED and ctx.check_hostname
 
 
+def test_the_context_refuses_tls_before_1_2():
+    ctx = ssl_context()
+    assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+
+
 def test_the_site_ca_and_the_backends_ca_are_added_to_the_public_ones(tmp_path):
     files = []
     for name in ("one.pem", "two.pem"):
