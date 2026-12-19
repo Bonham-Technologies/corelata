@@ -49,6 +49,7 @@ from corelata.prompts.library import PromptLibrary
 from corelata.render.docx import RenderError
 from corelata.scenarios import ScenarioError, load_scenarios
 from corelata.schema import ReportStatus, RunKind, RunRecord, RunState, Source
+from corelata.schema.overlap import overlap_of
 from corelata.service import InvalidRequestError, check_run_text
 from corelata.stages.edits import DeliveredRun
 from corelata.stages.structure import REPORT_ID
@@ -542,6 +543,7 @@ def _check_edited(args: argparse.Namespace) -> int:
             report=delivered.report,
             findings=[f for f in delivered.findings if f.iteration == delivered.iterations],
             review_marks=delivered.review_marks,
+            overlap=overlap_of(delivered.stages),  # CRL-277
         ),
     )
     return _execute_check(args, cfg, prompts, pack, delivered.sources, report, options, out_dir)

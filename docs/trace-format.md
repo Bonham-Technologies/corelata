@@ -410,6 +410,49 @@ absent when the unit is not found or blank. Only the summary has it, never a sta
 run without a ranker, a check run and a discovery have no `ranking` stage, no `ranked_units` key
 and no `ranking` in the summary; their units are chosen by lexical overlap exactly as before.
 
+## Source overlap
+
+A report run with two sources or more (CRL-277) has an `overlap` stage after `ingesting` (and
+after `ranking` when there is one), `iteration` 0, recorded once: the engine compares the
+sources' passages, with no model call, to find sources that repeat each other (`corelata.overlap`,
+`docs/operator-guide.md`). A passage is a unit of 8 words or more, hidden units excepted. Its
+`output` (`corelata.schema.overlap.SourceOverlap`) is:
+
+| Key | Meaning |
+|---|---|
+| `passages` | the passages compared |
+| `per_source_limit` | present only when the sources had more than 20,000 passages: each source's first this many were compared |
+| `groups` | `[{sources}]`: each overlap group, the sources joined by overlapping pairs, directly or through one another, in the run's order |
+| `pairs` | `[{a, b, a_passages, b_passages, overlaps}]`: every pair of sources sharing a passage, `a_passages` the passages of `a` that repeat one of `b` and the reverse; `overlaps` is `true` when the shared passages make up at least 30% of the passages compared of the source with fewer |
+| `examples` | `[{a, b, containment}]`: up to 20 matched passage pairs (`<source id>/<unit id>`), in document order, `containment` the share of the shorter passage's 4-word sequences found in the other (0 to 1, three decimals) |
+
+The gate (in verify mode), the writer and the auditor read the groups as `source_overlap`
+(`[{sources, pairs: [{a, b, a_passages, b_passages}]}]`), only when there is a group; with none,
+their input and prompt read as before CRL-277. A key judgment at high confidence whose claims
+cite two sources or more, all of one group, fails `icd206.src.1` as an engine check
+(`engine check: key judgment 1 is at high confidence but its claims cite only src1, src2, sources
+that repeat each other's passages (src1 shares 3 passages with src2, and src2 3 with src1)`),
+its `claim_ids` the judgment's claims; with a group of three or more the evidence lists each
+overlapping pair. Under the profile's `overlap_check` (the pack snapshot's key, absent at its
+default `warn`) the finding is `minor` (`warn`: never open, so the draft is not sent back and
+the report can be `clean`), at the rule's severity (`fail`), or not made (`off`). A pack without
+the rule gets no finding; under `fail` the delivered report's `metadata.degradations` gets
+`source overlap check unenforced: the pack has no rule icd206.src.1 to fail; key judgment 1 rests
+only on sources that repeat each other's passages`. A run past the 20,000-passage limit adds
+`source overlap check cut short: compared only the first N passages of each source (20,000 at
+most in all)`. A cancel that cuts the stage (CRL-148) records it with `ok: false` and the error
+`cancelled while it ran`.
+
+The trace summary copies each source's overlaps as `overlaps` (`[{source_id, passages}]`, the
+other source and how many of this source's passages repeat it; absent when none), which
+`corelata trace` prints under the source as `shares 3 passages with src2 (reprint.txt)` and the
+review screen's Sources tab shows in its Notes column. A check run (CRL-94) has no `overlap`
+stage and no overlap finding: it audits a report written elsewhere. A check of an edited report
+(CRL-168) has no stage of its own either: it checks the edited report's key judgments against the
+delivered run's `overlap` output, at the delivered run's `overlap_check`, and a delivered failure
+of `icd206.src.1` made by this check alone is not carried over but checked again. Runs with one
+source, and runs before CRL-277, have no `overlap` stage.
+
 ## Pattern checks cut short
 
 A pack rule's `pattern` engine check (CRL-217) reads at most the first 5,000 characters of each

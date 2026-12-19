@@ -11,10 +11,13 @@ from sqlalchemy import delete
 
 from corelata import service
 from corelata.exports import render_outputs
-from corelata.schema import ClaimMark, RunKind, RunState, SentenceOrigin
+from corelata.overlap import OVERLAP_RULE
+from corelata.schema import ClaimMark, RunKind, RunState, SentenceOrigin, Verdict
+from corelata.schema.overlap import OVERLAP_STAGE
 from corelata.service import InvalidRequestError
 from corelata.standards.schema import ResolvedPack
 from corelata.store.models import RunSource
+from tests.stages.test_overlap_check import MARKER, WIRE
 from tests.worker.conftest import drain, submit
 
 
@@ -135,3 +138,32 @@ async def test_a_check_of_an_edited_report_is_validated(services, case, message)
         call = _start(services, **fields)
     with pytest.raises(InvalidRequestError, match=message):
         await call
+
+
+async def test_a_queued_check_of_an_edited_report_reads_the_delivered_runs_overlap(services):
+    """CRL-277: the worker hands the check the delivered run's `overlap` output, so the edited
+    report's key judgment on one overlap group is failed again, at minor by default; the trace
+    the API serves copies each source's counts."""
+    wire = "\n\n".join(WIRE)
+    delivered = await submit(services, f"{wire}\n\n{MARKER}", wire)
+    assert await drain(services) == 1
+    trace = await service.get_run_trace(services.db, delivered)
+    assert [[(c.source_id, c.passages) for c in s.overlaps] for s in trace.summary.sources] == [
+        [("src2", 3)],
+        [("src1", 3)],
+    ]
+    progress = await service.run_progress(services.db, delivered)
+    pid = uuid.UUID(progress.project_id)
+    docx = await service.stored_export(services.db, services.storage, delivered, "report.docx")
+    edited = _edited(docx, "covering all sources", "covering every source")
+    [rid] = await service.add_source(services.db, services.storage, pid, "edited.docx", edited)
+    check = await _start(
+        services, project_id=pid, report_source_id=rid, derived_from_run_id=delivered
+    )
+    assert await drain(services) == 1
+    record = await service.get_run_record(services.db, check)
+    assert record.state is RunState.COMPLETED, record.error
+    assert OVERLAP_STAGE not in [s.stage for s in record.stages]
+    [finding] = [f for f in record.findings if f.rule_id == OVERLAP_RULE]
+    assert finding.verdict is Verdict.FAIL and finding.severity == "minor"
+    assert "key judgment 1 is at high confidence" in finding.evidence

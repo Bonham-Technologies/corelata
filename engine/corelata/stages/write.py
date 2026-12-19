@@ -336,6 +336,7 @@ async def run_writer(
             # CRL-206: the run's, not the iteration's, so the latest prompt is the same at every
             # iteration; every earlier version shows the paragraph at iteration 0 only
             "reviewer_findings": bool(ctx.reviewer_findings),
+            "source_overlap": bool(ctx.overlap_payload()),
         },
         payload={
             "task": "writer",
@@ -347,6 +348,7 @@ async def run_writer(
             "units": ctx.unit_payload(units),
             "gate_evidence": list(ctx.gate_evidence),
             "sources": ctx.source_payload(),
+            **ctx.overlap_payload(),
             **prior_reports_payload(ctx),
             "prior_draft": None if prior is None else prior.model_dump(),
             "findings": [f.model_dump() for f in findings],

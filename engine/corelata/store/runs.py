@@ -815,6 +815,25 @@ async def load_stages(
     return [StageResult(**r._mapping) for r in rows]
 
 
+async def last_stage_output(
+    s: AsyncSession, run_id: uuid.UUID, stage: str
+) -> dict[str, Any] | None:
+    """The output of the run's last completed stage named `stage`, alone; None when it has none
+    (CRL-277: a check of an edited report reads the delivered run's `overlap`)."""
+    return (
+        await s.execute(
+            select(StageResultRow.output)
+            .where(
+                StageResultRow.run_id == run_id,
+                StageResultRow.stage == stage,
+                StageResultRow.ok.is_(True),
+            )
+            .order_by(StageResultRow.ordinal.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
 async def add_drafts(
     s: AsyncSession, run_id: uuid.UUID, start: int, drafts: Iterable[DraftRecord]
 ) -> None:
