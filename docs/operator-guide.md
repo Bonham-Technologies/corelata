@@ -660,32 +660,6 @@ config/packs/icd203-base/
   writes it) when it says so with a word such as "fewer", "rose", "total" or "percent".
   Assumption claims are checked like facts. A profile that disables `icd203.tc.8` or lowers it
   below major records the figures without sending the draft back.
-- **Sources that repeat each other (CRL-277).** At the start of a report run with two sources
-  or more, the engine compares the sources' passages, with no model call: two outlets that print
-  one wire story, or a paragraph quoted whole in another source, are one source read twice
-  (circular reporting). A passage is a unit of 8 words or more (hidden units are skipped); two
-  passages match when most of the shorter one's 4-word sequences are in the other, so light
-  edits still match; and two sources overlap when matching passages make up at least 30% of the
-  smaller one. Sources joined by overlaps, directly or through each other, form an overlap group.
-  The trace records the groups (the `overlap` stage, `docs/trace-format.md`), the review
-  screen's Sources tab says "shares 3 passages with reprint.txt (src2)" (`corelata trace`:
-  "shares 3 passages with src2 (reprint.txt)"), and the gate, the writer and the auditor are told which sources overlap, so the source summary can say
-  so. A key judgment at high confidence whose claims cite two or more sources, all of one group,
-  fails `icd206.src.1` as an engine check. A profile sets how hard:
-
-  ```yaml
-  overlap_check: warn   # default; off | warn | fail; left out of the pack's hash while warn
-  ```
-
-  `warn` fails the rule at minor: the Audit tab shows it and the draft is not sent back. `fail`
-  fails it at the rule's severity (major in the base pack), routed to the writer, which lowers
-  the confidence or rests the judgment on a source outside the group. `off` makes no finding
-  (the models are still told about the groups). A pack without `icd206.src.1` gets no finding;
-  under `fail` the report's degradations name the judgment instead. The check compares at most
-  20,000 passages in all: past that each source's first share is compared and a degradation
-  line says so. A check run (CRL-94) has no overlap check, as it audits a report written
-  elsewhere; a check of an edited report (CRL-168) checks the edited key judgments against the
-  delivered run's overlap groups.
 - **The documents' language, author and subject (CRL-172).** Three more `format` settings, left
   out of the pack's hash at their defaults:
 
