@@ -7,6 +7,7 @@ settings:
 overrides:
   zod: 4.6.7
   cross-spawn@>=7.0.0 <7.1.0: ^7.1.0
+  vite: ^7.3.8
 
 importers:
 
@@ -36,7 +37,7 @@ importers:
         version: 5.9.3
       vitest:
         specifier: 4.1.12
-        version: 4.1.12(@types/node@22.20.8)(@vitest/coverage-v8@4.1.12)(jsdom@31.2.0)(vite@7.3.7(@types/node@22.20.8))
+        version: 4.1.12(@types/node@22.20.8)(@vitest/coverage-v8@4.1.12)(jsdom@31.2.0)(vite@7.3.8(@types/node@22.20.8))
 
 packages:
 
@@ -442,7 +443,7 @@ packages:
     resolution: {integrity: sha512-fKShNpKZzupWZuY0z7egydvL0sqW4INEZBEExMBMAa6izlENEVHwoXgdaTCaBZ5fwlr4xf2o1wXC83n9RpO+NA==}
     peerDependencies:
       msw: ^2.4.9
-      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
+      vite: ^7.3.8
     peerDependenciesMeta:
       msw:
         optional: true
@@ -766,8 +767,8 @@ packages:
     resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
     engines: {node: '>=22.19.0'}
 
-  vite@7.3.7:
-    resolution: {integrity: sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA==}
+  vite@7.3.8:
+    resolution: {integrity: sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -822,7 +823,7 @@ packages:
       '@vitest/ui': 4.1.12
       happy-dom: '*'
       jsdom: '*'
-      vite: ^6.0.0 || ^7.0.0 || ^8.0.0
+      vite: ^7.3.8
     peerDependenciesMeta:
       '@edge-runtime/vm':
         optional: true
@@ -1131,7 +1132,7 @@ snapshots:
       obug: 2.2.1
       std-env: 4.3.0
       tinyrainbow: 3.2.0
-      vitest: 4.1.12(@types/node@22.20.8)(@vitest/coverage-v8@4.1.12)(jsdom@31.2.0)(vite@7.3.7(@types/node@22.20.8))
+      vitest: 4.1.12(@types/node@22.20.8)(@vitest/coverage-v8@4.1.12)(jsdom@31.2.0)(vite@7.3.8(@types/node@22.20.8))
 
   '@vitest/expect@4.1.12':
     dependencies:
@@ -1142,13 +1143,13 @@ snapshots:
       chai: 6.3.0
       tinyrainbow: 3.2.0
 
-  '@vitest/mocker@4.1.12(vite@7.3.7(@types/node@22.20.8))':
+  '@vitest/mocker@4.1.12(vite@7.3.8(@types/node@22.20.8))':
     dependencies:
       '@vitest/spy': 4.1.12
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 7.3.7(@types/node@22.20.8)
+      vite: 7.3.8(@types/node@22.20.8)
 
   '@vitest/pretty-format@4.1.12':
     dependencies:
@@ -1493,7 +1494,7 @@ snapshots:
 
   undici@8.14.1: {}
 
-  vite@7.3.7(@types/node@22.20.8):
+  vite@7.3.8(@types/node@22.20.8):
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.7)
@@ -1505,10 +1506,10 @@ snapshots:
       '@types/node': 22.20.8
       fsevents: 2.3.3
 
-  vitest@4.1.12(@types/node@22.20.8)(@vitest/coverage-v8@4.1.12)(jsdom@31.2.0)(vite@7.3.7(@types/node@22.20.8)):
+  vitest@4.1.12(@types/node@22.20.8)(@vitest/coverage-v8@4.1.12)(jsdom@31.2.0)(vite@7.3.8(@types/node@22.20.8)):
     dependencies:
       '@vitest/expect': 4.1.12
-      '@vitest/mocker': 4.1.12(vite@7.3.7(@types/node@22.20.8))
+      '@vitest/mocker': 4.1.12(vite@7.3.8(@types/node@22.20.8))
       '@vitest/pretty-format': 4.1.12
       '@vitest/runner': 4.1.12
       '@vitest/snapshot': 4.1.12
@@ -1525,7 +1526,7 @@ snapshots:
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
       tinyrainbow: 3.2.0
-      vite: 7.3.7(@types/node@22.20.8)
+      vite: 7.3.8(@types/node@22.20.8)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 22.20.8
