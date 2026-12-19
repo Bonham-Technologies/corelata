@@ -79,6 +79,56 @@ def test_under_ci_the_pdf_tests_never_skip(
     assert not [line for line in result.outlines if "SKIPPED" in line or " skipped" in line]
 
 
+# The workers are subprocesses, so their conftest takes the libraries away itself.
+XDIST_CONFTEST = (
+    CONFTEST
+    + """
+from corelata.render import pdf
+from corelata.render.docx import RenderError
+
+
+def pytest_configure(config):
+    if hasattr(config, "workerinput"):
+
+        def missing():
+            raise RenderError("the PDF export needs libharfbuzz-subset0")
+
+        pdf._weasy = missing
+"""
+)
+
+
+@pytest.mark.usefixtures("no_subsetter")
+def test_under_ci_xdist_workers_stop_the_run_naming_what_is_missing(
+    suite: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under pytest-xdist (CRL-238) pytest.exit in a worker is an INTERNALERROR that drops the
+    reason; the run still stops before any test, with the reason."""
+    monkeypatch.setenv("CI", "true")
+    suite.makeconftest(XDIST_CONFTEST)
+    result = suite.runpytest_inprocess("-n", "2")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    result.stderr.fnmatch_lines(["*CI must run the PDF tests*libharfbuzz-subset0*"])
+    assert "INTERNALERROR" not in result.stdout.str() + result.stderr.str()
+    assert " passed" not in result.stdout.str()
+
+
+@pytest.mark.usefixtures("no_subsetter")
+def test_under_ci_a_worker_raises_a_usage_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker branch, in this process so coverage sees it."""
+    monkeypatch.setenv("CI", "true")
+
+    class Worker:
+        workerinput: dict = {}
+
+    class Item:
+        def get_closest_marker(self, name: str) -> object:
+            return name == pdf_host.MARKER or None
+
+    with pytest.raises(pytest.UsageError, match="CI must run the PDF tests.*libharfbuzz-subset0"):
+        pdf_host.pytest_collection_modifyitems(Worker(), [Item()])  # type: ignore[arg-type]
+
+
 @pytest.mark.usefixtures("no_subsetter")
 def test_a_run_without_pdf_tests_never_checks_the_libraries(
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
