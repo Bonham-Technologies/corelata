@@ -2264,6 +2264,16 @@ async def test_an_untrusted_backend_certificate_says_what_to_set(tmp_path, https
     assert check.status is CheckStatus.PASS and "stub-model" not in check.message
 
 
+async def test_an_untrusted_backend_certificate_leaves_base_url_credentials_out(
+    tmp_path, https_server
+):
+    url = https_server.url.replace("https://", "https://ana:s3cret@") + "/v1"
+    check = _by_name(await run_doctor(_config(tmp_path, url), probe=False))["backend local"]
+    assert check.status is CheckStatus.FAIL
+    assert check.message.endswith(f"({https_server.url}/v1)")
+    assert "s3cret" not in check.message and "ana" not in check.message
+
+
 async def test_a_backend_certificate_for_another_host_names_the_url_setting(tmp_path, https_server):
     path = _config(
         tmp_path, f"{https_server.ip_url}/v1", tls={"ca_file": str(https_server.ca_file)}

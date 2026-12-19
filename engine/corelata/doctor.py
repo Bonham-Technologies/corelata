@@ -593,7 +593,9 @@ async def _backend(
         served = await backend.list_models()
     except BackendError as e:
         if (failure := trust_failure(e)) is not None:  # CRL-276: not a bare connection error
-            url = cfg.backends[name].base_url
+            # the server's address only: a user and password in base_url stay out of the report
+            bare = httpx.URL(cfg.backends[name].base_url).copy_with(username=None, password=None)
+            url = str(bare).rstrip("/")
             settings = f"tls.ca_file or backends.{name}.ca_file"
             return [
                 _check(
