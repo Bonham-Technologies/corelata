@@ -12,6 +12,9 @@ from corelata.overlap import (
     PAIR_CONTAINMENT,
     POSTINGS,
     SOURCE_SHARE,
+    _may_match,
+    _passage,
+    containment,
     cut_line,
     find_overlap,
     overlap_problems,
@@ -210,6 +213,27 @@ def test_containment_is_estimated_for_long_passages():
     assert out.examples[0].containment == 1.0
     other = find_overlap([text_source("src1", body), text_source("src2", paragraph(rng, 400))])
     assert other.pairs == []
+
+
+def test_the_estimate_is_skipped_only_where_it_cannot_match():
+    """`_may_match` bounds the estimate from above: a pair it skips never reaches
+    `PAIR_CONTAINMENT`, and on text of few distinct words it skips most pairs."""
+    rng = random.Random(97)
+    few = [f"w{i}" for i in range(40)]
+    texts = [[rng.choice(few) for _ in range(rng.randint(8, 300))] for _ in range(60)]
+    texts += [t[: len(t) // 2] + ["x"] + t[len(t) // 2 :] for t in texts[:20]]  # near copies
+    passages = [_passage(f"s{i}/u1", i, words) for i, words in enumerate(texts)]
+    skipped = matched = 0
+    for p in passages:
+        for q in passages:
+            if p is q:
+                continue
+            reaches = containment(p, q) >= PAIR_CONTAINMENT
+            matched += reaches
+            if not _may_match(p, q):
+                skipped += 1
+                assert not reaches
+    assert matched and skipped > len(passages) ** 2 / 2
 
 
 def test_above_the_limit_each_source_gives_its_first_share():

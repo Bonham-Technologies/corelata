@@ -667,9 +667,9 @@ config/packs/icd203-base/
   passages match when most of the shorter one's 4-word sequences are in the other, so light
   edits still match; and two sources overlap when matching passages make up at least 30% of the
   smaller one. Sources joined by overlaps, directly or through each other, form an overlap group.
-  The trace records the groups (the `overlap` stage, `docs/trace-format.md`), `corelata trace`
-  and the review screen's Sources tab say "shares 3 passages with reprint.txt (src2)", and the
-  gate, the writer and the auditor are told which sources overlap, so the source summary can say
+  The trace records the groups (the `overlap` stage, `docs/trace-format.md`), the review
+  screen's Sources tab says "shares 3 passages with reprint.txt (src2)" (`corelata trace`:
+  "shares 3 passages with src2 (reprint.txt)"), and the gate, the writer and the auditor are told which sources overlap, so the source summary can say
   so. A key judgment at high confidence whose claims cite two or more sources, all of one group,
   fails `icd206.src.1` as an engine check. A profile sets how hard:
 

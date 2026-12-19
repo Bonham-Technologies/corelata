@@ -104,6 +104,17 @@ def containment(p: _Passage, q: _Passage) -> float:
     return min(1.0, shared / min(p.size, q.size))
 
 
+def _may_match(p: _Passage, q: _Passage) -> bool:
+    """False only when `containment(p, q)` cannot reach `PAIR_CONTAINMENT`: an estimate counts
+    at most the hashes both sketches hold, so with that count it is an upper bound. On text of
+    few distinct words most candidates share only a common run or two, and their estimate, the
+    check's dearest step, is skipped; the matches found are the same."""
+    if p.size <= SKETCH and q.size <= SKETCH:
+        return True
+    most = len(p.sketch & q.sketch) / SKETCH
+    return most * (p.size + q.size) / (1 + most) / min(p.size, q.size) >= PAIR_CONTAINMENT
+
+
 def _compared(sources: Sequence[Source], max_passages: int) -> tuple[list[_Passage], int | None]:
     """Every passage the check compares, in the run's order, and the per-source cut when the
     sources hold more than `max_passages`."""
@@ -139,6 +150,8 @@ def _matches(passages: list[_Passage]) -> list[tuple[int, int, float]]:
             if len(posted) < POSTINGS:
                 posted.append(j)
         for i in sorted(candidates):
+            if not _may_match(passages[i], p):
+                continue
             share = containment(passages[i], p)
             if share >= PAIR_CONTAINMENT:
                 found.append((i, j, share))
