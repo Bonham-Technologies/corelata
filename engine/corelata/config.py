@@ -27,6 +27,7 @@ from corelata.groups import group_name_error
 from corelata.ingest.base import MAX_UNITS
 from corelata.ingest.ocr import OcrSettings
 from corelata.product import PRODUCT
+from corelata.tls import TlsFileError, ssl_context
 
 CONFIG_ENV = "CORELATA_CONFIG"
 ROLE_NAMES = ("gate", "writer", "conveyor", "auditor", "profiler")
@@ -99,6 +100,14 @@ class BackendConfig(_Strict):
     # Neither shapes output: config_hash leaves them out, and they leave the dump when unset.
     stream: bool = Field(False, exclude_if=lambda v: v is False)
     total_timeout_s: float | None = Field(None, gt=0, exclude_if=lambda v: v is None)
+    # CRL-276: PEM files, relative to the config file. `ca_file`: a CA this backend's server
+    # certificate is signed by, trusted beside tls.ca_file and the public CAs; `client_cert` and
+    # `client_key`: the certificate and unencrypted key presented to a server that asks for one
+    # (mutual TLS). Nothing turns verification off. None shapes output: config_hash leaves them
+    # out, and they leave the dump when unset.
+    ca_file: Path | None = Field(None, exclude_if=lambda v: v is None)
+    client_cert: Path | None = Field(None, exclude_if=lambda v: v is None)
+    client_key: Path | None = Field(None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def _total_timeout_streams(self) -> "BackendConfig":
@@ -106,6 +115,15 @@ class BackendConfig(_Strict):
             raise ValueError(
                 "total_timeout_s applies only to a streamed backend: set stream: true, or leave "
                 "total_timeout_s out (timeout_s bounds a whole reply)"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _key_has_a_certificate(self) -> "BackendConfig":
+        if self.client_key is not None and self.client_cert is None:
+            raise ValueError(
+                "client_key needs client_cert, the certificate it belongs to (a client_cert file "
+                "that holds both needs no client_key)"
             )
         return self
 
@@ -632,6 +650,18 @@ class IntegrationsConfig(_Strict):
     coglossa: CoglossaIntegration | None = None
 
 
+class TlsConfig(_Strict):
+    """CRL-276: the site's own CA, a PEM file relative to the config file, trusted beside the
+    public CAs by every HTTPS call Corelata makes: the model servers (openai_compat backends),
+    Coglossa and the worker kick. Nothing turns verification off."""
+
+    ca_file: Path | None = None
+
+
+def _tls_default(tls: TlsConfig) -> bool:
+    return tls == TlsConfig()
+
+
 class CorelataConfig(_Strict):
     backends: dict[str, BackendConfig]
     models: dict[str, ModelConfig]
@@ -648,6 +678,8 @@ class CorelataConfig(_Strict):
     api: ApiConfig = Field(default_factory=ApiConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
     integrations: IntegrationsConfig = Field(default_factory=IntegrationsConfig)
+    # CRL-276: left out of the dump while unset, so a run's config_snapshot is unchanged
+    tls: TlsConfig = Field(default_factory=TlsConfig, exclude_if=_tls_default)
 
     @field_validator(
         "standards",
@@ -659,6 +691,7 @@ class CorelataConfig(_Strict):
         "api",
         "auth",
         "integrations",
+        "tls",
         mode="before",
     )
     @classmethod
@@ -724,7 +757,36 @@ def validate_config(cfg: CorelataConfig) -> list[ConfigIssue]:
         )
     if cfg.audit.path is not None and cfg.audit.sink != "file":
         add("warning", "audit.path is set but audit.sink is stderr: nothing is written to it")
+    for message in _tls_errors(cfg):
+        add("error", message)
     return issues
+
+
+def _tls_errors(cfg: CorelataConfig) -> list[str]:
+    """Each CA, certificate or key file named in the config that cannot be used (CRL-276), so a
+    bad file stops the API and the worker at start, not the first call."""
+    errors: list[str] = []
+    site_ca = cfg.tls.ca_file
+    if site_ca is not None:
+        try:
+            ssl_context(site_ca)
+        except TlsFileError as e:
+            errors.append(str(e))
+            site_ca = None  # named once, not again for every backend
+    for name, backend in cfg.backends.items():
+        if backend.ca_file is None and backend.client_cert is None:
+            continue
+        try:
+            ssl_context(
+                site_ca,
+                backend.ca_file,
+                backend.client_cert,
+                backend.client_key,
+                backend=name,
+            )
+        except TlsFileError as e:
+            errors.append(str(e))
+    return errors
 
 
 def _first_error(e: ValidationError) -> str:
@@ -771,6 +833,16 @@ def load_config(path: Path) -> tuple[CorelataConfig, list[ConfigIssue]]:
             "api": cfg.api.model_copy(update={"web_dir": _resolve(base, cfg.api.web_dir)}),
             "storage": storage,
             "audit": cfg.audit.model_copy(update={"path": _resolve(base, cfg.audit.path)}),
+            "tls": cfg.tls.model_copy(update={"ca_file": _resolve(base, cfg.tls.ca_file)}),
+            "backends": {
+                name: backend.model_copy(
+                    update={
+                        field: _resolve(base, getattr(backend, field))
+                        for field in ("ca_file", "client_cert", "client_key")
+                    }
+                )
+                for name, backend in cfg.backends.items()
+            },
         }
     )
     issues = validate_config(cfg)
@@ -782,14 +854,25 @@ def load_config(path: Path) -> tuple[CorelataConfig, list[ConfigIssue]]:
 
 # Operational sections: tuning the deployment never reads as a config change.
 # `ingest` shapes sources, not runs: what OCR read is recorded on each source (CRL-95).
-_OPERATIONAL_SECTIONS = {"database", "storage", "worker", "api", "auth", "integrations", "ingest"}
+# `tls` is how Corelata reaches its servers, not what they are asked (CRL-276).
+_OPERATIONAL_SECTIONS = {
+    "database",
+    "storage",
+    "worker",
+    "api",
+    "auth",
+    "integrations",
+    "ingest",
+    "tls",
+}
 # What is kept of a model's reasoning is no output setting either (CRL-140), nor is whether a
-# reply arrives streamed (CRL-148).
+# reply arrives streamed (CRL-148), nor which CA or client certificate a backend's TLS uses
+# (CRL-276).
 _HASH_EXCLUDE: dict[str, Any] = {section: True for section in _OPERATIONAL_SECTIONS} | {
     # the access audit's settings (CRL-216); `store_llm_io` stays, as before
     "audit": {"events", "sink", "path"},
     "models": {"__all__": {"store_reasoning", "reasoning_max_chars"}},
-    "backends": {"__all__": {"stream", "total_timeout_s"}},
+    "backends": {"__all__": {"stream", "total_timeout_s", "ca_file", "client_cert", "client_key"}},
 }
 
 

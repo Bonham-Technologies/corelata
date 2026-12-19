@@ -5,6 +5,7 @@ is only logged, because the cron also starts workers (spec §13.5)."""
 import asyncio
 import logging
 import os
+import ssl
 import time
 from collections.abc import Callable, Mapping
 
@@ -12,6 +13,7 @@ import httpx
 
 from corelata.config import WorkerConfig, env_headers
 from corelata.service import JobQueue
+from corelata.tls import trust_failure, trust_hint
 
 log = logging.getLogger("corelata.worker")
 
@@ -27,6 +29,7 @@ class HttpKicker:
         extra_headers: Mapping[str, str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
+        verify: ssl.SSLContext | None = None,
     ) -> None:
         self.url = url
         self.token = token
@@ -37,7 +40,12 @@ class HttpKicker:
         headers = dict(extra_headers or {})
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        self._client = httpx.AsyncClient(timeout=timeout_s, headers=headers, transport=transport)
+        self._client = httpx.AsyncClient(
+            timeout=timeout_s,
+            headers=headers,
+            transport=transport,
+            verify=verify if verify is not None else True,  # CRL-276: tls.ca_file
+        )
 
     def kick(self) -> None:
         now = self._clock()
@@ -53,6 +61,9 @@ class HttpKicker:
             response = await self._client.post(self.url)
             response.raise_for_status()
         except Exception as e:  # kick never raises: a bad URL (InvalidURL) is not an HTTPError
+            if (failure := trust_failure(e)) is not None:  # CRL-276
+                log.warning("worker kick failed: %s", trust_hint(failure, self.url, "tls.ca_file"))
+                return
             log.warning("worker kick failed: %s", " ".join(f"{type(e).__name__}: {e}".split()))
 
     async def drain(self) -> None:
@@ -82,8 +93,14 @@ class KickingQueue:
         self.kicker.kick()
 
 
-def build_kicker(cfg: WorkerConfig) -> HttpKicker | None:
+def build_kicker(cfg: WorkerConfig, *, verify: ssl.SSLContext | None = None) -> HttpKicker | None:
+    """`verify`: the site-wide context (tls.ca_file, CRL-276); None, httpx's default."""
     if cfg.kick_url is None:
         return None
     token = os.environ.get(cfg.kick_token_env) if cfg.kick_token_env else None
-    return HttpKicker(cfg.kick_url, token, extra_headers=env_headers(cfg.extra_headers_env))
+    return HttpKicker(
+        cfg.kick_url,
+        token,
+        extra_headers=env_headers(cfg.extra_headers_env),
+        verify=verify,
+    )

@@ -1,10 +1,13 @@
 import json
+import ssl
 
 import httpx
 import pytest
 
 from corelata.config import CoglossaIntegration
 from corelata.integrations.coglossa import MAX_ERROR_BODY_BYTES, CoglossaClient, CoglossaFetchError
+from corelata.testing.https_stub import MODELS, https_stub
+from corelata.tls import ssl_context
 
 EXPORT = {"schema_version": "1", "spans": []}
 
@@ -196,3 +199,39 @@ async def test_fetch_export_details_an_error_answer_cut_inside_a_character():
         await _client(handler).fetch_export("run-42", user=None)
     assert info.value.status == 409
     assert str(info.value).startswith("Coglossa run run-42 is not complete: \ufffd")
+
+
+# CRL-276: Coglossa over HTTPS with a certificate from the site's own CA
+
+
+@pytest.fixture
+def https_coglossa(tmp_path, monkeypatch):
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    with https_stub(tmp_path) as stub:
+        yield stub
+
+
+async def test_fetch_export_over_https_needs_the_site_ca(https_coglossa):
+    integration = CoglossaIntegration(base_url=https_coglossa.url)
+    with pytest.raises(CoglossaFetchError) as info:
+        await CoglossaClient(integration, timeout_s=5).fetch_export("run-42", user=None)
+    assert str(info.value) == "cannot reach Coglossa; the operator's log has the reason"
+    assert info.value.log_detail == (
+        f"cannot reach Coglossa: certificate not trusted: set tls.ca_file ({https_coglossa.url})"
+    )
+    client = CoglossaClient(integration, timeout_s=5, verify=ssl_context(https_coglossa.ca_file))
+    assert json.loads(await client.fetch_export("run-42", user="ana")) == MODELS
+    assert json.loads(await client.fetch_export("run-43", user="ana")) == MODELS  # one context
+
+
+async def test_a_tls_alert_is_reported_as_unreachable():
+    alert = ssl.SSLError(1, "[SSL: TLSV13_ALERT_CERTIFICATE_REQUIRED] tlsv13 alert")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise alert  # httpx does not wrap an alert that arrives at the first read
+
+    with pytest.raises(CoglossaFetchError) as info:
+        await _client(handler).fetch_export("run-42", user=None)
+    assert info.value.status == 502
+    assert info.value.log_detail is not None and "TLSV13_ALERT" in info.value.log_detail

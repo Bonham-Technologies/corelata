@@ -7,6 +7,7 @@ import contextlib
 import os
 import re
 import secrets
+import ssl
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -73,6 +74,7 @@ from corelata.storage import (
 )
 from corelata.store.db import redact
 from corelata.store.migrate import connect_error, migration_state
+from corelata.tls import TrustFailure, ssl_context, trust_failure, trust_hint
 from corelata.worker.execute import DB_ERRORS
 
 PING_SCHEMA = {
@@ -404,9 +406,18 @@ async def _coglossa(
     url = integration.base_url.rstrip("/") + "/api/health"
     try:
         headers = CoglossaClient(integration)._headers(None)
-        async with httpx.AsyncClient(transport=transport, timeout=10.0) as c:
+        # CRL-276: what the fetch trusts, the public CAs and tls.ca_file
+        verify = await asyncio.to_thread(ssl_context, cfg.tls.ca_file)
+        async with httpx.AsyncClient(transport=transport, timeout=10.0, verify=verify) as c:
             response = await c.get(url, headers=headers)
-    except (httpx.HTTPError, httpx.InvalidURL) as e:
+    except (httpx.HTTPError, httpx.InvalidURL, ssl.SSLError) as e:  # SSLError: a TLS alert
+        if (failure := trust_failure(e)) is not None:
+            return _check(
+                "coglossa",
+                CheckStatus.FAIL,
+                trust_hint(failure, integration.base_url, "tls.ca_file"),
+                _trust_fix(failure, "tls.ca_file", "integrations.coglossa.base_url"),
+            )
         return _check(
             "coglossa",
             CheckStatus.FAIL,
@@ -581,12 +592,24 @@ async def _backend(
     try:
         served = await backend.list_models()
     except BackendError as e:
+        if (failure := trust_failure(e)) is not None:  # CRL-276: not a bare connection error
+            url = cfg.backends[name].base_url
+            settings = f"tls.ca_file or backends.{name}.ca_file"
+            return [
+                _check(
+                    label,
+                    CheckStatus.FAIL,
+                    trust_hint(failure, url, settings),
+                    _trust_fix(failure, settings, f"backends.{name}.base_url"),
+                )
+            ]
         return [
             _check(
                 label,
                 CheckStatus.FAIL,
                 f"unreachable: {_cut(str(e))}",
-                "check the URL and that the server is up",
+                "check the URL and that the server is up; for an https:// server signed by the "
+                f"site's own CA, set tls.ca_file or backends.{name}.ca_file",
             )
         ]
     # R-M12-2: a count and the configured models' state, never the served list (468 ids on
@@ -639,6 +662,16 @@ async def _backend(
             if line is not None:
                 checks.append(line)
     return checks
+
+
+def _trust_fix(failure: TrustFailure, settings: str, url_setting: str) -> str:
+    """The fix for a failed certificate check (CRL-276)."""
+    if failure == "hostname":
+        return f"set {url_setting} to a host name the server's certificate names"
+    return (
+        f"put the PEM file of the CA that signed the server's certificate in the config "
+        f"directory and set {settings} to it (docs/operator-guide.md, TLS)"
+    )
 
 
 def _ping(model_id: str, mode: StructuredOutput, extra: dict[str, Any]) -> ChatRequest:
