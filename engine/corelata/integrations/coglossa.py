@@ -5,10 +5,12 @@ same as for an upload (`service.add_source(..., coglossa_export=True)`)."""
 import json
 import os
 import re
+import ssl
 
 import httpx
 
 from corelata.config import CoglossaIntegration
+from corelata.tls import trust_failure, trust_hint
 
 _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 USER_HEADER = "X-Remote-User"  # Coglossa's trusted header (its default auth.header)
@@ -50,6 +52,14 @@ def _detail(body: bytes) -> str:
     return " ".join(text.split())[:200]
 
 
+def _unreachable(base_url: str, e: Exception) -> str:
+    """The log's reason for a failed fetch: a failed certificate check says what to set
+    (CRL-276)."""
+    if (failure := trust_failure(e)) is not None:
+        return f"cannot reach Coglossa: {trust_hint(failure, base_url, 'tls.ca_file')}"
+    return f"cannot reach Coglossa at {base_url}: {str(e) or type(e).__name__}"
+
+
 class CoglossaClient:
     def __init__(
         self,
@@ -58,11 +68,15 @@ class CoglossaClient:
         transport: httpx.AsyncBaseTransport | None = None,
         timeout_s: float = 30.0,
         max_bytes: int = MAX_EXPORT_BYTES,
+        verify: ssl.SSLContext | None = None,
     ) -> None:
         self.max_bytes = max_bytes
         self.cfg = cfg
         self.transport = transport
         self.timeout_s = timeout_s
+        # CRL-276: the site-wide context (public CAs and tls.ca_file), built once by the caller:
+        # each fetch opens its own client, and building a context reads every CA file
+        self.verify: ssl.SSLContext | bool = verify if verify is not None else True
 
     def _headers(self, user: str | None) -> dict[str, str | bytes]:
         headers: dict[str, str | bytes] = {"Accept": "application/json"}
@@ -92,7 +106,9 @@ class CoglossaClient:
         url = f"{base}/api/runs/{run_id}/exports/json"
         try:
             async with (
-                httpx.AsyncClient(transport=self.transport, timeout=self.timeout_s) as c,
+                httpx.AsyncClient(
+                    transport=self.transport, timeout=self.timeout_s, verify=self.verify
+                ) as c,
                 c.stream("GET", url, headers=self._headers(user)) as response,
             ):
                 if response.status_code == 200:
@@ -109,13 +125,11 @@ class CoglossaClient:
                         chunks.append(chunk)
                     return b"".join(chunks)
                 body = await _read_error_body(response)
-        except (httpx.HTTPError, httpx.InvalidURL) as e:
+        except (httpx.HTTPError, httpx.InvalidURL, ssl.SSLError) as e:  # SSLError: a TLS alert
             raise CoglossaFetchError(
                 UNREACHABLE,
                 status=502,
-                log_detail=(
-                    f"cannot reach Coglossa at {self.cfg.base_url}: {str(e) or type(e).__name__}"
-                ),
+                log_detail=_unreachable(self.cfg.base_url, e),
             ) from e
         if response.status_code == 404:
             raise CoglossaFetchError(f"Coglossa run {run_id} not found", status=404)

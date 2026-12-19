@@ -10,6 +10,8 @@ dependencies = [
   "bonham-keel[store,worker] @ https://github.com/Bonham-Technologies/bonham-keel/releases/download/v0.0.2/bonham_keel-0.0.2-py3-none-any.whl",
   "pydantic>=2.12,<3",
   "httpx>=0.27,<1",
+  # the public CAs every TLS context starts from (CRL-276, corelata.tls): httpx already needs it
+  "certifi>=2024.7.4",
   "pyyaml>=6.0",
   "jinja2>=3.1",
   "python-docx>=1.2,<2",
@@ -47,6 +49,7 @@ dev = [
   "ruff>=0.7",
   "boto3>=1.36,<2",
   "moto[s3]>=5.0,<6",
+  "trustme>=1.2,<2",  # a throwaway CA for the HTTPS stubs (CRL-276)
 ]
 
 [build-system]

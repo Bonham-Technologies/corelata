@@ -339,6 +339,9 @@ backends:
   `host.containers.internal`, which Podman maps itself (Podman before 5.3 does not map
   `host.docker.internal`; an install on Podman writes the right name into a new config). A
   server elsewhere is at its own address.
+- An `https://` server whose certificate your site's own CA signed needs that CA: set
+  `tls.ca_file`, or the backend's own `ca_file`; a server that asks for a client certificate
+  needs `client_cert` and `client_key` ("TLS: your own CA and client certificates", below).
 - `api_key_env` names an environment variable that holds the key. Add the variable to `.env`
   (`CORELATA_LOCAL_KEY=...`), not to the YAML. A name with no matching variable is a configuration
   error. Leave it out for a server that needs no key.
@@ -1199,7 +1202,82 @@ itself). A value of another shape is refused when the configuration loads, namin
 Corelata then asks Coglossa's API for the run's export (the translation and its guide, when it has
 one) and adds it to the project like an uploaded export, passing the signed-in user's name along
 when `auth` is `trusted_header`. The containers must be able to reach `base_url`; Corelata and Coglossa are separate Compose projects, so a service name such as `coglossa-api` does not resolve from Corelata's containers unless you join them to a shared network. Use the host's address or `host.docker.internal:<port>` (the port Coglossa publishes) instead. Without this
-section the import answers that the integration is not configured. An unset key variable is refused when the configuration loads, so the API and worker do not start until it is set. `corelata doctor` reports an empty key variable, a key Coglossa rejects, and an unreachable or wrong URL.
+section the import answers that the integration is not configured. An unset key variable is refused when the configuration loads, so the API and worker do not start until it is set. `corelata doctor` reports an empty key variable, a key Coglossa rejects, and an unreachable or wrong URL. An `https://` Coglossa whose certificate your site's own CA signed needs `tls.ca_file` ("TLS: your own CA and client certificates", below).
+
+### TLS: your own CA and client certificates
+
+Corelata checks the certificate of every `https://` server it calls: the model servers, Coglossa
+and the worker kick. It trusts the public CAs it ships (the `certifi` bundle) and the files the
+`SSL_CERT_FILE` and `SSL_CERT_DIR` variables name, when they are set. A server whose certificate
+your site's own CA signed needs that CA, as a PEM file (it begins
+`-----BEGIN CERTIFICATE-----`; several CAs may follow each other in one file). No setting turns
+the check off.
+
+```yaml
+tls:
+  ca_file: /etc/corelata/site-ca.pem          # trusted by every https:// call
+backends:
+  local:
+    base_url: https://models.example.internal:8000/v1
+    # ca_file: /etc/corelata/models-ca.pem    # this server's own CA, beside tls.ca_file
+    # client_cert: /etc/corelata/corelata.crt # mutual TLS: the certificate Corelata presents
+    # client_key: /etc/corelata/corelata.key  #   and its private key
+```
+
+- `tls.ca_file` is the site-wide CA: model servers (backends of the built-in `openai_compat`
+  kind), Coglossa and the worker kick trust it beside the public CAs.
+- `backends.<name>.ca_file` adds a CA for that server alone.
+- `backends.<name>.client_cert` and `client_key` give mutual TLS: Corelata presents the
+  certificate to a server that asks for one. `client_cert` may hold the certificate and its key
+  in one file; then leave `client_key` out. `client_key` without `client_cert` is a configuration
+  error. The key must be unencrypted: Corelata never asks for a password, and an encrypted key
+  is a configuration error.
+- Relative paths are relative to `corelata.yaml`, as everywhere in it; inside the containers it
+  is `/etc/corelata/corelata.yaml`, so `site-ca.pem` and `/etc/corelata/site-ca.pem` name the
+  same file.
+- Each file is read when the configuration loads. A file that cannot be read, or that holds no
+  PEM certificate, or a certificate and key that do not belong together, is a configuration
+  error that names the setting and the file (never what the file holds), so `migrate` fails and
+  the API and the worker do not start until it is fixed ("Applying changes"). `corelata doctor`
+  fails its `config` line with the same message.
+- None of these settings shapes a report: the config hash leaves them out.
+- A backend kind added by a plugin (`corelata.backends`) builds its own client: it receives its
+  backend's settings, `ca_file`, `client_cert` and `client_key` included, but not `tls.ca_file`.
+- S3 storage (the hosted demo's `storage.kind: s3`) reaches `endpoint_url` through boto3, which
+  these settings do not cover.
+
+Put the files in `config/`, next to `corelata.yaml`. The API, the worker and `migrate` mount that
+directory read-only at `/etc/corelata` on both engines, so no new mount is needed:
+
+```sh
+cp /path/to/site-ca.pem config/site-ca.pem
+cp /path/to/corelata.crt /path/to/corelata.key config/      # mutual TLS only
+chmod a+r config/site-ca.pem config/corelata.crt config/corelata.key
+```
+
+- Docker Compose: `compose.yaml` mounts `./config:/etc/corelata:ro`. Apply the change with the
+  command in "Applying changes".
+- Podman: the units mount `<bundle>/config:/etc/corelata:ro,z`. The `z` option relabels what is
+  in `config/` for SELinux at each start, so a copied file is readable by the containers. Copy
+  the files, do not link them: a link to a file outside `config/` does not resolve inside the
+  containers. Apply the change with `systemctl --user restart corelata-migrate corelata-api
+  corelata-worker`.
+
+The containers run as uid 10001, so the files must be readable by it, as the rest of `config/`
+is (`install.sh` runs `chmod -R a+rX config` at every run). A client key is the one secret that
+lives in `config/`: keep other users of the host out of the bundle directory itself
+(`chmod 700 <bundle directory>`, or 750 with a group of administrators), since `install.sh`
+makes the key readable to everyone inside it. The mount needs no access to the directory above
+`config/`.
+
+`corelata doctor` names a failed certificate check instead of a bare connection error:
+`backend <name>` and `coglossa` fail with "certificate not trusted: set tls.ca_file" (and, for a
+backend, `or backends.<name>.ca_file`) and the server's URL, or with "the server's certificate
+does not match the host" when the certificate was issued for another name than the one in the
+URL. A run that meets an untrusted certificate fails at once with the same message instead of
+retrying, an import from Coglossa logs it, and a failed kick logs it as a warning. A model server
+that refuses Corelata's client certificate, or gets none where it asks for one, fails a run at
+once with "the server refused the connection for want of a client certificate it accepts".
 
 ### Settings for the hosted demo only
 
@@ -2078,7 +2156,8 @@ with the state before the upgrade and starts the old version.
 | The project page says "Discovery has not finished after 10 minutes" | The server did not end the discovery by its limit. One possible cause is a database clock that differs from the API's (a separate database host); check both hosts' clocks. Reload the page to read it again, or start a new discovery. |
 | A report says "Stopping after the current step…" and does not move | Its worker died while running it, or the step is just long; cancelling again is harmless. A cancel ends the run at once when its worker's heartbeat is older than `worker.stalled_after_s` or its worker row was deleted: the screen then offers **Stop now…**, or run `docker compose exec api corelata cancel <run-id>` again. The run also ends on its own once a running worker requeues its job after `worker.stalled_after_s`; a second `corelata cancel` then answers that the run is already cancelled (section 7). |
 | `migrate` or `doctor` says `base_url: … must not contain a query string` | Write the server's address and path only (`http://models:8000/v1`) and put a key in the variable `api_key_env` names (section 5). An unquoted `?` inside the shipped `{ base_url: …, … }` form is reported as invalid YAML at the `?` instead; the remedy is the same: remove the query. |
-| A run failed with "model server unreachable (…)" | The model server named in the parentheses refused the connection, is not listening, or its name does not resolve from the containers. Check it is up and reachable from a container (`docker compose exec api corelata doctor`: it probes `/models` and prints `backend <name>` as FAIL with `unreachable:` and the error). A TLS certificate the host does not trust also shows as `ConnectError` (for example `CERTIFICATE_VERIFY_FAILED`). |
+| A run failed with "model server unreachable (…)" | The model server named in the parentheses refused the connection, is not listening, or its name does not resolve from the containers. Check it is up and reachable from a container (`docker compose exec api corelata doctor`: it probes `/models` and prints `backend <name>` as FAIL with `unreachable:` and the error). A certificate Corelata does not trust is not this error: it reads "certificate not trusted" (below). |
+| A run, `doctor` or the API log says "certificate not trusted: set tls.ca_file …" (older versions: `ConnectError` with `CERTIFICATE_VERIFY_FAILED`) | The server's certificate was signed by a CA Corelata does not trust, usually your site's own. Put the CA's PEM file in `config/` and set `tls.ca_file` (every server) or `backends.<name>.ca_file` (that server only), then apply the change (section 5, "TLS: your own CA and client certificates"). "the server's certificate does not match the host" means the certificate names another host: put a name it names in `base_url`. "the server refused the connection for want of a client certificate it accepts" means the server asks for a client certificate (mutual TLS) and got none, or one its CA did not sign: set `client_cert` and `client_key`. A configuration error such as "tls.ca_file: cannot read …" or "holds no PEM certificate" names a file the containers cannot read or use: check that it is in `config/`, readable (`chmod a+r`), and PEM. |
 | `restore.sh` stops with "could not list the database's schemas" | Read the lines under `psql said:` (a refused connection, a database that does not accept connections); start the database (`docker compose up -d --wait postgres`) or fix what psql names, then run the restore again. |
 | A report is `findings_open` and lists "Stages incomplete at delivery" (the review's banner says "Delivered without a full check" and names the step) | The auditor or the conveyor could not produce valid output after its repair turn and one retry, so the report was delivered without it. "audit incomplete" means the rules were not checked on the delivered draft (any findings listed are the previous audit's, plus the engine's own unsourced-claim checks on the delivered draft); "conveyance skipped" means the writer's draft was delivered unedited. The writing page shows the failed step and its error. Usually the model is too small for that role: give the role a stronger model, or set `structured_output: json_schema` if the server supports it, then return the report for a rerun. |
 | `doctor` or a run cannot reach a model server on the host (`host.docker.internal`) | The server listens on 127.0.0.1 only (Ollama's default), which a container cannot reach, or the host firewall blocks the Docker subnet. Make the server listen on 0.0.0.0 or on the Docker bridge address (for Ollama, `OLLAMA_HOST=0.0.0.0`), or allow the Docker subnet through the firewall. |

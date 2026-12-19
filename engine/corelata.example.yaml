@@ -6,6 +6,11 @@ backends:
     # api_key_env: CORELATA_LOCAL_KEY    # name of an environment variable, if the server needs a key
     max_concurrency: 4
     timeout_s: 120
+    # https:// with a certificate from your own CA (CRL-276): PEM files, relative to this file;
+    # verification cannot be turned off
+    # ca_file: models-ca.pem         # this server's CA, trusted beside tls.ca_file
+    # client_cert: corelata.crt      # mutual TLS: the certificate Corelata presents
+    # client_key: corelata.key       #   and its unencrypted key (or one client_cert file with both)
 
 models:
   strong:                          # the key is how roles refer to the model
@@ -84,3 +89,5 @@ auth: { mode: none }                             # none: anyone who reaches the 
 # auth: { mode: trusted_header, header: X-Remote-User, groups_header: X-Forwarded-Groups, admin_groups: [corelata-admins] }
 # integrations:
 #   coglossa: { base_url: http://coglossa-api:8080, api_key_env: CORELATA_COGLOSSA_KEY }
+# tls:                                           # your site's own CA (CRL-276), beside the public CAs, for
+#   ca_file: site-ca.pem                         # model servers, Coglossa and the worker kick

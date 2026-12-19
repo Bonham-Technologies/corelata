@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import ssl
 import time
 from typing import Any
 
@@ -18,6 +19,7 @@ from corelata.llm.types import (
     ScoreRequest,
     TransientBackendError,
 )
+from corelata.tls import client_cert_refused, trust_failure, trust_hint
 
 _OVERFLOW_MARKERS = (
     "context length",
@@ -44,6 +46,7 @@ class OpenAICompatBackend:
         transport: httpx.AsyncBaseTransport | None = None,
         stream: bool = False,
         total_timeout_s: float | None = None,
+        verify: ssl.SSLContext | None = None,
     ) -> None:
         self.name = name
         # CRL-148: a streamed backend reads the reply chunk by chunk; httpx's read timeout
@@ -57,6 +60,9 @@ class OpenAICompatBackend:
             headers=headers,
             timeout=timeout_s,
             transport=transport,
+            # CRL-276: the context registry builds (public CAs, tls.ca_file, the backend's own
+            # ca_file and client certificate); None, httpx's default. Never False.
+            verify=verify if verify is not None else True,
         )
         self._sem = asyncio.Semaphore(max_concurrency)
         # CRL-211: the context window the server reports per served id, from the last
@@ -120,13 +126,9 @@ class OpenAICompatBackend:
                 f"{self.name}: no data for {self.timeout_s:g} s while streaming {path} "
                 "(timeout_s is the longest wait between chunks)"
             ) from e
-        except httpx.ConnectError as e:
-            raise TransientBackendError(
-                f"{self.name}: model server unreachable ({_shown(self._client.base_url)}): "
-                f"{type(e).__name__}: {e}"
-            ) from e
-        except httpx.TransportError as e:
-            raise TransientBackendError(f"{self.name}: {type(e).__name__}: {e}") from e
+        except (httpx.TransportError, ssl.SSLError) as e:
+            # an alert at the first read reaches us as ssl.SSLError, which httpx does not wrap
+            raise self._transport_error(e) from e
 
     async def embeddings(self, request: ScoreRequest) -> list[list[float]]:
         """CRL-171: `POST embeddings` (OpenAI's shape, vLLM's `/v1/embeddings`) for the query and
@@ -189,19 +191,34 @@ class OpenAICompatBackend:
     async def aclose(self) -> None:
         await self._client.aclose()
 
+    def _transport_error(self, e: Exception) -> Exception:
+        """What a failed connection raises. A failed certificate check (CRL-276), the server's or
+        ours, is permanent, since a retry meets the same certificate; a server that is down, not
+        listening or a name that does not resolve is worth a retry, and the message says which
+        server (CRL-1 D2)."""
+        url = _shown(self._client.base_url)
+        if (failure := trust_failure(e)) is not None:
+            settings = f"tls.ca_file or backends.{self.name}.ca_file"
+            return PermanentBackendError(f"{self.name}: {trust_hint(failure, url, settings)}")
+        if client_cert_refused(e):
+            return PermanentBackendError(
+                f"{self.name}: the server refused the connection for want of a client certificate "
+                f"it accepts ({url}): set backends.{self.name}.client_cert and client_key"
+            )
+        if isinstance(e, httpx.ConnectError):
+            return TransientBackendError(
+                f"{self.name}: model server unreachable ({url}): {type(e).__name__}: {e}"
+            )
+        return TransientBackendError(f"{self.name}: {type(e).__name__}: {e}")
+
     async def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
             resp = await self._client.request(method, path, **kwargs)
         except httpx.TimeoutException as e:
             raise TransientBackendError(f"{self.name}: timeout calling {path}") from e
-        except httpx.ConnectError as e:
-            # down, not listening, or a name that does not resolve: say which server (CRL-1 D2)
-            raise TransientBackendError(
-                f"{self.name}: model server unreachable ({_shown(self._client.base_url)}): "
-                f"{type(e).__name__}: {e}"
-            ) from e
-        except httpx.TransportError as e:
-            raise TransientBackendError(f"{self.name}: {type(e).__name__}: {e}") from e
+        except (httpx.TransportError, ssl.SSLError) as e:
+            # an alert at the first read reaches us as ssl.SSLError, which httpx does not wrap
+            raise self._transport_error(e) from e
         _raise_for_status(self.name, resp)
         return resp
 
