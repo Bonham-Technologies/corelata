@@ -9,6 +9,8 @@ Markers in source text steer it so tests and demos have something to find:
   DERIVEDFIGURE, which states a figure worked out from that unit's figures (DERIVED_FIGURE_CLAIM,
   "6,250": the sum of 3,300 and 2,950, which the unit is to give) and marks it `derived`. Every
   other claim of the writer is marked not derived.
+- HIGHCONFIDENCE (CRL-277): the writer's key judgment rests on c0 and every fact claim citing a
+  unit, at high confidence until findings are routed back, then at moderate confidence.
 - MIXEDWORDING: the writer's judgment c0 gives a confidence level and its likelihood in one
   sentence, and OFFLEXICON: c0 adds "probably", a word off the lexicon's row, until findings are
   routed back (CRL-136: the engine fails icd203.tc.2; the auditor does not).
@@ -80,6 +82,7 @@ BLUF, CHART, NOALT, BADRULE = "BLUF", "CHART", "NOALT", "BADRULE"
 CONFLICT = "CONFLICT"
 MIXEDWORDING, OFFLEXICON = "MIXEDWORDING", "OFFLEXICON"
 NOCHANGES = "NOCHANGES"
+HIGHCONFIDENCE = "HIGHCONFIDENCE"
 NOIFWRONG, NOINDICATOR = "NOIFWRONG", "NOINDICATOR"
 NODISCRIMINATING = "NODISCRIMINATING"
 ASSUMPTION_CLAIM = "Synthetic assumption: the sources' reporting is current."
@@ -252,6 +255,10 @@ def _writer(p: Payload) -> Payload:
     for c in claims:  # CRL-232: the writer answers the marker for every claim
         c.setdefault("derived", False)
     kj_text = statement if (fixing or BADTERM not in texts) else f"{statement} {BADTERM}"
+    kj: Payload = {"text": kj_text, "confidence": "moderate", "claim_ids": ["c0"]}
+    if HIGHCONFIDENCE in texts:
+        kj["claim_ids"] += [f"c{i}" for i in range(1, len(cited[:5]) + 1)]
+        kj["confidence"] = "moderate" if fixing else "high"
     changes = [
         {
             "prior_run_id": r["run_id"],
@@ -266,7 +273,7 @@ def _writer(p: Payload) -> Payload:
     body: Payload = {
         "title": f"Synthetic assessment: {statement[:40]}",
         "handling_marking": lexicon["handling_markings"][0],
-        "key_judgments": [{"text": kj_text, "confidence": "moderate", "claim_ids": ["c0"]}],
+        "key_judgments": [kj],
         "scope_note": "Synthetic scope note covering all sources.",
         "sources": [_source_entry(s, lexicon) for s in p["sources"]],
         "analysis": [

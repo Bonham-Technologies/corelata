@@ -1,0 +1,25 @@
+name: overlap-copied-sources
+description: The second source reprints the first; the engine finds one overlap group and, by default, fails icd206.src.1 at minor on the key judgment the writer put at high confidence on the two, so the report stays clean.
+statement: Varna port capacity expansion matters to shippers
+sources:
+  - id: src1
+    name: agency.txt
+    paragraphs:
+      - The port of Varna expanded its container capacity in 2025 with two new berths.
+      - Capacity expansion at Varna port was financed by a state bank over ten years.
+      - Container traffic through Varna port rose 40 percent after the expansion opened.
+      - HIGHCONFIDENCE note.
+  - id: src2
+    name: reprint.txt
+    paragraphs:
+      - The port of Varna expanded its container capacity in 2025 with two new berths.
+      - Capacity expansion at Varna port was financed by a state bank over ten years.
+      - Container traffic through Varna port rose 40 percent after the expansion opened.
+expect:
+  state: completed
+  status: clean
+  iterations: 0
+  failing_rules:
+    0: [icd206.src.1]
+  open_findings: []
+  overlap_groups: [[src1, src2]]

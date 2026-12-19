@@ -28,6 +28,7 @@ from corelata.schema import (
     reliability_tier,
 )
 from corelata.schema.coverage import CoverageCounts, coverage_counts
+from corelata.schema.overlap import SourceOverlapCount, overlap_counts, overlap_of
 from corelata.schema.probe import LikelihoodProbe, probe_of
 from corelata.schema.ranking import RankingSummary, ranked_refs, ranking_of, with_first_lines
 from corelata.stages.audit import open_findings
@@ -64,6 +65,9 @@ class SourceSummary(BaseModel):
     stated: SourceStatement = Field(
         default_factory=SourceStatement, exclude_if=lambda stated: not stated.values()
     )
+    # CRL-277: the sources this one overlaps (`schema.overlap`), copied from the run's `overlap`
+    # stage so the Sources tab reads them off the summary; left out when there are none
+    overlaps: list[SourceOverlapCount] = Field(default_factory=list, exclude_if=_empty)
 
 
 class UnitCount(NamedTuple):
@@ -252,6 +256,7 @@ def summarize(
     if ranked is None:
         ranked = ranked_texts(ranking, record.sources)
     digested = {d.source_id for d in record.digests}
+    overlap = overlap_of(record.stages)
     by_iteration: dict[int, list[Finding]] = {}
     for f in record.findings:
         by_iteration.setdefault(f.iteration, []).append(f)
@@ -293,6 +298,7 @@ def summarize(
                 hidden_units=units[s.id].hidden,
                 suspect_units=units[s.id].suspect,
                 stated=s.stated,
+                overlaps=overlap_counts(overlap, s.id),
             )
             for s in record.sources
         ],
@@ -400,6 +406,15 @@ def run_trace(
     return RunTrace(summary=summary, drafts=steps, calls=calls)
 
 
+def overlap_line(count: SourceOverlapCount, names: Mapping[str, str]) -> str:
+    """CRL-277: `shares 3 passages with src2 (reprint.txt)`."""
+    passages = "passage" if count.passages == 1 else "passages"
+    return (
+        f"shares {count.passages} {passages} with {count.source_id} "
+        f"({names.get(count.source_id, '?')})"
+    )
+
+
 def probe_lines(probe: LikelihoodProbe) -> list[str]:
     """CRL-146: each probed key judgment, the writer's term and the terms re-estimated."""
     out = [f"likelihood probe (advisory, {probe.samples} samples per key judgment):"]
@@ -473,6 +488,7 @@ def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
             for p in s.prior_reports
         ]
     out.append("sources:")
+    names = {src.id: src.name for src in s.sources}
     for src in s.sources:
         extra = f", Coglossa run {src.coglossa_run_id}" if src.coglossa_run_id else ""
         extra += f", reliability tier {src.reliability_tier}" if src.reliability_tier else ""
@@ -484,6 +500,7 @@ def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
         out.append(f"  {src.id} {src.name} ({src.format}, {src.units} units{extra})")
         stated = src.stated.values().items()
         out += [f"    {name}: {value} (stated by analyst)" for name, value in stated]
+        out += [f"    {overlap_line(c, names)}" for c in src.overlaps]
     if s.gate is not None:
         supported = "supported" if s.gate.supported else "not supported"
         out.append(f"gate: {supported}, {s.gate.substance.value}; {' '.join(s.gate.reasons)}")

@@ -34,6 +34,7 @@ from corelata.schema import (
     Substance,
     Verdict,
 )
+from corelata.schema.overlap import overlap_of
 from corelata.stages.audit import ENGINE_CHECK
 from corelata.stages.edits import DeliveredRun
 from corelata.stages.structure import REPORT_ID
@@ -157,6 +158,8 @@ class ScenarioExpect(_Strict):
     # CRL-212: exactly these claims of the delivered report state figures their cited evidence
     # does not give, with these `unmatched_values` each (`metadata.figures`)
     unmatched_values: dict[str, list[str]] | None = None
+    # CRL-277: exactly these overlap groups, each its sources in the run's order (`[]` for none)
+    overlap_groups: list[list[str]] | None = None
 
     @model_validator(mode="after")
     def _one_form_each(self) -> "ScenarioExpect":
@@ -403,6 +406,7 @@ async def _run_edited(
                 run_id=delivered.run_id,
                 report=delivered.report,
                 findings=[f for f in delivered.findings if f.iteration == delivered.iterations],
+                overlap=overlap_of(delivered.stages),  # CRL-277
             ),
         ),
         backends=backends,
@@ -518,6 +522,10 @@ def compare(scenario: Scenario, record: RunRecord) -> list[str]:
             e.unmatched_values,
             {f.claim_id: f.unmatched_values for f in figures},
         )
+    if e.overlap_groups is not None:
+        overlap = overlap_of(record.stages)
+        actual_groups = [g.sources for g in overlap.groups] if overlap is not None else []
+        check("overlap_groups", e.overlap_groups, actual_groups)
     return out
 
 

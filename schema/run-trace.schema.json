@@ -673,6 +673,27 @@
       "title": "SourceKind",
       "type": "string"
     },
+    "SourceOverlapCount": {
+      "description": "What the trace summary and the Sources tab say of one source's overlap with another.",
+      "properties": {
+        "passages": {
+          "description": "This source's passages that repeat that source's",
+          "title": "Passages",
+          "type": "integer"
+        },
+        "source_id": {
+          "description": "The other source, `src1`, `src2`, …",
+          "title": "Source Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_id",
+        "passages"
+      ],
+      "title": "SourceOverlapCount",
+      "type": "object"
+    },
     "SourceStatement": {
       "description": "What the analyst states about a source for its entry in the report (CRL-138). A stated\nvalue replaces whatever the writer or conveyor gives that field; a blank one is not stated\nand is left out of every dump, so a source with nothing stated serialises as it did before.",
       "properties": {
@@ -765,6 +786,13 @@
         "ocr_pictures": {
           "title": "Ocr Pictures",
           "type": "integer"
+        },
+        "overlaps": {
+          "items": {
+            "$ref": "#/$defs/SourceOverlapCount"
+          },
+          "title": "Overlaps",
+          "type": "array"
         },
         "reliability_tier": {
           "anyOf": [

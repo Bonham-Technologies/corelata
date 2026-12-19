@@ -425,6 +425,23 @@ def _flag(mode: "FigureCheckMode") -> bool:
     return mode is FigureCheckMode.FLAG
 
 
+class OverlapCheckMode(StrEnum):
+    """CRL-277: what the engine does with a key judgment at high confidence whose claims cite
+    only sources that repeat each other's passages (`corelata.overlap`). `warn` (the default)
+    fails the pack's corroboration rule, icd206.src.1, at minor: the Audit tab shows it and the
+    draft is not sent back. `fail` fails the rule at its own severity, which sends the draft back
+    to the writer; `off` makes no finding. The overlap is recorded, and the models told of it,
+    whatever the setting."""
+
+    OFF = "off"
+    WARN = "warn"
+    FAIL = "fail"
+
+
+def _warn(mode: "OverlapCheckMode") -> bool:
+    return mode is OverlapCheckMode.WARN
+
+
 class Profile(_Strict):
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9\-]*$")
     extends: str
@@ -436,6 +453,7 @@ class Profile(_Strict):
     lexicon: LexiconAdditions = Field(default_factory=LexiconAdditions)
     review: ProfileReview = Field(default_factory=ProfileReview)
     figure_check: FigureCheckMode = FigureCheckMode.FLAG
+    overlap_check: OverlapCheckMode = OverlapCheckMode.WARN
 
 
 class ResolvedPack(BaseModel):
@@ -456,6 +474,11 @@ class ResolvedPack(BaseModel):
     # before (a factory, so the published schema has it optional, as the dump leaves it out)
     figure_check: FigureCheckMode = Field(
         default_factory=lambda: FigureCheckMode.FLAG, exclude_if=_flag
+    )
+    # CRL-277: left out of every dump while `warn`, so a pack without it snapshots and hashes as
+    # before
+    overlap_check: OverlapCheckMode = Field(
+        default_factory=lambda: OverlapCheckMode.WARN, exclude_if=_warn
     )
     # Where the profile's reference document lives on this machine. Excluded from every dump so
     # the snapshot and pack_hash stay identical across installs (spec §6.6); None when rebuilt

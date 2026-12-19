@@ -50,12 +50,17 @@ async def run_gate(ctx: StageContext) -> GateVerdict:
         role="gate",
         model_key=ctx.model_key("gate"),
         prompt_id="gate",
-        prompt_vars={"mode": "verify", "tone": ctx.pack.tone},
+        prompt_vars={
+            "mode": "verify",
+            "tone": ctx.pack.tone,
+            "source_overlap": bool(ctx.overlap_payload()),
+        },
         payload={
             "task": "gate",
             "value_statement": ctx.value_statement,
             "digests": ctx.digest_payload(),
             "units": ctx.unit_payload(refs),
+            **ctx.overlap_payload(),  # CRL-277: absent when no sources overlap
         },
         output_type=GateVerdict,
         validate=lambda v: ctx.check_refs(v.evidence),

@@ -1,5 +1,8 @@
 """The compliance auditor (spec §8.2) and the engine-owned loop decision (spec §6.2, §7.3).
-The auditor returns findings only; severity and routing come from the rule, never the model."""
+The auditor returns findings only; severity and routing come from the rule, never the model. The
+one finding whose severity is not its rule's is the engine's own: under a profile's
+`overlap_check: warn` (CRL-277) the source-overlap check fails icd206.src.1 at minor, so the
+Audit tab shows it and it sends nothing back to the writer."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -17,6 +20,7 @@ from corelata.assumptions import (
 from corelata.checks import checked_rules, engine_check_problems
 from corelata.config import EvidenceQuotes
 from corelata.hypotheses import HYPOTHESES_FIX, hypothesis_problems
+from corelata.overlap import OVERLAP_FIX, OVERLAP_RULE, OverlapFinding
 from corelata.quotes import QuoteCheck, quote_problems
 from corelata.schema import AuditOutput, Finding, ReportBody, Verdict
 from corelata.stages.audit_schema import audit_output_type, to_audit_output
@@ -132,6 +136,7 @@ def apply_engine_checks(
     quotes: QuoteCheck | None = None,
     unsupported: dict[str, list[str]] | None = None,
     figures: dict[str, list[str]] | None = None,
+    overlap: OverlapFinding | None = None,
 ) -> list[Finding]:
     """Engine-owned checks that a lenient model cannot waive (spec §8.4 invariant 1): any
     unsourced claim fails icd203.tc.8, and one cited by a key judgment fails icd206.src.2. With
@@ -147,10 +152,13 @@ def apply_engine_checks(
     section a key judgment below high confidence without an indicator fails icd203.tc.4. With
     its `hypotheses_matrix` section (CRL-149, `corelata.hypotheses`) an alternative with no
     inconsistent claim and no "no discriminating evidence" flag fails icd203.tc.4 too, in the
-    same finding. A rule with an engine check (CRL-217, `corelata.checks`) fails on what its
-    check finds. A rule the auditor already failed keeps the auditor's finding, with any quote,
-    verifier, figure, wording, assumption, indicator, hypotheses or check problems added to its
-    evidence."""
+    same finding. With `overlap` (CRL-277, `corelata.overlap`) a key judgment at high
+    confidence resting only on sources that repeat each other's passages fails icd206.src.1: at
+    minor under the profile's `overlap_check: warn` (unless the rule's own engine check fails it
+    too), at the rule's severity under `fail`. A rule with an engine check (CRL-217,
+    `corelata.checks`) fails on what its check finds. A rule the auditor already failed keeps the
+    auditor's finding, with any quote, verifier, figure, wording, assumption, indicator,
+    hypotheses, overlap or check problems added to its evidence."""
     unsourced = [c.id for c in draft.unsourced_claims()]
     quoted = quote_problems(draft, quotes) if quotes is not None else {}
     in_judgments = {cid for kj in draft.key_judgments for cid in kj.claim_ids}
@@ -171,8 +179,12 @@ def apply_engine_checks(
         ASSUMPTIONS_RULE: (assumption_problems(pack, draft), ASSUMPTIONS_FIX),
         INDICATORS_RULE: _tc4_problems(pack, draft),
     }
+    if overlap is not None:
+        own[OVERLAP_RULE] = (overlap.found, OVERLAP_FIX)
+    pack_checked: set[str] = set()
     for rule_id, (found, fix) in engine_check_problems(pack, draft).items():
         if found.problems:  # CRL-217: the pack's own checks, beside the engine's
+            pack_checked.add(rule_id)
             have, have_fix = own.get(rule_id, (Problems(), ""))
             if have.problems:
                 ids = have.claim_ids + [c for c in found.claim_ids if c not in have.claim_ids]
@@ -219,7 +231,16 @@ def apply_engine_checks(
         # icd203.tc.8 or icd206.src.2 adds to their failure and never hides it
         mine, own_fix = own.get(f.rule_id, (Problems(), ""))
         if mine.problems:
+            warned = (  # CRL-277: the overlap alone fails it, under `warn`
+                overlap is not None
+                and overlap.minor
+                and f.rule_id == OVERLAP_RULE
+                and f.verdict is not Verdict.FAIL
+                and f.rule_id not in pack_checked
+            )
             f = _own_finding(f, mine, order, own_fix)
+            if warned:
+                f = f.model_copy(update={"severity": Severity.MINOR.value})
         out.append(f)
     return out
 
@@ -288,13 +309,15 @@ def engine_only_findings(
     quotes: QuoteCheck | None = None,
     unsupported: dict[str, list[str]] | None = None,
     figures: dict[str, list[str]] | None = None,
+    overlap: OverlapFinding | None = None,
 ) -> list[Finding]:
     """Spec §8.4 invariant 1 without an auditor (R-M11-6): the engine fails icd203.tc.8 on every
     unsourced or misquoted claim and icd206.src.2 on one a key judgment cites, and (CRL-136)
     icd203.tc.2 on a judgment's uncertainty wording, (CRL-145) icd203.tc.8 on a claim the
     verifier found not supported or (CRL-212) that states a figure its evidence does not give,
     (CRL-147) icd203.tc.3 and tc.4 on missing assumption entries and indicators, and (CRL-149)
-    icd203.tc.4 on an alternative never tested against the evidence, and (CRL-217) each rule
+    icd203.tc.4 on an alternative never tested against the evidence, (CRL-277) icd206.src.1 on
+    a key judgment at high confidence resting on one overlap group, and (CRL-217) each rule
     with an engine check on what its check finds; it asserts nothing else."""
     rules = {r.id: r for r in pack.rules}
     seeds = [
@@ -306,10 +329,12 @@ def engine_only_findings(
             route_to=rules[rid].route_to.value,
             iteration=iteration,
         )
-        for rid in dict.fromkeys((*ENGINE_RULES, *checked_rules(pack)))
+        for rid in dict.fromkeys(
+            (*ENGINE_RULES, *([OVERLAP_RULE] if overlap else []), *checked_rules(pack))
+        )
         if rid in rules
     ]
-    checked = apply_engine_checks(draft, seeds, pack, quotes, unsupported, figures)
+    checked = apply_engine_checks(draft, seeds, pack, quotes, unsupported, figures, overlap)
     return [f for f in checked if f.verdict is Verdict.FAIL]
 
 
@@ -332,13 +357,15 @@ def auditor_payload(
     cited_units: list[dict[str, Any]],
     value_statement: str,
     prior: dict[str, Any] | None = None,
+    overlap: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The auditor's input: the draft, every rule of the pack, the lexicon and the units the
     draft cites (`cited_unit_payload`), and with `prior` (`write.prior_reports_payload`, CRL-97)
-    the earlier accepted reports the writer read. `corelata doctor`'s auditor probe sends the
-    same shape (R-M13-1). What is the same in every audit pass of a run comes first and the draft
-    and its cited units last, so a server that caches prompt prefixes reuses the rules and the
-    lexicon from one pass to the next (CRL-206)."""
+    the earlier accepted reports the writer read, and with `overlap`
+    (`StageContext.overlap_payload`, CRL-277) the sources that repeat each other's passages.
+    `corelata doctor`'s auditor probe sends the same shape (R-M13-1). What is the same in every
+    audit pass of a run comes first and the draft and its cited units last, so a server that
+    caches prompt prefixes reuses the rules and the lexicon from one pass to the next (CRL-206)."""
     return {
         "task": "auditor",
         "rules": [
@@ -355,6 +382,7 @@ def auditor_payload(
         "lexicon": pack.lexicon.model_view(),
         "value_statement": value_statement,
         **(prior or {}),
+        **(overlap or {}),
         "draft": draft.model_dump(),
         "cited_units": cited_units,
     }
@@ -420,7 +448,9 @@ async def run_auditor(
     prompt says the draft is untrusted text from the party being judged and the payload lists
     them; None (a report run) leaves the request exactly as before. `edited_report` (CRL-168):
     the draft holds only the sentences an analyst edited or added after delivery, and the prompt
-    says so."""
+    says so; its key judgments keep only those sentences' claims, so the source overlap check
+    (CRL-277) is not made on it but on the whole edited report, after the merge
+    (`pipeline._execute_edited`)."""
     check = {} if suspect_claims is None else {"checked_report": True}
     if edited_report:
         check["edited_report"] = True
@@ -435,10 +465,16 @@ async def run_auditor(
         prompt_vars={
             "evidence_quotes": ctx.evidence_quotes.value,
             "prior_reports": bool(ctx.prior_reports),
+            "source_overlap": bool(ctx.overlap_payload()),
             **check,
         },
         payload=auditor_payload(
-            ctx.pack, draft, units, ctx.value_statement, prior_reports_payload(ctx)
+            ctx.pack,
+            draft,
+            units,
+            ctx.value_statement,
+            prior_reports_payload(ctx),
+            ctx.overlap_payload(),
         )
         | ({} if suspect_claims is None else {"suspect_claims": suspect_claims}),
         output_type=output_type,
@@ -460,7 +496,13 @@ async def run_auditor(
     unsupported = verifier_problems(ctx.verifications)
     return AuditOutcome(
         apply_engine_checks(
-            draft, findings, ctx.pack, ctx.quote_check(), unsupported, ctx.figure_problems(draft)
+            draft,
+            findings,
+            ctx.pack,
+            ctx.quote_check(),
+            unsupported,
+            ctx.figure_problems(draft),
+            None if edited_report else ctx.overlap_problems(draft),
         ),
         out.summary,
     )

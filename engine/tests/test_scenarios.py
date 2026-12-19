@@ -39,6 +39,8 @@ def test_fixture_directory_has_the_expected_set():
         "max-iterations-zero",
         "mixed-wording-fixed-one-loop",
         "offlexicon-fixed-one-loop",
+        "overlap-copied-sources",
+        "overlap-distinct-sources",
         "prior-report-compared",
         "quotes-fabricated-fixed-one-loop",
         "quotes-faithful-clean",
@@ -698,3 +700,22 @@ async def test_the_ranker_scenarios_measure_cited_unit_recall(make_config):
         update={"report": record.report.model_copy(update={"claims": claims})}
     )
     assert not [m for m in compare(scenarios["paraphrased-evidence"], cites) if "cited" in m]
+
+
+async def test_overlap_groups_are_compared_exactly(make_config):
+    """CRL-277: `overlap_groups` names exactly the groups the run's `overlap` stage found; a run
+    without the stage (one source) found none."""
+    copied = load_scenario(FIXTURES / "overlap-copied-sources.yaml")
+    record = await run_scenario(
+        copied,
+        make_config(),
+        backends={"fake": FakeBackend(name="fake")},
+        prompts=PromptLibrary(),
+        log=CallLog(),
+    )
+    expect_none = copied.model_copy(
+        update={"expect": copied.expect.model_copy(update={"overlap_groups": []})}
+    )
+    assert compare(expect_none, record) == ["overlap_groups: expected [], got [['src1', 'src2']]"]
+    one = record.model_copy(update={"stages": [s for s in record.stages if s.stage != "overlap"]})
+    assert compare(copied, one) == ["overlap_groups: expected [['src1', 'src2']], got []"]

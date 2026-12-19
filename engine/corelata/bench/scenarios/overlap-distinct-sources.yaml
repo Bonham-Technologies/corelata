@@ -1,0 +1,24 @@
+name: overlap-distinct-sources
+description: Two sources on the same subject that share no passage; the writer puts its key judgment at high confidence on both, and the engine finds no overlap group and fails nothing.
+statement: Varna port capacity expansion matters to shippers
+sources:
+  - id: src1
+    name: agency.txt
+    paragraphs:
+      - The port of Varna expanded its container capacity in 2025 with two new berths.
+      - Capacity expansion at Varna port was financed by a state bank over ten years.
+      - Container traffic through Varna port rose 40 percent after the expansion opened.
+      - HIGHCONFIDENCE note.
+  - id: src2
+    name: shippers.txt
+    paragraphs:
+      - Shippers at Varna port report shorter waits for berths since the spring of 2025.
+      - A shipping line said Varna port capacity now matches its weekly container calls.
+expect:
+  state: completed
+  status: clean
+  iterations: 0
+  failing_rules:
+    0: []
+  open_findings: []
+  overlap_groups: []

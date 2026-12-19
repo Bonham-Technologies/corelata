@@ -1472,6 +1472,16 @@
         "title": "NoticeCode",
         "type": "string"
       },
+      "OverlapCheckMode": {
+        "description": "CRL-277: what the engine does with a key judgment at high confidence whose claims cite\nonly sources that repeat each other's passages (`corelata.overlap`). `warn` (the default)\nfails the pack's corroboration rule, icd206.src.1, at minor: the Audit tab shows it and the\ndraft is not sent back. `fail` fails the rule at its own severity, which sends the draft back\nto the writer; `off` makes no finding. The overlap is recorded, and the models told of it,\nwhatever the setting.",
+        "enum": [
+          "off",
+          "warn",
+          "fail"
+        ],
+        "title": "OverlapCheckMode",
+        "type": "string"
+      },
       "PackSummary": {
         "description": "One entry of `GET /api/packs` (spec §10.1): a pack directory as found, built-in packs\nincluded. `name` is the directory name, which is what `load_pack` takes.",
         "properties": {
@@ -2109,6 +2119,9 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "overlap_check": {
+            "$ref": "#/components/schemas/OverlapCheckMode"
           },
           "profile": {
             "anyOf": [
@@ -3099,6 +3112,27 @@
         "title": "SourceNotice",
         "type": "object"
       },
+      "SourceOverlapCount": {
+        "description": "What the trace summary and the Sources tab say of one source's overlap with another.",
+        "properties": {
+          "passages": {
+            "description": "This source's passages that repeat that source's",
+            "title": "Passages",
+            "type": "integer"
+          },
+          "source_id": {
+            "description": "The other source, `src1`, `src2`, …",
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "passages"
+        ],
+        "title": "SourceOverlapCount",
+        "type": "object"
+      },
       "SourcePassages": {
         "description": "`GET /api/runs/{run_id}/sources/{source_id}/passages`: one page of a source's uncited\npassages, in the order the coverage lists them.",
         "properties": {
@@ -3243,6 +3277,13 @@
           "ocr_pictures": {
             "title": "Ocr Pictures",
             "type": "integer"
+          },
+          "overlaps": {
+            "items": {
+              "$ref": "#/components/schemas/SourceOverlapCount"
+            },
+            "title": "Overlaps",
+            "type": "array"
           },
           "reliability_tier": {
             "anyOf": [

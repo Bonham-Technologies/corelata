@@ -111,6 +111,32 @@ it("flags passages that read as instructions to an AI and hidden passages (CRL-1
   );
 });
 
+it("says which sources repeat each other's passages (CRL-277)", async () => {
+  const [plain, coglossa] = runTrace.summary.sources;
+  const trace = {
+    ...runTrace,
+    summary: {
+      ...runTrace.summary,
+      sources: [
+        { ...plain!, overlaps: [{ source_id: coglossa!.id, passages: 3 }] },
+        { ...coglossa!, overlaps: [{ source_id: plain!.id, passages: 1 }] },
+        { ...plain!, id: "src3", overlaps: [{ source_id: "src9", passages: 2 }] },
+      ],
+    },
+  };
+  server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  const table = await screen.findByRole("table", { name: "Sources" });
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows[0]).toHaveTextContent(`shares 3 passages with ${coglossa!.name} (${coglossa!.id})`);
+  expect(rows[1]).toHaveTextContent(
+    "Coglossa reliability tier B; summarised before drafting; " +
+      `shares 1 passage with ${plain!.name} (${plain!.id})`,
+  );
+  expect(rows[2]).toHaveTextContent("shares 2 passages with src9");
+  expectNoEngineWords(table);
+});
+
 it("shows no flag for a source with nothing hidden or suspect", async () => {
   server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(runTrace)));
   renderWithClient(<SourcesTab runId={RUN_ID} />);

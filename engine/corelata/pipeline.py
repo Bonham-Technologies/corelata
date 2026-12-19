@@ -19,6 +19,7 @@ from corelata.ingest.units import UnitIndex, model_view
 from corelata.llm.agent import AGENT_FAILURES, AgentRunner, CallLog
 from corelata.llm.prompt_cut import prompt_cut_lines
 from corelata.llm.types import OVERSIZE_ERRORS, Backend
+from corelata.overlap import cut_line, find_overlap
 from corelata.prompts.check import check_prompt_ids, probe_prompt_ids, run_prompt_ids
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
@@ -41,6 +42,7 @@ from corelata.schema import (
     Substance,
 )
 from corelata.schema.coverage import COVERAGE, SourceCoverage
+from corelata.schema.overlap import OVERLAP_STAGE
 from corelata.schema.probe import PROBE_STAGE
 from corelata.schema.ranking import RANKING_STAGE, RankedUnit, ranked_output
 from corelata.stages.audit import (
@@ -185,6 +187,8 @@ class _Run:
         self.backends = backends
         # CRL-171: the line the report carries when the ranker failed and the run fell back
         self.ranker_degradation: str | None = None
+        # CRL-277: the line it carries when the overlap check compared only the first passages
+        self.overlap_degradation: str | None = None
         visible = model_view(sources)  # CRL-137: hidden text stays in the record only
         self.ctx = StageContext(
             cfg=cfg,
@@ -444,6 +448,7 @@ class _Run:
         try:
             await self.stage(RunState.INGESTING, 0, self._ingest, lambda d: {"digested": sorted(d)})
             await self._rank()
+            await self._overlap()
             verdict = await self.stage(
                 RunState.GATING,
                 0,
@@ -465,7 +470,9 @@ class _Run:
             draft: ReportBody | None = None
             next_stage = "drafting"
             findings: list[Finding] = []
-            degradations: list[str] = [self.ranker_degradation] if self.ranker_degradation else []
+            degradations: list[str] = [
+                line for line in (self.ranker_degradation, self.overlap_degradation) if line
+            ]
             while True:
                 routed = [f for f in open_findings(findings)]
                 if next_stage == "drafting":
@@ -535,6 +542,7 @@ class _Run:
                         self.ctx.quote_check(),
                         verifier_problems(self.ctx.verifications),
                         self.ctx.figure_problems(draft),
+                        self.ctx.overlap_problems(draft),
                     )
                     findings = merge_engine_findings(findings, engine)
                     rec.findings.extend(engine)
@@ -607,6 +615,51 @@ class _Run:
         self.record.stages.append(result)
         await self.observer.stage_recorded(self.record, result)
 
+    async def _overlap(self) -> None:
+        """`overlap` (CRL-277): with two or more sources, which of them repeat each other's
+        passages (`corelata.overlap`), worked out with no model call, off the event loop, and
+        recorded as the stage's output; the gate, the writer and the auditor read the groups, and
+        the audit's engine checks the key judgments against them. A check run never has it: the
+        report it checks was written from sources the engine did not choose, so it gets no
+        overlap finding, and a check of an edited report reads the delivered run's
+        (`_execute_edited`)."""
+        if len(self.ctx.sources) < 2:
+            return
+        if await self.observer.cancel_requested():
+            raise RunCancelled
+        started = self.now()
+        sources = self.ctx.sources
+        try:
+            overlap = await self._watched(lambda: asyncio.to_thread(find_overlap, sources))
+        except RunCancelled:  # CRL-148: cut like any other stage
+            await self._record_bare(OVERLAP_STAGE, started, error=CANCELLED_IN_STAGE)
+            raise
+        self.ctx.overlap = overlap
+        line = cut_line(overlap)
+        self.overlap_degradation = None if line is None else _short(line)
+        await self._record_bare(OVERLAP_STAGE, started, output=overlap.model_dump(mode="json"))
+
+    async def _record_bare(
+        self,
+        stage: str,
+        started: datetime,
+        *,
+        output: dict[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Record a stage that is no run state (`overlap`), at iteration 0."""
+        result = StageResult(
+            stage=stage,
+            iteration=0,
+            ok=error is None,
+            output=output,
+            error=error,
+            started_at=started,
+            finished_at=self.now(),
+        )
+        self.record.stages.append(result)
+        await self.observer.stage_recorded(self.record, result)
+
     async def _verify(self, iteration: int, draft: ReportBody, degradations: list[str]) -> None:
         """`verifying` (CRL-145): with `roles.verifier` set, a verdict for each claim of the
         draft about to be audited, kept on the context for the audit's engine checks. A failure
@@ -638,11 +691,13 @@ class _Run:
         edits: ReportEdits | None = None,
     ) -> None:
         """`rendering`: the delivered report with the engine's metadata, then `completed`. A
-        pattern check that read only part of a sentence of the delivered draft (CRL-256), then a
+        source overlap check the profile set to `fail` on a pack without its rule (CRL-277), then
+        a pattern check that read only part of a sentence of the delivered draft (CRL-256), then a
         model whose server cut its prompts (CRL-239), gets a line after the stages' own."""
         rec = self.record
         degradations = [
             *degradations,
+            *map(_short, self.ctx.overlap_unenforced(draft)),
             *map(_short, pattern_cut_lines(self.ctx.pack, draft)),
             *map(_short, prompt_cut_lines(self.log.sizes)),
         ]
@@ -742,7 +797,8 @@ class _Run:
         """A check run (CRL-94): ingest → structuring → auditing → rendering, with no gate,
         writer, conveyor or loop. The structurer maps the report word for word; a structurer
         failure fails the run, as a writer's does, and an auditor failure degrades it, as in a
-        run (R-M11-2). The delivered report is the checked one, with the audit's findings."""
+        run (R-M11-2). The delivered report is the checked one, with the audit's findings. It has
+        no `overlap` stage and gets no source overlap finding (CRL-277)."""
         rec = self.record
         try:
             await self.stage(RunState.INGESTING, 0, self._ingest, lambda d: {"digested": sorted(d)})
@@ -800,6 +856,11 @@ class _Run:
         keeps its evidence, quotes, review mark and the delivered audit's verdicts; the engine's
         own checks run on the whole report. With nothing to check, no model reads the report."""
         rec = self.record
+        # CRL-277: the delivered run's source overlap, as recorded there; the edited report's key
+        # judgments are checked against it (none for a run with one source, or before CRL-277),
+        # whole, below: the audit of the analyst's sentences makes no overlap finding, since its
+        # key judgments hold only their claims
+        self.ctx.overlap = delivered.overlap
         try:
             await self.stage(RunState.INGESTING, 0, self._ingest, lambda d: {"digested": sorted(d)})
             aligned = await self._align(report, delivered)
@@ -853,12 +914,18 @@ class _Run:
             # the engine's own checks run on the whole report (spec §8.4 invariant 1); a rule
             # neither audit has a finding for still gets the engine's failure (R-M11-6)
             figures = self.ctx.figure_problems(draft)
+            overlap = self.ctx.overlap_problems(draft)
             findings = apply_engine_checks(
-                draft, merged, self.ctx.pack, self.ctx.quote_check(), figures=figures
+                draft,
+                merged,
+                self.ctx.pack,
+                self.ctx.quote_check(),
+                figures=figures,
+                overlap=overlap,
             )
             have = {f.rule_id for f in findings}
             engine = engine_only_findings(
-                draft, self.ctx.pack, 0, self.ctx.quote_check(), figures=figures
+                draft, self.ctx.pack, 0, self.ctx.quote_check(), figures=figures, overlap=overlap
             )
             findings += [f for f in engine if f.rule_id not in have]
             rec.findings.extend(findings)
