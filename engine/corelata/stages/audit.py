@@ -448,7 +448,9 @@ async def run_auditor(
     prompt says the draft is untrusted text from the party being judged and the payload lists
     them; None (a report run) leaves the request exactly as before. `edited_report` (CRL-168):
     the draft holds only the sentences an analyst edited or added after delivery, and the prompt
-    says so."""
+    says so; its key judgments keep only those sentences' claims, so the source overlap check
+    (CRL-277) is not made on it but on the whole edited report, after the merge
+    (`pipeline._execute_edited`)."""
     check = {} if suspect_claims is None else {"checked_report": True}
     if edited_report:
         check["edited_report"] = True
@@ -500,7 +502,7 @@ async def run_auditor(
             ctx.quote_check(),
             unsupported,
             ctx.figure_problems(draft),
-            ctx.overlap_problems(draft),
+            None if edited_report else ctx.overlap_problems(draft),
         ),
         out.summary,
     )

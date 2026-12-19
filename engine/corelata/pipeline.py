@@ -857,7 +857,9 @@ class _Run:
         own checks run on the whole report. With nothing to check, no model reads the report."""
         rec = self.record
         # CRL-277: the delivered run's source overlap, as recorded there; the edited report's key
-        # judgments are checked against it (none for a run with one source, or before CRL-277)
+        # judgments are checked against it (none for a run with one source, or before CRL-277),
+        # whole, below: the audit of the analyst's sentences makes no overlap finding, since its
+        # key judgments hold only their claims
         self.ctx.overlap = delivered.overlap
         try:
             await self.stage(RunState.INGESTING, 0, self._ingest, lambda d: {"digested": sorted(d)})

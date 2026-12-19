@@ -21,7 +21,9 @@ from corelata.overlap import (
 from corelata.pipeline import RunOptions, load_run_pack, run_report
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
+    Confidence,
     Finding,
+    KeyJudgment,
     ReportStatus,
     RunState,
     Verdict,
@@ -339,6 +341,126 @@ async def test_a_check_of_an_edited_report_reuses_the_delivered_overlap(
     assert finding.verdict is Verdict.FAIL and finding.severity == severity
     assert "key judgment 1 is at high confidence" in finding.evidence
     assert finding.evidence.count("key judgment 1") == 1
+    assert (finding.id in rec.report.metadata.open_findings) is (mode == "fail")
+
+
+SHIPPERS = [  # an independent source: no passage in common with WIRE
+    "What matters to shippers is shorter waiting for berths since the spring season began.",
+    "Shippers said what matters most is weekly container calls arriving without any delay.",
+]
+
+
+def three() -> list:
+    """An independent source, and a wire story with a lightly edited reprint: one overlap
+    group, {src2, src3}, and src1 outside it."""
+    reprint = [
+        w.replace("ten years", "10 years").replace("two new", "2 new").replace("40", "forty")
+        for w in WIRE
+    ]
+    return [
+        text_source("src1", *SHIPPERS, MARKER, name="shippers.txt"),
+        text_source("src2", *WIRE, name="agency.txt"),
+        text_source("src3", *reprint, name="reprint.txt"),
+    ]
+
+
+def _on_the_independent_source(body):
+    """The delivered key judgment as a writer citing the independent source would have put it:
+    two of its claims cite src1, so it does not rest on the overlap group alone."""
+    on_src1 = {"c3": ["src1/u1"], "c4": ["src1/u2"]}
+    return body.model_copy(
+        update={
+            "claims": [
+                c.model_copy(update={"evidence": on_src1[c.id], "quotes": []})
+                if c.id in on_src1
+                else c
+                for c in body.claims
+            ]
+        }
+    )
+
+
+def _behind_a_moderate_judgment(body):
+    """The delivered report with a key judgment at moderate confidence before the high one, so
+    the high one is key judgment 2 of the report and the only one of the analyst's edit."""
+    first = KeyJudgment(
+        text="Shippers will probably see shorter waits at Varna.",
+        confidence=Confidence.MODERATE,
+        claim_ids=["c3"],
+    )
+    return body.model_copy(update={"key_judgments": [first, *body.key_judgments]})
+
+
+ONE_OF_THE_PAIR = edit("over ten years.", "over ten years, it said.")
+
+
+@pytest.mark.parametrize("mode", ["warn", "fail"])
+async def test_an_edited_claim_on_the_group_alone_does_not_fail_a_judgment_that_has_more(
+    edited_check,  # noqa: F811
+    make_config,
+    mode,
+):
+    """QC on CRL-277: the analyst rewrites one claim, and the structurer maps it to both
+    sources of the overlap group. The audit reads only that claim, but the key judgment also
+    rests on src1, which repeats neither: the overlap check reads the whole edited report, so
+    icd206.src.1 does not fail, at any severity."""
+    pack = load_run_pack(make_config(), None).model_copy(
+        update={"overlap_check": OverlapCheckMode(mode)}
+    )
+    _, rec = await edited_check(
+        ONE_OF_THE_PAIR,
+        pack=pack,
+        sources=three(),
+        max_iterations=0,
+        reshape=_on_the_independent_source,
+    )
+    [judgment] = rec.report.key_judgments
+    assert judgment.confidence is Confidence.HIGH
+    claims = {c.id: c for c in rec.report.claims}
+    edited = [claims[cid] for cid in judgment.claim_ids if cid.startswith("e")]
+    assert [{r.split("/")[0] for r in c.evidence} for c in edited] == [{"src2", "src3"}]
+    assert {r.split("/")[0] for cid in judgment.claim_ids for r in claims[cid].evidence} == {
+        "src1",
+        "src2",
+        "src3",
+    }
+    finding = _src1(rec.findings)
+    assert finding.verdict is not Verdict.FAIL
+    assert ENGINE_CHECK not in finding.evidence
+    assert finding.id not in rec.report.metadata.open_findings
+
+
+@pytest.mark.parametrize("mode", ["warn", "fail"])
+async def test_an_edited_judgment_on_the_group_alone_fails_once_under_its_own_number(
+    edited_check,  # noqa: F811
+    make_config,
+    mode,
+):
+    """QC on CRL-277: the same edit, where every claim of the judgment cites the group. The
+    finding is made once, on the whole edited report, numbering the judgment as the report does
+    (key judgment 2, not the 1 of the audited sentences), at the profile's severity."""
+    pack = load_run_pack(make_config(), None).model_copy(
+        update={"overlap_check": OverlapCheckMode(mode)}
+    )
+    _, rec = await edited_check(
+        ONE_OF_THE_PAIR,
+        pack=pack,
+        sources=three(),
+        max_iterations=0,
+        reshape=_behind_a_moderate_judgment,
+    )
+    assert [k.confidence for k in rec.report.key_judgments] == [
+        Confidence.MODERATE,
+        Confidence.HIGH,
+    ]
+    assert any(cid.startswith("e") for cid in rec.report.key_judgments[1].claim_ids)
+    finding = _src1(rec.findings)
+    severity = Severity.MINOR.value if mode == "warn" else Severity.MAJOR.value
+    assert finding.verdict is Verdict.FAIL and finding.severity == severity
+    assert finding.evidence.startswith(ENGINE_CHECK)
+    assert finding.evidence.count("is at high confidence but") == 1
+    assert "key judgment 2 is at high confidence" in finding.evidence
+    assert "key judgment 1" not in finding.evidence
     assert (finding.id in rec.report.metadata.open_findings) is (mode == "fail")
 
 

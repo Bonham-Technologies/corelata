@@ -449,8 +449,9 @@ other source and how many of this source's passages repeat it; absent when none)
 review screen's Sources tab shows in its Notes column. A check run (CRL-94) has no `overlap`
 stage and no overlap finding: it audits a report written elsewhere. A check of an edited report
 (CRL-168) has no stage of its own either: it checks the edited report's key judgments against the
-delivered run's `overlap` output, at the delivered run's `overlap_check`, and a delivered failure
-of `icd206.src.1` made by this check alone is not carried over but checked again. Runs with one
+delivered run's `overlap` output, at the delivered run's `overlap_check`, once and on the whole
+edited report, never on the analyst's sentences alone, and a delivered failure of `icd206.src.1`
+made by this check alone is not carried over but checked again. Runs with one
 source, and runs before CRL-277, have no `overlap` stage.
 
 ## Pattern checks cut short
