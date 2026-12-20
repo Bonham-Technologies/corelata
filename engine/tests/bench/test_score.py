@@ -1,7 +1,14 @@
 from datetime import UTC, datetime, timedelta
 
 from corelata.bench import SCENARIOS_DIR
-from corelata.bench.schema import GateResult, Rate, RuleTally, RunResult, ScenarioResult
+from corelata.bench.schema import (
+    BenchReport,
+    GateResult,
+    Rate,
+    RuleTally,
+    RunResult,
+    ScenarioResult,
+)
 from corelata.bench.score import (
     auditor_verdicts,
     error_result,
@@ -413,3 +420,47 @@ async def test_an_engine_trap_misses_only_when_the_delivered_report_keeps_it(mak
     assert misses([engine_failure(0)]) == set()  # it fired and the revision fixed it
     assert misses([engine_failure(1)]) == {"engine icd203.tc.8"}  # delivered with it open
     assert misses([], report=None) == {"engine icd203.tc.8"}  # nothing delivered
+
+
+async def test_a_call_whose_billing_is_unknown_has_no_usage_but_was_not_answered(make_config):
+    """CRL-250: a timeout, a cut stream or a malformed reply may have been billed with no token
+    count, so the cost is left blank; none of them is an answer, so a run of nothing else still
+    reads as "no call was answered". An HTTP error status or an unreachable server bills
+    nothing."""
+    from corelata.bench import bakeoff
+
+    scenario, record = await _record("badterm-fixed-one-loop", make_config)
+    answered = _call(1, ok=True).model_copy(update={"tokens_in": 100, "tokens_out": 10})
+    unknown = [
+        _call(1, error="candidate: timeout calling chat/completions"),
+        _call(2, error="candidate: malformed chat completion response"),
+        _call(1, error="candidate: the streamed reply ended before it finished"),
+        _call(1, error="candidate: no data for 600 s while streaming chat/completions"),
+    ]
+    billed_nothing = [
+        _call(1, error="candidate: HTTP 503: busy"),
+        _call(1, error="candidate: model server unreachable (http://x/v1): ConnectError: x"),
+    ]
+
+    def scored(calls):
+        changed = record.model_copy(update={"llm_calls": calls})
+        return score_run(scenario, changed, repeat=1, duration_s=0, tallies={})
+
+    run = scored([*unknown, *billed_nothing, answered])
+    assert (run.calls_without_usage, run.answered_calls) == (4, 1)
+    assert scored([*billed_nothing, answered]).calls_without_usage == 0
+    timeouts = scored(unknown)
+    assert (timeouts.calls_without_usage, timeouts.answered_calls) == (4, 0)
+    report = BenchReport(
+        corelata_version="0",
+        started_at=record.created_at,
+        finished_at=record.created_at,
+        config_hash="x",
+        models={},
+        scenarios_dir="x",
+        repeat=1,
+        scenarios=[ScenarioResult(name="a", description="", runs=[timeouts])],
+        rules={},
+        summary=summarize([], duration_s=0),
+    )
+    assert bakeoff.first_failure(report) == "no call was answered"

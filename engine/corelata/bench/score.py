@@ -157,6 +157,20 @@ def stage_seconds(record: RunRecord) -> dict[str, float]:
     return {name: round(s, 3) for name, s in seconds.items()}
 
 
+def _http_status(call: LLMCallRecord) -> re.Match[str] | None:
+    """The anchored `<backend>: HTTP <status>: ` prefix of a call's error, never its body."""
+    return re.match(rf"{re.escape(call.backend)}: HTTP (\d{{3}}): ", call.error or "")
+
+
+def _billing_unknown(call: LLMCallRecord) -> bool:
+    """A failed call whose request may have reached the model and been billed, though no reply
+    was read: a timeout, a cut stream, a malformed reply. Only an HTTP error status and a server
+    that could not be reached say nothing was generated; the server did not answer the rest."""
+    if call.ok or _answered(call) or _http_status(call) is not None:
+        return False
+    return not (call.error or "").startswith(f"{call.backend}: model server unreachable")
+
+
 def _answered(call: LLMCallRecord) -> bool:
     """The server answered the call, whether or not its reply was usable: a reply cut at the
     output limit or with no text was answered (and billed) with no usage recorded."""
@@ -189,7 +203,7 @@ def http_status_failures(calls: list[LLMCallRecord]) -> list[int]:
     answered = any(_answered(c) for c in calls)
     statuses: list[int] = []
     for call in calls:
-        found = re.match(rf"{re.escape(call.backend)}: HTTP (\d{{3}}): ", call.error or "")
+        found = _http_status(call)
         if call.ok or found is None:
             continue
         status = int(found.group(1))
@@ -290,7 +304,10 @@ def score_run(
         state_agree=_state_agree(scenario, record),
         answered_calls=sum(1 for c in calls if _answered(c)),
         calls_without_usage=sum(
-            1 for c in calls if _answered(c) and (c.tokens_in is None or c.tokens_out is None)
+            1
+            for c in calls
+            if _billing_unknown(c)
+            or (_answered(c) and (c.tokens_in is None or c.tokens_out is None))
         ),
         invalid_replies=invalid,
         repair_turns=repairs,

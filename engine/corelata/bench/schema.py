@@ -65,7 +65,9 @@ class RunResult(BaseModel):
     # CRL-250: what the model bake-off scores (`corelata.bench.bakeoff`), from the run's call
     # records. Every field has a default, so a bench.json written before them still loads.
     answered_calls: int = 0  # calls the server answered, whether or not the reply parsed
-    calls_without_usage: int = 0  # answered calls whose reply gave no token counts
+    # calls the server may have billed with no token count recorded: an answered reply without
+    # usage (or cut at the output limit), and a timeout, cut stream or malformed reply
+    calls_without_usage: int = 0
     invalid_replies: int = 0  # replies rejected as invalid output, repair turns' included
     repair_turns: int = 0  # structured calls whose first reply was rejected
     failed_after_repair: int = 0  # structured calls whose repaired reply was rejected too
