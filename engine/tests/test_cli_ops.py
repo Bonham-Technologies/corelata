@@ -835,3 +835,132 @@ def test_project_groups_prints_sets_and_clears_a_projects_groups(setup, capsys, 
     assert code == 2 and "project 'nope' not found" in err
     with pytest.raises(SystemExit):  # --set and --clear are one or the other
         main(["project-groups", "p", "--set", "red", "--clear", *args])
+
+
+def _project_id(pg_url, name: str) -> str:
+    with psycopg.connect(pg_url) as conn:
+        [(project_id,)] = conn.execute("SELECT id FROM project WHERE name = %s", (name,))
+    return str(project_id)
+
+
+def test_project_group_changes_are_access_audit_events(setup, capsys, tmp_path, pg_url):
+    """CRL-290: `project-groups --set` and `--clear` each record the change, with the groups
+    before and after; a group name that is not a short token is written `invalid`, and a call
+    that only reads records nothing."""
+    config, doc = setup
+    events = tmp_path / "audit.jsonl"
+    _audit_config(config, events)
+    args = ["--config", str(config)]
+    assert _cli(capsys, "ingest", str(doc), "--project", "p", *args)[0] == 0
+    project_id = _project_id(pg_url, "p")
+    assert _cli(capsys, "project-groups", "p", *args)[0] == 0
+    assert not events.exists()  # only read: no event
+    assert _cli(capsys, "project-groups", "p", "--set", "B", "A", *args)[0] == 0
+    assert _cli(capsys, "project-groups", "p", *args)[0] == 0
+    assert _cli(capsys, "project-groups", "p", "--clear", *args)[0] == 0
+    code, out, _ = _cli(capsys, "project-groups", "p", "--set", "red team", "Zoë", "ok", *args)
+    assert code == 0 and out == "project p: groups Zoë, ok, red team\n"
+    set_, clear, odd = _events(events)
+    for event in (set_, clear, odd):
+        assert (event["user"], event["action"], event["outcome"]) == (
+            "cli",
+            "project.groups",
+            "allowed",
+        )
+        assert (event["project"], event["run"], event["source"]) == (project_id, None, None)
+        assert "before_unreadable" not in event
+    assert (set_["before"], set_["after"], set_["names"], set_["before_names"]) == (
+        0,
+        2,
+        ["A", "B"],
+        [],
+    )
+    assert (clear["before"], clear["after"], clear["names"], clear["before_names"]) == (
+        2,
+        0,
+        [],
+        ["A", "B"],
+    )
+    assert (odd["before"], odd["after"], odd["names"]) == (0, 3, ["invalid", "ok", "invalid"])
+    text = events.read_text(encoding="utf-8")
+    assert "red team" not in text and "Zoë" not in text
+
+
+def test_a_refused_or_failed_project_group_change_is_recorded(
+    setup, capsys, tmp_path, pg_url, monkeypatch
+):
+    """CRL-290: an unknown project is `not_found`, a bad group name `refused` (with the project,
+    never the name), any other failure `error`; the command's message and exit code are
+    unchanged. A stored value that is not a list of names is recorded as unreadable."""
+    config, doc = setup
+    events = tmp_path / "audit.jsonl"
+    _audit_config(config, events)
+    args = ["--config", str(config)]
+    assert _cli(capsys, "ingest", str(doc), "--project", "p", *args)[0] == 0
+    project_id = _project_id(pg_url, "p")
+    code, _, err = _cli(capsys, "project-groups", "nope", "--set", "red", *args)
+    assert code == 2 and "project 'nope' not found" in err
+    code, _, err = _cli(capsys, "project-groups", "nope", "--set", "se,cret", *args)
+    assert code == 2 and "project 'nope' not found" in err  # unknown wins over a bad name
+    code, _, err = _cli(capsys, "project-groups", "p", "--set", "ok", "se,cret", *args)
+    assert code == 2 and "contains the delimiter ','" in err
+    code, _, err = _cli(capsys, "project-groups", "p", "--set", "x" * 101, *args)
+    assert code == 2 and "longer than 100 characters" in err
+    with psycopg.connect(pg_url) as conn:
+        assert conn.execute("SELECT groups FROM project").fetchone()[0] is None
+        conn.execute("""UPDATE project SET groups = '"se-cret"'::jsonb""")
+    code, out, _ = _cli(capsys, "project-groups", "p", "--set", "blue", *args)
+    assert code == 0 and out == "project p: groups blue\n"
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("se-cret went wrong")
+
+    monkeypatch.setattr(service, "set_project_groups", broken)
+    code, _, err = _cli(capsys, "project-groups", "p", "--clear", *args)
+    assert code == 1 and "internal error: RuntimeError: se-cret went wrong" in err
+    seen = [(e["action"], e["outcome"], e["project"]) for e in _events(events)]
+    assert seen == [
+        ("project.groups", "not_found", None),
+        ("project.groups", "not_found", None),
+        ("project.groups", "refused", project_id),
+        ("project.groups", "refused", project_id),
+        ("project.groups", "allowed", project_id),
+        ("project.groups", "error", None),
+    ]
+    for event in _events(events)[:4] + _events(events)[5:]:
+        assert set(event) == {
+            "ts",
+            "logger",
+            "user",
+            "action",
+            "outcome",
+            "project",
+            "run",
+            "source",
+        }
+    unreadable = _events(events)[4]
+    assert unreadable["before_unreadable"] is True and unreadable["after"] == 1
+    assert "before" not in unreadable and "before_names" not in unreadable
+    assert unreadable["names"] == ["blue"]
+    text = events.read_text(encoding="utf-8")
+    assert "cret" not in text and "xxxx" not in text
+
+
+def test_project_group_changes_on_stderr_and_with_the_audit_off(setup, capsys):
+    """CRL-290: with the default stderr sink a change prints its event on stderr, and stdout is
+    unchanged; with `audit.events: false` it records nothing."""
+    config, doc = setup
+    args = ["--config", str(config)]
+    assert _cli(capsys, "ingest", str(doc), "--project", "p", *args)[0] == 0
+    code, out, err = _cli(capsys, "project-groups", "p", "--set", "red", *args)
+    assert code == 0 and out == "project p: groups red\n"
+    [line] = [line for line in err.splitlines() if line.startswith("{")]
+    assert json.loads(line)["action"] == "project.groups"
+    code, _, err = _cli(capsys, "project-groups", "p", *args)
+    assert code == 0 and "corelata.audit" not in err
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    data["audit"] = {"events": False}
+    config.write_text(yaml.safe_dump(data), encoding="utf-8")
+    code, out, err = _cli(capsys, "project-groups", "p", "--clear", *args)
+    assert code == 0 and out == "project p: open to everyone\n"
+    assert "corelata.audit" not in err
