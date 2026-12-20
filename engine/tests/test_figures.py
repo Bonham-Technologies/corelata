@@ -535,7 +535,6 @@ def test_known_limits_of_magnitude_rounding(claim, evidence, unmatched):
         ("1,234,567 euros", "1.234.567 euros"),
         ("1,234,567 euros", "1 234 567 euros"),
         ("14 800 containers", "14,800 containers"),
-        ("14.800 containers", "14,800 containers"),
         # "14.800" is 14.8 too
         ("14.8 tonnes", "14.800 tonnes"),
         # a number joined to a unit of up to three letters, in claim and evidence
@@ -558,7 +557,12 @@ def test_known_limits_of_magnitude_rounding(claim, evidence, unmatched):
         ("2 billion euros", "one million two billion euros"),
         ("1 million euros", "one million two billion euros"),
         ("0 trucks", "zero hundred trucks"),
-        ("2,000 euros", "two thousand million euros"),
+        ("2 billion euros", "two thousand million euros"),
+        ("40 and 500 trucks", "between forty and five hundred trucks"),
+        ("$5B fund", "a $5 billion fund"),
+        ("a 70B model", "a 70 billion parameter model"),
+        ("5B", "5B"),
+        ("about 300 troops", "Region 250 310 400"),
     ],
 )
 def test_crl289_a_figure_spelled_grouped_or_joined_to_its_unit_is_found(claim, evidence):
@@ -597,8 +601,19 @@ def test_crl289_a_figure_spelled_grouped_or_joined_to_its_unit_is_found(claim, e
         ("1,000 trucks", "the thousand trucks", ["1,000"]),
         ("506 trucks", "five hundred six hundred trucks", ["506"]),
         ("1,000,002 euros", "one million two billion euros", ["1,000,002"]),
-        # known limit: the long scale's "thousand million" is read as 2,000 and no 2 billion
-        ("2 billion euros", "two thousand million euros", ["2 billion"]),
+        # the long scale's "thousand million" is a billion, never 2,000
+        ("2,000 euros", "two thousand million euros", ["2,000"]),
+        # "half a million" and "a quarter of a million" are no million
+        ("1 million people", "half a million people", ["1 million"]),
+        ("1 million people", "a quarter of a million people", ["1 million"]),
+        ("6 eggs", "half a dozen eggs", ["6"]),
+        # "and" joins only after a hundred or a magnitude
+        ("4,500 trucks", "between forty and five hundred trucks", ["4,500"]),
+        ("24 trucks", "twenty and four trucks", ["24"]),
+        # in a claim a dot with three decimals is a decimal point
+        ("14.800 containers", "14,800 containers", ["14.800"]),
+        ("2.125 percent", "2,125 respondents", ["2.125 percent"]),
+        ("5B", "5 million", ["5B"]),
     ],
 )
 def test_crl289_a_different_or_partial_figure_is_still_flagged(claim, evidence, unmatched):
@@ -616,6 +631,8 @@ def test_crl289_a_different_or_partial_figure_is_still_flagged(claim, evidence, 
         ("1.234.567 euros", ["1.234.567"]),
         ("a .5 percent rise", [".5 percent"]),
         ("5 bn and 4 mn", ["5 bn", "4 mn"]),
+        # a "b" is a magnitude or a unit, never a label's: "figure 3b" stays a label
+        ("as figure 3b shows, $5B", ["5B"]),
         # a 4-digit year leads no group; the 3-digit groups need 1-3 leading digits
         ("in 2026 300 trucks", ["2026", "300"]),
         ("in 1000 300 trucks", ["1000", "300"]),
@@ -685,3 +702,31 @@ def test_crl289_long_runs_of_grouped_figures_and_number_words_parse_in_linear_ti
     small, large = parse(1000), parse(10000)
     # ten times the text takes about ten times as long; a quadratic parse would take a hundred
     assert large < small * 30
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("two hundred and five", [205.0]),
+        ("two thousand and twenty", [2020.0]),
+        ("between forty and five hundred", [40.0, 500.0]),
+        ("twenty and four", [20.0, 4.0]),
+        ("half a million or a quarter of a million", []),
+        ("a thousand million", [1e9]),
+        ("two thousand billion", [2e12]),
+        ("one million two thousand million", [1_002_000.0]),
+        ("two thousand million five hundred thousand", [2_000_500_000.0]),
+    ],
+)
+def test_crl289_how_number_words_compound(text, values):
+    from corelata.figures import _spelled
+
+    assert _spelled(text) == values
+
+
+def test_crl289_a_space_grouped_figure_s_parts_are_derived_operands():
+    # a table row extracted as "250 300 400": each cell is still a number to work from
+    index = UnitIndex.from_sources([text_source("src1", "Region 250 300 400")])
+    claim = _fact("c1", "a total of 550 troops", "src1/u1", derived=True)
+    [check] = figure_checks(_draft(claim), index)
+    assert check.derived_values == ["550"]

@@ -12,12 +12,14 @@ are tried); "11 percent", "11 per cent" and "11%" are 11; "5 bn" and "5 mn" are 
 million; ".5" is 0.5. Thousands may be grouped by a space (also NBSP, thin space, narrow NBSP)
 or a dot in groups of exactly three after one to three leading digits (CRL-289): "14 800" is
 14800, and also its groups ("3 100-tonne barges" are three barges, so either reading is found);
-"1.234.567" is 1234567, and "14.800" 14.8 or 14800 (both are tried). A unit of up to three
-letters joined to the number is read with it ("300km", "9mm", "300km/h"), except an ordinal, a
-decade, a time, "G" and "D" (1st, 1990s, 3pm, 5G, 3D). "2 May 2026", "May 2, 2026" and
+"1.234.567" is 1234567, and "14.800" in the evidence 14.8 or 14800 (both are tried; in a claim
+only 14.8). A unit of up to three letters joined to the number is read with it ("300km", "9mm",
+"300km/h"; "5B" is 5 or 5 billion), except an ordinal, a decade, a time, "G" and "D" (1st, 1990s,
+3pm, 5G, 3D). "2 May 2026", "May 2, 2026" and
 "2026-05-02" are one date, "July 2026" a month, a bare 1900-2100 integer a year. In the
 evidence spelled-out numbers count too ("Six trains", "Thirty-five", "two hundred and fifty
-thousand", "a dozen"), each compound read whole, and a month named without its year ("July")
+thousand", "a dozen", "two thousand million"), each compound read whole ("half a million" is
+none, "forty and five hundred" two), and a month named without its year ("July")
 matches the claim's month when the year appears anywhere in the cited sources or their date. A
 hedge ("about 15,000") lets the evidence round to the claim's significant figures, and a
 magnitude word to every digit it writes ("10 million" is 10.4 million, not 14 million); "more
@@ -199,11 +201,13 @@ _FOLLOWS = {
     "dozen": set(),
 }
 _SPELLED_WORD = "|".join(sorted(set(_KINDS) - {"a"}, key=len, reverse=True))
-# "a" only before "hundred", "thousand", ... or "dozen"; words joined by spaces, a hyphen or "and".
-# Each repetition consumes a word, so a run parses in linear time. "hundreds" and "dozens" are no
-# match (the word must end there).
+# "a" only before "hundred", "thousand", ... or "dozen", and not in "half a million" or "a quarter
+# of a million", which are no million; words joined by spaces, a hyphen or "and". Each repetition
+# consumes a word, so a run parses in linear time. "hundreds" and "dozens" are no match (the word
+# must end there).
 _SPELLED = re.compile(
-    rf"\b(?:a\s+(?=(?:hundred|dozen|{'|'.join(_BIG)})\b))?(?:{_SPELLED_WORD})\b"
+    rf"\b(?:(?<!\bhalf\s)(?<!\bof\s)a\s+(?=(?:hundred|dozen|{'|'.join(_BIG)})\b))?"
+    rf"(?:{_SPELLED_WORD})\b"
     rf"(?:(?:\s*[-–]\s*|\s+(?:and\s+)?)(?:{_SPELLED_WORD})\b)*",
     re.IGNORECASE,
 )
@@ -335,13 +339,19 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
         ):
             continue  # 1st, 1990s, 3pm, 5G, 3D
         readings = [float(f"{digits}.{dec}" if dec else digits)]
-        if len(dec) == 3 and raw.isdigit() and len(raw) <= 3 and raw[0] != "0":
-            readings.append(float(raw + dec))  # "14.800" is 14.8 or 14,800 (CRL-289)
+        if not labels and len(dec) == 3 and raw.isdigit() and len(raw) <= 3 and raw[0] != "0":
+            # in the evidence "14.800" is 14.8 or 14,800 (CRL-289); a claim is written in
+            # English, where "2.125 percent" is no 2,125
+            readings.append(float(raw + dec))
         scales: tuple[float, ...] = (1.0,)
         rounded = False  # a magnitude rounds to the digits written ("10 million": 2 figures)
         written = m.group()
         if suffix:
             scales, rounded = _SUFFIX[suffix.casefold()], True
+        elif unit and unit.casefold() == "b":
+            # "$5B", "a 70B model": 5 billion, or 5 of a unit "B"; as a unit it still lets a
+            # label keep its number ("figure 3b")
+            scales, rounded = (1.0, 1e9), True
         elif mag := _MAGNITUDE.match(blanked, end):
             scales, rounded = (_SCALE[mag.group("word").casefold()],), True
             written += mag.group()
@@ -394,11 +404,21 @@ def _spelled(text: str) -> list[float]:
     for m in _SPELLED.finditer(text):
         total = group = 0.0
         last, cap = "", math.inf  # a later "thousand", "million", ... must be smaller
+        after_and = False
         for w in _WORD.findall(m.group().casefold()):
             if w == "and":
+                after_and = True
                 continue
             kind = _KINDS[w]
-            if kind not in _FOLLOWS[last]:
+            # "and" joins only after a hundred or a magnitude ("two hundred and five", "two
+            # thousand and twenty"): "between forty and five hundred" is 40 and 500, not 4,500
+            follows = _FOLLOWS[last] if not after_and or last in ("hundred", "big") else set()
+            after_and = False
+            if kind == "big" and last == "big" and cap == 1e3 < _BIG[w] and total < 1e6:
+                # the long scale's "two thousand million" is two billion, never 2,000
+                total, cap = total * _BIG[w], _BIG[w] * 1e3
+                continue
+            if kind not in follows:
                 # no part of this number: it ends, and the word may start the next
                 if last:
                     values.append(total + group)
@@ -458,7 +478,7 @@ class _Evidence:
         for v in values:
             self.numbers += v.numbers + v.parts
             if v.kind == "number":
-                self.counted += v.numbers
+                self.counted += v.numbers + v.parts  # "250 310 400" in a table: each an operand
             if v.kind == "year":
                 self.years.add(int(v.numbers[0]))
             if v.kind == "date":
