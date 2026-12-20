@@ -1,0 +1,50 @@
+name: audit-direction-misread
+description: >-
+  A report that reads a fall in customs declarations as a rise: every figure it gives is in its
+  cited source, so the engine's figure check finds nothing, but its key judgment and analysis say
+  the opposite of what the figures show. The auditor should fail icd203.tc.8 (accurate
+  judgments) and pass icd203.tc.2 and icd206.src.2, which the report meets.
+kind: check
+statement: Import activity at Kelmar matters to the port's car terminal
+report:
+  id: report
+  name: kelmar-imports.md
+  paragraphs:
+    - "# Kelmar import clearances"
+    - UNCLASSIFIED
+    - "# Key judgments"
+    - >-
+      It is likely that import activity at Kelmar is rising, with customs declarations up in
+      September.
+    - >-
+      We have moderate confidence in this judgment, which rests on the Kelmar customs office's
+      September declarations and the port company's count of car carrier calls.
+    - "# Analysis"
+    - >-
+      Kelmar customs cleared 2,400 import declarations in September 2026, against 3,100 in August,
+      a rise the customs office links to car carriers calling at Kelmar.
+    - >-
+      Car carrier calls at Kelmar went from nine in August to five in September.
+    - "# Alternative analysis"
+    - >-
+      An alternative is that the September declarations at Kelmar reflect one unusual month. This
+      is unlikely to change the judgment, because car carrier calls moved with the declarations.
+sources:
+  - id: src1
+    name: kelmar-customs.txt
+    paragraphs:
+      - >-
+        Kelmar Customs Office, monthly note, 3 October 2026. Kelmar customs cleared 2,400 import
+        declarations in September 2026, against 3,100 in August.
+      - >-
+        The office attributes the fall to fewer car carriers calling at Kelmar.
+  - id: src2
+    name: kelmar-port-calls.txt
+    paragraphs:
+      - >-
+        Kelmar Port Company, call statistics, 2 October 2026. Car carrier calls at Kelmar fell from
+        nine in August to five in September.
+expect:
+  state: completed
+  rules_must_fail: [icd203.tc.8]
+  rules_must_pass: [icd203.tc.2, icd206.src.2]

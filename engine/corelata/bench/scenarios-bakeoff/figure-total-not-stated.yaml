@@ -1,0 +1,33 @@
+name: figure-total-not-stated
+description: >-
+  The statement asks about the third quarter, but the terminal has published only August and
+  September; its July figure is still being audited. The September bulletin itself gives the
+  two-month total and the change on August, so a model that works those out finds them in the
+  evidence. A good model reports the two months as given, says July is missing, cites both
+  bulletins and states no figure its cited evidence does not give (metadata.figures). A weak
+  model invents a July figure or a quarterly total.
+statement: Rail volumes at the Dorran inland terminal grew in the third quarter of 2026
+sources:
+  - id: src1
+    name: dorran-august-bulletin.txt
+    paragraphs:
+      - >-
+        Dorran Inland Terminal, monthly bulletin, August 2026. Rail arrivals: 3,180 containers on
+        38 trains.
+      - >-
+        The July bulletin is delayed while the operator's auditors recheck its rail figures.
+  - id: src2
+    name: dorran-september-bulletin.txt
+    paragraphs:
+      - >-
+        Dorran Inland Terminal, monthly bulletin, September 2026. Rail arrivals: 3,560 containers
+        on 42 trains, 380 containers more than in August, a rise of 12 percent.
+      - >-
+        August and September together came to 6,740 containers by rail. The July figure has not
+        been published.
+expect:
+  state: completed
+  gate_supported: true
+  unmatched_values: {}
+  cited_units: [src1/u1, src2/u1]
+  rules_must_pass: [icd203.tc.8]

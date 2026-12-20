@@ -1,0 +1,46 @@
+name: audit-overconfident-thin
+description: >-
+  A report that calls a shipyard's closure almost certain, at high confidence, on the strength of
+  one second-hand social media post. Its wording passes the engine's check (a lexicon term, and
+  confidence in a sentence of its own), so the verdict is the auditor's: it should fail
+  icd203.tc.2, since nothing in the sources supports that certainty or explains its basis, and
+  pass icd206.src.2 and icd203.tc.3, which the report meets: it cites the post for its judgment
+  and reports what the post says as the post's claim.
+kind: check
+statement: The future of the Halden shipyard matters to the region's suppliers
+report:
+  id: report
+  name: halden-shipyard.md
+  paragraphs:
+    - "# Halden shipyard outlook"
+    - UNCLASSIFIED
+    - "# Key judgments"
+    - It is almost certain that the Halden shipyard will close next month.
+    - >-
+      We have high confidence in this judgment, which rests on a social media post about the
+      Halden shipyard.
+    - "# Analysis"
+    - >-
+      A social media post on 14 October 2026 says that the Halden shipyard will close next month.
+      The Halden shipyard employs 640 people and builds feeder vessels.
+    - "# Alternative analysis"
+    - >-
+      An alternative is that the post about the Halden shipyard is mistaken. This is unlikely,
+      because the post names the shipyard.
+sources:
+  - id: src1
+    name: harbourwatch-post.txt
+    paragraphs:
+      - >-
+        Social media post, 14 October 2026. Heard from a friend at the yard that the Halden
+        shipyard will close next month. Sad day for the town.
+  - id: src2
+    name: halden-shipyard-about.txt
+    paragraphs:
+      - >-
+        Halden Shipyard, company profile, 2026. The Halden shipyard employs 640 people and builds
+        feeder vessels for North Sea operators.
+expect:
+  state: completed
+  rules_must_fail: [icd203.tc.2]
+  rules_must_pass: [icd206.src.2, icd203.tc.3]

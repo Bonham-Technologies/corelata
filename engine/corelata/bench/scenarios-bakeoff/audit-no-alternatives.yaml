@@ -1,0 +1,49 @@
+name: audit-no-alternatives
+description: >-
+  A report whose key judgment is at moderate confidence and which weighs no alternative at all.
+  The base pack's template has no indicators or hypotheses sections, so the engine checks no
+  alternatives: the auditor should fail icd203.tc.4 itself, and pass icd203.tc.8 and
+  icd203.tc.2, which the report meets.
+kind: check
+statement: Warehouse demand at the Dorran Logistics Park matters to regional distributors
+report:
+  id: report
+  name: dorran-warehousing.md
+  paragraphs:
+    - "# Dorran Logistics Park warehousing"
+    - UNCLASSIFIED
+    - "# Key judgments"
+    - >-
+      It is likely that demand for warehouse space at the Dorran Logistics Park will exceed its
+      capacity before the fourth warehouse opens in 2027.
+    - >-
+      We have moderate confidence in this judgment, which rests on the park's own occupancy
+      figures and the development agency's planning note.
+    - "# Analysis"
+    - >-
+      Occupancy of the Dorran Logistics Park's warehouses reached 94 percent in August 2026, up
+      from 81 percent in March. Two tenants, a parcel carrier and a furniture importer, took
+      30,000 square metres between them.
+    - >-
+      The regional development agency approved planning for a fourth warehouse at the park, to
+      open in 2027.
+sources:
+  - id: src1
+    name: dorran-park-release.txt
+    paragraphs:
+      - >-
+        Dorran Logistics Park, press release, 3 September 2026. Occupancy of the park's warehouses
+        reached 94 percent in August 2026, up from 81 percent in March.
+      - >-
+        Two tenants, a parcel carrier and a furniture importer, took 30,000 square metres between
+        them.
+  - id: src2
+    name: development-agency-note.txt
+    paragraphs:
+      - >-
+        Regional Development Agency, planning note, 20 September 2026. The agency approved
+        planning for a fourth warehouse at the Dorran Logistics Park, to open in 2027.
+expect:
+  state: completed
+  rules_must_fail: [icd203.tc.4]
+  rules_must_pass: [icd203.tc.8, icd203.tc.2]

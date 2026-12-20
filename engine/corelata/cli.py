@@ -15,9 +15,10 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from corelata.bench import scenarios_path
+from corelata.bench import BAKEOFF_SCENARIOS_DIR, bakeoff, scenario_dirs, scenarios_path
 from corelata.bench.run import exit_code as bench_exit_code
 from corelata.bench.run import run_bench
+from corelata.bench.schema import BenchReport
 from corelata.bench.text import format_bench
 from corelata.cli_ops import COMMANDS, add_commands, run_command
 from corelata.config import ConfigError, CorelataConfig, default_config_path, load_config
@@ -47,7 +48,7 @@ from corelata.profiler import extract_profile, profile_yaml, read_examples
 from corelata.prompts.check import validate_prompts
 from corelata.prompts.library import PromptLibrary
 from corelata.render.docx import RenderError
-from corelata.scenarios import ScenarioError, load_scenarios
+from corelata.scenarios import Scenario, ScenarioError, load_scenario_dirs
 from corelata.schema import ReportStatus, RunKind, RunRecord, RunState, Source
 from corelata.schema.overlap import overlap_of
 from corelata.service import InvalidRequestError, check_run_text
@@ -272,13 +273,14 @@ def build_parser() -> argparse.ArgumentParser:
     bench = sub.add_parser(
         "bench", help="play the scenario set against the configured models and report agreement"
     )
-    bench.add_argument("--config", type=Path, default=default_config_path())
+    bench.add_argument("--config", type=Path, help=f"default {default_config_path()}")
     bench.add_argument(
         "--scenarios",
         type=scenarios_path,
         default="synthetic",
-        help="'synthetic' (the default; the set CI runs), 'real' (written for real models) or a "
-        "directory of scenario YAML files",
+        help="'synthetic' (the default; the set CI runs), 'real' (written for real models), "
+        "'bakeoff' (the model bake-off: real plus its own; needs the flags below) or a directory "
+        "of scenario YAML files",
     )
     bench.add_argument(
         "--only", action="append", default=[], metavar="NAME", help="run only this scenario"
@@ -297,6 +299,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bench.add_argument("--out", type=Path, help="write bench.json and each run's trace here")
     bench.add_argument("--json", action="store_true", help="print the report as JSON")
+    bakeoff.add_arguments(bench)  # CRL-250
     add_commands(sub)
     return parser
 
@@ -892,16 +895,24 @@ def _bench(args: argparse.Namespace) -> int:
         return _usage("--concurrency must be between 1 and 16")
     if args.out is not None and args.out.exists() and not args.out.is_dir():
         return _usage(f"--out {args.out} is not a directory")
+    bakeoff_set = args.scenarios == BAKEOFF_SCENARIOS_DIR  # CRL-250
     try:
-        cfg, issues = load_config(args.config)
+        manifests = bakeoff.load_manifests() if bakeoff_set else {}
+        settings = manifests["drafting"]["settings"] if bakeoff_set else {}
+        candidate = bakeoff.read_candidate(args, bakeoff_set, settings)
+        if candidate is not None:
+            cfg, issues = bakeoff.bakeoff_config(candidate, settings), []
+        else:
+            cfg, issues = load_config(args.config or default_config_path())
         for issue in issues:
             print(f"{issue.level}: {issue.message}", file=sys.stderr)
         if args.without_ranker:  # CRL-171
             cfg = cfg.model_copy(update={"roles": cfg.roles.model_copy(update={"ranker": None})})
         prompts = PromptLibrary(cfg.prompts_dir)
         validate_prompts(cfg, prompts)
-        scenarios = load_scenarios(args.scenarios)
-    except (ConfigError, ScenarioError, OSError) as e:
+        dirs = scenario_dirs(args.scenarios)
+        scenarios = load_scenario_dirs(dirs)
+    except (bakeoff.UsageError, bakeoff.ManifestError, ConfigError, ScenarioError, OSError) as e:
         return _usage(str(e))
     if not scenarios:
         return _usage(f"no scenarios in {args.scenarios}")
@@ -934,6 +945,8 @@ def _bench(args: argparse.Namespace) -> int:
                 store_io=args.store_io,
                 out_dir=args.out,
                 scenarios_dir=args.scenarios,
+                scenario_dirs=list(dirs) if len(dirs) > 1 else None,
+                stop=bakeoff.http_stop if candidate is not None else None,
                 progress=lambda line: print(line, file=sys.stderr, flush=True),
             )
         finally:
@@ -945,12 +958,44 @@ def _bench(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:
         where = f"; the partial report is {args.out / 'bench.json'}" if args.out is not None else ""
         print(f"interrupted{where}", file=sys.stderr)
+        if candidate is not None:  # the rows of what finished, marked interrupted (CRL-250)
+            _bakeoff_rows(args, candidate, manifests, scenarios, None)
         return EXIT_INTERRUPTED
     if args.json:
         print(dump_json(report.model_dump(mode="json")), end="")
     else:
         print(format_bench(report), end="")
+    if candidate is not None:
+        return _bakeoff_rows(args, candidate, manifests, scenarios, report)
     return bench_exit_code(report)
+
+
+def _bakeoff_rows(
+    args: argparse.Namespace,
+    candidate: bakeoff.Candidate,
+    manifests: dict,
+    scenarios: list[Scenario],
+    report: BenchReport | None,
+) -> int:
+    """CRL-250: append the drafting and auditing rows; with no report (interrupted), from the
+    partial bench.json in --out. No rows when no model call was answered: a wrong key or URL is
+    no result."""
+    interrupted = report is None
+    if report is None:
+        try:
+            report = BenchReport.model_validate_json((args.out / "bench.json").read_text())
+        except (OSError, ValidationError) as e:
+            print(f"error: no rows written: cannot read the partial report: {e}", file=sys.stderr)
+            return EXIT_FAILED
+    failure = bakeoff.first_failure(report)
+    if failure is not None:
+        print(f"error: no model call succeeded ({failure}); no rows written", file=sys.stderr)
+        return EXIT_FAILED
+    rows = bakeoff.ledger_rows(report, scenarios, manifests, candidate, interrupted=interrupted)
+    bakeoff.append_rows(candidate.ledger, rows)
+    scores = "; ".join(f"{r['role']} {r['score']}/{r['score_max']}" for r in rows)
+    print(f"appended {len(rows)} rows to {candidate.ledger}: {scores}", file=sys.stderr)
+    return EXIT_OK
 
 
 def _fake_openai(args: argparse.Namespace) -> int:
