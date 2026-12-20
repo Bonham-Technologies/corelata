@@ -6,6 +6,7 @@ import zipfile
 import pytest
 from PIL import Image
 from pptx import Presentation
+from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.util import Inches
 
 from corelata.ingest import base
@@ -662,6 +663,32 @@ def test_a_placeholder_is_placed_where_its_layout_puts_it(tmp_path):
     assert _flags(path) == [("Planted title.", True), ("Body.", False)]
 
 
+def test_a_placeholder_is_sized_by_its_layout_and_master_as_python_pptx_finds_them(tmp_path):
+    path = tmp_path / "lineage.pptx"
+    prs = Presentation()
+    master = prs.slide_master
+    ftr = next(p for p in master.placeholders if p.placeholder_format.type == PP_PLACEHOLDER.FOOTER)
+    ftr._element.getparent().remove(ftr._element)  # the master has no footer to inherit from
+    layout = prs.slide_layouts[1]  # Title and Content
+    content = next(p for p in layout.placeholders if p.placeholder_format.idx == 1)
+    content.width = 0  # the layout gives its content no width
+    unreadable = next(p for p in layout.placeholders if p.placeholder_format.idx == 0)
+    unreadable.left = prs.slide_width * 2  # off the slide, but under an idx no one can name:
+    slide = prs.slides.add_slide(layout)
+    slide.shapes.title.text = "Title, its layout's unnamed."
+    slide.placeholders[1].text_frame.text = "Content, no width."
+    unreadable._element.ph.set("idx", "first")
+    content._element.ph.set("type", "ftr")  # a type the master has no placeholder of
+    odd = _box(slide.shapes, "Odd idx.", Inches(1), Inches(1), Inches(1), Inches(1))
+    odd._element.nvSpPr.nvPr.get_or_add_ph().set("idx", "first")
+    prs.save(path)
+    assert _flags(path) == [
+        ("Title, its layout's unnamed.", False),
+        ("Content, no width.", True),
+        ("Odd idx.", False),
+    ]
+
+
 def _sized(run, hundredths):
     run._r.get_or_add_rPr().set("sz", str(hundredths))
 
@@ -772,6 +799,103 @@ def test_a_size_that_cannot_be_read_is_visible(tmp_path):
     assert _flags(path) == [("Odd size.", False), ("No place.", False)]
 
 
+def test_a_size_past_any_number_is_visible_and_ends_the_lookup(tmp_path):
+    path = tmp_path / "huge.pptx"
+    huge = "9" * 400
+    prs = Presentation()
+    one = Inches(1)
+    prs._element.xpath("./p:defaultTextStyle/a:lvl1pPr/a:defRPr")[0].set("sz", "0")
+    master = prs.slide_master._element
+    master.xpath("./p:txStyles/p:titleStyle/a:lvl1pPr/a:defRPr")[0].set("sz", huge)
+    slide = prs.slides.add_slide(prs.slide_layouts[5])  # Title Only
+    slide.shapes.title.text = "Title, huge by its master."
+    run = _box(slide.shapes, "Run, huge.", one, one, one, one).text_frame.paragraphs[0].runs[0]
+    _sized(run, huge)
+    listed = _box(slide.shapes, "Listed, huge.", one, one * 2, one, one)
+    _list_style(listed, f'<a:lvl1pPr><a:defRPr sz="{huge}"/></a:lvl1pPr>')
+    _box(slide.shapes, "Default, zero.", one, one * 3, one, one)
+    prs.save(path)
+    assert _flags(path) == [
+        ("Title, huge by its master.", False),
+        ("Run, huge.", False),
+        ("Listed, huge.", False),
+        ("Default, zero.", True),
+    ]
+
+
+def test_a_group_whose_scale_is_not_set_leaves_its_shapes_where_they_are(tmp_path):
+    path = tmp_path / "unscaled.pptx"
+    prs = Presentation()
+    w = prs.slide_width
+    one = Inches(1)
+    shapes = prs.slides.add_slide(prs.slide_layouts[6]).shapes
+    # A group with no transform (the schema allows it) leaves its shapes in place.
+    loose = shapes.add_group_shape()
+    _box(loose.shapes, "No transform, on.", one, one, one, one)
+    _box(loose.shapes, "No transform, far left.", -90_000_000, one, one, one)
+    _box(loose.shapes, "No transform, no size.", one, one, 0, 0)
+    loose._element.grpSpPr.remove(loose._element.grpSpPr.find(_A + "xfrm"))
+    # A transform of zeros, as python-pptx writes a new group, scales nothing.
+    zeros = shapes.add_group_shape()
+    _box(zeros.shapes, "Zeros, on.", one, one, one, one)
+    _box(zeros.shapes, "Zeros, off.", w * 3, one, one, one)
+    _transform(zeros, (0, 0), (0, 0), (0, 0), (0, 0))
+    # A child box of no size mapped onto a group of none on one side, flattened on the other.
+    half = shapes.add_group_shape()
+    _box(half.shapes, "No height mapped onto none.", one, one, one, one)
+    _transform(half, (one, one), (one, 0), (one, one), (0, one))
+    prs.save(path)
+    assert _flags(path) == [
+        ("No transform, on.", False),
+        ("No transform, far left.", True),
+        ("No transform, no size.", True),
+        ("Zeros, on.", False),
+        ("Zeros, off.", True),
+        ("No height mapped onto none.", True),
+    ]
+
+
+def _many_placeholders(path, count):
+    """A slide of `count` placeholders whose layout holds `count` others, none of them a match:
+    each slide placeholder looks its layout's over."""
+    import copy
+
+    prs = Presentation()
+    layout = prs.slide_layouts[1]
+    slide = prs.slides.add_slide(layout)
+    body = slide.placeholders[1]
+    body.text_frame.text = "Body."
+    for _ in range(count):
+        twin = copy.deepcopy(body._element)
+        twin.xpath("./p:nvSpPr/p:nvPr/p:ph")[0].set("idx", "4000000")
+        slide.shapes._spTree.append(twin)
+    model = layout.placeholders[1]._element
+    for k in range(count):
+        twin = copy.deepcopy(model)
+        twin.xpath("./p:nvSpPr/p:nvPr/p:ph")[0].set("idx", str(100 + k))
+        layout.shapes._spTree.append(twin)
+    prs.save(path)
+    return path
+
+
+def test_many_placeholders_are_read_in_time_that_grows_with_their_number(tmp_path):
+    import time
+
+    def seconds(count):
+        path = _many_placeholders(tmp_path / f"many{count}.pptx", count)
+        best = float("inf")
+        for _ in range(3):
+            start = time.perf_counter()
+            blocks = ingest_file(path).blocks
+            best = min(best, time.perf_counter() - start)
+        assert len(blocks) == count + 1
+        return best
+
+    quarter, whole = seconds(300), seconds(1200)
+    # four times the shapes: about four times the time, where a lookup per pair would take 16
+    assert whole < quarter * 8, (quarter, whole)
+
+
 def test_a_place_that_cannot_be_worked_out_is_visible(tmp_path):
     path = tmp_path / "odd.pptx"
     prs = Presentation()
@@ -780,6 +904,7 @@ def test_a_place_that_cannot_be_worked_out_is_visible(tmp_path):
     shapes = prs.slides.add_slide(prs.slide_layouts[6]).shapes
     broken = shapes.add_group_shape()
     _box(broken.shapes, "Group unreadable.", w * 3, h * 3, one, one)
+    _box(broken.shapes, "Flat in a group unreadable.", w * 3, h * 3, 0, 0)
     broken._element.grpSpPr.find(_A + "xfrm").find(_A + "chExt").attrib.pop("cx")
     negative = _box(shapes, "Negative width.", w * 3, one, one, one)
     negative._element.spPr.find(_A + "xfrm").find(_A + "ext").set("cx", "-5")
@@ -792,11 +917,9 @@ def test_a_place_that_cannot_be_worked_out_is_visible(tmp_path):
     _list_style(
         level, '<a:defPPr><a:defRPr sz="0"/></a:defPPr><a:lvl1pPr><a:defRPr sz="x"/></a:lvl1pPr>'
     )
-    loose = shapes.add_group_shape()
-    _box(loose.shapes, "Group without a transform.", w * 3, h * 3, one, one)
-    loose._element.grpSpPr.remove(loose._element.grpSpPr.find(_A + "xfrm"))
     negative_group = shapes.add_group_shape()
     _box(negative_group.shapes, "In a group of negative width.", one, one, one, one)
+    _box(negative_group.shapes, "No height, in a group of negative width.", one, one, one, 0)
     _transform(negative_group, (one * 5, one), (-one * 8, one), (one, one), (one, one))
     endless_group = shapes.add_group_shape()
     _box(endless_group.shapes, "In a group scaled past any number.", one, one, one, one)
@@ -809,12 +932,13 @@ def test_a_place_that_cannot_be_worked_out_is_visible(tmp_path):
     prs.save(path)
     assert _flags(path) == [
         ("Group unreadable.", False),
+        ("Flat in a group unreadable.", True),  # no size, wherever the group puts it
         ("Negative width.", False),
         ("Turned oddly.", False),
         ("Turned endlessly.", False),
         ("Odd level, odd size.", True),  # the first level's size, unreadable, gives way
-        ("Group without a transform.", False),
         ("In a group of negative width.", False),
+        ("No height, in a group of negative width.", True),
         ("In a group scaled past any number.", False),
         ("Off, no slide size.", True),
         ("Flat, no slide size.", True),
@@ -874,3 +998,21 @@ def test_a_slide_whose_layout_is_another_kind_of_part_is_still_read(tmp_path):
 
     _rewrite(path, point_at_master)
     assert _flags(path) == [("Box.", False)]
+
+
+@pytest.mark.parametrize("part", ["slideLayouts/slideLayout2.xml", "slideMasters/slideMaster1.xml"])
+def test_a_layout_or_master_with_no_shapes_is_still_read(tmp_path, part):
+    path = tmp_path / "noshapes.pptx"
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[1])  # Title and Content
+    slide.shapes.title.text = "Title."
+    prs.save(path)
+
+    def drop_shapes(parts):
+        xml = parts[f"ppt/{part}"].decode()
+        start, end = xml.index("<p:cSld"), xml.index("</p:cSld>") + len("</p:cSld>")
+        parts[f"ppt/{part}"] = (xml[:start] + xml[end:]).encode()
+        return parts
+
+    _rewrite(path, drop_shapes)
+    assert _flags(path) == [("Title.", False)]

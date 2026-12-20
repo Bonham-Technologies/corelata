@@ -112,73 +112,133 @@ def _turned(box: Box, xfrm: Any, centre: tuple[float, float]) -> Box:
     return min(xs), min(ys), max(xs), max(ys)
 
 
-# Maps a box in a group's own coordinates to its parent's, and says if the group flattens it.
-Placement = Callable[[Box], tuple[Box, bool]]
+class _Group(NamedTuple):
+    """How a group places what it holds on its parent: `place` maps a box in the group's own
+    coordinates to its parent's, None when the group's transform cannot be read; `flat` says
+    the group gives what it holds no width or height."""
+
+    place: Callable[[Box], Box] | None
+    flat: bool = False
 
 
-def _group_placement(group: Any) -> Placement:
-    """A group's placement (`a:chOff` and `a:chExt` mapped onto `a:off` and `a:ext`, then its
-    flip and turn); ValueError when its transform cannot be read."""
+_IN_PLACE = _Group(lambda box: box)
+_UNKNOWN = _Group(None)
+
+
+def _group(group: Any) -> _Group:
+    """A group's placement: `a:chOff` and `a:chExt` mapped onto `a:off` and `a:ext`, then its
+    flip and turn. A group with no transform, or with no child extent to scale from, leaves
+    its shapes where they are; one whose transform cannot be read places them nowhere known."""
     found = _XFRM(group)
     if not found:
-        raise ValueError("xfrm")
+        return _IN_PLACE
     xfrm = found[0]
-    ox, oy = _number(xfrm, "off", "x"), _number(xfrm, "off", "y")
-    ex, ey = _number(xfrm, "ext", "cx"), _number(xfrm, "ext", "cy")
-    chx, chy = _number(xfrm, "chOff", "x"), _number(xfrm, "chOff", "y")
-    chex, chey = _number(xfrm, "chExt", "cx"), _number(xfrm, "chExt", "cy")
+    try:
+        ox, oy = _number(xfrm, "off", "x"), _number(xfrm, "off", "y")
+        ex, ey = _number(xfrm, "ext", "cx"), _number(xfrm, "ext", "cy")
+        chx, chy = _number(xfrm, "chOff", "x"), _number(xfrm, "chOff", "y")
+        chex, chey = _number(xfrm, "chExt", "cx"), _number(xfrm, "chExt", "cy")
+        _turned((0, 0, 0, 0), xfrm, (0, 0))  # its turn can be read
+    except ValueError:
+        return _UNKNOWN
     if min(ex, ey, chex, chey) < 0:
-        raise ValueError("ext")  # not a box PowerPoint draws
-    # A child box of no size is mapped as is; onto a group of no size, everything is flattened.
-    sx = ex / chex if chex else float(ex != 0)
-    sy = ey / chey if chey else float(ey != 0)
+        return _UNKNOWN  # not a box PowerPoint draws
+    flat = (chex != 0 and ex == 0) or (chey != 0 and ey == 0)
+    if not chex or not chey:  # no scale to work out: the shapes keep their own coordinates
+        return _Group(_IN_PLACE.place, flat)
+    sx, sy = ex / chex, ey / chey
 
-    def place(box: Box) -> tuple[Box, bool]:
+    def place(box: Box) -> Box:
         x0, y0, x1, y1 = box
-        mapped = (ox + (x0 - chx) * sx, oy + (y0 - chy) * sy)
-        far = (ox + (x1 - chx) * sx, oy + (y1 - chy) * sy)
-        box = (mapped[0], mapped[1], far[0], far[1])
-        return _turned(box, xfrm, (ox + ex / 2, oy + ey / 2)), sx == 0 or sy == 0
+        box = (
+            ox + (x0 - chx) * sx,
+            oy + (y0 - chy) * sy,
+            ox + (x1 - chx) * sx,
+            oy + (y1 - chy) * sy,
+        )
+        return _turned(box, xfrm, (ox + ex / 2, oy + ey / 2))
 
-    return place
+    return _Group(place, flat)
 
 
-def _lineage(shape: Any) -> list[Any]:
-    """The shape, then for a placeholder the layout's placeholder it inherits from and the
-    master's that one inherits from: each may set its place, its size or its text styles."""
-    found = [shape]
-    while len(found) < 3 and found[-1].is_placeholder:
-        try:
-            base = found[-1]._base_placeholder  # a master's placeholder has none
-        except Exception:  # python-pptx raises several unrelated types for a broken layout
-            break
-        if base is None:
-            break
-        found.append(base)
+# A placeholder's `p:ph`, and the master placeholder type a layout placeholder of each type
+# inherits from, as python-pptx's `LayoutPlaceholder._base_placeholder` maps them.
+_PH = etree.XPath("./*[1]/p:nvPr/p:ph", namespaces=_NS)
+_MASTER_TYPE = {
+    "body": "body",
+    "chart": "body",
+    "clipArt": "body",
+    "ctrTitle": "title",
+    "dgm": "body",
+    "dt": "dt",
+    "ftr": "ftr",
+    "media": "body",
+    "obj": "body",
+    "pic": "body",
+    "sldNum": "sldNum",
+    "subTitle": "body",
+    "tbl": "body",
+    "title": "title",
+}
+
+
+def _ph_idx(ph: Any) -> int | None:
+    try:
+        return int(ph.get("idx", "0"))
+    except ValueError:
+        return None
+
+
+def _layout_placeholders(layout: Any) -> dict[int, Any]:
+    """A layout's placeholders by `idx`, the first of each, as python-pptx finds them; one whose
+    `idx` cannot be read is passed over (python-pptx stops at it)."""
+    found: dict[int, Any] = {}
+    for shape in layout.cSld.spTree.iter_shape_elms():
+        for ph in _PH(shape)[:1]:
+            if (idx := _ph_idx(ph)) is not None:
+                found.setdefault(idx, shape)
     return found
 
 
-def _off_or_flat(shape: Any, groups: tuple[Placement, ...], slide: tuple[int, int] | None) -> bool:
+def _master_placeholders(master: Any) -> dict[str, Any]:
+    """A master's placeholders by type, the first of each."""
+    found: dict[str, Any] = {}
+    for shape in master.cSld.spTree.iter_shape_elms():
+        for ph in _PH(shape)[:1]:
+            found.setdefault(ph.get("type", "obj"), shape)
+    return found
+
+
+def _off_or_flat(
+    lineage: list[Any], groups: tuple[_Group, ...], slide: tuple[int, int] | None
+) -> bool:
     """The shape's box has no width or height, or lies wholly off the slide, placed through the
-    groups it sits in (outermost first). False when its place cannot be worked out."""
-    xfrms = [x for s in _lineage(shape) for x in _XFRM(s._element)[:1]]
+    groups it sits in (outermost first); False when its size cannot be worked out, or, for
+    being off the slide, its place. `lineage` is the shape's element and those it inherits
+    from."""
+    xfrms = [x for e in lineage for x in _XFRM(e)[:1]]
+    off = next((x for x in xfrms if x.find(f"{{{_A_NS}}}off") is not None), None)
+    ext = next((x for x in xfrms if x.find(f"{{{_A_NS}}}ext") is not None), None)
     try:
-        off = next(x for x in xfrms if x.find(f"{{{_A_NS}}}off") is not None)
-        ext = next(x for x in xfrms if x.find(f"{{{_A_NS}}}ext") is not None)
-        x, y = _number(off, "off", "x"), _number(off, "off", "y")
         w, h = _number(ext, "ext", "cx"), _number(ext, "ext", "cy")
-        if w < 0 or h < 0:
-            return False  # not a box PowerPoint draws
-        flat = w == 0 or h == 0
-        box = _turned((x, y, x + w, y + h), xfrms[0], (x + w / 2, y + h / 2))
-        for place in reversed(groups):
-            box, flattened = place(box)
-            flat = flat or flattened
-    except (StopIteration, ValueError):
+    except (AttributeError, ValueError):  # no extent, or one that cannot be read
         return False
-    if flat:
-        return True
-    if slide is None or not all(math.isfinite(v) for v in box):
+    if w < 0 or h < 0:
+        return False  # not a box PowerPoint draws
+    if w == 0 or h == 0 or any(g.flat for g in groups):
+        return True  # no size wherever it is placed
+    if slide is None or off is None:
+        return False
+    try:
+        x, y = _number(off, "off", "x"), _number(off, "off", "y")
+        box = _turned((x, y, x + w, y + h), xfrms[0], (x + w / 2, y + h / 2))
+        for group in reversed(groups):
+            if group.place is None:
+                return False
+            box = group.place(box)
+    except ValueError:
+        return False
+    if not all(math.isfinite(v) for v in box):
         return False  # a place past any number PowerPoint draws at is not known
     x0, y0, x1, y1 = box
     return x1 <= 0 or y1 <= 0 or x0 >= slide[0] or y0 >= slide[1]
@@ -199,11 +259,16 @@ _BREAK = f"{{{_A_NS}}}br"
 
 
 def _size(value: Any) -> float | None:
-    """A size in hundredths of a point, in points; None for an unreadable one."""
+    """A size in hundredths of a point, in points; None for an unreadable one, and infinite for
+    one past any float."""
     try:
-        return int(value) / 100
+        hundredths = int(value)
     except ValueError:
         return None
+    try:
+        return hundredths / 100
+    except OverflowError:
+        return math.inf if hundredths > 0 else -math.inf
 
 
 def _list_size(styles: Any, level: int) -> float | None:
@@ -237,20 +302,44 @@ class _Sizes:
 
 
 class _Inherited:
-    """What a slide's frames inherit their run sizes from: the master's title and body styles
-    for placeholders, the deck's default text style for any other shape."""
+    """What a slide's shapes inherit from: a placeholder its layout's and master's placeholder
+    (place, size and list styles) and the master's title or body style; any other shape the
+    deck's default text style. `found` holds each layout's and master's placeholders, read once
+    for the deck."""
 
-    def __init__(self, deck: Any, slide: Any) -> None:
+    def __init__(self, deck: Any, slide: Any, found: dict[Any, Any]) -> None:
         try:
+            layout = slide.slide_layout._element
             master = slide.slide_layout.slide_master._element
-        except Exception:  # no layout or master, or a part of another kind: no styles
-            master = None
+            if layout not in found:
+                found[layout] = _layout_placeholders(layout)
+            if master not in found:
+                found[master] = _master_placeholders(master)
+        except Exception:  # no layout or master, a part of another kind or with no shape tree
+            layout = master = None
+        self.layout: dict[int, Any] = found[layout] if layout is not None else {}
+        self.master: dict[str, Any] = found[master] if master is not None else {}
         self.title = _TITLE_STYLE(master) if master is not None else []
         self.body = _BODY_STYLE(master) if master is not None else []
         self.default = _DEFAULT_STYLE(deck._element)
 
-    def sizes(self, shape: Any) -> _Sizes:
-        styles = [style for s in _lineage(shape) for style in _LIST_STYLE(s._element)]
+    def lineage(self, element: Any) -> list[Any]:
+        """The shape's element, then for a placeholder the layout's placeholder of its `idx` and
+        the master's that one inherits from by type, as python-pptx finds them."""
+        found = [element]
+        ph = _PH(element)
+        idx = _ph_idx(ph[0]) if ph else None
+        layout = self.layout.get(idx) if idx is not None else None
+        if layout is not None:
+            found.append(layout)
+            kind = _MASTER_TYPE.get(_PH(layout)[0].get("type", "obj"))
+            master = self.master.get(kind) if kind is not None else None
+            if master is not None:
+                found.append(master)
+        return found
+
+    def sizes(self, shape: Any, lineage: list[Any]) -> _Sizes:
+        styles = [style for e in lineage for style in _LIST_STYLE(e)]
         if shape.is_placeholder:
             styles += self.title if _kind(shape) is BlockKind.HEADING else self.body
         else:
@@ -319,25 +408,21 @@ def _shape_items(
     pictures: dict[str, bytes | None],
     slide: _Slide,
     hidden: bool = False,
-    groups: tuple[Placement, ...] | None = (),
+    groups: tuple[_Group, ...] = (),
 ) -> list[tuple[Item, bool]]:
     """Each text frame's item and whether it is hidden: a hidden group hides what it holds, and
     a shape off the slide or of no size is hidden (CRL-286). `groups` place the shapes on the
-    slide, outermost first; None when a group's transform cannot be read, and nothing in it is
-    hidden for its place. A picture gives an item with no text located at it, and its bytes in
+    slide, outermost first. A picture gives an item with no text located at it, and its bytes in
     `pictures` (CRL-174)."""
     items: list[tuple[Item, bool]] = []
     for shape in shapes:
         shape_hidden = hidden or _is_hidden(shape)
         if isinstance(shape, GroupShape):
-            try:
-                inner = None if groups is None else (*groups, _group_placement(shape._element))
-            except ValueError:
-                inner = None
+            inner = (*groups, _group(shape._element))
             items += _shape_items(shape.shapes, locator, pictures, slide, shape_hidden, inner)
             continue
-        if not shape_hidden and groups is not None:
-            shape_hidden = _off_or_flat(shape, groups, slide.size)
+        lineage = slide.inherited.lineage(shape._element)
+        shape_hidden = shape_hidden or _off_or_flat(lineage, groups, slide.size)
         if shape_kind(shape._element) == "picture":
             at = f"{locator}/image:{len(pictures) + 1}"
             pictures[at] = _blob(shape)
@@ -351,7 +436,7 @@ def _shape_items(
                             BlockKind.TABLE_CELL, cell.text_frame, locator, shape_hidden, sizes
                         )
         elif shape.has_text_frame:
-            sizes = slide.inherited.sizes(shape)
+            sizes = slide.inherited.sizes(shape, lineage)
             items += _frame_items(_kind(shape), shape.text_frame, locator, shape_hidden, sizes)
     return items
 
@@ -436,9 +521,10 @@ class PptxIngestor:
         hidden: set[int] = set()
         pictures: dict[str, bytes | None] = {}
         size = _slide_size(deck)
+        placeholders: dict[Any, Any] = {}  # each layout's and master's, read once
         for number, slide in enumerate(deck.slides, start=1):
             on_slide: dict[str, bytes | None] = {}
-            read_against = _Slide(size, _Inherited(deck, slide))
+            read_against = _Slide(size, _Inherited(deck, slide, placeholders))
             found = _shape_items(slide.shapes, f"slide:{number}", on_slide, read_against)
             pictures |= on_slide
             if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
