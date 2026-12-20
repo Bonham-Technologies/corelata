@@ -1246,7 +1246,8 @@ use Corelata**, read every project and start runs on your model servers. Use it 
 whose port nobody else can reach.
 
 For a team, put a reverse proxy in front that signs people in (LDAP, SSO, basic authentication)
-and passes the user name in a header, and tell Corelata to trust it:
+and passes the user name in a header, and tell Corelata to trust it with `auth.mode` and the
+header's name in `auth.header`:
 
 ```yaml
 auth: { mode: trusted_header, header: X-Remote-User }
@@ -1299,11 +1300,322 @@ Corelata where it is and the header shows **Sign out**, a form that posts there:
 auth: { mode: trusted_header, header: X-Remote-User, logout_url: /oauth2/sign_out }
 ```
 
-`logout_url` is a site path starting with a single `/` or an `http://` or `https://` URL; any other
+`auth.logout_url` is a site path starting with a single `/` or an `http://` or `https://` URL; any other
 value (a `javascript:` address, a backslash, a space) makes the configuration invalid and
 `migrate` fails. It is operational (not part of `config_hash`, so runs are unaffected); apply it
 as in section 5, "Applying changes". Without it no Sign out is shown, which is right for basic
 authentication, where the browser keeps the password until it is closed.
+
+### Project groups
+
+Project groups let several teams share one Corelata with need-to-know between them (CRL-214).
+Corelata stores no users and no passwords: the sign-in proxy names each caller's groups in a
+second header on every request, and a project restricted to groups is read only by callers in one
+of them.
+
+```yaml
+auth:
+  mode: trusted_header
+  header: X-Remote-User
+  groups_header: X-Remote-Groups    # the header the proxy names the caller's groups in
+  groups_delimiter: ","             # the character between them (the default)
+  admin_groups: [corelata-admins]   # their members read every project
+```
+
+- `auth.groups_header` turns project groups on. It needs `auth.mode: trusted_header` and must
+  differ from `auth.header` and from `X-Corelata-Proxy-Secret`; otherwise the configuration is
+  invalid and `migrate` fails. Unset (the default), every signed-in user reads every project, as
+  before, and no request reads a groups header.
+- `auth.groups_delimiter` is the one character between group names in the header: printable ASCII
+  punctuation, not a letter, a digit or `-` (default `,`; use `;` or `|` if your group names
+  contain commas). Corelata reads every line of the header and splits each on it, so a proxy may
+  also send one header line per group.
+- `auth.admin_groups` lists the groups whose members read every project, restricted or not, and
+  may restrict a new project to any group. It needs `auth.groups_header`.
+
+Like the rest of `auth`, these settings are operational: they are not part of `config_hash`, so
+setting them makes no run look changed. Apply them as in section 5, "Applying changes". While they
+are at their defaults they are left out of a run's configuration snapshot; once set, they appear
+in the snapshot in each new run's trace, so anyone who can read that run can read them.
+
+**The proxy must overwrite both headers.** Corelata trusts the groups header as completely as the
+user header. A client that gets its own `X-Remote-Groups` through to Corelata names its own groups
+and reads their projects. The proxy must set both headers itself on every request it passes to
+Corelata, replacing whatever the client sent: never pass a client's header through, and never add
+the proxy's line beside the client's, because Corelata reads every line of the groups header.
+For a user in no group, the proxy must still drop the client's groups header. As above, the API
+port must be reachable only from the proxy.
+
+nginx with basic authentication, each user's groups mapped from the user name (the `map` goes
+in the `http` block, outside `server`):
+
+```nginx
+map $remote_user $corelata_groups {
+    default "";                       # in no group: open projects only
+    alice   "analysts,red-team";
+    bob     "analysts";
+    carol   "corelata-admins";
+}
+
+server {
+    listen 443 ssl;
+    server_name corelata.example.org;
+    # ssl_certificate ... ssl_certificate_key ...
+
+    auth_basic           "Corelata";
+    auth_basic_user_file /etc/nginx/corelata.htpasswd;
+    client_max_body_size 200m;                 # at least api.max_upload_mb
+
+    location / {
+        proxy_pass         http://127.0.0.1:8080;
+        proxy_set_header   Host $host;
+        proxy_set_header   X-Remote-User   $remote_user;
+        proxy_set_header   X-Remote-Groups $corelata_groups;
+    }
+
+    location /api/runs/ {                      # progress is a server-sent event stream
+        proxy_pass         http://127.0.0.1:8080;
+        proxy_set_header   Host $host;
+        proxy_set_header   X-Remote-User   $remote_user;
+        proxy_set_header   X-Remote-Groups $corelata_groups;
+        proxy_buffering    off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+`proxy_set_header` replaces the client's header of the same name, and with an empty value nginx
+sends no such header at all, so a user in no group cannot slip one in. Set both lines in every
+`location` that passes requests to Corelata: a `location` that has any `proxy_set_header` of its
+own inherits none from the `server` block.
+
+oauth2-proxy, signing people in with your identity provider, in front of nginx's `auth_request`.
+Start oauth2-proxy with `--set-xauthrequest` (`set_xauthrequest = true` in its configuration
+file), so that its `/oauth2/auth` answer carries the signed-in user in `X-Auth-Request-Email` (and
+`X-Auth-Request-User`) and their groups, comma-separated, in `X-Auth-Request-Groups` (the groups
+your provider puts in the token; for OIDC, the claim `oidc_groups_claim` names, `groups` by
+default). nginx copies them into the request to Corelata:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name corelata.example.org;
+    # ssl_certificate ... ssl_certificate_key ...
+    client_max_body_size 200m;                 # at least api.max_upload_mb
+
+    location /oauth2/ {                        # oauth2-proxy's own pages
+        proxy_pass       http://127.0.0.1:4180;
+        proxy_set_header Host $host;
+        proxy_set_header X-Auth-Request-Redirect $request_uri;
+    }
+
+    location = /oauth2/auth {
+        proxy_pass              http://127.0.0.1:4180;
+        proxy_set_header        Host $host;
+        proxy_set_header        Content-Length "";
+        proxy_pass_request_body off;
+    }
+
+    location / {
+        auth_request     /oauth2/auth;
+        error_page 401 = /oauth2/sign_in;
+        auth_request_set $corelata_user   $upstream_http_x_auth_request_email;
+        auth_request_set $corelata_groups $upstream_http_x_auth_request_groups;
+        proxy_pass       http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Remote-User   $corelata_user;
+        proxy_set_header X-Remote-Groups $corelata_groups;
+    }
+
+    location /api/runs/ {                      # progress is a server-sent event stream
+        auth_request     /oauth2/auth;
+        error_page 401 = /oauth2/sign_in;
+        auth_request_set $corelata_user   $upstream_http_x_auth_request_email;
+        auth_request_set $corelata_groups $upstream_http_x_auth_request_groups;
+        proxy_pass         http://127.0.0.1:8080;
+        proxy_set_header   Host $host;
+        proxy_set_header   X-Remote-User   $corelata_user;
+        proxy_set_header   X-Remote-Groups $corelata_groups;
+        proxy_buffering    off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+with, in `corelata.yaml`, `auth: { mode: trusted_header, header: X-Remote-User, groups_header:
+X-Remote-Groups, logout_url: /oauth2/sign_out }`. The audit log below then names people by e-mail
+address; use `$upstream_http_x_auth_request_user` instead for the provider's user name. Check the
+`location` blocks against the nginx example in your oauth2-proxy version's documentation; what
+Corelata depends on is the two `proxy_set_header` lines in every `location` that reaches it. Do
+not run oauth2-proxy as the upstream proxy that passes requests to Corelata itself unless you have
+checked that it replaces, rather than adds to, any `X-Remote-User` or `X-Remote-Groups` a client
+sends.
+
+**Restricting a project.** A project with no groups is open to every signed-in user. Every
+project that existed before you set `auth.groups_header` stays open until you restrict it, and
+so does a new project for which nobody chose a group.
+
+- In the web app, the New project form asks who can open the project: it offers the caller's own
+  groups, and an admin may type any group. Through the API, `POST /api/projects` takes `groups`;
+  a caller who is not an admin may name only groups they are in, so nobody creates a project they
+  cannot open, and any other group is refused with 422. While `auth.groups_header` is unset,
+  `groups` in that request is a 422.
+- After that, only the operator changes a project's groups; the web app and the API have no way
+  to. `corelata project-groups` prints, sets or clears them, and is never itself filtered by
+  groups:
+
+```sh
+docker compose exec api corelata project-groups "Port study"                       # print them
+docker compose exec api corelata project-groups "Port study" --set analysts red-team
+docker compose exec api corelata project-groups "Port study" --clear               # open again
+```
+
+It answers `project Port study: groups analysts, red-team` or `project Port study: open to
+everyone`. `--set` replaces the project's groups with the ones given. While `auth.groups_header`
+is unset it still stores them, but warns that they are not enforced.
+
+**The rules.**
+
+- Group names match exactly, case and inner spaces included, as the identity provider sends
+  them: a caller in `Red` does not open a project restricted to `red`. Only spaces and tabs at
+  either end are stripped, from the header and from the names you set.
+- A project names at most 50 groups, each at most 100 characters, with no control character and
+  not the delimiter; each name in `auth.admin_groups` is held to the same rules for a name. A
+  caller may be in any number of groups, of any length; a name no project has simply matches
+  nothing.
+- A request without the groups header, or with an empty one, is in no group and reads only open
+  projects; it is not refused, because a proxy sends no header for a user in no group. A header
+  line that is not valid UTF-8 is ignored whole.
+- A caller who cannot read a project gets the same 404, with the same text, that an unknown id
+  gets (`project <id> not found`, `run <id> not found`) from every route that names the project
+  or one of its sources, runs, reports, exports, traces, claims, marks, progress streams or
+  discoveries, and `GET /api/projects` leaves the project out, so the answer never confirms that
+  it exists. The access audit log records the refusal as `not_found`, with the project's id.
+- A progress page that is already open when a project's groups change keeps its stream until the
+  browser reconnects; from then on it is refused like any other request. The web app reads the
+  caller's groups once per page load, so the New project form shows a change in membership after
+  a reload.
+- Project names stay unique across all projects, hidden ones included. Creating a project with a
+  name a hidden project already holds answers 409 (`a project named '<name>' already exists`), and
+  so reveals that the name is taken. This is known and kept on purpose (CRL-254): changing it
+  means changing a database constraint, and it needs the name to be guessed.
+- A project whose stored groups have been hand-edited into something that is not a list of names
+  is read only by admins; `corelata project-groups` says so, and `--set` or `--clear` repairs it.
+
+**If a user cannot see a project:**
+
+1. Check that `auth.groups_header` is set in `config/corelata.yaml` and was applied. Unset,
+   every signed-in user sees every project, and the cause is elsewhere: a wrong address, or a
+   project that was deleted.
+2. Print the project's groups: `corelata project-groups "<project>"`.
+3. See which groups Corelata received for that user: signed in as them, open
+   `/api/system/info`; its `project_groups.groups` lists the groups the proxy sent (at most 200,
+   leaving out names a project cannot take) and `admin` says whether they are an admin. No
+   `project_groups` at all means project groups are off.
+4. Compare the names exactly: case, inner spaces, a prefix the provider adds (such as `/` for
+   nested groups), and the delimiter (`auth.groups_delimiter` must be what the proxy puts
+   between names).
+5. If the list is empty, the proxy is not sending the groups header on that path: check that
+   every `location` that reaches Corelata sets it (above), and that its name matches
+   `auth.groups_header`.
+6. Look in the access audit log for that user's refusals:
+   `corelata audit --user <user> --project "<project>"` shows the `not_found` events (below).
+7. Corelata checks the groups on every request, so after `corelata project-groups --set`
+   reloading the page is enough. A change at the identity provider reaches Corelata only when the
+   proxy sends it: a proxy that keeps a user's groups in its session sends the new ones after the
+   user signs in again.
+
+### The access audit log
+
+For the site's security officer, Corelata records who opened, downloaded and decided on what, as
+one JSON line per event (CRL-216). It records every request a person makes to an API route about
+projects, sources, runs, reports, exports, traces, findings, claims, reviews, marks, discoveries
+and standards packs (and the system information and doctor checks); every request refused for
+want of a signed-in user (or of the proxy secret); and every `corelata delete-source` and
+`delete-project`. A line never holds a report's, a source's or a statement's text, nor a
+request's body: every value is an id, a user name, a number or a short token, and any other
+string is written as `invalid`.
+
+```yaml
+audit:
+  events: true            # the default; false records nothing
+  sink: file              # stderr (the default) or file
+  # path: /var/log/corelata/events.jsonl   # default with sink: file: audit/events.jsonl on the files volume
+```
+
+- `audit.events` (default `true`) turns the log on; `false` records nothing.
+- `audit.sink` is where each line goes. `stderr` (the default) writes it to the API's standard
+  error, so it is in `docker compose logs api` among the API's own lines (a `delete-source` or
+  `delete-project` writes it to the terminal that ran the command). `file` appends it to a file:
+  by default `audit/events.jsonl` on the files volume (`/data/files/audit/events.jsonl` inside the
+  containers).
+- `audit.path` names another file for `sink: file`; a relative path is relative to the
+  configuration file. With S3 storage there is no files volume, so `sink: file` needs
+  `audit.path`, and without it the configuration is invalid. `audit.path` with `sink: stderr` is a
+  warning: nothing is written to it.
+
+These three are operational: they are not part of `config_hash`. Apply them as in section 5,
+"Applying changes". With `sink: file` the API checks at start that it can append to the file
+(creating it, mode 0640, and its directory, mode 0750, both before the umask) and does not start
+otherwise (`error: audit.path: cannot append to …`). `audit.store_llm_io` (default `true`) is a
+different setting: it keeps each model call's request and reply in the run's trace, and unlike
+these three it is part of `config_hash`.
+
+**A line** carries, in this order, `ts` (the UTC time), `logger` (`corelata.audit`), `user`,
+`action`, `outcome`, and the `project`, `run` and `source` ids it touched (null when none), then
+what applies of: the HTTP `status`, a `discovery` id, a download's `format`, a `claim` id, a
+review's `decision`, a mark's `mark`, a `pack` name, the counts a removal deleted, or, for a
+refused request, the action it `attempted`. For example:
+
+```json
+{"ts": "2026-12-14T09:14:03.512214+00:00", "logger": "corelata.audit", "user": "alice", "action": "report.download", "outcome": "allowed", "project": "6b1f…", "run": "0d9e…", "source": null, "status": 200, "format": "pdf"}
+```
+
+- `user` is the trusted header's user name; `anonymous` with `auth.mode: none`; `cli` for a
+  `delete-source` or `delete-project`; null for a request refused before anyone was signed in
+  (action `auth.refused`).
+- `action` names what was done, such as `project.view`, `source.upload`, `run.start`,
+  `run.watch`, `run.review`, `report.view`, `report.download`, `export.download`, `trace.view`,
+  `claim.mark`, `source.remove` or `project.remove`.
+- `outcome` is `allowed`; `refused` (any 4xx answer but 404, such as a 401 or a 422); `not_found`
+  (a 404, including a project, or its run or discovery, refused for want of a group: the line
+  names the project, though the caller's answer did not); `error` (a 5xx answer); or `cancelled`
+  (the client went away before an answer started). A progress stream is recorded when it opens.
+
+**Reading it.** With `sink: file`, `corelata audit` prints the file's events, oldest first, one
+per line (time, user, action, outcome, then the rest as `name=value`):
+
+```sh
+docker compose exec api corelata audit --since 7d
+docker compose exec api corelata audit --since 2026-12-01 --user alice
+docker compose exec api corelata audit --project "Port study" --json > port-study-audit.jsonl
+```
+
+`--since` takes a date or time (ISO 8601, UTC unless it names a zone) or a span back from now
+(`30m`, `12h`, `7d`); `--user` takes the user name as the proxy sends it; `--project` takes the
+project's id or name (a deleted project's name no longer resolves: use its id); `--json` prints
+each event as its JSON line. Lines that are not JSON are skipped with a warning. With
+`sink: stderr` the command stops and points you to `docker compose logs api`.
+
+**When the sink falls behind.** Lines are written by a thread of their own, never by the request
+that made them, and an event never fails or delays a request or a command: a file that cannot be
+written gives a warning and the work goes on. At most 10,000 events wait for the sink; when a
+slow or stuck sink fills that queue, further events are dropped, not waited for, and counted.
+Watch the API's log for warnings on the logger `corelata.audit_sink`: `audit queue full (10000
+events): N events dropped (M since it started)` at the first drop and every 1,000th after it,
+`audit queue taking events again after dropping N` when it recovers, `audit event not written to
+<path>: <error>` for a file it cannot write, and, at shutdown, `audit sink stopped: N events were
+dropped` (shutdown waits at most 5 seconds for a stuck sink, and says how many events it left
+unwritten). Any of these means the log has a gap.
+
+**Keeping the file.** Corelata never rotates, trims or deletes the audit file: it grows until you
+move it. It opens the file for each line, in append mode, so several API workers can share it and
+a rotation that moves the file away (logrotate, say) is picked up: the next event creates a new
+file. `corelata audit` reads only the current file. The backup (section 8) copies the files
+volume, `audit/` included, and `restore.sh` (section 9) leaves `audit/` on the files volume as it
+was, neither deleting it nor overwriting it with the backup's copy, so events logged since the
+backup survive a restore; the backup's copy stays in the archive. A file you put elsewhere with
+`audit.path` is yours to back up.
 
 ### Content-Security-Policy
 
