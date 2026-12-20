@@ -123,8 +123,12 @@ async def get_or_create_project(s: AsyncSession, name: str) -> Project:
     return await find_project(s, name)
 
 
-async def find_project(s: AsyncSession, name: str) -> Project:
-    project = await s.scalar(select(Project).where(Project.name == name))
+async def find_project(s: AsyncSession, name: str, *, for_update: bool = False) -> Project:
+    """The project named `name`; with `for_update`, its row locked until the transaction ends."""
+    query = select(Project).where(Project.name == name)
+    if for_update:
+        query = query.with_for_update()
+    project = await s.scalar(query)
     if project is None:
         raise NotFoundError(f"project '{name}' not found")
     return project

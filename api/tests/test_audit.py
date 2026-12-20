@@ -216,6 +216,34 @@ async def test_a_report_session_names_who_did_what_and_never_the_text(make_api, 
     assert events.events[-1]["claim"] == "invalid"
 
 
+async def test_a_created_project_records_whether_it_is_restricted(make_api, events):
+    """CRL-290: `project.create` says whether the project was created restricted and to how
+    many groups, never their names; a create refused for its groups is recorded as before."""
+    auth = {"mode": "trusted_header", "groups_header": "X-Groups", "admin_groups": ["ops"]}
+    async with make_api(auth=auth) as api:
+        api.client.headers.update({"X-Remote-User": "ana", "X-Groups": "ops"})
+        named = await api.client.post(
+            "/api/projects", json={"name": "r", "groups": ["Red Team", "blue"]}
+        )
+        assert named.status_code == 201, named.text
+        assert (await api.client.post("/api/projects", json={"name": "o"})).status_code == 201
+        emptied = await api.client.post("/api/projects", json={"name": "e", "groups": [" "]})
+        assert emptied.status_code == 201, emptied.text
+        refused = await api.client.post("/api/projects", json={"name": "x", "groups": ["a,b"]})
+        assert refused.status_code == 422
+    restricted, open_, empty, bad = events.events
+    assert (restricted["project"], restricted["restricted"], restricted["groups"]) == (
+        named.json()["id"],
+        True,
+        2,
+    )
+    assert (open_["restricted"], open_["groups"]) == (False, 0)
+    assert (empty["restricted"], empty["groups"]) == (False, 0)
+    assert (bad["action"], bad["outcome"], bad["project"]) == ("project.create", "refused", None)
+    assert "restricted" not in bad and "groups" not in bad
+    assert not any("Red Team" in line or "a,b" in line for line in events.lines)
+
+
 async def test_discoveries_and_run_lists_name_their_project(api, events):
     run = await start_run(api)
     project_id = run["project_id"]

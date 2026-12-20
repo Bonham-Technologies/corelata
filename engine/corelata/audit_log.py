@@ -7,8 +7,11 @@ anyone was signed in), `action`, `outcome` (`allowed`, `refused`, `not_found`, `
 `cancelled` for a client that went away before the answer started), the
 `project`, `run` and `source` ids it touched (null when none), and, for some actions, a few more
 ids or names: an HTTP `status`, a download's `format`, a `claim` id, a review's `decision`, a
-mark's `mark`. Never a report's, a source's or a statement's text: every value is an id, a user
-name, a number or a short token, and a string that is not one is written as `invalid`.
+mark's `mark`, a created project's `restricted` and `groups` count, and for `corelata
+project-groups --set` or `--clear` (`project.groups`, CRL-290) the counts `before` and `after`,
+the groups in `names` and `before_names`, and `before_unreadable` when the stored groups were
+not a list of names. Never a report's, a source's or a statement's text: every value is an id,
+a user name, a number or a short token, and a string that is not one is written as `invalid`.
 
 `audit.events` (default on) turns it on, `audit.sink` sends it to stderr (default) or appends it
 to a file (`audit.path`, by default audit/events.jsonl on the files volume). The logger does not
