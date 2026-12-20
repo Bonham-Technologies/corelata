@@ -505,6 +505,13 @@ def test_a_tesseract_failure_on_a_picture_refuses_the_deck(tmp_path, monkeypatch
 # ------------------------------------- off the slide, of no size or in no type (CRL-286)
 
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_XMLNS_A = f'xmlns:a="{_A[1:-1]}"'
+
+
+def _parse(xml):
+    from pptx.oxml import parse_xml
+
+    return parse_xml(xml)
 
 
 def _box(shapes, text, left, top, width, height):
@@ -686,6 +693,13 @@ def test_runs_in_no_type_are_split_from_the_visible_ones(tmp_path):
     cell.add_run().text = "Cell. "
     _sized(cell.add_run(), 0)
     cell.runs[1].text = "Cell secret."
+    styled = slide.shapes.add_table(1, 1, one, one * 4, one * 4, one).table.cell(0, 0)
+    styled.text_frame.text = "Cell sized by its list style."
+    body = styled._tc.txBody
+    body.remove(body.find(_A + "lstStyle"))
+    body.insert(
+        1, _parse(f'<a:lstStyle {_XMLNS_A}><a:lvl1pPr><a:defRPr sz="0"/></a:lvl1pPr></a:lstStyle>')
+    )
     prs.save(path)
     doc = ingest_file(path)
     assert [(b.kind, b.text, b.provenance.hidden) for b in doc.blocks] == [
@@ -694,16 +708,15 @@ def test_runs_in_no_type_are_split_from_the_visible_ones(tmp_path):
         (BlockKind.PARAGRAPH, "Only hidden.", True),
         (BlockKind.TABLE_CELL, "Cell.", False),
         (BlockKind.PARAGRAPH, "Cell secret.", True),
+        (BlockKind.PARAGRAPH, "Cell sized by its list style.", True),
     ]
 
 
 def _list_style(shape, levels):
     """Give a shape's text frame its own list style."""
-    from pptx.oxml import parse_xml
-
     body = shape._element.txBody
     body.remove(body.find(_A + "lstStyle"))
-    body.insert(1, parse_xml(f'<a:lstStyle xmlns:a="{_A[1:-1]}">{levels}</a:lstStyle>'))
+    body.insert(1, _parse(f"<a:lstStyle {_XMLNS_A}>{levels}</a:lstStyle>"))
 
 
 def test_a_run_with_no_size_of_its_own_takes_the_size_it_inherits(tmp_path):
@@ -782,6 +795,15 @@ def test_a_place_that_cannot_be_worked_out_is_visible(tmp_path):
     loose = shapes.add_group_shape()
     _box(loose.shapes, "Group without a transform.", w * 3, h * 3, one, one)
     loose._element.grpSpPr.remove(loose._element.grpSpPr.find(_A + "xfrm"))
+    negative_group = shapes.add_group_shape()
+    _box(negative_group.shapes, "In a group of negative width.", one, one, one, one)
+    _transform(negative_group, (one * 5, one), (-one * 8, one), (one, one), (one, one))
+    endless_group = shapes.add_group_shape()
+    _box(endless_group.shapes, "In a group scaled past any number.", one, one, one, one)
+    _transform(endless_group, (0, 0), (one, one), (0, 0), (one, one))
+    endless_xfrm = endless_group._element.grpSpPr.find(_A + "xfrm")
+    endless_xfrm.find(_A + "ext").attrib.update({"cx": "1e308", "cy": "1e308"})
+    endless_xfrm.find(_A + "chExt").attrib.update({"cx": "1e-300", "cy": "1e-300"})
     _box(shapes, "Off, no slide size.", w * 3, one, one, one)
     _box(shapes, "Flat, no slide size.", one, one, 0, one)
     prs.save(path)
@@ -792,6 +814,8 @@ def test_a_place_that_cannot_be_worked_out_is_visible(tmp_path):
         ("Turned endlessly.", False),
         ("Odd level, odd size.", True),  # the first level's size, unreadable, gives way
         ("Group without a transform.", False),
+        ("In a group of negative width.", False),
+        ("In a group scaled past any number.", False),
         ("Off, no slide size.", True),
         ("Flat, no slide size.", True),
     ]
@@ -831,3 +855,22 @@ def test_a_slide_whose_layout_is_missing_is_still_read(tmp_path):
 
     _rewrite(path, drop_layout)
     assert _flags(path) == [("Title.", False), ("Box.", False)]
+
+
+def test_a_slide_whose_layout_is_another_kind_of_part_is_still_read(tmp_path):
+    path = tmp_path / "wronglayout.pptx"
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    _box(slide.shapes, "Box.", Inches(1), Inches(1), Inches(1), Inches(1))
+    prs.save(path)
+
+    def point_at_master(parts):
+        name = "ppt/slides/_rels/slide1.xml.rels"
+        rels = parts[name].decode()
+        target = "../slideLayouts/slideLayout7.xml"
+        assert target in rels
+        parts[name] = rels.replace(target, "../slideMasters/slideMaster1.xml").encode()
+        return parts
+
+    _rewrite(path, point_at_master)
+    assert _flags(path) == [("Box.", False)]

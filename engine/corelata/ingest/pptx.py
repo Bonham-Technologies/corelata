@@ -127,6 +127,8 @@ def _group_placement(group: Any) -> Placement:
     ex, ey = _number(xfrm, "ext", "cx"), _number(xfrm, "ext", "cy")
     chx, chy = _number(xfrm, "chOff", "x"), _number(xfrm, "chOff", "y")
     chex, chey = _number(xfrm, "chExt", "cx"), _number(xfrm, "chExt", "cy")
+    if min(ex, ey, chex, chey) < 0:
+        raise ValueError("ext")  # not a box PowerPoint draws
     # A child box of no size is mapped as is; onto a group of no size, everything is flattened.
     sx = ex / chex if chex else float(ex != 0)
     sy = ey / chey if chey else float(ey != 0)
@@ -176,8 +178,8 @@ def _off_or_flat(shape: Any, groups: tuple[Placement, ...], slide: tuple[int, in
         return False
     if flat:
         return True
-    if slide is None:
-        return False
+    if slide is None or not all(math.isfinite(v) for v in box):
+        return False  # a place past any number PowerPoint draws at is not known
     x0, y0, x1, y1 = box
     return x1 <= 0 or y1 <= 0 or x0 >= slide[0] or y0 >= slide[1]
 
@@ -187,6 +189,7 @@ def _off_or_flat(shape: Any, groups: tuple[Placement, ...], slide: tuple[int, in
 _RUN_SIZE = etree.XPath("./a:rPr/@sz", namespaces=_NS)
 _LEVEL = etree.XPath("./a:pPr/@lvl", namespaces=_NS)
 _LIST_STYLE = etree.XPath("./p:txBody/a:lstStyle", namespaces=_NS)
+_CELL_LIST_STYLE = etree.XPath("./a:txBody/a:lstStyle", namespaces=_NS)
 _LEVEL_SIZES = [etree.XPath(f"./a:lvl{n}pPr/a:defRPr/@sz", namespaces=_NS) for n in range(1, 10)]
 _DEFAULT_SIZE = etree.XPath("./a:defPPr/a:defRPr/@sz", namespaces=_NS)
 _TITLE_STYLE = etree.XPath("./p:txStyles/p:titleStyle", namespaces=_NS)
@@ -240,7 +243,7 @@ class _Inherited:
     def __init__(self, deck: Any, slide: Any) -> None:
         try:
             master = slide.slide_layout.slide_master._element
-        except KeyError:  # a slide with no layout, or a layout with no master: no styles
+        except Exception:  # no layout or master, or a part of another kind: no styles
             master = None
         self.title = _TITLE_STYLE(master) if master is not None else []
         self.body = _BODY_STYLE(master) if master is not None else []
@@ -254,8 +257,9 @@ class _Inherited:
             styles += self.default
         return _Sizes(styles)
 
-    def cell(self) -> _Sizes:
-        return _Sizes(list(self.default))
+    def cell(self, cell: Any) -> _Sizes:
+        """A table cell's: its own list style, then the deck's default text style."""
+        return _Sizes([*_CELL_LIST_STYLE(cell._tc), *self.default])
 
 
 def _split(frame: Any, sizes: _Sizes) -> tuple[str, str]:
@@ -342,7 +346,7 @@ def _shape_items(
             for row in shape.table.rows:
                 for cell in row.cells:
                     if not cell.is_spanned:  # a merged cell's text is its origin cell's
-                        sizes = slide.inherited.cell()
+                        sizes = slide.inherited.cell(cell)
                         items += _frame_items(
                             BlockKind.TABLE_CELL, cell.text_frame, locator, shape_hidden, sizes
                         )
