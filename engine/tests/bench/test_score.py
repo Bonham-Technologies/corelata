@@ -2,12 +2,20 @@ from datetime import UTC, datetime, timedelta
 
 from corelata.bench import SCENARIOS_DIR
 from corelata.bench.schema import GateResult, Rate, RuleTally, RunResult, ScenarioResult
-from corelata.bench.score import error_result, score_run, summarize
+from corelata.bench.score import (
+    auditor_verdicts,
+    error_result,
+    http_status_failures,
+    score_run,
+    structured_output,
+    summarize,
+)
 from corelata.llm.agent import CallLog
 from corelata.llm.payload import parse_input
 from corelata.llm.types import ChatResponse
 from corelata.prompts.library import PromptLibrary
 from corelata.scenarios import Scenario, audited_iterations, load_scenario, run_scenario
+from corelata.schema import LLMCallRecord
 from corelata.testing.fake_backend import FakeBackend
 
 
@@ -302,3 +310,58 @@ async def test_a_run_reports_wall_time_per_stage(make_config):
         [ScenarioResult(name="a", description="", runs=[run, run, err])], duration_s=1
     )
     assert summary.stage_s == {name: 2 * s for name, s in run.stage_s.items()}
+
+
+# CRL-250: what the bake-off reads from a run's call records
+
+
+def _call(attempt: int, *, ok: bool = False, error: str | None = None) -> LLMCallRecord:
+    return LLMCallRecord(
+        role="writer",
+        backend="candidate",
+        model="m",
+        prompt_id="p",
+        prompt_version=1,
+        attempt=attempt,
+        ok=ok,
+        error=error,
+    )
+
+
+def test_structured_output_counts_rejections_repairs_and_failures_per_call():
+    bad = "invalid output: missing field"
+    calls = [
+        _call(2, error=bad),  # a record before any first attempt still opens a call
+        _call(1, ok=True),
+        _call(1, error=bad),
+        _call(2, ok=True),  # repaired
+        _call(1, error=bad),
+        _call(2, error=bad),  # failed after its repair turn
+        _call(1, error="candidate: HTTP 500: busy"),
+        _call(2, ok=True),  # a retry, not a repair
+    ]
+    assert structured_output(calls) == (4, 3, 1)
+    assert structured_output([]) == (0, 0, 0)
+
+
+def test_http_status_failures_read_the_anchored_prefix_only():
+    calls = [
+        _call(1, error="candidate: HTTP 402: insufficient credit"),
+        _call(1, error="other: HTTP 401: not this backend's prefix"),
+        _call(1, error="timed out after HTTP 500: 1 s"),
+        _call(1, ok=True, error="candidate: HTTP 200: "),
+    ]
+    assert http_status_failures(calls) == [402]
+
+
+def test_a_moderation_403_counts_only_when_nothing_was_answered():
+    moderated = _call(1, error="candidate: HTTP 403: Request flagged by Moderation")
+    other = _call(1, error="candidate: HTTP 403: key disabled")
+    assert http_status_failures([moderated, other]) == [403, 403]
+    answered = [_call(1, ok=True), moderated, other]
+    assert http_status_failures(answered) == [403]
+
+
+async def test_a_run_without_a_completed_audit_has_no_verdicts(make_config):
+    _scenario, record = await _record("gate-rejected", make_config)
+    assert auditor_verdicts(record) == {}
