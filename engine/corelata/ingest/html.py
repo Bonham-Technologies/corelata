@@ -32,6 +32,7 @@ from lxml import etree
 
 from corelata.ingest import css
 from corelata.ingest.base import (
+    HIDDEN_FONT_SIZE,
     MAX_UNITS,
     UnitCount,
     file_sha256,
@@ -302,7 +303,7 @@ class _Collector:
         self._zero_buffer: list[str] = []  # a run of such text, kept as one hidden item
 
     def _append(self, text: str) -> None:
-        if self._px <= 0 and not self._hiding:
+        if self._px <= HIDDEN_FONT_SIZE and not self._hiding:
             self._zero_buffer.append(text)
         else:
             self._close_zero()
@@ -372,9 +373,8 @@ class _Collector:
             if isinstance(child.tag, str):
                 style = css.read_style(child.get("style") or "")
                 child_px = _font_px(child, style, px if px > 0 else _MEDIUM_PX, self._root_px)
-                if not self._hiding and (
-                    _is_hidden(child, style, child_px, self._root_px) or child_px <= 0
-                ):
+                tiny = child_px <= HIDDEN_FONT_SIZE
+                if not self._hiding and (_is_hidden(child, style, child_px, self._root_px) or tiny):
                     self._pending.extend(self._hidden_items(child))
                 else:
                     parts.append(self._pre_text(child, child_px))

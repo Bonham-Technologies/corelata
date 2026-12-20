@@ -264,3 +264,34 @@ def test_the_corpus_covers_both_readings():
     assert len(corpus) > 5000
     assert 0 < len(old) < len(new) < len(corpus)
     assert "font-size:13px;font-size:1em" in new - old
+
+
+# --- the same floor in PPTX (CRL-286) ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(("hundredths", "hidden"), [(0, True), (1, False), (100, False)])
+def test_a_pptx_run_is_hidden_by_size_exactly_where_html_text_is(tmp_path, hundredths, hidden):
+    """A size in PPTX is in hundredths of a point: zero hides a run, as `font-size:0` hides HTML
+    text, and a tiny but non-zero size is visible in both."""
+    from pptx import Presentation
+    from pptx.util import Inches
+
+    from corelata.ingest.registry import ingest_file
+
+    pt = hundredths / 100
+    page = tmp_path / "page.html"
+    page.write_text(f'<p>Shown. <span style="font-size:{pt}pt">Probe.</span></p>')
+    deck = tmp_path / "deck.pptx"
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    paragraph = slide.shapes.add_textbox(Inches(1), Inches(1), Inches(4), Inches(1))
+    paragraph = paragraph.text_frame.paragraphs[0]
+    paragraph.add_run().text = "Shown. "
+    probe = paragraph.add_run()
+    probe.text = "Probe."
+    probe._r.get_or_add_rPr().set("sz", str(hundredths))
+    prs.save(deck)
+    for path in (page, deck):
+        blocks = ingest_file(path).blocks
+        probe_hidden = [b.provenance.hidden for b in blocks if "Probe." in b.text]
+        assert probe_hidden == [hidden], path.name

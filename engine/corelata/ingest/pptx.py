@@ -3,21 +3,34 @@ headings, each table cell a unit of its own, grouped shapes in place), located `
 the slide's speaker notes, located `slide:N/notes`. With `ingest.ocr: auto`, each paragraph OCR
 finds in a picture is a unit in the picture's place, located `slide:N/image:K` (its K-th picture)
 and marked as OCR text (CRL-174). The text of a slide hidden from the slide show and of a shape
-hidden on its slide is marked hidden (CRL-137): the trace keeps it and no model reads it. Pictures
-not read, charts, SmartArt, embedded objects, video, audio and comments are not read; the upload's
-notices report them (CRL-208, `ingest.notices`)."""
+hidden on its slide is marked hidden (CRL-137): the trace keeps it and no model reads it. So is
+(CRL-286) a shape or picture whose box lies wholly off the slide or has no width or height, placed
+through the groups it sits in, and a run sized at or below `HIDDEN_FONT_SIZE` (zero), split from
+the visible runs of its frame; a hidden picture is still read by OCR, its text marked hidden. A
+position or size that cannot be worked out reads as visible. Pictures not read, charts, SmartArt,
+embedded objects, video, audio and comments are not read; the upload's notices report them
+(CRL-208, `ingest.notices`)."""
 
+import math
 import posixpath
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from lxml import etree
 from pptx import Presentation
 from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.shapes.group import GroupShape
 
-from corelata.ingest.base import IngestError, check_package, error_reason, file_sha256, make_blocks
+from corelata.ingest.base import (
+    HIDDEN_FONT_SIZE,
+    IngestError,
+    check_package,
+    error_reason,
+    file_sha256,
+    make_blocks,
+)
 from corelata.ingest.image import Item, place_pictures, read_pictures
 from corelata.ingest.notices import pptx_notices, shape_kind
 from corelata.ingest.ocr import OcrSettings
@@ -38,6 +51,7 @@ _CT_PARSER = etree.XMLParser(resolve_entities=False, no_network=True)
 _MB = 1024 * 1024
 
 _P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+_A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _TITLES = frozenset({PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE})
 
 
@@ -56,6 +70,216 @@ def _is_hidden(shape: Any) -> bool:
     return any(v in ("1", "true") for v in _HIDDEN(shape._element))
 
 
+# --- where a shape is (CRL-286) -----------------------------------------------------------------
+
+_NS = {"a": _A_NS, "p": _P_NS}
+# A shape's transform: a group's, a graphic frame's (a table) or any other shape's.
+_XFRM = etree.XPath("./p:grpSpPr/a:xfrm | ./p:xfrm | ./p:spPr/a:xfrm", namespaces=_NS)
+_ROT_UNITS = 60000  # an angle in 60,000ths of a degree
+Box = tuple[float, float, float, float]  # left, top, right, bottom, in EMU on the slide
+
+
+def _number(e: Any, name: str, attribute: str) -> float:
+    """An attribute of a child of a transform, as a number; a missing or unreadable one raises
+    ValueError, and the shape's place is not known."""
+    child = e.find(f"{{{_A_NS}}}{name}")
+    value = float(child.get(attribute, "nan") if child is not None else "nan")
+    if not math.isfinite(value):
+        raise ValueError(name)
+    return value
+
+
+def _turned(box: Box, xfrm: Any, centre: tuple[float, float]) -> Box:
+    """The box around `box` once flipped and turned about `centre` as the transform says."""
+    cx, cy = centre
+    x0, y0, x1, y1 = box
+    if xfrm.get("flipH") in ("1", "true"):
+        x0, x1 = 2 * cx - x1, 2 * cx - x0
+    if xfrm.get("flipV") in ("1", "true"):
+        y0, y1 = 2 * cy - y1, 2 * cy - y0
+    angle = math.radians(float(xfrm.get("rot") or 0) / _ROT_UNITS)
+    if not math.isfinite(angle):
+        raise ValueError("rot")
+    if angle % (2 * math.pi) == 0:
+        return x0, y0, x1, y1
+    cos, sin = math.cos(angle), math.sin(angle)
+    corners = [
+        (cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos)
+        for x in (x0, x1)
+        for y in (y0, y1)
+    ]
+    xs, ys = [x for x, _ in corners], [y for _, y in corners]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+# Maps a box in a group's own coordinates to its parent's, and says if the group flattens it.
+Placement = Callable[[Box], tuple[Box, bool]]
+
+
+def _group_placement(group: Any) -> Placement:
+    """A group's placement (`a:chOff` and `a:chExt` mapped onto `a:off` and `a:ext`, then its
+    flip and turn); ValueError when its transform cannot be read."""
+    found = _XFRM(group)
+    if not found:
+        raise ValueError("xfrm")
+    xfrm = found[0]
+    ox, oy = _number(xfrm, "off", "x"), _number(xfrm, "off", "y")
+    ex, ey = _number(xfrm, "ext", "cx"), _number(xfrm, "ext", "cy")
+    chx, chy = _number(xfrm, "chOff", "x"), _number(xfrm, "chOff", "y")
+    chex, chey = _number(xfrm, "chExt", "cx"), _number(xfrm, "chExt", "cy")
+    # A child box of no size is mapped as is; onto a group of no size, everything is flattened.
+    sx = ex / chex if chex else float(ex != 0)
+    sy = ey / chey if chey else float(ey != 0)
+
+    def place(box: Box) -> tuple[Box, bool]:
+        x0, y0, x1, y1 = box
+        mapped = (ox + (x0 - chx) * sx, oy + (y0 - chy) * sy)
+        far = (ox + (x1 - chx) * sx, oy + (y1 - chy) * sy)
+        box = (mapped[0], mapped[1], far[0], far[1])
+        return _turned(box, xfrm, (ox + ex / 2, oy + ey / 2)), sx == 0 or sy == 0
+
+    return place
+
+
+def _lineage(shape: Any) -> list[Any]:
+    """The shape, then for a placeholder the layout's placeholder it inherits from and the
+    master's that one inherits from: each may set its place, its size or its text styles."""
+    found = [shape]
+    while len(found) < 3 and found[-1].is_placeholder:
+        try:
+            base = found[-1]._base_placeholder  # a master's placeholder has none
+        except Exception:  # python-pptx raises several unrelated types for a broken layout
+            break
+        if base is None:
+            break
+        found.append(base)
+    return found
+
+
+def _off_or_flat(shape: Any, groups: tuple[Placement, ...], slide: tuple[int, int] | None) -> bool:
+    """The shape's box has no width or height, or lies wholly off the slide, placed through the
+    groups it sits in (outermost first). False when its place cannot be worked out."""
+    xfrms = [x for s in _lineage(shape) for x in _XFRM(s._element)[:1]]
+    try:
+        off = next(x for x in xfrms if x.find(f"{{{_A_NS}}}off") is not None)
+        ext = next(x for x in xfrms if x.find(f"{{{_A_NS}}}ext") is not None)
+        x, y = _number(off, "off", "x"), _number(off, "off", "y")
+        w, h = _number(ext, "ext", "cx"), _number(ext, "ext", "cy")
+        if w < 0 or h < 0:
+            return False  # not a box PowerPoint draws
+        flat = w == 0 or h == 0
+        box = _turned((x, y, x + w, y + h), xfrms[0], (x + w / 2, y + h / 2))
+        for place in reversed(groups):
+            box, flattened = place(box)
+            flat = flat or flattened
+    except (StopIteration, ValueError):
+        return False
+    if flat:
+        return True
+    if slide is None:
+        return False
+    x0, y0, x1, y1 = box
+    return x1 <= 0 or y1 <= 0 or x0 >= slide[0] or y0 >= slide[1]
+
+
+# --- how large a run is (CRL-286) ---------------------------------------------------------------
+
+_RUN_SIZE = etree.XPath("./a:rPr/@sz", namespaces=_NS)
+_LEVEL = etree.XPath("./a:pPr/@lvl", namespaces=_NS)
+_LIST_STYLE = etree.XPath("./p:txBody/a:lstStyle", namespaces=_NS)
+_LEVEL_SIZES = [etree.XPath(f"./a:lvl{n}pPr/a:defRPr/@sz", namespaces=_NS) for n in range(1, 10)]
+_DEFAULT_SIZE = etree.XPath("./a:defPPr/a:defRPr/@sz", namespaces=_NS)
+_TITLE_STYLE = etree.XPath("./p:txStyles/p:titleStyle", namespaces=_NS)
+_BODY_STYLE = etree.XPath("./p:txStyles/p:bodyStyle", namespaces=_NS)
+_DEFAULT_STYLE = etree.XPath("./p:defaultTextStyle", namespaces=_NS)
+_BREAK = f"{{{_A_NS}}}br"
+
+
+def _size(value: Any) -> float | None:
+    """A size in hundredths of a point, in points; None for an unreadable one."""
+    try:
+        return int(value) / 100
+    except ValueError:
+        return None
+
+
+def _list_size(styles: Any, level: int) -> float | None:
+    """The size a list style (`a:lstStyle`, a master's text style or the deck's default) gives
+    a paragraph at `level`: its level's, or else its default paragraph's."""
+    for size_at in (_LEVEL_SIZES[level], _DEFAULT_SIZE):
+        for value in size_at(styles):
+            if (size := _size(value)) is not None:
+                return size
+    return None
+
+
+class _Sizes:
+    """The list styles a frame's runs inherit their size from, nearest first."""
+
+    def __init__(self, styles: list[Any]) -> None:
+        self.styles = styles
+
+    def hidden(self, run: Any, paragraph: Any) -> bool:
+        """The run is sized at or below the hidden size; one with no size known is visible."""
+        size = next((s for v in _RUN_SIZE(run) if (s := _size(v)) is not None), None)
+        if size is None:
+            try:
+                level = int((_LEVEL(paragraph) or ["0"])[0])
+            except ValueError:
+                level = 0
+            level = min(max(level, 0), 8)
+            found = (_list_size(s, level) for s in self.styles)
+            size = next((s for s in found if s is not None), None)
+        return size is not None and size <= HIDDEN_FONT_SIZE
+
+
+class _Inherited:
+    """What a slide's frames inherit their run sizes from: the master's title and body styles
+    for placeholders, the deck's default text style for any other shape."""
+
+    def __init__(self, deck: Any, slide: Any) -> None:
+        try:
+            master = slide.slide_layout.slide_master._element
+        except KeyError:  # a slide with no layout, or a layout with no master: no styles
+            master = None
+        self.title = _TITLE_STYLE(master) if master is not None else []
+        self.body = _BODY_STYLE(master) if master is not None else []
+        self.default = _DEFAULT_STYLE(deck._element)
+
+    def sizes(self, shape: Any) -> _Sizes:
+        styles = [style for s in _lineage(shape) for style in _LIST_STYLE(s._element)]
+        if shape.is_placeholder:
+            styles += self.title if _kind(shape) is BlockKind.HEADING else self.body
+        else:
+            styles += self.default
+        return _Sizes(styles)
+
+    def cell(self) -> _Sizes:
+        return _Sizes(list(self.default))
+
+
+def _split(frame: Any, sizes: _Sizes) -> tuple[str, str]:
+    """The frame's visible text, as `TextFrame.text` reads it, and the text of its runs sized
+    at or below the hidden size: each stretch of consecutive such runs, joined by spaces."""
+    visible: list[str] = []
+    hidden: list[list[str]] = []
+    for paragraph in frame._txBody.p_lst:
+        shown: list[str] = []
+        was_hidden = False
+        for child in paragraph.content_children:  # runs, fields and line breaks
+            is_hidden = child.tag != _BREAK and sizes.hidden(child, paragraph)
+            if is_hidden:
+                if not was_hidden:
+                    hidden.append([])
+                hidden[-1].append(child.text)
+            else:
+                shown.append(child.text)
+            was_hidden = is_hidden
+        visible.append("".join(shown))
+    stretches = ("".join(h).strip() for h in hidden)
+    return "\n".join(visible), " ".join(h for h in stretches if h)
+
+
 def _blob(picture: Any) -> bytes | None:
     """A picture's bytes; None for one linked from outside the deck."""
     try:
@@ -64,17 +288,53 @@ def _blob(picture: Any) -> bytes | None:
         return None
 
 
-def _shape_items(
-    shapes: Any, locator: str, pictures: dict[str, bytes | None], hidden: bool = False
+class _Slide(NamedTuple):
+    """What a slide's shapes are read against: the slides' size and the styles they inherit."""
+
+    size: tuple[int, int] | None
+    inherited: _Inherited
+
+
+def _frame_items(
+    kind: BlockKind, frame: Any, locator: str, hidden: bool, sizes: _Sizes
 ) -> list[tuple[Item, bool]]:
-    """Each text frame's item and whether it is hidden: a hidden group hides what it holds. A
-    picture gives an item with no text located at it, and its bytes in `pictures` (CRL-174)."""
+    """A text frame's item, then the item of its text sized to nothing, hidden; a hidden frame
+    gives one hidden item of all its text."""
+    if hidden:
+        return [((kind, frame.text, locator), True)]
+    text, tiny = _split(frame, sizes)
+    items: list[tuple[Item, bool]] = [((kind, text, locator), False)]
+    if tiny:
+        items.append(((BlockKind.PARAGRAPH, tiny, locator), True))
+    return items
+
+
+def _shape_items(
+    shapes: Any,
+    locator: str,
+    pictures: dict[str, bytes | None],
+    slide: _Slide,
+    hidden: bool = False,
+    groups: tuple[Placement, ...] | None = (),
+) -> list[tuple[Item, bool]]:
+    """Each text frame's item and whether it is hidden: a hidden group hides what it holds, and
+    a shape off the slide or of no size is hidden (CRL-286). `groups` place the shapes on the
+    slide, outermost first; None when a group's transform cannot be read, and nothing in it is
+    hidden for its place. A picture gives an item with no text located at it, and its bytes in
+    `pictures` (CRL-174)."""
     items: list[tuple[Item, bool]] = []
     for shape in shapes:
         shape_hidden = hidden or _is_hidden(shape)
         if isinstance(shape, GroupShape):
-            items += _shape_items(shape.shapes, locator, pictures, shape_hidden)
-        elif shape_kind(shape._element) == "picture":
+            try:
+                inner = None if groups is None else (*groups, _group_placement(shape._element))
+            except ValueError:
+                inner = None
+            items += _shape_items(shape.shapes, locator, pictures, slide, shape_hidden, inner)
+            continue
+        if not shape_hidden and groups is not None:
+            shape_hidden = _off_or_flat(shape, groups, slide.size)
+        if shape_kind(shape._element) == "picture":
             at = f"{locator}/image:{len(pictures) + 1}"
             pictures[at] = _blob(shape)
             items.append(((BlockKind.PARAGRAPH, "", at), shape_hidden))
@@ -82,10 +342,13 @@ def _shape_items(
             for row in shape.table.rows:
                 for cell in row.cells:
                     if not cell.is_spanned:  # a merged cell's text is its origin cell's
-                        item = (BlockKind.TABLE_CELL, cell.text_frame.text, locator)
-                        items.append((item, shape_hidden))
+                        sizes = slide.inherited.cell()
+                        items += _frame_items(
+                            BlockKind.TABLE_CELL, cell.text_frame, locator, shape_hidden, sizes
+                        )
         elif shape.has_text_frame:
-            items.append(((_kind(shape), shape.text_frame.text, locator), shape_hidden))
+            sizes = slide.inherited.sizes(shape)
+            items += _frame_items(_kind(shape), shape.text_frame, locator, shape_hidden, sizes)
     return items
 
 
@@ -139,6 +402,17 @@ def _check_xml(path: Path) -> None:
         )
 
 
+def _slide_size(deck: Any) -> tuple[int, int] | None:
+    """The slides' width and height; None when the deck sets none PowerPoint would draw."""
+    try:
+        width, height = deck.slide_width, deck.slide_height
+    except ValueError:
+        return None
+    if not width or not height or width < 0 or height < 0:
+        return None
+    return width, height
+
+
 class PptxIngestor:
     format = "pptx"
     extensions = (".pptx",)
@@ -157,9 +431,11 @@ class PptxIngestor:
         items: list[Item] = []
         hidden: set[int] = set()
         pictures: dict[str, bytes | None] = {}
+        size = _slide_size(deck)
         for number, slide in enumerate(deck.slides, start=1):
             on_slide: dict[str, bytes | None] = {}
-            found = _shape_items(slide.shapes, f"slide:{number}", on_slide)
+            read_against = _Slide(size, _Inherited(deck, slide))
+            found = _shape_items(slide.shapes, f"slide:{number}", on_slide, read_against)
             pictures |= on_slide
             if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
                 notes = slide.notes_slide.notes_text_frame.text
