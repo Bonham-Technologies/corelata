@@ -41,6 +41,9 @@ class _Server(ThreadingHTTPServer):
     truncate_at: int | None
     reported_window: int | None
     cap_prompt_tokens: int | None
+    fail_status: int | None
+    fail_after: int
+    chats: int
     requests: list[dict[str, Any]]
     keep_requests: bool
     delay_s: float
@@ -96,6 +99,15 @@ class _Handler(BaseHTTPRequestHandler):
                 self.server.in_flight -= 1
 
     def _reply(self, body: dict[str, Any]) -> None:
+        with self.server.lock:
+            self.server.chats += 1
+            failing = (
+                self.server.fail_status is not None and self.server.chats > self.server.fail_after
+            )
+        if failing:  # CRL-250: a key that is refused, or whose credit runs out
+            message = "fake: this key cannot pay for more requests"
+            self._send(self.server.fail_status or 0, {"error": {"message": message}})
+            return
         window = self.server.context_window
         chars = sum(len(m.get("content") or "") for m in body.get("messages", []))
         if window is not None and chars / 2 > window:
@@ -225,6 +237,8 @@ class FakeOpenAIServer:
         truncate_at: int | None = None,
         reported_window: int | None = None,
         cap_prompt_tokens: int | None = None,
+        fail_status: int | None = None,
+        fail_after: int = 0,
     ) -> None:
         self._server = _Server((host, port), _Handler)
         self._server.models = list(models)
@@ -236,6 +250,11 @@ class FakeOpenAIServer:
         # CRL-239: report at most this many prompt tokens, as a server that cuts a longer prompt
         # without an error does (the window probe excepted)
         self._server.cap_prompt_tokens = cap_prompt_tokens
+        # CRL-250: answer every chat request after the first `fail_after` with this HTTP status
+        # (401 a refused key, 402 a spent credit), as a capped bake-off key does
+        self._server.fail_status = fail_status
+        self._server.fail_after = fail_after
+        self._server.chats = 0
         self._server.requests = []
         self._server.keep_requests = keep_requests
         self._server.delay_s = delay_s

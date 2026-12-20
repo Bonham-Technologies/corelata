@@ -2,7 +2,9 @@
 (default one; the backend's `max_concurrency` still bounds the server), and `bench.json` is
 rewritten after every finished run so an interrupted bench keeps what finished. A run that raises
 becomes an error entry and the bench continues; a run whose model calls fail ends `failed` like
-any run and is scored as a disagreement."""
+any run and is scored as a disagreement. With `stop` (CRL-250, the bake-off's HTTP cap) a finished
+run can stop the bench: runs in flight finish and count as they end, and every run not yet
+started is recorded as capped, so the report still holds every planned run."""
 
 import asyncio
 import os
@@ -14,7 +16,7 @@ from pathlib import Path
 
 from corelata import __version__
 from corelata.bench.schema import BenchReport, RuleTally, RunResult, ScenarioResult
-from corelata.bench.score import error_result, score_run, summarize
+from corelata.bench.score import capped_result, error_result, score_run, summarize
 from corelata.config import CorelataConfig, config_hash
 from corelata.exports import dump_json
 from corelata.llm.agent import CallLog
@@ -24,6 +26,8 @@ from corelata.prompts.library import PromptLibrary
 from corelata.scenarios import Scenario, run_scenario
 
 Progress = Callable[[str], None]
+# CRL-250: given a finished run, why the bench should stop now, or None to go on
+Stop = Callable[[RunResult], str | None]
 
 
 def _describe(result: RunResult) -> str:
@@ -72,6 +76,8 @@ async def run_bench(
     store_io: bool = False,
     out_dir: Path | None = None,
     scenarios_dir: Path,
+    scenario_dirs: list[Path] | None = None,
+    stop: Stop | None = None,
     now: Callable[[], datetime] = utcnow,
     clock: Callable[[], float] = time.monotonic,
     progress: Progress | None = None,
@@ -101,6 +107,7 @@ async def run_bench(
             config_hash=config_hash(cfg),
             models=bench_models(cfg),
             scenarios_dir=str(scenarios_dir),
+            scenario_dirs=[str(d) for d in scenario_dirs or []],
             repeat=repeat,
             scenarios=results,
             rules={rule_id: tallies[rule_id] for rule_id in sorted(tallies)},
@@ -112,9 +119,13 @@ async def run_bench(
         _write_report(out_dir, report())
 
     gate = asyncio.Semaphore(concurrency)
+    stopped: list[str] = []  # why the bench stopped, once a run said so
 
     async def one(scenario: Scenario, k: int) -> None:
         async with gate:
+            if stopped:
+                record_result(scenario, k, capped_result(repeat=k, reason=stopped[0]))
+                return
             t0 = clock()
             try:
                 record = await run_scenario(
@@ -139,11 +150,16 @@ async def run_bench(
                     _write_trace(
                         out_dir, scenario.name, k, dump_json(record.model_dump(mode="json"))
                     )
-            runs[scenario.name].append(result)
-            if out_dir is not None:
-                _write_report(out_dir, report())
-            if progress is not None:
-                progress(f"{scenario.name} {k}/{repeat}: {_describe(result)}")
+            if stop is not None and not stopped and (reason := stop(result)) is not None:
+                stopped.append(reason)
+            record_result(scenario, k, result)
+
+    def record_result(scenario: Scenario, k: int, result: RunResult) -> None:
+        runs[scenario.name].append(result)
+        if out_dir is not None:
+            _write_report(out_dir, report())
+        if progress is not None:
+            progress(f"{scenario.name} {k}/{repeat}: {_describe(result)}")
 
     await asyncio.gather(*(one(s, k) for s in scenarios for k in range(1, repeat + 1)))
     final = report()

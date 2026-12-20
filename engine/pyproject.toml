@@ -65,6 +65,8 @@ artifacts = [
   "corelata/bench/scenarios/*.yaml",
   "corelata/bench/scenarios-real/*.yaml",
   "corelata/bench/scenarios-check/*.yaml",
+  "corelata/bench/scenarios-bakeoff/*.yaml",  # CRL-250: the model bake-off suite
+  "corelata/bench/bakeoff/*.json",
   "corelata/standards/packs/**/*.yaml",
   "corelata/prompts/templates/**/*.j2",
   "corelata/render/templates/**/*.j2",

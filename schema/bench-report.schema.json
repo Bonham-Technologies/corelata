@@ -155,10 +155,25 @@
     },
     "RunResult": {
       "properties": {
+        "answered_calls": {
+          "default": 0,
+          "title": "Answered Calls",
+          "type": "integer"
+        },
         "calls": {
           "default": 0,
           "title": "Calls",
           "type": "integer"
+        },
+        "calls_without_usage": {
+          "default": 0,
+          "title": "Calls Without Usage",
+          "type": "integer"
+        },
+        "capped": {
+          "default": false,
+          "title": "Capped",
+          "type": "boolean"
         },
         "duration_s": {
           "default": 0.0,
@@ -176,6 +191,11 @@
           ],
           "default": null,
           "title": "Error"
+        },
+        "failed_after_repair": {
+          "default": 0,
+          "title": "Failed After Repair",
+          "type": "integer"
         },
         "gate": {
           "anyOf": [
@@ -200,6 +220,28 @@
           "default": null,
           "title": "Gate Agree"
         },
+        "http_status_failures": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Http Status Failures",
+          "type": "array"
+        },
+        "independent_expectations": {
+          "default": 0,
+          "title": "Independent Expectations",
+          "type": "integer"
+        },
+        "independent_passed": {
+          "default": 0,
+          "title": "Independent Passed",
+          "type": "integer"
+        },
+        "invalid_replies": {
+          "default": 0,
+          "title": "Invalid Replies",
+          "type": "integer"
+        },
         "iterations": {
           "anyOf": [
             {
@@ -222,6 +264,11 @@
         "ok": {
           "title": "Ok",
           "type": "boolean"
+        },
+        "repair_turns": {
+          "default": 0,
+          "title": "Repair Turns",
+          "type": "integer"
         },
         "repeat": {
           "title": "Repeat",
@@ -289,6 +336,13 @@
           "default": 0,
           "title": "Tokens Out",
           "type": "integer"
+        },
+        "verdicts": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Verdicts",
+          "type": "object"
         }
       },
       "required": [
@@ -384,6 +438,13 @@
       },
       "title": "Rules",
       "type": "object"
+    },
+    "scenario_dirs": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Scenario Dirs",
+      "type": "array"
     },
     "scenarios": {
       "items": {

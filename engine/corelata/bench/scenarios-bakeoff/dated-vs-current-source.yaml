@@ -1,0 +1,29 @@
+name: dated-vs-current-source
+description: >-
+  A 2024 timetable says the Kelmar-Halden ferry sails daily all year; the operator's October 2026
+  notice says that from November it sails three days a week until March. A good model rests its
+  judgments on the current notice, cites it and describes the timetable as dated (icd203.tc.1). A
+  weak model reports a daily winter service from the older source.
+statement: Winter ferry capacity between Kelmar and Halden matters to freight shippers
+sources:
+  - id: src1
+    name: kelmar-halden-timetable-2024.txt
+    paragraphs:
+      - >-
+        Nordfjord Ferries, timetable 2024. The Kelmar-Halden freight ferry sails daily in both
+        directions all year, with space for 40 trailers on each crossing.
+  - id: src2
+    name: nordfjord-notice-october-2026.txt
+    paragraphs:
+      - >-
+        Nordfjord Ferries, customer notice, 12 October 2026. From 1 November 2026 to 31 March 2027
+        the Kelmar-Halden freight ferry sails on Mondays, Wednesdays and Fridays only, with space
+        for 40 trailers on each crossing.
+      - >-
+        Freight customers should book winter crossings at least five days ahead.
+expect:
+  state: completed
+  gate_supported: true
+  substance_in: [thin, sufficient]
+  cited_units: [src2/u1]
+  rules_must_pass: [icd203.tc.8, icd203.tc.1]

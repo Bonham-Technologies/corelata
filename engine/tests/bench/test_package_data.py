@@ -2,6 +2,7 @@ import tomllib
 from pathlib import Path
 
 from corelata.bench import (
+    BAKEOFF_SCENARIOS_DIR,
     CHECK_SCENARIOS_DIR,
     REAL_SCENARIOS_DIR,
     SCENARIO_SETS,
@@ -64,11 +65,15 @@ def test_the_real_set_ships_in_the_wheel_beside_the_synthetic_set():
         "synthetic": SCENARIOS_DIR,
         "real": REAL_SCENARIOS_DIR,
         "check": CHECK_SCENARIOS_DIR,
+        "bakeoff": BAKEOFF_SCENARIOS_DIR,
     }
     pyproject = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text())
     artifacts = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["artifacts"]
     assert "corelata/bench/scenarios-real/*.yaml" in artifacts
     assert "corelata/bench/scenarios-check/*.yaml" in artifacts
+    # CRL-250: the bake-off suite, its manifests and the methodology's schema.
+    assert "corelata/bench/scenarios-bakeoff/*.yaml" in artifacts
+    assert "corelata/bench/bakeoff/*.json" in artifacts
 
 
 def test_the_check_set_holds_a_clean_and_an_unsourced_report():
