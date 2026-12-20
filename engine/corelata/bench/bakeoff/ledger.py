@@ -75,7 +75,11 @@ def _cost(score: JobScore, c: "Candidate") -> tuple[str, str, str, str]:
     elif score.errored:
         why = f"{_runs(score.errored)} raised before their calls were recorded"
     elif score.calls_without_usage:
-        why = f"{_count(score.calls_without_usage, 'call')} returned no token usage"
+        n = score.calls_without_usage
+        why = (
+            f"{_count(n, 'answered call')} {'has' if n == 1 else 'have'} no token count (no "
+            "usage in the reply, or a reply cut at the output limit)"
+        )
     elif not score.reports:
         why = "no report finished"
     else:

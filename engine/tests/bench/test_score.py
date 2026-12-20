@@ -328,6 +328,17 @@ def _call(attempt: int, *, ok: bool = False, error: str | None = None) -> LLMCal
     )
 
 
+def test_a_reply_cut_or_empty_was_answered_with_no_usage():
+    """A reply the backend raised on after the server sent it is billed: it counts as answered
+    and as a call without usage, so the bake-off leaves the cost blank rather than short."""
+    from corelata.bench.score import _answered
+
+    assert _answered(_call(1, error="candidate: output truncated (finish_reason=length)"))
+    assert _answered(_call(1, error="candidate: chat completion has no text content"))
+    assert not _answered(_call(1, error="candidate: HTTP 402: output truncated"))
+    assert not _answered(_call(1, error="other: output truncated (finish_reason=length)"))
+
+
 def test_structured_output_counts_rejections_repairs_and_failures_per_call():
     bad = "invalid output: missing field"
     calls = [
@@ -365,3 +376,40 @@ def test_a_moderation_403_counts_only_when_nothing_was_answered():
 async def test_a_run_without_a_completed_audit_has_no_verdicts(make_config):
     _scenario, record = await _record("gate-rejected", make_config)
     assert auditor_verdicts(record) == {}
+
+
+async def test_an_engine_trap_misses_only_when_the_delivered_report_keeps_it(make_config):
+    """CRL-250: a `rules_must_fail` rule the engine checks is a trap. A model that never springs
+    it or fixes it meets the expectation; one whose delivered report keeps the engine's failure,
+    or that delivers nothing, misses it."""
+    from corelata.bench.score import independent_misses
+    from corelata.schema import Finding, Verdict
+
+    scenario, record = await _record("badterm-fixed-one-loop", make_config)
+    trap = scenario.model_copy(
+        update={
+            "expect": scenario.expect.model_copy(
+                update={"failing_rules": {}, "rules_must_fail": ["icd203.tc.8"]}
+            )
+        }
+    )
+    assert record.iterations == 1
+
+    def engine_failure(iteration: int) -> Finding:
+        return Finding(
+            rule_id="icd203.tc.8",
+            verdict=Verdict.FAIL,
+            evidence="engine check: quote not found in src1/u1 (c1)",
+            severity="blocking",
+            route_to="writer",
+            iteration=iteration,
+        )
+
+    def misses(findings: list[Finding], **update) -> set[str]:
+        changed = record.model_copy(update={"findings": findings, **update})
+        return independent_misses(trap, changed, [])
+
+    assert misses([]) == set()  # the trap never fired
+    assert misses([engine_failure(0)]) == set()  # it fired and the revision fixed it
+    assert misses([engine_failure(1)]) == {"engine icd203.tc.8"}  # delivered with it open
+    assert misses([], report=None) == {"engine icd203.tc.8"}  # nothing delivered

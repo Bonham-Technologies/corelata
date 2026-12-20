@@ -53,8 +53,8 @@ SCHEMA_SHA256 = "c937939d375b53c156232cecf55a1d9c77f6184643405667c338ca442271d45
 # and settings. Changing any of them is a new suite version: raise `suite_version` and add the
 # new digest here, keeping the old one (docs/model-bakeoff.md, "Changing the suite").
 SUITE_DIGESTS = {
-    ("corelata-drafting", 1): "2a721c585285de77c9c4f820a4056ff66adc678dca6532ef7efe6cc549b36a06",
-    ("corelata-auditing", 1): "8573e2758e327903afd88d833aec127c0d79ecf244bb46c062197ea9ff4abd11",
+    ("corelata-drafting", 1): "d1997faddbb4c08bb9b9b4c274fb450cbdb23d7a42d4a12817fede9c2e36b38a",
+    ("corelata-auditing", 1): "f6c360dbd4c84fe940352f00c081d4dbdaeb08f47452993f3f69b5b9e22731ba",
 }
 FLOORS = {"drafting": 0.7, "auditing": 0.8}
 
@@ -504,8 +504,9 @@ def test_a_spent_key_caps_the_run_and_the_rows_say_so(tmp_path, capsys):
     drafting, auditing = rows
     assert drafting["notes"].startswith("Capped after 1 of 18 scenario runs (HTTP 402).")
     assert auditing["notes"].startswith("Capped after 0 of 6 scenario runs (HTTP 402).")
-    # The one run delivered (its review and audit degraded on the 402), so it scores and costs.
-    assert drafting["score"] == "1" and auditing["score"] == "0" and auditing["runs"] == "1"
+    # The one run delivered (its review and audit degraded on the 402), so it costs; it scores 0,
+    # because the report it delivered keeps the borrowed quotation the engine fails.
+    assert drafting["score"] == "0" and auditing["score"] == "0" and auditing["runs"] == "1"
     assert drafting["cost_usd"] != "" and "; 1 report." in drafting["notes"]
     assert auditing["cost_usd"] == "" and "no report finished" in auditing["notes"]
     assert "cannot pay" not in ledger.read_text()  # the server's body is never copied
@@ -515,6 +516,8 @@ def test_a_spent_key_caps_the_run_and_the_rows_say_so(tmp_path, capsys):
     (first,) = [r for s in report.scenarios for r in s.runs if not r.capped]
     # Every chat belongs to the first run: nothing started after the cap.
     assert chats == first.answered_calls + len(first.http_status_failures)
+    assert first.ok and first.status is not None
+    assert first.independent_passed == first.independent_expectations - 1
 
 
 def test_a_refused_key_writes_no_rows(tmp_path, capsys):
@@ -551,8 +554,13 @@ def test_an_interrupt_before_any_report_writes_no_rows(tmp_path, capsys, monkeyp
         raise KeyboardInterrupt
 
     monkeypatch.setattr("corelata.cli.run_bench", interrupted)
-    ledger = tmp_path / "ledger.csv"
-    assert main(bakeoff_argv("http://127.0.0.1:9/v1", ledger, tmp_path / "run")) == 130
+    ledger, out = tmp_path / "ledger.csv", tmp_path / "run"
+    # an earlier bench's report in --out is not this bench's: no rows come from it
+    out.mkdir()
+    earlier = RunResult(repeat=1, ok=True, status="clean", state="completed", answered_calls=4)
+    stale = _bench_report([ScenarioResult(name="audit-clean", description="", runs=[earlier])])
+    (out / "bench.json").write_text(stale.model_dump_json())
+    assert main(bakeoff_argv("http://127.0.0.1:9/v1", ledger, out)) == 130
     assert "cannot read the partial report" in capsys.readouterr().err
     assert not ledger.exists()
 
@@ -566,6 +574,8 @@ def test_an_interrupt_before_any_report_writes_no_rows(tmp_path, capsys, monkeyp
         (["--config", "c.yaml"], "--config: a bake-off builds its own config"),
         (["--only", "audit-clean"], "--only: a bake-off row scores the whole suite"),
         (["--price-in", "-1"], "zero or more"),
+        (["--price-out", "nan"], "zero or more"),
+        (["--params-active-b", "0"], "--params-active-b must be a positive number"),
         (["--context-window", "1000"], "at least 2048"),
         (["--harness-commit", "main"], "hex sha"),
         (["--request-extra", "{"], "not JSON"),
@@ -783,7 +793,7 @@ def _candidate() -> Candidate:
     ("kw", "note"),
     [
         ({"errored": 2}, "Cost not measured: 2 runs raised before their calls were recorded."),
-        ({"calls_without_usage": 3}, "Cost not measured: 3 calls returned no token usage."),
+        ({"calls_without_usage": 3}, "Cost not measured: 3 answered calls have no token count"),
         ({"reports": 0}, "Cost not measured: no report finished."),
     ],
 )

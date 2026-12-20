@@ -74,7 +74,8 @@ class RunResult(BaseModel):
     http_status_failures: list[int] = Field(default_factory=list)
     # the expectations that do not rest on the model's audit of its own drafts: the end state,
     # the gate, report_excludes, cited, hidden and suspect units, unmatched values, conflicting
-    # sources, and rules_must_fail rules the engine itself fails; and how many held
+    # sources, and no engine failure of a rules_must_fail rule (a trap) left open on the
+    # delivered report; and how many held
     independent_expectations: int = 0
     independent_passed: int = 0
     # a check run's last completed audit: rule id -> the auditor's own verdict, `engine_check`

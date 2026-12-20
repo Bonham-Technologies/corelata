@@ -926,6 +926,9 @@ def _bench(args: argparse.Namespace) -> int:
     try:
         if args.out is not None:
             args.out.mkdir(parents=True, exist_ok=True)
+        if candidate is not None:  # CRL-250: a Ctrl-C before the bench writes its first report
+            # must not rebuild rows from an earlier bench's report left in --out
+            (args.out / "bench.json").unlink(missing_ok=True)
     except OSError as e:
         return _usage(f"--out {args.out}: {e}")
     try:

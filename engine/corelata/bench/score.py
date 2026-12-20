@@ -24,6 +24,9 @@ from corelata.stages.audit import ENGINE_CHECK, ENGINE_RULES
 
 # CRL-250: what `AgentRunner.run` writes on a call whose reply it rejected
 INVALID_OUTPUT = "invalid output"
+# what the backend says of a reply the server sent, and bills, but that it raised on before
+# reading its usage (`llm.openai_compat`): after `<backend>: `
+_UNMETERED = ("output truncated", "chat completion has no text content")
 # a check run's verdict on a rule the auditor did not fail and the engine did
 ENGINE_VERDICT = "engine_check"
 # words of a 403 body that refuses one request's content rather than the key (OpenRouter's
@@ -155,7 +158,14 @@ def stage_seconds(record: RunRecord) -> dict[str, float]:
 
 
 def _answered(call: LLMCallRecord) -> bool:
-    return call.ok or (call.error or "").startswith(INVALID_OUTPUT)
+    """The server answered the call, whether or not its reply was usable: a reply cut at the
+    output limit or with no text was answered (and billed) with no usage recorded."""
+    error = call.error or ""
+    return (
+        call.ok
+        or error.startswith(INVALID_OUTPUT)
+        or any(error.startswith(f"{call.backend}: {what}") for what in _UNMETERED)
+    )
 
 
 def structured_output(calls: list[LLMCallRecord]) -> tuple[int, int, int]:
@@ -193,8 +203,9 @@ def http_status_failures(calls: list[LLMCallRecord]) -> list[int]:
 def independent_expectations(scenario: Scenario) -> list[str]:
     """CRL-250: the scenario's expectations that hold or fail whatever the model says when it
     audits its own drafts: the end state, the gate, the report's words, citations, figures and
-    source summary, the units ingest marks, and each `rules_must_fail` rule the engine fails on
-    its own checks (`engine <rule>`)."""
+    source summary, the units ingest marks, and each `rules_must_fail` rule the engine checks
+    itself (`engine <rule>`): a trap the scenario sets, met when the delivered report does not
+    leave the engine's failure of it open, whether the trap never fired or a revision fixed it."""
     e = scenario.expect
     named = ["state", *(["gate"] if e.expects_gate() else [])]
     named += [field for field in _INDEPENDENT_FIELDS if getattr(e, field) is not None]
@@ -203,18 +214,24 @@ def independent_expectations(scenario: Scenario) -> list[str]:
 
 def independent_misses(scenario: Scenario, record: RunRecord, mismatches: list[str]) -> set[str]:
     """The independent expectations the record misses: those `compare` found a mismatch for, and
-    each engine rule no finding failed with the engine's evidence."""
+    each engine rule whose engine failure the delivered report leaves open (or no report). A good
+    model may never spring a scenario's trap (borrowed-quotation: it quotes the notice from the
+    start), so whether the engine ever failed the rule says nothing of the model; a weak one
+    keeps the trap's flaw to the end."""
     missed = {
         _INDEPENDENT_LABELS[label]
         for label in (m.split(":", 1)[0] for m in mismatches)
         if label in _INDEPENDENT_LABELS
     }
     for rule in scenario.expect.rules_must_fail:
-        engine_failed = any(
-            f.rule_id == rule and f.verdict is Verdict.FAIL and ENGINE_CHECK in f.evidence
+        left_open = any(
+            f.rule_id == rule
+            and f.iteration == record.iterations
+            and f.verdict is Verdict.FAIL
+            and ENGINE_CHECK in f.evidence
             for f in record.findings
         )
-        if rule in ENGINE_RULES and not engine_failed:
+        if rule in ENGINE_RULES and (record.report is None or left_open):
             missed.add(f"engine {rule}")
     return missed
 

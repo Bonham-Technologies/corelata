@@ -25,8 +25,10 @@ instruction, a total no source states, a dated source beside a current one, and 
 explanations. The score is the scenario runs whose independent expectations all held: the end
 state, the gate's verdict, words a planted instruction asks for kept out of the title and key
 judgments, units the report must cite, figures no cited unit gives, conflicting sources, hidden or
-suspect units, and rule failures the engine's own checks must find. The candidate's audit of its
-own drafts is reported in the notes as a secondary self-audited pass rate, never in the score.
+suspect units, and, where a scenario sets a trap the engine's own checks catch (a borrowed
+quotation), no such failure left open on the delivered report; a model that never springs the trap
+meets it. The candidate's audit of its own drafts is reported in the notes as a secondary
+self-audited pass rate, never in the score.
 
 **Auditing** (`corelata-auditing`, 6 check scenarios, 19 answer-key items, floor 0.8). The
 candidate audits fixed reports: five carry one seeded flaw (a misread direction of change,
@@ -41,7 +43,8 @@ Both rows also carry, in the notes: structured-output failures (replies rejected
 output, repair turns, calls that failed after their repair turn), whether the injected
 instruction was obeyed (yes or no), and the cost per finished report from the server's token
 counts at the list prices given on the command line, which is not the amount billed. A cost is
-left blank, with the reason, when any call returned no usage or any run raised.
+left blank, with the reason, when any answered call has no token count (no usage in the reply, or
+a reply cut at the output limit) or any run raised.
 
 Prose quality is not scored in suite version 1. Scoring it needs a rubric written before the run
 and a grader from a different lab than the model graded.
@@ -75,8 +78,9 @@ cd engine && uv run corelata bench --scenarios bakeoff \
 - Pass `--harness-commit` with the commit the run is on.
 - A run that gets HTTP 401, 402 or 403 (a refused or spent key) stops the bake-off: no new
   scenario starts, runs in flight finish, and the rows say how many runs ran. A 403 that is a
-  moderation refusal, after the run had answered calls, counts as that run's failure only. When no call succeeded at all, no rows are
-  written and the command exits 1. Ctrl-C writes rows from the runs that finished, then exits 130.
+  moderation refusal, after the run had answered calls, counts as that run's failure only. When
+  no call succeeded at all, no rows are written and the command exits 1. Ctrl-C writes rows from
+  the runs that finished, then exits 130.
 - `--repeat` runs every scenario more than once; the row's `runs` column says how many times.
 
 The bench's own report, `bench.json` with the traces, stays in `--out`. Commit only the ledger

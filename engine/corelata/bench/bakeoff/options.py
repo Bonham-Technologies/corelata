@@ -4,6 +4,7 @@ them and the suite's fixed settings; and the HTTP cap that stops a run."""
 
 import argparse
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -130,8 +131,12 @@ def read_candidate(
     missing = [_flag(d) for d in _REQUIRED if getattr(args, d, None) is None]
     if missing:
         raise UsageError(f"a bake-off needs {', '.join(missing)}")
-    if args.price_in < 0 or args.price_out < 0:
+    if not all(math.isfinite(p) and p >= 0 for p in (args.price_in, args.price_out)):
         raise UsageError("--price-in and --price-out are prices: zero or more")
+    for name in ("params_total_b", "params_active_b", "serve_memory_gb"):
+        value = getattr(args, name, None)
+        if value is not None and not (math.isfinite(value) and value > 0):
+            raise UsageError(f"{_flag(name)} must be a positive number")
     if args.context_window is not None and args.context_window < 2048:
         raise UsageError("--context-window must be at least 2048")
     if args.harness_commit is not None and not _SHA.match(args.harness_commit):
