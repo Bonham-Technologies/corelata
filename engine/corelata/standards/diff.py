@@ -98,11 +98,12 @@ def _changes(a: BaseModel, b: BaseModel) -> list[FieldChange]:
 
 
 def _settings(pack: ResolvedPack) -> dict[str, Any]:
-    """The profile's settings, at their defaults too: the review rules (CRL-139) and the figure
-    check (CRL-212)."""
+    """The profile's settings, at their defaults too: the review rules (CRL-139), the figure
+    check (CRL-212) and the source overlap check (CRL-277)."""
     return {
         "review": pack.review.model_dump(mode="json"),
         "figure_check": pack.figure_check.value,
+        "overlap_check": pack.overlap_check.value,
     }
 
 

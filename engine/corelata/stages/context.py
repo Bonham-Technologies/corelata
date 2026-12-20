@@ -10,6 +10,7 @@ from corelata.ingest.base import HINT_KEYS
 from corelata.ingest.injection import suspect_flag
 from corelata.ingest.units import UnitIndex
 from corelata.llm.agent import AgentRunner
+from corelata.overlap import OVERLAP_RULE, OverlapFinding, overlap_problems, unenforced_line
 from corelata.quotes import QuoteCheck
 from corelata.schema import (
     ClaimVerification,
@@ -23,8 +24,9 @@ from corelata.schema import (
     SourceUnit,
     reliability_tier,
 )
+from corelata.schema.overlap import SourceOverlap
 from corelata.schema.ranking import RankedUnit
-from corelata.standards.schema import FigureCheckMode, ResolvedPack
+from corelata.standards.schema import FigureCheckMode, OverlapCheckMode, ResolvedPack
 
 if TYPE_CHECKING:  # stages.rank needs this module's estimate_tokens
     from corelata.stages.rank import Ranking
@@ -118,6 +120,10 @@ class StageContext:
     # draft's writer ever having read those summaries; coverage's `why` and the quote check
     # (CRL-264) go by this. None until a writer answers, as on every check run.
     writer_digested: set[str] | None = None
+    # CRL-277: which of the run's sources repeat each other's passages (`corelata.overlap`); None
+    # for a run with one source and for a check run, which gets no overlap finding. A check of an
+    # edited report (CRL-168) takes the delivered run's, as recorded there.
+    overlap: SourceOverlap | None = None
 
     def source(self, source_id: str) -> Source:
         return next(s for s in self.sources if s.id == source_id)
@@ -196,6 +202,40 @@ class StageContext:
         if self.pack.figure_check is not FigureCheckMode.FAIL:
             return {}
         return figure_problems(self.figure_checks(draft))
+
+    def overlap_payload(self) -> dict[str, Any]:
+        """The gate's, writer's and auditor's `source_overlap` (CRL-277): the overlap groups,
+        each with its overlapping pairs; absent when no sources overlap, so that payload is
+        unchanged."""
+        if self.overlap is None or not self.overlap.groups:
+            return {}
+        return {"source_overlap": self.overlap.payload()}
+
+    def overlap_problems(self, draft: ReportBody) -> OverlapFinding | None:
+        """The engine's `icd206.src.1` problems for key judgments at high confidence resting on
+        one overlap group (CRL-277): none under the profile's `overlap_check: off`, on a pack
+        without the rule, and when the draft has none."""
+        mode = self.pack.overlap_check
+        if self.overlap is None or mode is OverlapCheckMode.OFF:
+            return None
+        if OVERLAP_RULE not in self.pack.rule_ids():
+            return None
+        found = overlap_problems(self.overlap, draft)
+        if not found.problems:
+            return None
+        return OverlapFinding(found, minor=mode is OverlapCheckMode.WARN)
+
+    def overlap_unenforced(self, draft: ReportBody) -> list[str]:
+        """The degradation line for the delivered draft when the profile says `overlap_check:
+        fail` and the pack has no `icd206.src.1` to fail (CRL-277): it names the key judgments
+        the check would have failed; none when there are none."""
+        mode = self.pack.overlap_check
+        if self.overlap is None or mode is not OverlapCheckMode.FAIL:
+            return []
+        if OVERLAP_RULE in self.pack.rule_ids():
+            return []
+        found = overlap_problems(self.overlap, draft)
+        return [unenforced_line(found)] if found.problems else []
 
     def check_refs(self, refs: list[str]) -> list[str]:
         """Validation errors for refs that are not in the index (used by every validator),

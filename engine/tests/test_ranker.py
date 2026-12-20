@@ -83,17 +83,20 @@ PIPELINE = {"digest_threshold_tokens": 500, "gate_unit_budget_tokens": 500}
 # nothing else. Re-pinned for CRL-232, whose writer version (10 -> 11) adds one bullet to the
 # writer's prompt and a required `derived` boolean to its schema's claim, and whose synthetic
 # writer answers it, so every claim in a payload, a reply and the trace carries `"derived": false`
-# and the trace's writer prompt version is 11; config_hash and nothing else changes.
+# and the trace's writer prompt version is 11; config_hash and nothing else changes. Re-pinned
+# for CRL-277: every request is unchanged (the gate 3, writer 12 and auditor 8 prompts read as
+# before when no sources overlap), and the trace differs only in those three prompt versions and
+# the `overlap` stage of a run with two sources; with both set aside it hashes to the pin before.
 PINNED = {
     "off": (
         "ae2aeddabb9d6d24",
         "7d549976f24c7dd80dea5d5fb7e91431679f5e2e92679c71bfa0b54136b1ddce",
-        "8d3ff36be6e27aa0206d25dd22fec128ab8460e1b59b138f00cdd76e2f16dd82",
+        "00786d3ad76fa17745f3098c8bac154c67f54324b7d0b8cf3c56923b30954189",
     ),
     "required": (
         "2bbc4479e681a7c5",
         "e7a742253c5cb99874c2011786d7c328cfc177270b6544af792267904e73edbe",
-        "f8df6e6c3a66cb54939b3dfa86af2fa2d79173542b212d7cdb72c269edfa597f",
+        "45a1f8af64dda8a02cac11d5f5162469341a77919921b1ccf6fe3f62ca3bccac",
     ),
 }
 
@@ -274,7 +277,7 @@ async def test_the_trace_records_the_ranker_and_each_chosen_unit():
     `ranking` with the gate's and the writer's units, each with its score and rank."""
     record, _ = await _run(ranked_config())
     stages = [s.stage for s in record.stages]
-    assert stages[:3] == ["ingesting", "ranking", "gating"]
+    assert stages[:4] == ["ingesting", "ranking", "overlap", "gating"]  # CRL-277: two sources
     ranking = record.stages[1]
     assert ranking.ok and ranking.error is None
     assert ranking.output == {

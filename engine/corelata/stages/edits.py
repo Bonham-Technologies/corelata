@@ -56,6 +56,7 @@ from dataclasses import dataclass, field
 from corelata.assumptions import Problems
 from corelata.checks import engine_check_problems
 from corelata.ingest.units import model_view
+from corelata.overlap import OVERLAP_RULE
 from corelata.render.outline import (
     APPENDIX_TITLE,
     DEGRADATION_TITLE,
@@ -84,6 +85,7 @@ from corelata.schema import (
     Source,
     Verdict,
 )
+from corelata.schema.overlap import SourceOverlap
 from corelata.schema.report import Paragraph
 from corelata.stages.audit import ENGINE_CHECK, ENGINE_RULES
 from corelata.stages.structure import norm, split_sentences
@@ -124,12 +126,14 @@ _TRAILING_REFS = re.compile(r"^(.*[.!?\"'”’)\]])(\d+(?:,\d+)*)$")
 @dataclass(frozen=True)
 class DeliveredRun:
     """The run whose report the analyst edited, as the check reads it: its delivered report,
-    its last audit's findings and its review marks (in the order they were made)."""
+    its last audit's findings, its review marks (in the order they were made) and its source
+    overlap (CRL-277, `schema.overlap.overlap_of`; None when it recorded none)."""
 
     run_id: str
     report: Report
     findings: list[Finding] = field(default_factory=list)
     review_marks: list[ReviewMark] = field(default_factory=list)
+    overlap: SourceOverlap | None = None
 
 
 @dataclass(frozen=True)
@@ -866,6 +870,10 @@ CARRIED_CHECK_ONLY = (
     "carried from the delivered report's audit, which failed it only on the rule's engine check; "
     "the engine checks the edited report again"
 )
+CARRIED_OVERLAP_ONLY = (
+    "carried from the delivered report's audit, which failed it only on the engine's source "
+    "overlap check; the engine checks the edited report again"
+)
 
 
 def _only_the_checks(finding: Finding, checked: tuple[Problems, str] | None) -> bool:
@@ -892,7 +900,10 @@ def merge_findings(
     rule reads not applicable. Nor does one only a pack's engine check made (CRL-217): the engine
     checks the edited report again and fails the rule if the problem is still there. On a rule the
     engine fails itself (`ENGINE_RULES`) that is a failure whose evidence is exactly the check's
-    problems on the delivered report (`delivered_body`); one naming the engine's own stands."""
+    problems on the delivered report (`delivered_body`); one naming the engine's own stands. Nor
+    does the engine's source overlap failure (CRL-277), whose severity under `overlap_check:
+    warn` is minor, not the rule's: the engine checks the edited report again against the
+    delivered run's overlap, at the severity the profile gives it."""
     pack_checks = engine_check_problems(pack, delivered_body) if delivered_body is not None else {}
     fresh = {f.rule_id: f for f in audited or []}
     old = {f.rule_id: f for f in delivered}
@@ -915,7 +926,13 @@ def merge_findings(
             and p.evidence.startswith(ENGINE_CHECK)
             and (rule.id not in ENGINE_RULES or _only_the_checks(p, pack_checks.get(rule.id)))
         )
-        stale = stale or check_only
+        overlap_only = (  # CRL-277: a failure the source overlap check alone made
+            p is not None
+            and rule.id == OVERLAP_RULE
+            and p.verdict is Verdict.FAIL
+            and p.evidence.startswith(ENGINE_CHECK)
+        )
+        stale = stale or check_only or overlap_only
         if d is not None and d.verdict is Verdict.FAIL:
             out.append(d)
         elif p is not None and p.verdict is Verdict.FAIL and not stale:
@@ -929,6 +946,8 @@ def merge_findings(
                         "verdict": Verdict.NOT_APPLICABLE,
                         "evidence": CARRIED_CHECK_ONLY
                         if check_only
+                        else CARRIED_OVERLAP_ONLY
+                        if overlap_only
                         else CARRIED_ONLY_REMOVED.format(ids=", ".join(p.claim_ids)),
                         "claim_ids": [],
                         "cited_units": [],

@@ -34,6 +34,7 @@ from corelata.schema import (
     Source,
     StageResult,
 )
+from corelata.schema.overlap import OVERLAP_STAGE, SourceOverlap
 from corelata.service import (
     TASK_DISCOVER,
     TASK_RUN,
@@ -232,19 +233,22 @@ async def _begin(svc: WorkerServices, run_id: uuid.UUID) -> _Inputs | None:
 
 async def _delivered_run(s: AsyncSession, run: Run) -> DeliveredRun | None:
     """The run whose delivered report a check of an edited report checks (CRL-168): its report,
-    its last audit's findings and its review marks, read in the claim's transaction; None for
-    every other run, and when that run has no report (the service refuses one without)."""
+    its last audit's findings, its review marks and its source overlap (CRL-277), read in the
+    claim's transaction; None for every other run, and when that run has no report (the service
+    refuses one without)."""
     if run.derived_from_run_id is None:
         return None
     delivered = await runs.get_run(s, run.derived_from_run_id)
     if not delivered.report:
         return None
     findings = await runs.load_findings(s, delivered.id)
+    overlap = await runs.last_stage_output(s, delivered.id, OVERLAP_STAGE)
     return DeliveredRun(
         run_id=str(delivered.id),
         report=Report.model_validate(delivered.report),
         findings=[f for f in findings if f.iteration == delivered.iteration],
         review_marks=await runs.load_review_marks(s, delivered.id),
+        overlap=None if overlap is None else SourceOverlap.model_validate(overlap),
     )
 
 

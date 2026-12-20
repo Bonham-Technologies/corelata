@@ -10,7 +10,7 @@ import psycopg
 import pytest
 from docx import Document
 from procrastinate.exceptions import ConnectorException
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
 from corelata import service
 from corelata.config import CorelataConfig
@@ -22,7 +22,7 @@ from corelata.service import QueueUnavailableError
 from corelata.standards.loader import PackError, load_pack, pack_hash
 from corelata.storage import LocalStorage
 from corelata.store import runs
-from corelata.store.models import Discovery, ReviewEvent, utcnow
+from corelata.store.models import Discovery, Project, ReviewEvent, utcnow
 from corelata.testing.queue import RecordingQueue
 from corelata.worker.app import ProcrastinateQueue
 from tests.conftest import db_now, on_db_clock, skew_clock
@@ -1052,14 +1052,47 @@ async def test_a_project_keeps_its_groups_and_each_id_leads_to_them(svc):
     for key in ("project_id", "run_id", "discovery_id"):
         assert await service.access_of(svc.db, **{key: uuid.uuid4()}) is None
     # set by name, the operator's way; an empty list opens the project again
-    assert await service.set_project_groups(svc.db, "open", ["blue "], ",") == ["blue"]
-    assert await service.set_project_groups(svc.db, "open", None, ",") == ["blue"]
-    assert await service.set_project_groups(svc.db, "open", [], ",") == []
+    # and say what they were before and after (CRL-290)
+    changed = service.ProjectGroups
+    assert await service.set_project_groups(svc.db, "open", ["blue "], ",") == changed(
+        open_.id, [], ["blue"]
+    )
+    assert await service.set_project_groups(svc.db, "open", None, ",") == changed(
+        open_.id, ["blue"], ["blue"]
+    )
+    assert await service.set_project_groups(svc.db, "open", [], ",") == changed(
+        open_.id, ["blue"], []
+    )
     assert await service.access_of(svc.db, project_id=open_.id) == (open_.id, None)
     with pytest.raises(service.InvalidRequestError, match="contains the delimiter"):
         service.clean_project_groups(["a,b"], ",")
     with pytest.raises(runs.NotFoundError, match="project 'nope' not found"):
         await service.set_project_groups(svc.db, "nope", ["red"], ",")
+    with pytest.raises(runs.NotFoundError):  # an unknown project wins over a bad name
+        await service.set_project_groups(svc.db, "nope", ["a,b"], ",")
+    with pytest.raises(service.ProjectGroupsRefused, match="contains the delimiter") as refused:
+        await service.set_project_groups(svc.db, "red", ["ok", "a,b"], ",")
+    assert refused.value.project_id == red.id
+    assert await service.access_of(svc.db, project_id=red.id) == expected  # unchanged
+    async with svc.db.session() as s, s.begin():  # written by hand: not a list of names
+        await s.execute(update(Project).where(Project.id == red.id).values(groups="red"))
+    assert await service.set_project_groups(svc.db, "red", None, ",") == changed(red.id, None, None)
+    assert await service.set_project_groups(svc.db, "red", ["red"], ",") == changed(
+        red.id, None, ["red"]
+    )
+
+
+async def test_a_group_change_locks_the_projects_row(svc):
+    """CRL-290: a change reads the groups it replaces under the row's lock, so two changes at
+    once each record the value the other left, never the same `before`."""
+    await service.new_project(svc.db, "p")
+    async with svc.db.session() as s, s.begin():
+        await runs.find_project(s, "p", for_update=True)
+        change = asyncio.create_task(service.set_project_groups(svc.db, "p", ["red"], ","))
+        await asyncio.sleep(0.3)
+        assert not change.done()  # waiting for the lock
+        await s.execute(update(Project).where(Project.name == "p").values(groups=["blue"]))
+    assert (await change).before == ["blue"]
 
 
 async def test_a_source_of_another_project_answers_as_an_unknown_one_when_asked_to(svc):

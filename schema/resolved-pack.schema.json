@@ -273,6 +273,16 @@
       "title": "MaxSentenceWords",
       "type": "object"
     },
+    "OverlapCheckMode": {
+      "description": "CRL-277: what the engine does with a key judgment at high confidence whose claims cite\nonly sources that repeat each other's passages (`corelata.overlap`). `warn` (the default)\nfails the pack's corroboration rule, icd206.src.1, at minor: the Audit tab shows it and the\ndraft is not sent back. `fail` fails the rule at its own severity, which sends the draft back\nto the writer; `off` makes no finding. The overlap is recorded, and the models told of it,\nwhatever the setting.",
+      "enum": [
+        "off",
+        "warn",
+        "fail"
+      ],
+      "title": "OverlapCheckMode",
+      "type": "string"
+    },
     "PatternCheck": {
       "additionalProperties": false,
       "description": "A sentence in the scope may not match `pattern`, a bounded, linear-time regular\nexpression (`corelata.standards.patterns`).",
@@ -698,6 +708,9 @@
     "name": {
       "title": "Name",
       "type": "string"
+    },
+    "overlap_check": {
+      "$ref": "#/$defs/OverlapCheckMode"
     },
     "profile": {
       "anyOf": [

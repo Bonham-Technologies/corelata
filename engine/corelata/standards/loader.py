@@ -19,6 +19,7 @@ from corelata.standards.schema import (
     SOURCE_SUMMARY,
     FigureCheckMode,
     Lexicon,
+    OverlapCheckMode,
     PackMeta,
     Profile,
     ProfileFormat,
@@ -244,6 +245,7 @@ def resolve(chain: list[RawPack], profile: Profile | None) -> ResolvedPack:
     fmt = ProfileFormat()
     review = ProfileReview()
     figure_check = FigureCheckMode.FLAG
+    overlap_check = OverlapCheckMode.WARN
     if profile is not None:
         for rid in profile.rules.disable:
             if rid not in rules:
@@ -312,6 +314,7 @@ def resolve(chain: list[RawPack], profile: Profile | None) -> ResolvedPack:
         fmt = profile.format
         review = profile.review
         figure_check = profile.figure_check
+        overlap_check = profile.overlap_check
     return ResolvedPack(
         name=leaf.meta.name,
         version=leaf.meta.version,
@@ -323,6 +326,7 @@ def resolve(chain: list[RawPack], profile: Profile | None) -> ResolvedPack:
         format=fmt,
         review=review,
         figure_check=figure_check,
+        overlap_check=overlap_check,
     )
 
 

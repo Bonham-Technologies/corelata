@@ -42,6 +42,8 @@ def test_shipped_scenarios_load_and_are_the_known_set():
         "max-iterations-zero",
         "mixed-wording-fixed-one-loop",
         "offlexicon-fixed-one-loop",
+        "overlap-copied-sources",
+        "overlap-distinct-sources",
         "prior-report-compared",
         "quotes-fabricated-fixed-one-loop",
         "quotes-faithful-clean",

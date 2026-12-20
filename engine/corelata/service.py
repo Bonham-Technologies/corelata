@@ -314,21 +314,49 @@ async def access_of(
         return await discoveries.access(s, discovery_id)
 
 
+class ProjectGroupsRefused(InvalidRequestError):
+    """A bad group name for a project that exists: the message says why, `project_id` names the
+    project for the access audit (CRL-290)."""
+
+    def __init__(self, message: str, project_id: uuid.UUID) -> None:
+        super().__init__(message)
+        self.project_id = project_id
+
+
+@dataclass(frozen=True)
+class ProjectGroups:
+    """`set_project_groups`' answer (CRL-290): the project and its groups before and after, each
+    None when the stored value is not a list of group names (only admins open it then)."""
+
+    project_id: uuid.UUID
+    before: list[str] | None
+    after: list[str] | None
+
+
+def _sorted_groups(value: Any) -> list[str] | None:
+    stored = stored_groups(value)
+    return None if stored is None else sorted(stored)
+
+
 async def set_project_groups(
     db: Database, name: str, values: list[str] | None, delimiter: str
-) -> list[str] | None:
+) -> ProjectGroups:
     """`corelata project-groups` (CRL-214): restrict the project named `name` to `values`, or
-    open it to everyone with None or an empty list; with `values` None the groups are only
-    read. Returns the project's groups after; None when the stored value is not a list of
-    group names, which only admins can then open (fails closed)."""
+    open it to everyone with an empty list; with `values` None the groups are only read, and
+    `after` is `before`. An unknown project is a NotFoundError whatever the values; a bad name
+    a ProjectGroupsRefused. A change locks the project's row, so `before` is the value it
+    replaced (CRL-290)."""
     async with db.session() as s, s.begin():
-        project = await runs.find_project(s, name)
-        if values is not None:
+        project = await runs.find_project(s, name, for_update=values is not None)
+        before = _sorted_groups(project.groups)
+        if values is None:
+            return ProjectGroups(project.id, before, before)
+        try:
             cleaned = clean_project_groups(values, delimiter)
-            await runs.set_project_groups(s, project.id, cleaned)
-            return cleaned
-        stored = stored_groups(project.groups)
-        return None if stored is None else sorted(stored)
+        except InvalidRequestError as e:
+            raise ProjectGroupsRefused(str(e), project.id) from None
+        await runs.set_project_groups(s, project.id, cleaned)
+        return ProjectGroups(project.id, before, cleaned)
 
 
 async def project_id_by_name(db: Database, name: str) -> uuid.UUID:

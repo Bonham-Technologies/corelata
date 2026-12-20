@@ -12,8 +12,10 @@ import { plural } from "../../lib/words";
 import { coverageText, UncitedPassages, UncitedSources } from "./SourceCoverage";
 
 /** What the Notes column says about a source: a Coglossa export's reliability tier (CRL-96),
- * whether it was summarised before drafting, and whether it was read from a scan (CRL-95) or from pictures (CRL-174). */
-function notes(s: SourceSummary): string {
+ * whether it was summarised before drafting, whether it was read from a scan (CRL-95) or from
+ * pictures (CRL-174), and which other sources repeat its passages (CRL-277). `names`: each
+ * source's name by id. */
+function notes(s: SourceSummary, names: Map<string, string>): string {
   const parts: string[] = [];
   if (s.reliability_tier) parts.push(`Coglossa reliability tier ${s.reliability_tier}`);
   if (s.digested) parts.push("summarised before drafting");
@@ -22,6 +24,11 @@ function notes(s: SourceSummary): string {
     ...(s.ocr_pictures > 0 ? [plural(s.ocr_pictures, "picture")] : []),
   ];
   if (ocr.length) parts.push(`text recovered by OCR (${ocr.join(", ")})`);
+  for (const o of s.overlaps ?? []) {
+    const name = names.get(o.source_id);
+    const other = name ? `${name} (${o.source_id})` : o.source_id;
+    parts.push(`shares ${plural(o.passages, "passage")} with ${other}`);
+  }
   return parts.join("; ");
 }
 
@@ -107,6 +114,7 @@ export function SourcesTab({ runId }: { runId: string }) {
   if (trace.error) return <ErrorMessage error={trace.error} />;
   const summary = trace.data!.summary;
   const entries = new Map((report.data?.sources ?? []).map((e) => [e.source_id, e]));
+  const names = new Map(summary.sources.map((s) => [s.id, s.name]));
   const basis = report.data?.metadata.marking;
   // CRL-213: absent for a check, a run that delivered no report, and runs before it
   const coverage = new Map((summary.coverage ?? []).map((c) => [c.source_id, c]));
@@ -162,7 +170,7 @@ export function SourcesTab({ runId }: { runId: string }) {
                 <td>{coverage.has(s.id) ? coverageText(coverage.get(s.id)!) : ""}</td>
               ) : null}
               <td>
-                {notes(s)}
+                {notes(s, names)}
                 {flags(s).map((flag) => (
                   <span key={flag} className="badge source-flag">
                     {flag}

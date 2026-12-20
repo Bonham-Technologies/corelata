@@ -1,8 +1,10 @@
 import json
 
+import pytest
+
 from corelata.standards.diff import FieldChange, PackDiff, diff_packs, format_diff
-from corelata.standards.loader import load_pack
-from corelata.standards.schema import ProfileReview
+from corelata.standards.loader import load_pack, pack_hash
+from corelata.standards.schema import ProfileReview, ResolvedPack
 from tests.standards.test_loader import LEXICON, RULE, TEMPLATE, write_pack
 
 RULE2 = {**RULE, "id": "test.r.2", "title": "Second rule", "severity": "minor"}
@@ -163,3 +165,28 @@ def test_a_profiles_figure_check_is_a_setting_change(tmp_path):
     assert [c.model_dump() for c in reviewed.settings] == [
         {"field": "review.require_key_judgments_checked", "before": False, "after": True}
     ]
+
+
+@pytest.mark.parametrize("mode", ["off", "fail"])
+def test_a_profiles_overlap_check_is_a_setting_change(tmp_path, mode):
+    """CRL-277: a profile that sets the source overlap check differs from the base, though the
+    setting is left out of the pack's dump (and hash) while `warn`."""
+    profiles = {
+        "strict": {"name": "strict", "extends": "base", "overlap_check": mode},
+        "same": {"name": "same", "extends": "base", "overlap_check": "warn"},
+    }
+    write_pack(tmp_path, "base", rules=[RULE], profiles=profiles)
+    base = load_pack("base", packs_dir=tmp_path)
+    profiled = load_pack("base", packs_dir=tmp_path, profile="strict")
+    diff = diff_packs(base, profiled, left_name="base", right_name="base@strict")
+    assert [c.model_dump() for c in diff.settings] == [
+        {"field": "overlap_check", "before": "warn", "after": mode}
+    ]
+    assert f"settings:\n  overlap_check: warn -> {mode}" in format_diff(diff)
+    same = load_pack("base", packs_dir=tmp_path, profile="same")
+    assert "overlap_check" not in base.model_dump() and "overlap_check" not in same.model_dump()
+    assert pack_hash(same.model_copy(update={"profile": None})) == pack_hash(base)
+    assert profiled.model_dump(mode="json")["overlap_check"] == mode
+    assert pack_hash(profiled.model_copy(update={"profile": None})) != pack_hash(base)
+    snapshot = ResolvedPack.model_validate(profiled.model_dump(mode="json"))
+    assert snapshot.overlap_check == mode and pack_hash(snapshot) == pack_hash(profiled)

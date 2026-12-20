@@ -1158,6 +1158,17 @@ export interface components {
          */
         NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read" | "unreadable_characters" | "objects_not_read" | "text_parts_not_read" | "comments_not_read";
         /**
+         * OverlapCheckMode
+         * @description CRL-277: what the engine does with a key judgment at high confidence whose claims cite
+         *     only sources that repeat each other's passages (`corelata.overlap`). `warn` (the default)
+         *     fails the pack's corroboration rule, icd206.src.1, at minor: the Audit tab shows it and the
+         *     draft is not sent back. `fail` fails the rule at its own severity, which sends the draft back
+         *     to the writer; `off` makes no finding. The overlap is recorded, and the models told of it,
+         *     whatever the setting.
+         * @enum {string}
+         */
+        OverlapCheckMode: "off" | "warn" | "fail";
+        /**
          * PackSummary
          * @description One entry of `GET /api/packs` (spec §10.1): a pack directory as found, built-in packs
          *     included. `name` is the directory name, which is what `load_pack` takes.
@@ -1489,6 +1500,7 @@ export interface components {
             lexicon: components["schemas"]["Lexicon"];
             /** Name */
             name: string;
+            overlap_check?: components["schemas"]["OverlapCheckMode"];
             /** Profile */
             profile: string | null;
             review?: components["schemas"]["ProfileReview"];
@@ -1897,6 +1909,22 @@ export interface components {
             text: string;
         };
         /**
+         * SourceOverlapCount
+         * @description What the trace summary and the Sources tab say of one source's overlap with another.
+         */
+        SourceOverlapCount: {
+            /**
+             * Passages
+             * @description This source's passages that repeat that source's
+             */
+            passages: number;
+            /**
+             * Source Id
+             * @description The other source, `src1`, `src2`, …
+             */
+            source_id: string;
+        };
+        /**
          * SourcePassages
          * @description `GET /api/runs/{run_id}/sources/{source_id}/passages`: one page of a source's uncited
          *     passages, in the order the coverage lists them.
@@ -1987,6 +2015,8 @@ export interface components {
             ocr_pages: number;
             /** Ocr Pictures */
             ocr_pictures: number;
+            /** Overlaps */
+            overlaps?: components["schemas"]["SourceOverlapCount"][];
             /** Reliability Tier */
             reliability_tier?: string | null;
             /** Sha256 */

@@ -569,7 +569,8 @@ async def test_off_nothing_reads_the_groups_header_or_the_database(make_api, mon
         )
         assert refused.status_code == 422 and "auth.groups_header is not set" in refused.text
         pid = made.json()["id"]
-        await service.set_project_groups(api.db, "p", ["red"], ",")
+        changed = await service.set_project_groups(api.db, "p", ["red"], ",")
+        assert (str(changed.project_id), changed.before, changed.after) == (pid, [], ["red"])
         for url in (
             "/api/projects",
             f"/api/projects/{pid}",

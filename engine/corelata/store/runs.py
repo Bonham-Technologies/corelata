@@ -123,8 +123,12 @@ async def get_or_create_project(s: AsyncSession, name: str) -> Project:
     return await find_project(s, name)
 
 
-async def find_project(s: AsyncSession, name: str) -> Project:
-    project = await s.scalar(select(Project).where(Project.name == name))
+async def find_project(s: AsyncSession, name: str, *, for_update: bool = False) -> Project:
+    """The project named `name`; with `for_update`, its row locked until the transaction ends."""
+    query = select(Project).where(Project.name == name)
+    if for_update:
+        query = query.with_for_update()
+    project = await s.scalar(query)
     if project is None:
         raise NotFoundError(f"project '{name}' not found")
     return project
@@ -813,6 +817,25 @@ async def load_stages(
         .order_by(StageResultRow.ordinal)
     )
     return [StageResult(**r._mapping) for r in rows]
+
+
+async def last_stage_output(
+    s: AsyncSession, run_id: uuid.UUID, stage: str
+) -> dict[str, Any] | None:
+    """The output of the run's last completed stage named `stage`, alone; None when it has none
+    (CRL-277: a check of an edited report reads the delivered run's `overlap`)."""
+    return (
+        await s.execute(
+            select(StageResultRow.output)
+            .where(
+                StageResultRow.run_id == run_id,
+                StageResultRow.stage == stage,
+                StageResultRow.ok.is_(True),
+            )
+            .order_by(StageResultRow.ordinal.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
 
 
 async def add_drafts(

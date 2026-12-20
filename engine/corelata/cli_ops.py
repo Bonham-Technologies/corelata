@@ -14,7 +14,10 @@ from pathlib import Path
 
 from corelata import removal, service
 from corelata.audit_log import (
+    CLI_USER,
+    Outcome,
     Selection,
+    emit,
     format_event,
     read_events,
     start_audit_log,
@@ -685,15 +688,69 @@ _SPAN = re.compile(r"(\d{1,5})([mhd])")  # at most 273 years back
 _SPAN_UNITS = {"m": "minutes", "h": "hours", "d": "days"}
 
 
+GROUPS_ACTION = "project.groups"  # the access audit's action for a change (CRL-290)
+
+
+def _groups_outcome(error: Exception) -> Outcome:
+    if isinstance(error, NotFoundError):
+        return Outcome.NOT_FOUND
+    if isinstance(error, service.InvalidRequestError):
+        return Outcome.REFUSED
+    return Outcome.ERROR
+
+
+def _change_groups(
+    cfg: CorelataConfig, name: str, values: list[str], delimiter: str
+) -> service.ProjectGroups:
+    """Set the groups and record the change in the access audit (CRL-290): `allowed` once it is
+    committed, with the groups before and after (names that are not short tokens written
+    `invalid`); a failure with its outcome and the project when one was found, never the
+    error's message or the names given."""
+    audit = start_audit_log(cfg)
+    try:
+        try:
+            changed = _with_db(
+                cfg, lambda db: service.set_project_groups(db, name, values, delimiter)
+            )
+        except Exception as e:
+            emit(
+                GROUPS_ACTION,
+                user=CLI_USER,
+                outcome=_groups_outcome(e),
+                project=e.project_id if isinstance(e, service.ProjectGroupsRefused) else None,
+            )
+            raise
+        before, after = changed.before, changed.after
+        assert after is not None  # a change stores a list
+        emit(
+            GROUPS_ACTION,
+            user=CLI_USER,
+            outcome=Outcome.ALLOWED,
+            project=changed.project_id,
+            before=None if before is None else len(before),
+            after=len(after),
+            names=after,
+            before_names=before,
+            before_unreadable=True if before is None else None,
+        )
+        return changed
+    finally:
+        if audit is not None:
+            audit.stop()
+
+
 def _project_groups(args: argparse.Namespace) -> int:
     """`corelata project-groups` (CRL-214): the operator's view of a project's groups, never
-    filtered by them."""
+    filtered by them. A change is an access-audit event (CRL-290); a read is not."""
     cfg = _load(args)
     values = [] if args.clear else args.set
     delimiter = cfg.auth.groups_delimiter
-    groups = _with_db(
-        cfg, lambda db: service.set_project_groups(db, args.project, values, delimiter)
-    )
+    if values is None:
+        groups = _with_db(
+            cfg, lambda db: service.set_project_groups(db, args.project, None, delimiter)
+        ).after
+    else:
+        groups = _change_groups(cfg, args.project, values, delimiter).after
     if groups is None:
         shown = "groups unreadable, so only admin_groups open it; --set or --clear them"
     else:

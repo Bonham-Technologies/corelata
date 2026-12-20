@@ -67,9 +67,11 @@ amendment, and §15 "User management", which the owner's approval of 2026-12-10 
 
 ## Should fix soon
 
-- The operator guide's text for criterion 7 (nginx and oauth2-proxy examples, the proxy
+- ~~The operator guide's text for criterion 7 (nginx and oauth2-proxy examples, the proxy
   overwriting both headers, `project-groups`, the limits above) goes in a separate docs PR, which
-  also regenerates the published site's copy; the ticket is not done until it merges.
+  also regenerates the published site's copy; the ticket is not done until it merges.~~ — CRL-287:
+  section 6, "Project groups" (not published on the site, so its copy is unchanged); the
+  Troubleshooting row waits for a docs PR the owner merges, since that section is published.
 - ~~Projects created in the web app are open to everyone until the operator runs
   `corelata project-groups`: the web app has no group picker.~~ — CRL-253: the New project form
   offers the caller's groups (`system/info` `project_groups`), and an admin may type any group.

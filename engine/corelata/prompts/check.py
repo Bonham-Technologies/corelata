@@ -8,6 +8,7 @@ from corelata.prompts.library import PromptLibrary, PromptNotFoundError
 _CHECKS: list[tuple[str, dict[str, object]]] = [
     ("gate", {"mode": "verify", "tone": ""}),
     ("gate", {"mode": "discover", "tone": "x"}),
+    ("gate", {"mode": "verify", "tone": "", "source_overlap": True}),  # CRL-277
     ("discover", {"audience_hint": "", "tone": ""}),
     ("digest", {}),
     ("writer", {"tone": "", "section_order": ["title"], "iteration": 0, "extra_guidance": ""}),
@@ -65,6 +66,17 @@ _CHECKS: list[tuple[str, dict[str, object]]] = [
             "hypotheses_matrix": True,
         },
     ),
+    (  # CRL-277
+        "writer",
+        {
+            "tone": "",
+            "section_order": ["title", "sources", "source_summary"],
+            "iteration": 0,
+            "extra_guidance": "",
+            "source_summary": True,
+            "source_overlap": True,
+        },
+    ),
     ("conveyor", {"tone": "", "heading_style": "plain", "findings": []}),
     (
         "conveyor",
@@ -97,6 +109,7 @@ _CHECKS: list[tuple[str, dict[str, object]]] = [
     ("auditor", {}),
     ("auditor", {"evidence_quotes": "required"}),
     ("auditor", {"evidence_quotes": "off", "prior_reports": True}),
+    ("auditor", {"evidence_quotes": "required", "source_overlap": True}),  # CRL-277
     ("auditor", {"evidence_quotes": "required", "checked_report": True}),
     (
         "auditor",

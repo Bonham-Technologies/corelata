@@ -52,6 +52,7 @@ from corelata.schema import (
     SourceUnit,
     Verdict,
 )
+from corelata.schema.overlap import overlap_of
 from corelata.stages import edits as edits_module
 from corelata.stages.audit import ENGINE_CHECK
 from corelata.stages.edits import (
@@ -100,14 +101,16 @@ def edited_check(make_config, fake_backend):
         append="",
         reshape=None,
         audit=None,
+        sources=None,
+        max_iterations=None,
     ):
         cfg = cfg or make_config()
         pack = pack or load_run_pack(cfg, None)
         llm = {"backends": {"fake": fake_backend}, "prompts": PromptLibrary()}
         delivered = await run_report(
             cfg,
-            [text_source("src1", *PORT)],
-            RunOptions(value_statement=STATEMENT, run_id="d1"),
+            sources or [text_source("src1", *PORT)],
+            RunOptions(value_statement=STATEMENT, run_id="d1", max_iterations=max_iterations),
             log=CallLog(),
             pack=pack,
             now=lambda: NOW,
@@ -136,7 +139,9 @@ def edited_check(make_config, fake_backend):
             RunOptions(
                 value_statement=statement or STATEMENT,
                 run_id="k1",
-                derived_from=DeliveredRun("d1", delivered.report, final, list(marks)),
+                derived_from=DeliveredRun(
+                    "d1", delivered.report, final, list(marks), overlap=overlap_of(delivered.stages)
+                ),
             ),
             log=CallLog(),
             pack=snapshot,
