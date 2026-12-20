@@ -1578,8 +1578,9 @@ bake-off's own scenarios with one candidate model in every role, on an OpenAI-co
 named on the command line rather than in `corelata.yaml`, and appends a drafting row and an
 auditing row to a ledger CSV: scenario pass rate, rule verdict agreement against an answer key,
 structured-output failures and repair turns, whether a planted instruction was obeyed, and the
-cost per report at the list prices you give. It needs `--model`, `--base-url`, `--api-key-env`,
-`--price-in`, `--price-out`, `--lab`, `--ledger` and `--out`, and spends money on that endpoint.
+cost per report at the list prices you give. It needs `--model`, `--base-url`, `--price-in`,
+`--price-out`, `--lab`, `--ledger` and `--out` (plus `--api-key-env` when the endpoint takes a key),
+and spends money on that endpoint.
 A 401, 402 or 403 stops it before the next scenario starts. The suite, its settings and how to
 add a model are in `docs/model-bakeoff.md`; the results are there too once models have been run.
 
