@@ -24,7 +24,6 @@ def test_the_guide_names_every_key_of_the_section(section: str, model: type[Base
 
 
 def test_the_guide_states_the_group_limits_and_the_audit_outcomes():
-    assert f"{MAX_GROUPS} groups" in GUIDE
-    assert f"{MAX_GROUP_LENGTH} characters" in GUIDE
+    assert f"at most {MAX_GROUPS} groups, each at most {MAX_GROUP_LENGTH} characters" in GUIDE
     assert f"{QUEUE_SIZE:,} events" in GUIDE
     assert not [o.value for o in Outcome if f"`{o.value}`" not in GUIDE]

@@ -1478,9 +1478,10 @@ is unset it still stores them, but warns that they are not enforced.
 
 - Group names match exactly, case and inner spaces included, as the identity provider sends
   them: a caller in `Red` does not open a project restricted to `red`. Only spaces and tabs at
-  either end are stripped, from the header and from the names you set.
+  either end are stripped, from the header and from the groups given to `--set` or the API; a
+  name in `auth.admin_groups` with a space or tab at either end makes the configuration invalid.
 - A project names at most 50 groups, each at most 100 characters, with no control character and
-  not the delimiter; each name in `auth.admin_groups` is held to the same rules for a name. A
+  without the delimiter; each name in `auth.admin_groups` is held to the same rules for a name. A
   caller may be in any number of groups, of any length; a name no project has simply matches
   nothing.
 - A request without the groups header, or with an empty one, is in no group and reads only open
@@ -1518,8 +1519,9 @@ is unset it still stores them, but warns that they are not enforced.
 5. If the list is empty, the proxy is not sending the groups header on that path: check that
    every `location` that reaches Corelata sets it (above), and that its name matches
    `auth.groups_header`.
-6. Look in the access audit log for that user's refusals:
-   `corelata audit --user <user> --project "<project>"` shows the `not_found` events (below).
+6. Look in the access audit log for that user's refusals (below): with `audit.sink: file`,
+   `corelata audit --user <user> --project "<project>"` shows them as `not_found` events; with
+   the default `stderr` sink, look for them in `docker compose logs api`.
 7. Corelata checks the groups on every request, so after `corelata project-groups --set`
    reloading the page is enough. A change at the identity provider reaches Corelata only when the
    proxy sends it: a proxy that keeps a user's groups in its session sends the new ones after the
@@ -1598,15 +1600,17 @@ each event as its JSON line. Lines that are not JSON are skipped with a warning.
 `sink: stderr` the command stops and points you to `docker compose logs api`.
 
 **When the sink falls behind.** Lines are written by a thread of their own, never by the request
-that made them, and an event never fails or delays a request or a command: a file that cannot be
-written gives a warning and the work goes on. At most 10,000 events wait for the sink; when a
-slow or stuck sink fills that queue, further events are dropped, not waited for, and counted.
-Watch the API's log for warnings on the logger `corelata.audit_sink`: `audit queue full (10000
+that made them, and an event never fails a request or a command: a file that cannot be written
+gives a warning and the work goes on. The one wait is the first event about a run or a
+discovery, which looks up its project in the database before the answer starts (at most 2
+seconds; the project found is remembered). At most 10,000 events wait for the sink; when a slow
+or stuck sink fills that queue, further events are dropped, not waited for, and counted. Watch
+the API's log for warnings on the logger `corelata.audit_sink`: `audit queue full (10000
 events): N events dropped (M since it started)` at the first drop and every 1,000th after it,
-`audit queue taking events again after dropping N` when it recovers, `audit event not written to
-<path>: <error>` for a file it cannot write, and, at shutdown, `audit sink stopped: N events were
-dropped` (shutdown waits at most 5 seconds for a stuck sink, and says how many events it left
-unwritten). Any of these means the log has a gap.
+`audit queue taking events again after dropping N (M since it started)` when it recovers,
+`audit event not written to <path>: <error>` for a file it cannot write, and, at shutdown,
+`audit sink stopped: N events were dropped` (shutdown waits at most 5 seconds for a stuck sink,
+and says how many events it left unwritten). Any of these means the log has a gap.
 
 **Keeping the file.** Corelata never rotates, trims or deletes the audit file: it grows until you
 move it. It opens the file for each line, in append mode, so several API workers can share it and
