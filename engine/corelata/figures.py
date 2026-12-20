@@ -7,28 +7,35 @@ in its evidence: the claim's quotes (a quoted value counts only if its unit says
 fuzzy quote match tolerates a changed figure) and the full text of each cited unit the claim does
 not quote. A value found nowhere is `unmatched`.
 
-Reading. "14,800", "14.8 thousand" and "14.8k" are 14800; "500m" is 500 or 500 million (both are
-tried); "11 percent", "11 per cent" and "11%" are 11. "2 May 2026", "May 2, 2026" and
-"2026-05-02" are one date, "July 2026" a month, a bare 1900-2100 integer a year. In the evidence
-the number words zero to twenty count too ("Six trains"), and a month named without its year
-("July") matches the claim's month when the year appears anywhere in the cited sources or their
-date. A hedge ("about 15,000") lets the evidence round to the claim's significant figures, and a
-magnitude word to every digit it writes ("10 million" is 10.4 million, not 14 million);
-"more than"/"over" and "less than"/"under" take any value on that side. A year of the evidence is
-never such a value ("about 2,000" is not "In 2024"). Both texts are read under NFKC (CRL-222), so
-full-width "１４，８００" is 14,800; superscripts, fractions and circled numbers stay as written.
+Reading. "14,800", "14.8 thousand" and "14.8k" are 14800; "500m" is 500 or 500 million (both
+are tried); "11 percent", "11 per cent" and "11%" are 11; "5 bn" and "5 mn" are 5 billion and 5
+million; ".5" is 0.5. Thousands may be grouped by a space (also NBSP, thin space, narrow NBSP)
+or a dot in groups of exactly three after one to three leading digits (CRL-289): "14 800" is
+14800, and also its groups ("3 100-tonne barges" are three barges, so either reading is found);
+"1.234.567" is 1234567, and "14.800" 14.8 or 14800 (both are tried). A unit of up to three
+letters joined to the number is read with it ("300km", "9mm", "300km/h"), except an ordinal, a
+decade, a time, "G" and "D" (1st, 1990s, 3pm, 5G, 3D). "2 May 2026", "May 2, 2026" and
+"2026-05-02" are one date, "July 2026" a month, a bare 1900-2100 integer a year. In the
+evidence spelled-out numbers count too ("Six trains", "Thirty-five", "two hundred and fifty
+thousand", "a dozen"), each compound read whole, and a month named without its year ("July")
+matches the claim's month when the year appears anywhere in the cited sources or their date. A
+hedge ("about 15,000") lets the evidence round to the claim's significant figures, and a
+magnitude word to every digit it writes ("10 million" is 10.4 million, not 14 million); "more
+than"/"over" and "less than"/"under" take any value on that side. A year of the evidence is
+never such a value ("about 2,000" is not "In 2024"). Both texts are read under NFKC (CRL-222),
+so full-width "１４，８００" is 14,800; superscripts, fractions and circled numbers stay as written.
 
-Not read, so never flagged: a number touching a letter, "_" or "/" (src2/u14, c3, icd203, 1st),
-part of a dotted chain or a time (3.2.1, tc.8, 14:00), cut by a comma (a truncated "14,8"), after a
-hyphen that follows a letter (COVID-19, F-16, mid-1), except a year after "mid", "pre", "post",
-"early", "late" or "end" ("mid-2025" is read), or, in a claim, after a label word (section 3, No. 5,
-ICD 203, Table 2; "source 2", "report 3", "claim 4" and "figure 5" only for a plain number of two
-digits at most and only as a noun, which is anywhere but after a subject: "they report 12 deaths",
-"officials also claim 40", "they didn't report 12" and "reports 14,800" are figures, while "but
-source 2" and "the latest report 3" are labels; an irregular plural is no subject, so "police
-report 12" stays a label, as "the police report 2" must). The evidence is read without the label
-rule, and number words are read only there: "two sources agree" is no figure in a claim, "Six
-trains" is one in evidence.
+Not read, so never flagged: a number after a letter, "_" or "/" (src2/u14, c3, icd203) or before one
+other than a unit's (1st), part of a dotted chain or a time (3.2.1, tc.8, 12.05.2026, 14:00), cut by
+a comma (a truncated "14,8"), after a hyphen that follows a letter (COVID-19, F-16, mid-1), except a
+year after "mid", "pre", "post", "early", "late" or "end" ("mid-2025" is read), or, in a claim,
+after a label word (section 3, No. 5, ICD 203, Table 2; "source 2", "report 3", "claim 4" and
+"figure 5" only for a plain number of two digits at most and only as a noun, which is anywhere but
+after a subject: "they report 12 deaths", "officials also claim 40", "they didn't report 12" and
+"reports 14,800" are figures, while "but source 2" and "the latest report 3" are labels; an
+irregular plural is no subject, so "police report 12" stays a label, as "the police report 2" must).
+The evidence is read without the label rule, and number words are read only there: "two sources
+agree" is no figure in a claim, "Six trains" is one in evidence.
 
 Soft values never fail a rule and are worded more gently on the Claims tab: every unmatched value
 of a `judgment` claim, every unmatched value of an `assumption` claim (CRL-221: an assumption may
@@ -43,6 +50,7 @@ wording. A claim with no answer (a record from before the marker, a claim the st
 check mapped, an edited sentence) is read as before: derived when it says so with a word such as
 "fewer", "rose", "total" or "percent"."""
 
+import math
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -84,13 +92,31 @@ _DATES = [
     re.compile(rf"(?<![\w/]){_MONTH}\s+{_YEAR}(?![\w/]|[.,]\d)"),
 ]
 _MONTH_NAME = re.compile(rf"(?<![\w/]){_MONTH}(?!\w)")
+# Thousands grouped by a space (NBSP, thin space and narrow NBSP are one after NFKC) or a dot
+# (CRL-289): the leading group is 1-3 digits without a leading zero and every later group exactly
+# three, so a year leads no group ("in 2026 300 trucks" is a year and a number) and "0.500" is a
+# decimal. Two or more dot groups ("1.234.567") are one integer and take no decimal part; one dot
+# group ("14.800") is read by the decimal branch and given its grouped reading too (`_numbers`).
+# Dates and versions ("12.05.2026", "1.2.3", "1.200.3") end in a group of another length and stay
+# unread, as before.
+_GROUPED = r"[1-9]\d{0,2}(?:[ \u00a0\u2009\u202f]\d{3})+|[1-9]\d{0,2}(?:\.\d{3}){2,}(?!\.?\d)"
+# A unit of up to three letters joined to the number ("300km", "9mm", "20GB", "300km/h") is read
+# with it (CRL-289); `_NOT_UNITS` are not units.
 _NUMBER = re.compile(
-    r"(?<![\w/.:§,])(?P<int>\d{1,3}(?:,\d{3})+|\d+)(?:\.(?P<dec>\d+))?"
-    r"(?P<suffix>[kK]|[mM][nN]?|[bB][nN])?(?![\w/]|[.,:]\d)"
+    rf"(?<![\w/.:§,])(?:(?P<int>\d{{1,3}}(?:,\d{{3}})+|{_GROUPED}|\d+)(?:\.(?P<dec>\d+))?"
+    r"|\.(?P<frac>\d+))"
+    r"(?:(?P<suffix>[kK]|[mM][nN]?|[bB][nN])|(?P<unit>[^\W\d_]{1,3}(?:/[^\W\d_]{1,3})?))?"
+    r"(?![\w/]|[.,:]\d)"
 )
+_SPACES = re.compile(r"[ \u00a0\u2009\u202f]")
+# Joined letters that make no figure: ordinals (1st, 21st, 4th), decades (1990s), times (3pm),
+# casefolded; and, as written, generations and dimensions (5G, 3D).
+_NOT_UNIT_WORDS = "st nd rd th s am pm"
+_NOT_UNITS = frozenset(_NOT_UNIT_WORDS.split())
+_NOT_UNITS_CASED = frozenset(["G", "D"])
 _PERCENT = re.compile(r"\s*(?:%|percent\b|per\s+cent\b)", re.IGNORECASE)
-_MAGNITUDE = re.compile(r"\s+(?P<word>thousand|million|billion|trillion)\b", re.IGNORECASE)
-_SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
+_MAGNITUDE = re.compile(r"\s+(?P<word>thousand|million|billion|trillion|bn|mn)\b", re.IGNORECASE)
+_SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12, "bn": 1e9, "mn": 1e6}
 _SUFFIX = {"k": (1e3,), "m": (1.0, 1e6), "mn": (1e6,), "bn": (1e9,)}
 _WORD = re.compile(r"[^\W\d_]+|§")
 # Words that number what follows them in a claim ("section 3", "ICD 203"): the number is a label,
@@ -142,12 +168,45 @@ _AT_LEAST = tuple(
     f" {p}" for p in ("more than", "over", "at least", "above", "upwards of", "in excess of")
 )
 _AT_MOST = tuple(f" {p}" for p in ("less than", "fewer than", "under", "up to", "at most", "below"))
+# Number words, read in the evidence only (CRL-289): "Thirty-five", "two hundred and fifty
+# thousand", "a dozen". Each word has a kind; `_FOLLOWS` says which kinds may come next in one
+# number, so "one two three" is three numbers and "twenty twenty" two, never their sum.
 _NUMBER_WORDS = (
     "zero one two three four five six seven eight nine ten eleven twelve thirteen"
-    " fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+    " fourteen fifteen sixteen seventeen eighteen nineteen"
 )
 _WORDS = {w: n for n, w in enumerate(_NUMBER_WORDS.split())}
-_NUMBER_WORD = re.compile(rf"\b(?:{'|'.join(_WORDS)})\b", re.IGNORECASE)
+_TENS_WORDS = "twenty thirty forty fifty sixty seventy eighty ninety"
+_TENS = {w: 10 * n for n, w in enumerate(_TENS_WORDS.split(), start=2)}
+_BIG = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12}
+_KINDS = (
+    {"zero": "zero"}
+    | {w: "unit" for w in _NUMBER_WORDS.split()[1:10]}
+    | {w: "teen" for w in _NUMBER_WORDS.split()[10:]}
+    | dict.fromkeys(_TENS, "tens")
+    | dict.fromkeys(_BIG, "big")
+    | {"hundred": "hundred", "dozen": "dozen", "a": "a"}
+)
+_FOLLOWS = {
+    "": {"zero", "unit", "teen", "tens", "a"},  # what may start a number
+    "zero": set(),
+    "a": {"hundred", "big", "dozen"},
+    "unit": {"hundred", "big", "dozen"},
+    "teen": {"hundred", "big"},
+    "tens": {"unit", "hundred", "big"},
+    "hundred": {"unit", "teen", "tens", "big"},
+    "big": {"unit", "teen", "tens"},
+    "dozen": set(),
+}
+_SPELLED_WORD = "|".join(sorted(set(_KINDS) - {"a"}, key=len, reverse=True))
+# "a" only before "hundred", "thousand", ... or "dozen"; words joined by spaces, a hyphen or "and".
+# Each repetition consumes a word, so a run parses in linear time. "hundreds" and "dozens" are no
+# match (the word must end there).
+_SPELLED = re.compile(
+    rf"\b(?:a\s+(?=(?:hundred|dozen|{'|'.join(_BIG)})\b))?(?:{_SPELLED_WORD})\b"
+    rf"(?:(?:\s*[-–]\s*|\s+(?:and\s+)?)(?:{_SPELLED_WORD})\b)*",
+    re.IGNORECASE,
+)
 _CUE_WORDS = (
     "fewer more less rose rise rises risen rising fell fall falls fallen falling drop"
     " drops dropped increase increased increases decrease decreased decreases decline"
@@ -172,6 +231,8 @@ class Value:
     sig: int | None = None  # rounding to this many significant figures is allowed
     side: int = 0  # 1: "more than" (any larger value), -1: "less than" (any smaller one)
     date: tuple[int | None, int | None, int | None] = (None, None, None)  # year, month, day
+    # a space-grouped figure's groups, each also a number: "3 100-tonne barges" (CRL-289)
+    parts: tuple[float, ...] = ()
 
 
 def _normal(text: str) -> str:
@@ -244,18 +305,38 @@ def _labelled(words: list[str], head: str, digits: str, plain: bool) -> bool:
 
 def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
     found: list[tuple[int, Value]] = []
-    for m in _NUMBER.finditer(blanked):
-        start, end = m.span()
+    pos = 0
+    while m := _NUMBER.search(blanked, pos):
+        start, end = pos, pos = m.span()
         head = blanked[max(0, start - _LOOKBACK) : start]
         before = head.rstrip()
-        digits, dec, suffix = (
-            m.group("int").replace(",", ""),
-            m.group("dec") or "",
+        raw = m.group("int") or "0"  # ".5" is 0.5
+        dec, suffix, unit = (
+            m.group("dec") or m.group("frac") or "",
             m.group("suffix"),
+            m.group("unit"),
         )
+        spaced = bool(_SPACES.search(raw))
+        dotted = "." in raw
+        digits = re.sub(r"[,.]", "", _SPACES.sub("", raw))
         hyphenated = before[-1:] in "-–" and before[-2:-1].isalpha()
         words = _previous_words(head)
-        value = float(f"{digits}.{dec}" if dec else digits)
+        if spaced:
+            # "F-16 300 jets", "section 3 200 troops": the first group is a name's or a label's,
+            # as it would be alone; read on from the next group
+            lead = _SPACES.split(raw)[0]
+            if hyphenated or (labels and _labelled(words, head, lead, True)):
+                pos = start + len(lead)
+                continue
+        if unit and (
+            unit.split("/")[0].casefold() in _NOT_UNITS
+            or unit in _NOT_UNITS_CASED
+            or not unit.replace("/", "").isalpha()  # "10²" is no unit
+        ):
+            continue  # 1st, 1990s, 3pm, 5G, 3D
+        readings = [float(f"{digits}.{dec}" if dec else digits)]
+        if len(dec) == 3 and raw.isdigit() and len(raw) <= 3 and raw[0] != "0":
+            readings.append(float(raw + dec))  # "14.800" is 14.8 or 14,800 (CRL-289)
         scales: tuple[float, ...] = (1.0,)
         rounded = False  # a magnitude rounds to the digits written ("10 million": 2 figures)
         written = m.group()
@@ -266,12 +347,15 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
             written += mag.group()
         elif pct := _PERCENT.match(blanked, end):
             written += pct.group()
-        plain = written == m.group() and "," not in digits and not dec and not suffix
+        # a plain number (no unit, grouping by space or dot, decimal or scale) can be a year or a
+        # label's; a unit does not stop a label ("Table 2a")
+        bare = written == m.group() and not (spaced or dotted or dec or suffix)
+        plain = bare and not unit
         if hyphenated and not (
             plain and len(digits) == 4 and _previous_words(before, 1)[0] in _HYPHEN_PREFIXES
         ):
             continue  # COVID-19, F-16, mid-1; "mid-2025" is read
-        if labels and _labelled(words, head, digits, plain):
+        if labels and _labelled(words, head, digits, bare):
             continue
         lead = " " + " ".join(words[-2:])  # whole words: "turnover 5,000" is not "over 5,000"
         side = 1 if lead.endswith(_AT_LEAST) else -1 if lead.endswith(_AT_MOST) else 0
@@ -283,16 +367,67 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
                 Value(
                     text=written.strip(),
                     kind="year" if year else "number",
-                    numbers=tuple(value * s for s in scales),
+                    numbers=tuple(r * s for r in readings for s in scales),
                     decimals=len(dec),
                     sig=(
                         _significant(digits, dec, zeros=not hedged) if rounded or hedged else None
                     ),
                     side=side,
+                    parts=_parts(raw) if spaced and not (dec or rounded) else (),
                 ),
             )
         )
     return found
+
+
+def _parts(raw: str) -> tuple[float, ...]:
+    """A space-grouped figure's groups as numbers of their own, or none when a later group starts
+    with a zero, which no number written alone does ("1 000 000" is a million and nothing else)."""
+    groups = _SPACES.split(raw)
+    return () if any(g[0] == "0" for g in groups[1:]) else tuple(float(g) for g in groups)
+
+
+def _spelled(text: str) -> list[float]:
+    """The numbers `text` spells out ("Thirty-five", "two hundred and fifty thousand", "a
+    dozen"), each compound read whole (CRL-289)."""
+    values: list[float] = []
+    for m in _SPELLED.finditer(text):
+        total = group = 0.0
+        last, cap = "", math.inf  # a later "thousand", "million", ... must be smaller
+        for w in _WORD.findall(m.group().casefold()):
+            if w == "and":
+                continue
+            kind = _KINDS[w]
+            if kind not in _FOLLOWS[last]:
+                # no part of this number: it ends, and the word may start the next
+                if last:
+                    values.append(total + group)
+                total = group = 0.0
+                last, cap = "", math.inf
+                if kind not in _FOLLOWS[""]:
+                    continue  # "thousand" with no count before it
+            elif kind == "hundred" and group >= 100:
+                # "five hundred six hundred": the words after the first hundred start a new number
+                values.append(total + group - group % 100)
+                total, group, cap = 0.0, group % 100, math.inf
+            elif kind == "big" and _BIG[w] >= cap:
+                # "one million two billion": the words after the million start a new number
+                values.append(total)
+                total, cap = 0.0, math.inf
+            if kind == "a":
+                group = 1.0
+            elif kind == "hundred":
+                group *= 100
+            elif kind == "dozen":
+                group *= 12
+            elif kind == "big":
+                total, group, cap = total + group * _BIG[w], 0.0, _BIG[w]
+            else:
+                group += _TENS.get(w) or _WORDS[w]
+            last = kind
+        if last:
+            values.append(total + group)
+    return values
 
 
 def claim_values(text: str, *, labels: bool = True) -> list[Value]:
@@ -321,7 +456,7 @@ class _Evidence:
         text = _normal(text)
         values = claim_values(text, labels=False)
         for v in values:
-            self.numbers += v.numbers
+            self.numbers += v.numbers + v.parts
             if v.kind == "number":
                 self.counted += v.numbers
             if v.kind == "year":
@@ -330,7 +465,7 @@ class _Evidence:
                 self.dates.append(v.date)
                 if v.date[0] is not None:
                     self.years.add(v.date[0])
-        words = [float(_WORDS[w.group().casefold()]) for w in _NUMBER_WORD.finditer(text)]
+        words = _spelled(text)
         self.words += words
         self.numbers += words
         self.months |= {_MONTHS[m.group("month")] for m in _MONTH_NAME.finditer(text)}
@@ -361,7 +496,11 @@ def _number_found(v: Value, numbers: Iterable[float], amounts: Iterable[float] =
 
 def _found(v: Value, ev: _Evidence) -> bool:
     if v.kind == "number":
-        return _number_found(v, ev.numbers, ev.amounts)
+        # a space-grouped figure is also its groups, each a number ("3 100-tonne barges")
+        parts = bool(v.parts) and all(
+            _number_found(Value("", "number", (p,)), ev.numbers) for p in v.parts
+        )
+        return parts or _number_found(v, ev.numbers, ev.amounts)
     if v.kind == "year":
         return _number_found(v, ev.numbers, ev.amounts) or int(v.numbers[0]) in ev.years
     year, month, day = v.date

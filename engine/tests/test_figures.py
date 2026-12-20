@@ -501,3 +501,187 @@ def test_known_limit_a_singular_in_s_before_a_label_reads_as_a_plural_subject():
 def test_known_limits_of_magnitude_rounding(claim, evidence, unmatched):
     src = text_source("src1", evidence)
     assert _unmatched(_fact("c1", claim, "src1/u1"), sources=[src]) == unmatched
+
+
+# CRL-289: figures the evidence spells out, groups with a space or a dot, or joins to a unit
+
+
+@pytest.mark.parametrize(
+    ("claim", "evidence"),
+    [
+        # number words: tens, hundred, thousand, million and billion compounds, "a dozen"
+        ("2 million people", "Two million people fled."),
+        ("30 trucks", "Thirty trucks crossed."),
+        ("35 trucks", "Thirty-five trucks crossed."),
+        ("35 trucks", "thirty five trucks crossed."),
+        ("99 trucks", "ninety–nine trucks crossed."),
+        ("2,000 troops", "two thousand troops"),
+        ("300 troops", "three hundred troops"),
+        ("250 troops", "two hundred and fifty troops"),
+        ("250,000 troops", "two hundred and fifty thousand troops"),
+        ("2,500,000 euros", "two million five hundred thousand euros"),
+        ("2,500 troops", "twenty-five hundred troops"),
+        ("1.5 billion euros", "one billion five hundred million euros"),
+        ("100 troops", "a hundred troops"),
+        ("12 drones", "A dozen drones were seen."),
+        ("24 drones", "two dozen drones were seen."),
+        ("about 2,000 troops", "nearly two thousand troops"),
+        # thousands grouped by a space, NBSP, thin space, narrow NBSP or dot
+        ("14,800 containers", "14 800 containers"),
+        ("14,800 containers", "14\u00a0800 containers"),
+        ("14,800 containers", "14\u2009800 containers"),
+        ("14,800 containers", "14\u202f800 containers"),
+        ("14,800 containers", "14.800 containers"),
+        ("1,234,567 euros", "1.234.567 euros"),
+        ("1,234,567 euros", "1 234 567 euros"),
+        ("14 800 containers", "14,800 containers"),
+        ("14.800 containers", "14,800 containers"),
+        # "14.800" is 14.8 too
+        ("14.8 tonnes", "14.800 tonnes"),
+        # a number joined to a unit of up to three letters, in claim and evidence
+        ("300 km", "a 300km range"),
+        ("300km range", "a range of 300 km"),
+        ("300km/h", "300 km/h"),
+        ("9mm rounds", "9 mm rounds"),
+        ("20GB of data", "20 GB of data"),
+        ("5kg", "5 kg"),
+        # a leading point, and "bn"/"mn" after a space
+        ("0.5 percent", "a rise of .5 percent"),
+        (".5 percent", "a rise of 0.5 percent"),
+        ("5 bn", "a $5 billion fund"),
+        ("5 mn", "5 million"),
+        ("$5 billion", "5 bn dollars"),
+        # a space-grouped figure is also its parts: "3 100-tonne barges" are three barges
+        ("3 100-tonne barges", "three 100-tonne barges"),
+        ("In week 12 300 trucks", "In week 12 there were 300 trucks."),
+        ("600 trucks", "five hundred six hundred trucks"),
+        ("2 billion euros", "one million two billion euros"),
+        ("1 million euros", "one million two billion euros"),
+        ("0 trucks", "zero hundred trucks"),
+        ("2,000 euros", "two thousand million euros"),
+    ],
+)
+def test_crl289_a_figure_spelled_grouped_or_joined_to_its_unit_is_found(claim, evidence):
+    src = text_source("src1", evidence)
+    assert _unmatched(_fact("c1", claim, "src1/u1"), sources=[src]) == {}
+
+
+@pytest.mark.parametrize(
+    ("claim", "evidence", "unmatched"),
+    [
+        # a compound is one value: "two thousand" gives no 2, "two million" no 2
+        ("2 troops", "two thousand troops", ["2"]),
+        ("2 people", "Two million people fled.", ["2"]),
+        ("30 trucks", "Thirty-five trucks crossed.", ["30"]),
+        ("5 trucks", "Thirty-five trucks crossed.", ["5"]),
+        # plurals are no figures
+        ("100 trucks", "hundreds of trucks", ["100"]),
+        ("1,000 trucks", "thousands of trucks", ["1,000"]),
+        ("12 trucks", "dozens of trucks", ["12"]),
+        # a list of words is several numbers, not their sum
+        ("6 trucks", "one two three trucks", ["6"]),
+        ("40 years", "twenty twenty years", ["40"]),
+        # grouped figures still have to be the right one
+        ("14 800 containers", "14,700 containers", ["14 800"]),
+        ("14,800 containers", "14 700 containers", ["14,800"]),
+        ("14,800 containers", "14.700 containers", ["14,800"]),
+        ("300km", "a 250 km range", ["300km"]),
+        ("5 bn", "5 million", ["5 bn"]),
+        # a space-grouped figure whose parts are not both in the evidence
+        ("3 100-tonne barges", "four 100-tonne barges", ["3 100"]),
+        # a group that starts with a zero is no number of its own
+        ("1 000 trucks", "1 truck and 0 others", ["1 000"]),
+        # a year never leads a group: "2026 300" is a year and a number
+        ("in 2026 300 trucks", "in 2026 250 trucks", ["300"]),
+        # a magnitude no smaller number word can take ends the number before it
+        ("1,000 trucks", "the thousand trucks", ["1,000"]),
+        ("506 trucks", "five hundred six hundred trucks", ["506"]),
+        ("1,000,002 euros", "one million two billion euros", ["1,000,002"]),
+        # known limit: the long scale's "thousand million" is read as 2,000 and no 2 billion
+        ("2 billion euros", "two thousand million euros", ["2 billion"]),
+    ],
+)
+def test_crl289_a_different_or_partial_figure_is_still_flagged(claim, evidence, unmatched):
+    src = text_source("src1", evidence)
+    assert _unmatched(_fact("c1", claim, "src1/u1"), sources=[src]) == {"c1": unmatched}
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        ("300km", ["300km"]),
+        ("a 300km/h train", ["300km/h"]),
+        ("14 800 containers", ["14 800"]),
+        ("14.800 containers", ["14.800"]),
+        ("1.234.567 euros", ["1.234.567"]),
+        ("a .5 percent rise", [".5 percent"]),
+        ("5 bn and 4 mn", ["5 bn", "4 mn"]),
+        # a 4-digit year leads no group; the 3-digit groups need 1-3 leading digits
+        ("in 2026 300 trucks", ["2026", "300"]),
+        ("in 1000 300 trucks", ["1000", "300"]),
+        # a leading zero is no thousands group: "0.500" is a decimal
+        ("0.500 and 0 500", ["0.500", "0", "500"]),
+        # a group of more or fewer than three digits ends the figure
+        ("14 8000 and 14 80", ["14", "8000", "14", "80"]),
+        # a label or a hyphenated name before a space-grouped figure keeps its own number out
+        ("section 3 200 troops", ["200"]),
+        ("the F-16 300 jets", ["300"]),
+        ("Table 2 300 trucks", ["300"]),
+        ("source 2 300 trucks", ["300"]),
+        # known limit: an IP address of 3-digit groups reads as one dot-grouped number, which
+        # the same address in the evidence matches
+        ("at 192.168.100.200", ["192.168.100.200"]),
+    ],
+)
+def test_crl289_how_grouped_and_unit_figures_are_written(text, values):
+    assert _values(text) == values
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # dates and versions with dots are no dot-grouped thousands
+        "on 12.05.2026",
+        "version 1.2.3 and v2.100.3",
+        "release 1.200.3",
+        # ordinals, decades, times and generation or dimension names are no number with a unit
+        "the 1st, 2nd, 3rd, 4th, 11th, 21st and 103rd",
+        "the 1990s and the 80s",
+        "at 3pm, at 10am and at 9PM",
+        "5G masts and 3D printers",
+        # still not read: names, ids and refs
+        "COVID-19 and the F-16",
+        "as src2/u14 and c3 say",
+        "under icd203.tc.8",
+        "10km² and 10²",
+        # a dot after a letter or a digit is no leading point
+        "tc.5 and 3.2.5 and ...5",
+    ],
+)
+def test_crl289_dates_versions_ordinals_and_names_are_not_figures(text):
+    assert _values(text) == []
+
+
+def test_crl289_number_words_are_read_only_in_the_evidence():
+    # claims read no number words, as before; the evidence reads compounds whole
+    assert _values("Two million people and a dozen drones") == []
+    src = text_source("src1", "Thirty trucks and two hundred and five drones.")
+    assert _unmatched(_fact("c1", "30 trucks and 205 drones", "src1/u1"), sources=[src]) == {}
+
+
+def test_crl289_long_runs_of_grouped_figures_and_number_words_parse_in_linear_time():
+    import time
+
+    def parse(n: int) -> float:
+        # space-grouped runs, dot-grouped runs that end in a bad group, number words and units
+        chunk = "1 234 567 890 and 1.234.567.89 and two hundred and fifty thousand and 300km "
+        text = chunk * n
+        started = time.perf_counter()
+        claim_values(text, labels=False)
+        _unmatched(_fact("c1", "1 trucks", "src1/u1"), sources=[text_source("src1", text)])
+        return time.perf_counter() - started
+
+    parse(200)  # warm up
+    small, large = parse(1000), parse(10000)
+    # ten times the text takes about ten times as long; a quadratic parse would take a hundred
+    assert large < small * 30
