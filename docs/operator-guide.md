@@ -1394,7 +1394,10 @@ Start oauth2-proxy with `--set-xauthrequest` (`set_xauthrequest = true` in its c
 file), so that its `/oauth2/auth` answer carries the signed-in user in `X-Auth-Request-Email` (and
 `X-Auth-Request-User`) and their groups, comma-separated, in `X-Auth-Request-Groups` (the groups
 your provider puts in the token; for OIDC, the claim `oidc_groups_claim` names, `groups` by
-default). nginx copies them into the request to Corelata:
+default). oauth2-proxy always joins them with commas, so on this path keep `auth.groups_delimiter`
+at `,` and make sure no group name at your provider contains a comma: such a name arrives as
+several names, and one of them could match a restricted or admin group. nginx copies them into the
+request to Corelata:
 
 ```nginx
 server {
