@@ -206,6 +206,9 @@ async def create_project(body: CreateProject, ctx: Ctx, who: Who, audit: AuditNo
     groups = _new_groups(ctx, who, body.groups)
     project = await service.new_project(ctx.db, body.name, groups=groups)
     audit["project"] = str(project.id)
+    # whether it was created restricted, and to how many groups (CRL-290)
+    audit["restricted"] = bool(groups)
+    audit["groups"] = len(groups or [])
     return ProjectView.of(project, service.new_project_summary(project))
 
 
