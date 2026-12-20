@@ -131,6 +131,13 @@ def read_candidate(
     missing = [_flag(d) for d in _REQUIRED if getattr(args, d, None) is None]
     if missing:
         raise UsageError(f"a bake-off needs {', '.join(missing)}")
+    blank = [
+        d
+        for d in _FLAGS
+        if isinstance(getattr(args, d, None), str) and not getattr(args, d).strip()
+    ]
+    if blank:
+        raise UsageError(f"{_flag(blank[0])} is empty")
     if not all(math.isfinite(p) and p >= 0 for p in (args.price_in, args.price_out)):
         raise UsageError("--price-in and --price-out are prices: zero or more")
     for name in ("params_total_b", "params_active_b", "serve_memory_gb"):
@@ -146,6 +153,9 @@ def read_candidate(
     error = ledger_error(args.ledger)
     if error is not None:
         raise UsageError(error)
+    bench_files = {(args.out / name).resolve() for name in ("bench.json", "bench.json.tmp")}
+    if args.ledger.resolve() in bench_files:
+        raise UsageError(f"--ledger {args.ledger} is the bench's own report in --out")
     weights = {name: getattr(args, name) for name in WEIGHTS_FLAGS}
     return Candidate(
         model=args.model,

@@ -7,6 +7,7 @@ from corelata.schema import AuditOutput, Finding, FindingOut, Verdict
 from corelata.stages import audit_schema
 from corelata.stages.audit import (
     ENGINE_CHECK,
+    NO_EVIDENCE,
     AuditOutcome,
     apply_engine_checks,
     audit_validator,
@@ -156,6 +157,22 @@ async def test_engine_overrides_lenient_auditor_on_unsourced_claims(make_ctx, fa
     src2 = by_rule["icd206.src.2"]
     assert src2.verdict is Verdict.FAIL and src2.evidence.startswith("engine check:")
     assert {"icd203.tc.8", "icd206.src.2"} <= {f.rule_id for f in open_findings(outcome.findings)}
+
+
+async def test_an_auditor_failure_without_evidence_stays_the_auditors(make_ctx, fake_backend):
+    """CRL-250: a failure the auditor gave no evidence for is marked as the auditor's, so the
+    engine's problems added to it never make it read as the engine's alone."""
+    ctx = make_ctx()
+    draft = await run_writer(ctx, iteration=0, prior=None, findings=[])
+    reply = json.loads(lenient_reply(ctx.pack))
+    reply["findings"]["icd203.tc.8"] = {"verdict": "fail", "evidence": " "}
+    fake_backend.script("auditor", json.dumps(reply))
+    outcome = await run_auditor(ctx, iteration=0, draft=draft)
+    tc8 = {f.rule_id: f for f in outcome.findings}["icd203.tc.8"]
+    assert (tc8.verdict, tc8.evidence) == (Verdict.FAIL, NO_EVIDENCE)
+    claim = draft.claims[0].id
+    (added,) = apply_engine_checks(draft, [tc8], ctx.pack, unsupported={claim: ["not supported"]})
+    assert added.evidence.startswith(f"{NO_EVIDENCE}; {ENGINE_CHECK}")
 
 
 async def test_engine_override_src2_only_for_key_judgment_claims(make_ctx, fake_backend):

@@ -33,6 +33,9 @@ from corelata.wording import wording_problems
 # How an engine-owned finding's evidence starts (R-M11-6); the bench reads it to recognise an
 # iteration whose only findings are the engine's, a degraded audit (R-M12-5).
 ENGINE_CHECK = "engine check: "
+# CRL-250: the evidence of an auditor's failure that gave none, so the engine's problems added to
+# it never make the finding read as the engine's alone (`ENGINE_CHECK` first)
+NO_EVIDENCE = "The auditor failed this rule without giving evidence."
 
 LOOPING = {Severity.BLOCKING.value, Severity.MAJOR.value}
 Next = Literal["drafting", "conveying", "rendering"]
@@ -491,6 +494,12 @@ async def run_auditor(
             iteration=iteration,
         )
         for r in ctx.pack.rules
+    ]
+    findings = [
+        f.model_copy(update={"evidence": NO_EVIDENCE})
+        if f.verdict is Verdict.FAIL and not f.evidence.strip()
+        else f
+        for f in findings
     ]
     findings = apply_initial_coverage(findings, ctx.initial_coverage)
     unsupported = verifier_problems(ctx.verifications)

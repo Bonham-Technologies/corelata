@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Model bake-off suite manifest",
-  "description": "The manifest each product's bake-off suite ships (BORG-323). It fixes what the suite tests, how it is scored and how a model is run, so a model added later is compared like for like. The rules are in methodology.md.",
+  "description": "The manifest each product's bake-off suite ships. It fixes what the suite tests, how it is scored and how a model is run, so a model added later is compared like for like. The rules are in methodology.md.",
   "type": "object",
   "required": [
     "suite",

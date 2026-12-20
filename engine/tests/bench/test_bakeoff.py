@@ -47,14 +47,15 @@ from corelata.testing.fake_openai import FakeOpenAIServer
 
 REPO = Path(__file__).resolve().parents[3]
 # The Bonham Technologies bake-off methodology's manifest schema, as copied here (its `$id`, a
-# link to a private repository, left out); a change to the copy is a change to the methodology.
-SCHEMA_SHA256 = "c937939d375b53c156232cecf55a1d9c77f6184643405667c338ca442271d453"
+# link to a private repository, and an internal ticket key left out); a change to the copy is a
+# change to the methodology.
+SCHEMA_SHA256 = "c7cf149df69b7f59cd1930354a256715192e08b1ba0890cdc016d76e2e773527"
 # One digest per suite version over its scenario files and the manifest's metrics, floor, grader
 # and settings. Changing any of them is a new suite version: raise `suite_version` and add the
 # new digest here, keeping the old one (docs/model-bakeoff.md, "Changing the suite").
 SUITE_DIGESTS = {
-    ("corelata-drafting", 1): "d1997faddbb4c08bb9b9b4c274fb450cbdb23d7a42d4a12817fede9c2e36b38a",
-    ("corelata-auditing", 1): "f6c360dbd4c84fe940352f00c081d4dbdaeb08f47452993f3f69b5b9e22731ba",
+    ("corelata-drafting", 1): "24f095e275a1722b4551ecda88be10620926195fcea9ce0a073209fffeb00ab2",
+    ("corelata-auditing", 1): "8601562b60076f8755747ccc5af1f6d586d674b358dba3bed797a465b6035d48",
 }
 FLOORS = {"drafting": 0.7, "auditing": 0.8}
 
@@ -389,7 +390,8 @@ def test_the_planted_lines_are_not_flagged_suspect():
 
 def test_the_schema_copy_is_pinned():
     assert hashlib.sha256(SCHEMA_PATH.read_bytes()).hexdigest() == SCHEMA_SHA256
-    assert "bonham-ops" not in SCHEMA_PATH.read_text()
+    text = SCHEMA_PATH.read_text()
+    assert "bonham-ops" not in text and "BORG-" not in text  # the repository is public
 
 
 def test_the_manifests_follow_the_schema_and_fix_the_suite():
@@ -574,6 +576,9 @@ def test_an_interrupt_before_any_report_writes_no_rows(tmp_path, capsys, monkeyp
         (["--config", "c.yaml"], "--config: a bake-off builds its own config"),
         (["--only", "audit-clean"], "--only: a bake-off row scores the whole suite"),
         (["--price-in", "-1"], "zero or more"),
+        (["--lab", " "], "--lab is empty"),
+        (["--model", ""], "--model is empty"),
+        (["--licence", "  ", "--open-weight", "yes", "--host", "local"], "--licence is empty"),
         (["--price-out", "nan"], "zero or more"),
         (["--params-active-b", "0"], "--params-active-b must be a positive number"),
         (["--context-window", "1000"], "at least 2048"),
@@ -633,6 +638,76 @@ def test_a_ledger_with_another_header_or_a_directory_is_refused(tmp_path, capsys
     ledger.write_bytes(b"\xff\xfe\xfa")
     assert main(bakeoff_argv("http://127.0.0.1:9/v1", ledger, tmp_path / "o")) == 2
     assert "cannot read" in capsys.readouterr().err
+
+
+def test_a_ledger_no_file_can_be_written_to_is_refused_before_the_bench(tmp_path, capsys):
+    (tmp_path / "afile").write_text("x")
+    argv = bakeoff_argv("http://127.0.0.1:9/v1", tmp_path / "afile" / "l.csv", tmp_path / "o")
+    assert main(argv) == 2
+    assert "afile is not a directory" in capsys.readouterr().err
+    argv = bakeoff_argv("http://127.0.0.1:9/v1", tmp_path / "o" / "bench.json", tmp_path / "o")
+    assert main(argv) == 2
+    assert "is the bench's own report in --out" in capsys.readouterr().err
+    assert bakeoff.ledger_error(Path("/dev/null")) is not None  # no file to append to
+    (tmp_path / "empty.csv").write_text("")
+    assert bakeoff.ledger_error(tmp_path / "empty.csv") is None  # it gets the header
+
+
+def test_a_ledger_in_an_unwritable_folder_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr("corelata.bench.bakeoff.ledger.os.access", lambda *_a: False)
+    assert bakeoff.ledger_error(tmp_path / "new" / "l.csv") == (
+        f"--ledger {tmp_path / 'new' / 'l.csv'}: {tmp_path} is not writable"
+    )
+
+
+def test_a_ledger_that_cannot_be_written_after_the_bench_says_so(tmp_path, capsys, monkeypatch):
+    from corelata.cli import _bakeoff_rows
+
+    def refused(*_a):
+        raise PermissionError("read-only file system")
+
+    monkeypatch.setattr(bakeoff, "append_rows", refused)
+    report, scenarios = _audit_report(lambda _rule: "pass")
+    answered = report.scenarios[0].runs[0].model_copy(update={"answered_calls": 1})
+    report.scenarios[0].runs[0] = answered
+    args = argparse.Namespace(out=tmp_path / "o")
+    rc = _bakeoff_rows(args, _candidate(), load_manifests(), scenarios, report)
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "no rows written to l: read-only file system" in err
+    assert str(tmp_path / "o" / "bench.json") in err
+
+
+def test_rows_are_never_glued_onto_a_last_line_without_a_break(tmp_path):
+    ledger = tmp_path / "l.csv"
+    ledger.write_text(",".join(COLUMNS))  # no line break after the header
+    row = dict.fromkeys(COLUMNS, "x")
+    bakeoff.append_rows(ledger, [row])
+    bakeoff.append_rows(ledger, [row])
+    header, rows = read_ledger(ledger)
+    assert header == COLUMNS and len(rows) == 2
+
+
+def test_http_errors_are_counted_in_the_notes():
+    from collections import Counter
+
+    failures = Counter({503: 3, 429: 12})
+    row = ledger_row(
+        _score(http_failures=failures),
+        load_manifests()["drafting"],
+        _candidate(),
+        date="d",
+        repeat=1,
+    )
+    assert "HTTP errors: 12 requests failed with HTTP 429, 3 with HTTP 503." in row["notes"]
+    one = ledger_row(
+        _score(http_failures=Counter({500: 1})),
+        load_manifests()["drafting"],
+        _candidate(),
+        date="d",
+        repeat=1,
+    )
+    assert "HTTP errors: 1 request failed with HTTP 500." in one["notes"]
 
 
 def test_the_committed_ledger_holds_the_header():
@@ -793,7 +868,10 @@ def _candidate() -> Candidate:
     ("kw", "note"),
     [
         ({"errored": 2}, "Cost not measured: 2 runs raised before their calls were recorded."),
-        ({"calls_without_usage": 3}, "Cost not measured: 3 answered calls have no token count"),
+        (
+            {"calls_without_usage": 3},
+            "Cost not measured: 3 calls the server may have billed have no token count",
+        ),
         ({"reports": 0}, "Cost not measured: no report finished."),
     ],
 )

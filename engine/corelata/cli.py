@@ -995,7 +995,15 @@ def _bakeoff_rows(
         print(f"error: no model call succeeded ({failure}); no rows written", file=sys.stderr)
         return EXIT_FAILED
     rows = bakeoff.ledger_rows(report, scenarios, manifests, candidate, interrupted=interrupted)
-    bakeoff.append_rows(candidate.ledger, rows)
+    try:
+        bakeoff.append_rows(candidate.ledger, rows)
+    except OSError as e:
+        print(
+            f"error: no rows written to {candidate.ledger}: {e}; the bench's report is "
+            f"{args.out / 'bench.json'}",
+            file=sys.stderr,
+        )
+        return EXIT_FAILED
     scores = "; ".join(f"{r['role']} {r['score']}/{r['score_max']}" for r in rows)
     print(f"appended {len(rows)} rows to {candidate.ledger}: {scores}", file=sys.stderr)
     return EXIT_OK

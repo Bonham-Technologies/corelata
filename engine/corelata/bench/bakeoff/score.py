@@ -6,7 +6,8 @@ Drafting scores a run 1 when every independent expectation of its scenario held
 the scenario says must fail or must pass, 1 when the auditor's own verdict agrees. A run that
 raised, never started (capped) or is missing (interrupted) scores 0 on everything it planned."""
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 
 from corelata.bench.bakeoff.manifest import JOBS, Job
 from corelata.bench.schema import BenchReport, RunResult
@@ -37,6 +38,7 @@ class JobScore:
     calls_without_usage: int = 0
     reports: int = 0  # runs that delivered a report
     stopped: str | None = None  # why runs are missing: an HTTP cap, or `INTERRUPTED`
+    http_failures: Counter[int] = field(default_factory=Counter)  # status -> requests failed
 
     @property
     def ratio(self) -> float:
@@ -99,6 +101,7 @@ def job_score(
             score.tokens_in += run.tokens_in
             score.tokens_out += run.tokens_out
             score.calls_without_usage += run.calls_without_usage
+            score.http_failures.update(run.http_status_failures)
             score.reports += int(run.ok and run.status is not None)
             if checks:
                 agreed = (verdict_agrees(run.verdicts, r, fail) for r, fail in key.items())

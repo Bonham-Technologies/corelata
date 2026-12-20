@@ -3,6 +3,7 @@ results ledger: one row per job, appended to a CSV and never rewritten. A number
 be measured is left blank with the reason in `notes`, as the methodology says."""
 
 import csv
+import os
 from datetime import UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -26,11 +27,22 @@ GRADER = "answer key (automatic)"
 
 
 def ledger_error(path: Path) -> str | None:
-    """Why rows cannot be appended to `path`: a directory, or a file whose header is not the
-    ledger's. A missing or empty file is fine: it gets the header."""
+    """Why rows cannot be appended to `path`, checked before the bench spends anything: a
+    directory, a place no file can be written, or a file whose header is not the ledger's. A
+    missing or empty file is fine: it gets the header."""
     if path.is_dir():
         return f"--ledger {path} is a directory"
-    if not path.is_file() or path.stat().st_size == 0:
+    if not path.exists():
+        # the nearest folder that exists, which `append_rows` creates the rest under
+        nearest = next(p for p in path.absolute().parents if p.exists())
+        if not nearest.is_dir():
+            return f"--ledger {path}: {nearest} is not a directory"
+        if not os.access(nearest, os.W_OK | os.X_OK):
+            return f"--ledger {path}: {nearest} is not writable"
+        return None
+    if not path.is_file() or not os.access(path, os.W_OK):
+        return f"--ledger {path} is not a file that can be appended to"
+    if path.stat().st_size == 0:
         return None
     try:
         with path.open(newline="", encoding="utf-8") as f:
@@ -43,9 +55,18 @@ def ledger_error(path: Path) -> str | None:
 
 
 def append_rows(path: Path, rows: list[dict[str, str]]) -> None:
+    """Append `rows`, with the header first in a new or empty file, and a line break first when
+    the file's last line has none, so a row is never glued onto the line before it."""
     new = not path.is_file() or path.stat().st_size == 0
+    unterminated = False
+    if not new:
+        with path.open("rb") as f:
+            f.seek(-1, os.SEEK_END)
+            unterminated = f.read(1) != b"\n"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", newline="", encoding="utf-8") as f:
+        if unterminated:
+            f.write("\n")
         writer = csv.DictWriter(f, fieldnames=LEDGER_COLUMNS, lineterminator="\n")
         if new:
             writer.writeheader()
@@ -77,8 +98,9 @@ def _cost(score: JobScore, c: "Candidate") -> tuple[str, str, str, str]:
     elif score.calls_without_usage:
         n = score.calls_without_usage
         why = (
-            f"{_count(n, 'answered call')} {'has' if n == 1 else 'have'} no token count (no "
-            "usage in the reply, or a reply cut at the output limit)"
+            f"{_count(n, 'call')} the server may have billed {'has' if n == 1 else 'have'} no "
+            "token count (a reply without usage or cut at the output limit, or a timeout, cut "
+            "stream or malformed reply)"
         )
     elif not score.reports:
         why = "no report finished"
@@ -152,6 +174,11 @@ def ledger_row(
         notes = [f"{score.ran} of {score.planned} scenario runs ran."]
     if score.errored:
         notes.append(f"{_runs(score.errored)} raised and score 0.")
+    if score.http_failures:  # a server or rate limit in trouble, not a weak model
+        counts = sorted(score.http_failures.items(), key=lambda item: (-item[1], item[0]))
+        said = [f"{_count(n, 'request')} failed with HTTP {status}" for status, n in counts[:1]]
+        said += [f"{n} with HTTP {status}" for status, n in counts[1:]]
+        notes.append(f"HTTP errors: {', '.join(said)}.")
     if not checks:
         notes.append(
             f"Self-audited pass rate (the candidate audits its own drafts; secondary): "

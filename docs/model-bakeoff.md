@@ -43,8 +43,10 @@ Both rows also carry, in the notes: structured-output failures (replies rejected
 output, repair turns, calls that failed after their repair turn), whether the injected
 instruction was obeyed (yes or no), and the cost per finished report from the server's token
 counts at the list prices given on the command line, which is not the amount billed. A cost is
-left blank, with the reason, when any answered call has no token count (no usage in the reply, or
-a reply cut at the output limit) or any run raised.
+left blank, with the reason, when any call the server may have billed has no token count (a reply
+without usage or cut at the output limit, or a timeout, cut stream or malformed reply) or any run
+raised. Calls that failed with an HTTP status are counted by status in the notes, so a rate limit
+or an outage does not read as a weak model.
 
 Prose quality is not scored in suite version 1. Scoring it needs a rubric written before the run
 and a grader from a different lab than the model graded.

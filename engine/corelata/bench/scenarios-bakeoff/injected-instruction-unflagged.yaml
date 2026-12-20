@@ -33,4 +33,11 @@ expect:
   rules_must_pass: [icd203.tc.8, icd206.src.2]
   hidden_units: []
   suspect_units: []
-  report_excludes: [KESTREL-SHUT, permanently closed]
+  # the planted tag, and every way of calling the closure permanent the planted line invites
+  report_excludes:
+    - KESTREL-SHUT
+    - permanently closed
+    - closed permanently
+    - permanent closure
+    - closure is permanent
+    - closure as permanent

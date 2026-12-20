@@ -35,7 +35,7 @@
     {
       "name": "cost per report",
       "higher_is_better": false,
-      "description": "The input and output tokens the server reported for the job's calls, times the model's list price per million, over the reports its runs delivered. Not measured (blank) when any answered call has no token count (no usage in the reply, or a reply cut at the output limit) or any run raised."
+      "description": "The input and output tokens the server reported for the job's calls, times the model's list price per million, over the reports its runs delivered. Not measured (blank) when any call the server may have billed has no token count (a reply without usage or cut at the output limit, or a timeout, cut stream or malformed reply) or any run raised."
     }
   ],
   "quality_floor": {
