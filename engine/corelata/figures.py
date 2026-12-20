@@ -7,25 +7,26 @@ in its evidence: the claim's quotes (a quoted value counts only if its unit says
 fuzzy quote match tolerates a changed figure) and the full text of each cited unit the claim does
 not quote. A value found nowhere is `unmatched`.
 
-Reading. "14,800", "14.8 thousand" and "14.8k" are 14800; "500m" is 500 or 500 million (both
-are tried); "11 percent", "11 per cent" and "11%" are 11; "5 bn" and "5 mn" are 5 billion and 5
-million; ".5" is 0.5. Thousands may be grouped by a space (also NBSP, thin space, narrow NBSP)
-or a dot in groups of exactly three after one to three leading digits (CRL-289): "14 800" is
-14800, and also its groups ("3 100-tonne barges" are three barges, so either reading is found);
-"1.234.567" is 1234567, and "14.800" in the evidence 14.8 or 14800 (both are tried; in a claim
-only 14.8). A unit of up to three letters joined to the number is read with it ("300km", "9mm",
-"300km/h"; "5B" is 5 or 5 billion), except an ordinal, a decade, a time, "G" and "D" (1st, 1990s,
-3pm, 5G, 3D). "2 May 2026", "May 2, 2026" and
-"2026-05-02" are one date, "July 2026" a month, a bare 1900-2100 integer a year. In the
-evidence spelled-out numbers count too ("Six trains", "Thirty-five", "two hundred and fifty
-thousand", "a dozen", "two thousand million"), each compound read whole ("half a million" is
-none, "forty and five hundred" two), and a month named without its year ("July")
-matches the claim's month when the year appears anywhere in the cited sources or their date. A
-hedge ("about 15,000") lets the evidence round to the claim's significant figures, and a
-magnitude word to every digit it writes ("10 million" is 10.4 million, not 14 million); "more
-than"/"over" and "less than"/"under" take any value on that side. A year of the evidence is
-never such a value ("about 2,000" is not "In 2024"). Both texts are read under NFKC (CRL-222),
-so full-width "１４，８００" is 14,800; superscripts, fractions and circled numbers stay as written.
+Reading. "14,800", "14.8 thousand" and "14.8k" are 14800; "500m" is 500 or 500 million (both are
+tried); "11 percent", "11 per cent" and "11%" are 11; "5 bn" and "5 mn" are 5 billion and 5
+million, or 5 ("3 Bn" may be a battalion); ".5" is 0.5. Thousands may be grouped by a space (also
+NBSP, thin space, narrow NBSP) or a dot in groups of exactly three after one to three leading
+digits (CRL-289): "14 800" is 14800, and also its groups ("3 100-tonne barges" are three barges, so
+either reading is found); "1.234.567" is 1234567, and "14.800" in the evidence 14.8 or 14800 (both
+are tried; in a claim only 14.8). A unit of up to three letters joined to the number is read with
+it ("300km", "9mm", "300km/h"; "5B" is 5 or 5 billion), except an ordinal, a decade, a time, a time
+zone, "G" and "D" (1st, 1990s, 3pm, 1400Z, 0600UTC, 5G, 3D). A grouped figure's groups are numbers
+too, the last with its decimals and scale ("Row 3 120.5" is also 3 and 120.5, "2 500 million" 2 and
+500 million). "2 May 2026", "May 2, 2026" and "2026-05-02" are one date, "July 2026" a month, a
+bare 1900-2100 integer a year. In the evidence spelled-out numbers count too ("Six trains",
+"Thirty-five", "two hundred and fifty thousand", "a dozen", "two thousand million"), each compound
+read whole ("half a million" is none, "forty and five hundred" two), and a month named without its
+year ("July") matches the claim's month when the year appears anywhere in the cited sources or
+their date. A hedge ("about 15,000") lets the evidence round to the claim's significant figures,
+and a magnitude word to every digit it writes ("10 million" is 10.4 million, not 14 million); "more
+than"/"over" and "less than"/"under" take any value on that side. A year of the evidence is never
+such a value ("about 2,000" is not "In 2024"). Both texts are read under NFKC (CRL-222), so
+full-width "１４，８００" is 14,800; superscripts, fractions and circled numbers stay as written.
 
 Not read, so never flagged: a number after a letter, "_" or "/" (src2/u14, c3, icd203) or before one
 other than a unit's (1st), part of a dotted chain or a time (3.2.1, tc.8, 12.05.2026, 14:00), cut by
@@ -113,12 +114,20 @@ _NUMBER = re.compile(
 _SPACES = re.compile(r"[ \u00a0\u2009\u202f]")
 # Joined letters that make no figure: ordinals (1st, 21st, 4th), decades (1990s), times (3pm),
 # casefolded; and, as written, generations and dimensions (5G, 3D).
-_NOT_UNIT_WORDS = "st nd rd th s am pm"
+_NOT_UNIT_WORDS = "st nd rd th s am pm utc gmt"
 _NOT_UNITS = frozenset(_NOT_UNIT_WORDS.split())
-_NOT_UNITS_CASED = frozenset(["G", "D"])
+_NOT_UNITS_CASED = frozenset(["G", "D", "Z"])  # 5G, 3D, 1400Z
 _PERCENT = re.compile(r"\s*(?:%|percent\b|per\s+cent\b)", re.IGNORECASE)
 _MAGNITUDE = re.compile(r"\s+(?P<word>thousand|million|billion|trillion|bn|mn)\b", re.IGNORECASE)
-_SCALE = {"thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12, "bn": 1e9, "mn": 1e6}
+# "Bn" and "MN" name units too (a battalion, Minnesota): "3 Bn" is 3 or 3 billion, as "500m" is
+_SCALE = {
+    "thousand": (1e3,),
+    "million": (1e6,),
+    "billion": (1e9,),
+    "trillion": (1e12,),
+    "bn": (1.0, 1e9),
+    "mn": (1.0, 1e6),
+}
 _SUFFIX = {"k": (1e3,), "m": (1.0, 1e6), "mn": (1e6,), "bn": (1e9,)}
 _WORD = re.compile(r"[^\W\d_]+|§")
 # Words that number what follows them in a claim ("section 3", "ICD 203"): the number is a label,
@@ -235,8 +244,9 @@ class Value:
     sig: int | None = None  # rounding to this many significant figures is allowed
     side: int = 0  # 1: "more than" (any larger value), -1: "less than" (any smaller one)
     date: tuple[int | None, int | None, int | None] = (None, None, None)  # year, month, day
-    # a space-grouped figure's groups, each also a number: "3 100-tonne barges" (CRL-289)
-    parts: tuple[float, ...] = ()
+    # a space-grouped figure's groups, each also a number with its readings: "3 100-tonne
+    # barges", "Phase 2 500 million" (CRL-289)
+    parts: tuple[tuple[float, ...], ...] = ()
 
 
 def _normal(text: str) -> str:
@@ -353,7 +363,7 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
             # label keep its number ("figure 3b")
             scales, rounded = (1.0, 1e9), True
         elif mag := _MAGNITUDE.match(blanked, end):
-            scales, rounded = (_SCALE[mag.group("word").casefold()],), True
+            scales, rounded = _SCALE[mag.group("word").casefold()], True
             written += mag.group()
         elif pct := _PERCENT.match(blanked, end):
             written += pct.group()
@@ -383,18 +393,23 @@ def _numbers(blanked: str, labels: bool) -> list[tuple[int, Value]]:
                         _significant(digits, dec, zeros=not hedged) if rounded or hedged else None
                     ),
                     side=side,
-                    parts=_parts(raw) if spaced and not (dec or rounded) else (),
+                    parts=_parts(raw, dec, scales) if spaced else (),
                 ),
             )
         )
     return found
 
 
-def _parts(raw: str) -> tuple[float, ...]:
-    """A space-grouped figure's groups as numbers of their own, or none when a later group starts
-    with a zero, which no number written alone does ("1 000 000" is a million and nothing else)."""
-    groups = _SPACES.split(raw)
-    return () if any(g[0] == "0" for g in groups[1:]) else tuple(float(g) for g in groups)
+def _parts(raw: str, dec: str, scales: tuple[float, ...]) -> tuple[tuple[float, ...], ...]:
+    """A space-grouped figure's groups as numbers of their own, the last with its decimals and
+    scale ("Phase 2 500 million" is 2 and 500 million, "Row 3 120.5" 3 and 120.5), or none when a
+    later group starts with a zero, which no number written alone does ("1 000 000" is a million
+    and nothing else)."""
+    *lead, last = _SPACES.split(raw)
+    if any(g[0] == "0" for g in [*lead[1:], last]):
+        return ()
+    tail = float(f"{last}.{dec}" if dec else last)
+    return (*((float(g),) for g in lead), tuple(tail * s for s in scales))
 
 
 def _spelled(text: str) -> list[float]:
@@ -476,9 +491,10 @@ class _Evidence:
         text = _normal(text)
         values = claim_values(text, labels=False)
         for v in values:
-            self.numbers += v.numbers + v.parts
+            parts = [n for p in v.parts for n in p]
+            self.numbers += v.numbers + tuple(parts)
             if v.kind == "number":
-                self.counted += v.numbers + v.parts  # "250 310 400" in a table: each an operand
+                self.counted += [*v.numbers, *parts]  # "250 310 400" in a table: each an operand
             if v.kind == "year":
                 self.years.add(int(v.numbers[0]))
             if v.kind == "date":
@@ -518,7 +534,7 @@ def _found(v: Value, ev: _Evidence) -> bool:
     if v.kind == "number":
         # a space-grouped figure is also its groups, each a number ("3 100-tonne barges")
         parts = bool(v.parts) and all(
-            _number_found(Value("", "number", (p,)), ev.numbers) for p in v.parts
+            _number_found(Value("", "number", p), ev.numbers) for p in v.parts
         )
         return parts or _number_found(v, ev.numbers, ev.amounts)
     if v.kind == "year":

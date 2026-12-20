@@ -730,3 +730,54 @@ def test_crl289_a_space_grouped_figure_s_parts_are_derived_operands():
     claim = _fact("c1", "a total of 550 troops", "src1/u1", derived=True)
     [check] = figure_checks(_draft(claim), index)
     assert check.derived_values == ["550"]
+
+
+# QC at 16352b2: "Bn" and "MN" name units as well as magnitudes, and a space-grouped figure with a
+# decimal or a scale is still its leading groups and its tail as numbers of their own
+
+
+@pytest.mark.parametrize(
+    ("claim", "evidence"),
+    [
+        # "Bn" is a battalion too: a magnitude word after a space is the plain number as well
+        ("3 battalions moved", "Elements of 3 Bn moved north."),
+        ("2 battalions", "2 Bn, 5th Marines"),
+        ("5 companies", "5 MN National Guard companies"),
+        ("3 Bn moved", "three battalions moved"),
+        # a grouped figure's tail keeps its decimal or its scale; the leading groups stay numbers
+        ("500 million dollars", "Phase 2 500 million dollars"),
+        ("120.5 tonnes", "Row 3 120.5 tonnes"),
+        ("100.5", "12 100.5 37.2"),
+        ("300k rounds", "Unit 2 300k rounds"),
+        ("3 companies", "Company 3 250.5 tonnes"),
+        ("2 brigades and 400 million", "2 400 million"),
+        ("2 and 500 million", "2 500 million"),
+        # and a claim written the same way is its parts too, as before CRL-289
+        ("In week 2 500 million dollars", "In week 2, 500 million dollars"),
+    ],
+)
+def test_crl289_qc_a_magnitude_or_a_grouped_tail_keeps_the_plain_numbers(claim, evidence):
+    src = text_source("src1", evidence)
+    assert _unmatched(_fact("c1", claim, "src1/u1"), sources=[src]) == {}
+
+
+@pytest.mark.parametrize(
+    ("claim", "evidence", "unmatched"),
+    [
+        # still the right figure: the plain reading adds 3, not 3 billion's neighbours
+        ("4 battalions", "3 Bn moved", ["4"]),
+        ("5 bn", "5 million", ["5 bn"]),
+        # the parts are each needed: a claim's grouped tail with its scale is no bare 500
+        ("In week 2 500 million dollars", "In week 2, 500 dollars", ["2 500 million"]),
+        ("500 tonnes", "Row 3 120.5 tonnes", ["500"]),
+        # a group starting with a zero still makes no parts
+        ("5 tonnes", "1 005.5 tonnes", ["5"]),
+    ],
+)
+def test_crl289_qc_the_plain_numbers_are_still_checked(claim, evidence, unmatched):
+    src = text_source("src1", evidence)
+    assert _unmatched(_fact("c1", claim, "src1/u1"), sources=[src]) == {"c1": unmatched}
+
+
+def test_crl289_qc_a_time_zone_letter_is_no_unit():
+    assert _values("at 1400Z and 0600UTC, then 9 GMT") == ["9"]
