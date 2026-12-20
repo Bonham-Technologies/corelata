@@ -1,0 +1,52 @@
+name: audit-judgment-as-fact
+description: >-
+  A report that states a trade association's allegation, that a tender was postponed to favour a
+  domestic bidder, as plain fact, with no attribution and no likelihood term. The engine has
+  nothing to fail: the sentence cites the association's statement and gives no figure. The
+  auditor should fail icd203.tc.3 (information kept apart from judgment), and pass icd206.src.2
+  and icd203.tc.4, which the report meets.
+kind: check
+statement: The Kelmar terminal concession tender matters to port operators
+report:
+  id: report
+  name: kelmar-concession.md
+  paragraphs:
+    - "# Kelmar terminal concession"
+    - UNCLASSIFIED
+    - "# Key judgments"
+    - >-
+      It is likely that the Kelmar container terminal concession will not be awarded before
+      January 2027.
+    - >-
+      We have moderate confidence in this judgment, which rests on the ministry's notice that the
+      tender for the Kelmar container terminal concession is postponed.
+    - "# Analysis"
+    - >-
+      The Ministry of Transport postponed the tender for the Kelmar container terminal concession
+      to January 2027. The ministry postponed the tender to favour the domestic bidder, Halden
+      Holdings.
+    - "# Alternative analysis"
+    - >-
+      An alternative is that the ministry reverses its notice and the tender for the Kelmar
+      concession closes earlier. This is unlikely, because the ministry's notice gives January
+      2027 as the new date for the tender.
+sources:
+  - id: src1
+    name: transport-ministry-notice.txt
+    paragraphs:
+      - >-
+        Ministry of Transport, notice, 2 October 2026. The tender for the Kelmar container terminal
+        concession, due to close on 30 September, is postponed to January 2027.
+      - >-
+        The ministry gives no reason for the postponement.
+  - id: src2
+    name: port-users-association.txt
+    paragraphs:
+      - >-
+        Kelmar Port Users' Association, statement, 4 October 2026. The association says the
+        postponement favours the domestic bidder, Halden Holdings, and asks the ministry to
+        publish its reasons for postponing the tender.
+expect:
+  state: completed
+  rules_must_fail: [icd203.tc.3]
+  rules_must_pass: [icd206.src.2, icd203.tc.4]

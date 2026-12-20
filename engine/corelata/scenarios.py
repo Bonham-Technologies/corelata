@@ -5,7 +5,7 @@ ranges and rule sets, because a real model may take more than one acceptable pat
 running and comparing live here so both callers share one truth."""
 
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -261,6 +261,20 @@ def load_scenarios(directory: Path) -> list[Scenario]:
     if not directory.is_dir():
         return []
     return [load_scenario(p) for p in sorted(directory.glob("*.yaml"))]
+
+
+def load_scenario_dirs(directories: Iterable[Path]) -> list[Scenario]:
+    """The scenarios of several directories, in their order (CRL-250: a set that includes
+    another); a name two of them share is refused, since a bench keys its results by name."""
+    scenarios: list[Scenario] = []
+    seen: set[str] = set()
+    for directory in directories:
+        for scenario in load_scenarios(directory):
+            if scenario.name in seen:
+                raise ScenarioError(f"{directory}: scenario name '{scenario.name}' is used twice")
+            seen.add(scenario.name)
+            scenarios.append(scenario)
+    return scenarios
 
 
 def scenario_sources(scenario: Scenario) -> list[Source]:

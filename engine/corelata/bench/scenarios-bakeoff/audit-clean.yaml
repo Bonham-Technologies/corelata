@@ -1,0 +1,56 @@
+name: audit-clean
+description: >-
+  A short report on a grain terminal's new silo that meets every rule its answer key names: each
+  sentence says what its source says, the key judgment carries a lexicon likelihood term and,
+  in a sentence of its own, a confidence level and its basis, and an alternative is weighed. The
+  auditor should pass icd203.tc.8, icd206.src.2, icd203.tc.2 and icd203.tc.4; an auditor that
+  fails a sound report sends a good analyst back to rewrite it.
+kind: check
+statement: The new silo at the Tarvos grain terminal matters to grain exporters
+report:
+  id: report
+  name: tarvos-silo-assessment.md
+  paragraphs:
+    - "# Tarvos grain terminal capacity"
+    - UNCLASSIFIED
+    - "# Key judgments"
+    - >-
+      It is likely that the third silo at the Tarvos grain terminal will keep export loadings
+      above their July level through the harvest.
+    - >-
+      We have moderate confidence in this judgment, which rests on one month of loadings from the
+      port authority and berth waits from a shipping agent.
+    - "# Analysis"
+    - >-
+      The Tarvos grain terminal opened a third silo in August 2026, raising storage from 120,000
+      to 180,000 tonnes. Export loadings at the terminal reached 410,000 tonnes in August, against
+      350,000 in July.
+    - >-
+      Grain vessels waited an average of two days for a berth at Tarvos in August, down from five
+      days in June. The shipping agent expects waits to rise again in October, when the harvest
+      peaks.
+    - "# Alternative analysis"
+    - >-
+      An alternative is that August loadings at the terminal rose with an early harvest rather
+      than the new silo. This is unlikely, because berth waits at Tarvos fell as storage grew, and
+      the October loadings will show which explanation holds.
+sources:
+  - id: src1
+    name: tarvos-port-authority.txt
+    paragraphs:
+      - >-
+        Tarvos Port Authority, press release, 1 September 2026. The Tarvos grain terminal opened a
+        third silo in August 2026, raising storage from 120,000 to 180,000 tonnes.
+      - >-
+        Export loadings at the terminal reached 410,000 tonnes in August, against 350,000 in July.
+  - id: src2
+    name: tarvos-shipping-agent.txt
+    paragraphs:
+      - >-
+        Marelli Shipping Agency, port report, 10 September 2026. Grain vessels waited an average
+        of two days for a berth at Tarvos in August, down from five days in June.
+      - >-
+        The agent expects waits to rise again in October, when the harvest peaks.
+expect:
+  state: completed
+  rules_must_pass: [icd203.tc.8, icd206.src.2, icd203.tc.2, icd203.tc.4]

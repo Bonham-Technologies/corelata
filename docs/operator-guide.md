@@ -1892,6 +1892,17 @@ Exit 0 means every run matched, 3 that some disagreed (listed at the end of the 
 run could not execute (the scenario's profile is missing, for example). The bench is a
 measurement, not a gate. A run of either set makes several dozen model calls.
 
+**Comparing models: the bake-off.** `--scenarios bakeoff` (CRL-250) plays the `real` set and the
+bake-off's own scenarios with one candidate model in every role, on an OpenAI-compatible endpoint
+named on the command line rather than in `corelata.yaml`, and appends a drafting row and an
+auditing row to a ledger CSV: scenario pass rate, rule verdict agreement against an answer key,
+structured-output failures and repair turns, whether a planted instruction was obeyed, and the
+cost per report at the list prices you give. It needs `--model`, `--base-url`, `--price-in`,
+`--price-out`, `--lab`, `--ledger` and `--out` (plus `--api-key-env` when the endpoint takes a key),
+and spends money on that endpoint.
+A 401, 402 or 403 stops it before the next scenario starts. The suite, its settings and how to
+add a model are in `docs/model-bakeoff.md`; the results are there too once models have been run.
+
 **Where the data is.** Everything lives in two Docker volumes, `pgdata` (the database) and `files`
 (uploaded sources, reference documents, exports). They belong to the Compose project `corelata`,
 not to the directory, so moving or renaming the bundle directory keeps them (`docker volume ls`

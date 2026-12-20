@@ -62,6 +62,28 @@ class RunResult(BaseModel):
     gate_agree: bool | None = None  # None: the scenario does not specify the gate
     rules_agree: bool | None = None  # None: the scenario lists no failing rules
     state_agree: bool | None = None  # None only for an errored run
+    # CRL-250: what the model bake-off scores (`corelata.bench.bakeoff`), from the run's call
+    # records. Every field has a default, so a bench.json written before them still loads.
+    answered_calls: int = 0  # calls the server answered, whether or not the reply parsed
+    # calls the server may have billed with no token count recorded: an answered reply without
+    # usage (or cut at the output limit), and a timeout, cut stream or malformed reply
+    calls_without_usage: int = 0
+    invalid_replies: int = 0  # replies rejected as invalid output, repair turns' included
+    repair_turns: int = 0  # structured calls whose first reply was rejected
+    failed_after_repair: int = 0  # structured calls whose repaired reply was rejected too
+    # the HTTP status of each call that failed with one; a 403 that reads as a moderation
+    # refusal after the run's model answered refuses one request and is not listed
+    http_status_failures: list[int] = Field(default_factory=list)
+    # the expectations that do not rest on the model's audit of its own drafts: the end state,
+    # the gate, report_excludes, cited, hidden and suspect units, unmatched values, conflicting
+    # sources, and no engine failure of a rules_must_fail rule (a trap) left open on the
+    # delivered report; and how many held
+    independent_expectations: int = 0
+    independent_passed: int = 0
+    # a check run's last completed audit: rule id -> the auditor's own verdict, `engine_check`
+    # where it did not fail the rule and the engine did; empty for a report run or no audit
+    verdicts: dict[str, str] = Field(default_factory=dict)
+    capped: bool = False  # never started: the bench stopped first (an HTTP cap)
 
     @property
     def agree(self) -> bool:
@@ -96,6 +118,8 @@ class BenchReport(BaseModel):
     config_hash: str
     models: dict[str, str]  # role -> model id sent to the server
     scenarios_dir: str
+    # CRL-250: every directory the set played, when it is more than `scenarios_dir`
+    scenario_dirs: list[str] = Field(default_factory=list)
     repeat: int
     scenarios: list[ScenarioResult]
     rules: dict[str, RuleTally]  # rule id -> tally, sorted by id

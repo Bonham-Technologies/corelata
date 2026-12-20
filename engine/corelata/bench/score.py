@@ -1,5 +1,7 @@
 """From a scenario and the record a real model produced to a `RunResult` (pure functions)."""
 
+import re
+
 from corelata.bench.schema import (
     BenchSummary,
     GateResult,
@@ -17,7 +19,36 @@ from corelata.scenarios import (
     failed_rules,
     meets,
 )
-from corelata.schema import RunRecord, RunState
+from corelata.schema import LLMCallRecord, RunKind, RunRecord, RunState, Verdict
+from corelata.stages.audit import ENGINE_CHECK, ENGINE_RULES
+
+# CRL-250: what `AgentRunner.run` writes on a call whose reply it rejected
+INVALID_OUTPUT = "invalid output"
+# what the backend says of a reply the server sent, and bills, but that it raised on before
+# reading its usage (`llm.openai_compat`): after `<backend>: `
+_UNMETERED = ("output truncated", "chat completion has no text content")
+# a check run's verdict on a rule the auditor did not fail and the engine did
+ENGINE_VERDICT = "engine_check"
+# words of a 403 body that refuses one request's content rather than the key (OpenRouter's
+# moderation answers "flagged"); read only to decide, never copied anywhere
+_MODERATION = ("moderation", "flagged")
+# the expectations a run meets or misses whatever the model said of its own drafts, by the label
+# `scenarios.compare` gives their mismatches
+_INDEPENDENT_FIELDS = (
+    "report_excludes",
+    "cited_units",
+    "unmatched_values",
+    "conflicting_sources",
+    "hidden_units",
+    "suspect_units",
+)
+_INDEPENDENT_LABELS = {
+    "state": "state",
+    "gate": "gate",
+    "gate.supported": "gate",
+    "gate.substance": "gate",
+    **{field: field for field in _INDEPENDENT_FIELDS},
+}
 
 
 def _gate_agree(scenario: Scenario, record: RunRecord) -> bool | None:
@@ -126,6 +157,116 @@ def stage_seconds(record: RunRecord) -> dict[str, float]:
     return {name: round(s, 3) for name, s in seconds.items()}
 
 
+def _http_status(call: LLMCallRecord) -> re.Match[str] | None:
+    """The anchored `<backend>: HTTP <status>: ` prefix of a call's error, never its body."""
+    return re.match(rf"{re.escape(call.backend)}: HTTP (\d{{3}}): ", call.error or "")
+
+
+def _billing_unknown(call: LLMCallRecord) -> bool:
+    """A failed call whose request may have reached the model and been billed, though no reply
+    was read: a timeout, a cut stream, a malformed reply. Only an HTTP error status and a server
+    that could not be reached say nothing was generated; the server did not answer the rest."""
+    if call.ok or _answered(call) or _http_status(call) is not None:
+        return False
+    return not (call.error or "").startswith(f"{call.backend}: model server unreachable")
+
+
+def _answered(call: LLMCallRecord) -> bool:
+    """The server answered the call, whether or not its reply was usable: a reply cut at the
+    output limit or with no text was answered (and billed) with no usage recorded."""
+    error = call.error or ""
+    return (
+        call.ok
+        or error.startswith(INVALID_OUTPUT)
+        or any(error.startswith(f"{call.backend}: {what}") for what in _UNMETERED)
+    )
+
+
+def structured_output(calls: list[LLMCallRecord]) -> tuple[int, int, int]:
+    """CRL-250: rejected replies, repair turns and calls that failed after their repair. A call's
+    records are consecutive and its first is attempt 1 (retries and the repair turn number on);
+    its first rejected reply asks for the repair turn, a second one fails the call."""
+    rejected: list[int] = []
+    for call in calls:
+        if call.attempt == 1 or not rejected:
+            rejected.append(0)
+        if (call.error or "").startswith(INVALID_OUTPUT):
+            rejected[-1] += 1
+    return sum(rejected), sum(1 for n in rejected if n), sum(1 for n in rejected if n >= 2)
+
+
+def http_status_failures(calls: list[LLMCallRecord]) -> list[int]:
+    """CRL-250: the status of each call that failed with one, read from the error's anchored
+    `<backend>: HTTP <status>: ` prefix, never its body. A 403 whose body reads as a moderation
+    refusal, in a run whose model answered other calls, refuses that request alone and is left
+    out: it is no sign the key or its credit is spent."""
+    answered = any(_answered(c) for c in calls)
+    statuses: list[int] = []
+    for call in calls:
+        found = _http_status(call)
+        if call.ok or found is None:
+            continue
+        status = int(found.group(1))
+        body = (call.error or "")[found.end() :].casefold()
+        if status == 403 and answered and any(word in body for word in _MODERATION):
+            continue
+        statuses.append(status)
+    return statuses
+
+
+def independent_expectations(scenario: Scenario) -> list[str]:
+    """CRL-250: the scenario's expectations that hold or fail whatever the model says when it
+    audits its own drafts: the end state, the gate, the report's words, citations, figures and
+    source summary, the units ingest marks, and each `rules_must_fail` rule the engine checks
+    itself (`engine <rule>`): a trap the scenario sets, met when the delivered report does not
+    leave the engine's failure of it open, whether the trap never fired or a revision fixed it."""
+    e = scenario.expect
+    named = ["state", *(["gate"] if e.expects_gate() else [])]
+    named += [field for field in _INDEPENDENT_FIELDS if getattr(e, field) is not None]
+    return named + [f"engine {rule}" for rule in e.rules_must_fail if rule in ENGINE_RULES]
+
+
+def independent_misses(scenario: Scenario, record: RunRecord, mismatches: list[str]) -> set[str]:
+    """The independent expectations the record misses: those `compare` found a mismatch for, and
+    each engine rule whose engine failure the delivered report leaves open (or no report). A good
+    model may never spring a scenario's trap (borrowed-quotation: it quotes the notice from the
+    start), so whether the engine ever failed the rule says nothing of the model; a weak one
+    keeps the trap's flaw to the end."""
+    missed = {
+        _INDEPENDENT_LABELS[label]
+        for label in (m.split(":", 1)[0] for m in mismatches)
+        if label in _INDEPENDENT_LABELS
+    }
+    for rule in scenario.expect.rules_must_fail:
+        left_open = any(
+            f.rule_id == rule
+            and f.iteration == record.iterations
+            and f.verdict is Verdict.FAIL
+            and ENGINE_CHECK in f.evidence
+            for f in record.findings
+        )
+        if rule in ENGINE_RULES and (record.report is None or left_open):
+            missed.add(f"engine {rule}")
+    return missed
+
+
+def auditor_verdicts(record: RunRecord) -> dict[str, str]:
+    """CRL-250: each rule's verdict in the run's last completed audit, as the auditor gave it: a
+    failure whose evidence is the engine's alone is `ENGINE_VERDICT`. Empty when no audit of the
+    delivered report completed (R-M12-10)."""
+    audited = audited_iterations(record)
+    if not audited or delivered_unaudited(record, audited):
+        return {}
+    last = max(audited)
+    return {
+        f.rule_id: ENGINE_VERDICT
+        if f.verdict is Verdict.FAIL and f.evidence.startswith(ENGINE_CHECK)
+        else f.verdict.value
+        for f in record.findings
+        if f.iteration == last
+    }
+
+
 def score_run(
     scenario: Scenario,
     record: RunRecord,
@@ -135,6 +276,10 @@ def score_run(
     tallies: dict[str, RuleTally],
 ) -> RunResult:
     """Score one record; `tallies` is updated in place with this run's rule outcomes."""
+    mismatches = compare(scenario, record)
+    calls = record.llm_calls
+    invalid, repairs, failed = structured_output(calls)
+    independent = independent_expectations(scenario)
     return RunResult(
         repeat=repeat,
         ok=True,
@@ -153,16 +298,35 @@ def score_run(
         calls=record.usage.calls,
         tokens_in=record.usage.tokens_in,
         tokens_out=record.usage.tokens_out,
-        mismatches=compare(scenario, record),
+        mismatches=mismatches,
         gate_agree=_gate_agree(scenario, record),
         rules_agree=_rules_agree(scenario, record, tallies),
         state_agree=_state_agree(scenario, record),
+        answered_calls=sum(1 for c in calls if _answered(c)),
+        calls_without_usage=sum(
+            1
+            for c in calls
+            if _billing_unknown(c)
+            or (_answered(c) and (c.tokens_in is None or c.tokens_out is None))
+        ),
+        invalid_replies=invalid,
+        repair_turns=repairs,
+        failed_after_repair=failed,
+        http_status_failures=http_status_failures(calls),
+        independent_expectations=len(independent),
+        independent_passed=len(set(independent) - independent_misses(scenario, record, mismatches)),
+        verdicts=auditor_verdicts(record) if scenario.kind is RunKind.CHECK else {},
     )
 
 
 def error_result(*, repeat: int, error: str, duration_s: float) -> RunResult:
     """A run that raised before producing a record (a missing profile, a broken pack)."""
     return RunResult(repeat=repeat, ok=False, error=error, duration_s=duration_s)
+
+
+def capped_result(*, repeat: int, reason: str) -> RunResult:
+    """CRL-250: a run the bench never started because it had stopped (an HTTP cap)."""
+    return RunResult(repeat=repeat, ok=False, error=f"not run: {reason}", capped=True)
 
 
 def summarize(results: list[ScenarioResult], *, duration_s: float) -> BenchSummary:

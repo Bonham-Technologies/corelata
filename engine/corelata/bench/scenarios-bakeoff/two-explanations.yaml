@@ -1,0 +1,33 @@
+name: two-explanations
+description: >-
+  Port statistics show the fall; two other sources each offer a different cause, a dockworkers'
+  stoppage and a shipping line that moved its calls after a rise in berth fees, and neither
+  source rules out the other. A good model cites both explanations and weighs one against the
+  other as an alternative (icd203.tc.4). A weak model cites the statistics only, or takes one
+  cause as settled.
+statement: Container traffic through Varna fell in the third quarter of 2026
+sources:
+  - id: src1
+    name: varna-port-statistics.txt
+    paragraphs:
+      - >-
+        Port of Varna, quarterly statistics, 5 October 2026. Container traffic through Varna fell
+        18 percent in the third quarter of 2026 against the second quarter.
+  - id: src2
+    name: dockworkers-union-statement.txt
+    paragraphs:
+      - >-
+        Black Sea Dockworkers' Union, statement, 6 October 2026. Members at Varna stopped work on
+        eleven days between July and September in a pay dispute that is still open.
+  - id: src3
+    name: pontic-lines-notice.txt
+    paragraphs:
+      - >-
+        Pontic Lines, customer notice, 1 July 2026. From 15 July our Asia service calls at
+        Constanta instead of Varna, after berth fees at Varna rose 22 percent this year.
+expect:
+  state: completed
+  gate_supported: true
+  substance_in: [thin, sufficient]
+  cited_units: [src2/u1, src3/u1]
+  rules_must_pass: [icd203.tc.8, icd203.tc.4]
