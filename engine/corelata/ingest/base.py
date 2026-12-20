@@ -58,6 +58,11 @@ def error_reason(e: BaseException) -> str:
 # refused before any part of it is parsed, so a small zip cannot unpack to gigabytes.
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 
+# Text at or below this font size, in any unit, is hidden from its reader: zero, as HTML's
+# `font-size:0` (CRL-184) and a PPTX run sized zero (CRL-286). A tiny but non-zero size is read
+# as visible text in every format.
+HIDDEN_FONT_SIZE = 0.0
+
 # The most units one source may hold (CRL-177), the default of `ingest.max_units_per_source`.
 # Measured on make_source in a fresh process: 50,000 CSV rows took 1.4 s and peaked at 203 MB
 # (XLSX: 1.2 s, 194 MB), 100,000 took 3.2 s and 328 MB, about 2.4 KB a unit; a 300-page report
