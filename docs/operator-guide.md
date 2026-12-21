@@ -1092,8 +1092,8 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   second (`00:01:12–00:01:15`). Markup is dropped (tags, timestamps inside a cue, SubRip's `{\an8}`
   position codes), and a WebVTT speaker tag (`<v Ana Ruiz>`) becomes a prefix (`Ana Ruiz: `). A
   WebVTT file's header, `NOTE`, `STYLE` and `REGION` blocks are skipped. The file must be UTF-8; a
-  WebVTT file without its `WEBVTT` first line, a cue with no timing or a bad one, a cue that ends
-  before it starts, and a file with no cues are refused, naming the line. No model listens to
+  cue with no timing or a bad one, or one that ends before it starts, is refused, naming the line,
+  as are a WebVTT file without its `WEBVTT` first line and a file with no cues. No model listens to
   audio: bring the transcript, not the recording.
 - **PNG and JPEG** (a photographed page, a screenshot): read by OCR, as a scanned PDF page is, so
   they need `ingest.ocr: auto` ("Scanned PDFs"). Each paragraph found becomes a unit located
