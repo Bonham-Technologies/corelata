@@ -54,6 +54,7 @@ from corelata.ingest.eml import (
     _Scope,
     _unshown,
     header,
+    unreadable_notice,
 )
 from corelata.ingest.html import html_document
 from corelata.ingest.notices import kinds_notice
@@ -357,7 +358,7 @@ class _Attachments:
         self.names: list[str] = []
         self.attached = 0
         self.parts: Counter[str] = Counter()
-        self.signed_notices: list[SourceNotice] = []
+        self.unreadable: list[SourceNotice] = []  # CRL-229's notice for the body that was read
 
     def add(self, att: _Object, *, signed: bool = False) -> None:
         name = (
@@ -388,7 +389,7 @@ class _Attachments:
         self.names += reader.names
         self.attached += reader.attached
         self.parts["other part of the signed message"] += reader.other
-        self.signed_notices = [
+        self.unreadable = [
             n for n in reader.notices() if n.code == NoticeCode.UNREADABLE_CHARACTERS
         ]
 
@@ -413,7 +414,7 @@ class _Attachments:
             out += kinds_notice(
                 NoticeCode.PARTS_NOT_READ, ("part", "parts"), _PART_KINDS, self.parts
             )
-        return out + self.signed_notices
+        return out + self.unreadable
 
     def unit(self) -> Item | None:
         if not self.names:
@@ -471,14 +472,15 @@ def _body(msg: _Object, name: str, units: UnitCount) -> tuple[list[Item], set[in
 
 def _rtf_body(
     msg: _Object, name: str, units: UnitCount
-) -> tuple[list[Item], set[int], bool] | None:
+) -> tuple[list[Item], set[int], bool, int] | None:
     """The compressed RTF body's units and which of them are hidden (CRL-258): the HTML it
-    encapsulates, read as the HTML body is, or its paragraphs; and whether there is text past
-    its closing brace, which is not read (CRL-275). No units when there is no RTF body, and None
-    when there is one that cannot be read."""
+    encapsulates, read as the HTML body is, or its paragraphs; whether there is text past its
+    closing brace, which is not read (CRL-275); and how many of its characters could not be read
+    (CRL-293). No units when there is no RTF body, and None when there is one that cannot be
+    read."""
     raw = msg.binary(_RTF_COMPRESSED)
     if raw is None:
-        return [], set(), False
+        return [], set(), False, 0
     counted = units.count
     try:
         rtf = msg_rtf.read_rtf(msg_rtf.decompress(raw), _codec, msg.codepage, units)
@@ -495,7 +497,9 @@ def _rtf_body(
             if b.provenance.hidden:
                 hidden.add(len(items))
             items.append((b.kind, b.text, f"para:{n}"))
-        return items, hidden, rtf.past_end
+        # the marks the reader sees, not the markup's, as the EML reader counts them (CRL-229)
+        unreadable = sum(t.count("\ufffd") for _, t, _ in items) if rtf.unreadable else 0
+        return items, hidden, rtf.past_end, unreadable
     if _is_armoured("\n".join(text for text, _ in rtf.paragraphs), False):
         raise IngestError(f"{name} is encrypted; decrypt it and retry")
     for n, (text, is_hidden) in enumerate(rtf.paragraphs, 1):
@@ -503,7 +507,7 @@ def _rtf_body(
             hidden.add(len(items))
         kind = BlockKind.BREAK if is_scene_break(text) else BlockKind.PARAGRAPH
         items.append((kind, text, f"para:{n}"))
-    return items, hidden, rtf.past_end
+    return items, hidden, rtf.past_end, rtf.unreadable
 
 
 def _signed_part(attachments: list[_Object]) -> _Object | None:
@@ -567,8 +571,10 @@ def _read_body(
             named.parts["RTF body"] += 1
             unread.append("its RTF body")
         else:
-            items, hidden, past_end = rtf
+            items, hidden, past_end, unreadable = rtf
             named.parts[_PAST_END] += past_end
+            if unreadable:
+                named.unreadable = [unreadable_notice(unreadable)]
     return items, hidden, unread
 
 
