@@ -1,6 +1,8 @@
 import asyncio
 import json
+import os
 from collections.abc import Callable
+from pathlib import Path
 
 import httpx
 import pytest
@@ -2234,3 +2236,143 @@ async def test_a_window_probe_that_crashes_fails_only_its_line(tmp_path, monkeyp
     assert check.status is CheckStatus.FAIL
     assert check.message == "internal error: RuntimeError: kaput"
     assert _by_name(report)["model fake-model"].status is CheckStatus.PASS
+
+
+# CRL-291: the access audit's sink, its path and whether it can be written
+
+
+def _no_container(monkeypatch, tmp_path, *, inside: bool = False):
+    """Point the container markers at tmp_path; `inside` creates one of them."""
+    import corelata.doctor as doctor
+
+    markers = (tmp_path / "markers" / ".dockerenv", tmp_path / "markers" / ".containerenv")
+    if inside:
+        markers[1].parent.mkdir(parents=True, exist_ok=True)
+        markers[1].touch()
+    monkeypatch.setattr(doctor, "CONTAINER_MARKERS", markers)
+
+
+async def _audit_line(tmp_path, server, monkeypatch, *, inside=False, **audit):
+    _no_container(monkeypatch, tmp_path, inside=inside)
+    path = _config(tmp_path, server.base_url, **({"audit": audit} if audit else {}))
+    report = await run_doctor(path, probe=False)
+    return report, _by_name(report)["audit"]
+
+
+async def test_audit_file_sink_writable_and_not_yet_created(tmp_path, server, monkeypatch):
+    report, check = await _audit_line(tmp_path, server, monkeypatch, sink="file")
+    target = tmp_path / "files" / "audit" / "events.jsonl"
+    assert check.status is CheckStatus.PASS
+    assert check.message == f"sink file at {target}: writable; the first event creates it"
+    assert not target.exists() and not target.parent.exists()  # the check creates nothing
+    assert report.ok
+
+
+async def test_audit_file_sink_existing_file_is_writable(tmp_path, server, monkeypatch):
+    target = tmp_path / "audit.jsonl"
+    target.write_text('{"x": 1}\n', encoding="utf-8")
+    _, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path=str(target))
+    assert check.status is CheckStatus.PASS
+    assert check.message == f"sink file at {target}: writable"
+    assert target.read_text(encoding="utf-8") == '{"x": 1}\n'  # left as it was
+
+
+async def test_audit_file_sink_existing_file_not_writable(tmp_path, server, monkeypatch):
+    target = tmp_path / "audit.jsonl"
+    target.write_text("", encoding="utf-8")
+    real_access = os.access
+    monkeypatch.setattr(
+        "corelata.doctor.os.access",
+        lambda p, mode: False if Path(p) == target else real_access(p, mode),
+    )
+    report, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path=str(target))
+    assert check.status is CheckStatus.FAIL
+    assert check.message == f"sink file at {target}: not writable by this user"
+    assert "audit.path" in check.fix and "10001" in check.fix
+    assert not report.ok
+
+
+async def test_audit_file_sink_at_a_device_passes_and_at_a_directory_fails(
+    tmp_path, server, monkeypatch
+):
+    """The API appends to whatever is not a directory (O_APPEND), a device included."""
+    _, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path="/dev/null")
+    assert check.status is CheckStatus.PASS
+    assert check.message == "sink file at /dev/null: writable"
+
+    target = tmp_path / "a-directory"
+    target.mkdir()
+    report, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path=str(target))
+    assert check.status is CheckStatus.FAIL
+    assert check.message == f"sink file at {target}: a directory, not a file"
+    assert not report.ok
+
+
+async def test_audit_file_sink_not_writable(tmp_path, server, monkeypatch):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    target = blocker / "audit" / "events.jsonl"
+    report, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path=str(target))
+    assert check.status is CheckStatus.FAIL
+    assert check.message == (
+        f"sink file at {target}: not writable: {blocker} is not a directory this user can write"
+    )
+    assert not report.ok
+
+
+async def test_audit_stderr_inside_a_container_warns(tmp_path, server, monkeypatch):
+    report, check = await _audit_line(tmp_path, server, monkeypatch, inside=True)
+    assert check.status is CheckStatus.WARN
+    assert check.message.startswith("sink stderr inside a container: ")
+    assert "stderr is kept only as long as the container's log" in check.message
+    assert "Docker" not in check.message and "Podman" not in check.message  # engine-neutral
+    assert "set audit: { sink: file }" in check.fix
+    assert report.ok  # a warning: smoke tests and the air-gap doctor steps still pass
+
+
+async def test_audit_stderr_outside_a_container_passes(tmp_path, server, monkeypatch):
+    _, check = await _audit_line(tmp_path, server, monkeypatch)
+    assert check.status is CheckStatus.PASS
+    assert check.message == "sink stderr: each event goes to the API's standard error"
+
+
+@pytest.mark.parametrize("inside", [False, True])
+async def test_audit_events_off(tmp_path, server, monkeypatch, inside):
+    _, check = await _audit_line(tmp_path, server, monkeypatch, inside=inside, events=False)
+    assert check.status is CheckStatus.PASS
+    assert check.message == "audit.events is false: the access audit is off"
+
+
+@pytest.mark.parametrize("probe", [True, False])
+async def test_the_audit_check_runs_off_the_event_loop(tmp_path, server, monkeypatch, probe):
+    import corelata.doctor as doctor
+
+    on_loop: list[bool] = []
+    real = doctor._audit_sink
+
+    def watched(cfg):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            on_loop.append(False)
+        else:
+            on_loop.append(True)
+        return real(cfg)
+
+    monkeypatch.setattr(doctor, "_audit_sink", watched)
+    _no_container(monkeypatch, tmp_path)
+    report = await run_doctor(_config(tmp_path, server.base_url), probe=probe)
+    assert on_loop == [False]
+    names = [c.name for c in report.checks]
+    assert names.index("audit") == names.index("storage") + 1
+
+
+def test_audit_file_sink_without_a_path(make_config):
+    """validate_config refuses it (S3 storage, no audit.path); the check says so anyway."""
+    from corelata.doctor import _audit_sink
+
+    cfg = make_config(storage={"kind": "s3", "bucket": "corelata-test"}, audit={"sink": "file"})
+    check = _audit_sink(cfg)
+    assert check.status is CheckStatus.FAIL
+    assert check.message == "sink file has no path: S3 storage has no files volume"
+    assert check.fix == "set audit.path"

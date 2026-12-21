@@ -682,7 +682,7 @@ _EXAMPLE_BLOCKS = {
     "pipeline.likelihood_probe": "  # likelihood_probe: { samples: 3 }",
     "pipeline.ranking": "  # ranking: { writer_budget_tokens: 4000, batch_units: 32 }",
     "retry": "# retry: {",
-    "audit": "# audit: {",
+    "audit.store_llm_io": "  # store_llm_io: true",  # inside the active audit block (CRL-291)
 }
 
 
@@ -722,6 +722,7 @@ def test_deploy_example_loads_with_every_optional_block_uncommented(tmp_path):
     assert plain.roles.profiler is None and plain.roles.structurer is None
     assert plain.pipeline.likelihood_probe.samples == 0
     assert "ranker" not in plain.models and not plain.backends["local"].stream
+    assert plain.audit.sink == "file"  # CRL-291: a new install keeps the access audit in a file
 
     lines = text.splitlines()
     for prefix in _EXAMPLE_BLOCKS.values():

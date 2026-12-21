@@ -1655,11 +1655,13 @@ audit:
 ```
 
 - `audit.events` (default `true`) turns the log on; `false` records nothing.
-- `audit.sink` is where each line goes. `stderr` (the default) writes it to the API's standard
-  error, so it is in `docker compose logs api` among the API's own lines (a `delete-source` or
-  `delete-project` writes it to the terminal that ran the command). `file` appends it to a file:
-  by default `audit/events.jsonl` on the files volume (`/data/files/audit/events.jsonl` inside the
-  containers).
+- `audit.sink` is where each line goes. `stderr` (the default when the key is unset) writes it
+  to the API's standard error, so it is in `docker compose logs api` among the API's own lines (a
+  `delete-source` or `delete-project` writes it to the terminal that ran the command). `file`
+  appends it to a file: by default `audit/events.jsonl` on the files volume
+  (`/data/files/audit/events.jsonl` inside the containers). The bundle's example configuration
+  sets `sink: file`, so a new install writes the file (CRL-291); an existing install keeps its own
+  configuration, so add `sink: file` to its `audit:` block and apply it.
 - `audit.path` names another file for `sink: file`; a relative path is relative to the
   configuration file. With S3 storage there is no files volume, so `sink: file` needs
   `audit.path`, and without it the configuration is invalid. `audit.path` with `sink: stderr` is a
@@ -1671,6 +1673,27 @@ These three are operational: they are not part of `config_hash`. Apply them as i
 otherwise (`error: audit.path: cannot append to …`). `audit.store_llm_io` (default `true`) is a
 different setting: it keeps each model call's request and reply in the run's trace, and unlike
 these three it is part of `config_hash`.
+
+`corelata doctor` has an `audit` line: the sink, the file's path and whether the user running the
+check can write it (without creating or touching the file; a file that cannot be written fails
+the line, since the API would not start). With `sink: stderr` inside a container it warns,
+because stderr is kept only as long as the container's log (below).
+
+**How long each sink keeps the events.**
+
+- `sink: file` keeps every event until you move the file away: Corelata never rotates, trims or
+  deletes it (each line is a few hundred bytes).
+- `sink: stderr` on Docker Compose keeps them in the API container's log, which the `json-file`
+  log driver caps at 5 files of 50 MB (`compose.yaml`), dropping the oldest lines as it fills.
+  That log is deleted with the container, and the container is recreated by every
+  `docker compose up -d --wait --force-recreate` (section 5, "Applying changes"), every
+  `docker compose down` and every upgrade: after one, the events before it are gone.
+- `sink: stderr` on Podman: the units set no log driver, so the lines go to the journal
+  (`journalctl --user -u corelata-api`), which keeps them as long as its own size and age limits
+  allow (`SystemMaxUse` and `MaxRetentionSec` in `journald.conf`), and only until a reboot when
+  the journal is not persistent. Restarting the units does not delete them.
+
+For a record the security officer can rely on, use `sink: file`.
 
 **A line** carries, in this order, `ts` (the UTC time), `logger` (`corelata.audit`), `user`,
 `action`, `outcome`, and the `project`, `run` and `source` ids it touched (null when none), then
@@ -1722,13 +1745,39 @@ events): N events dropped (M since it started)` at the first drop and every 1,00
 and says how many events it left unwritten). Any of these means the log has a gap.
 
 **Keeping the file.** Corelata never rotates, trims or deletes the audit file: it grows until you
-move it. It opens the file for each line, in append mode, so several API workers can share it and
-a rotation that moves the file away (logrotate, say) is picked up: the next event creates a new
-file. `corelata audit` reads only the current file. The backup (section 8) copies the files
-volume, `audit/` included, and `restore.sh` (section 9) leaves `audit/` on the files volume as it
-was, neither deleting it nor overwriting it with the backup's copy, so events logged since the
-backup survive a restore; the backup's copy stays in the archive. A file you put elsewhere with
-`audit.path` is yours to back up.
+move it. It opens the file for each line, in append mode, so several API workers can share it,
+and a file moved aside is picked up at the next event, which creates a new
+`events.jsonl`: rotate it by moving it, with no need to stop anything. The file is on the named
+`files` volume (owned by uid 10001, the directory mode 0750 and the file 0640), not in the bundle
+directory, so move it from inside the API container:
+
+```sh
+docker compose exec -T api mv /data/files/audit/events.jsonl "/data/files/audit/events-$(date +%F-%H%M%S).jsonl"
+```
+
+On Podman:
+
+```sh
+podman exec corelata-api mv /data/files/audit/events.jsonl "/data/files/audit/events-$(date +%F-%H%M%S).jsonl"
+```
+
+`$(date +%F-%H%M%S)` is expanded by your shell, so the moved file is named after the date and
+time, and a second rotation never overwrites an earlier one. To rotate on a schedule, put the line
+in the crontab of the user that runs Corelata, run from the bundle directory on Docker, with each
+`%` written as `\%` (cron reads `%` as a new line). Moved
+files stay on the files volume next to the current one; copy one out with
+`docker compose cp api:/data/files/audit/events-2026-12-01-020000.jsonl .` (on Podman,
+`podman cp corelata-api:/data/files/audit/events-2026-12-01-020000.jsonl .`). logrotate's
+`copytruncate` also works, but it can lose the lines written between the copy and the
+truncation; prefer moving the file.
+`corelata audit` reads only the current file, `events.jsonl` (or `audit.path`): a moved file is
+read with any tool that reads JSON lines, such as `grep` or `jq`.
+
+The backup (section 8) copies the files volume, `audit/` included, moved files too, and
+`restore.sh` (section 9) leaves `audit/` on the files volume as it was, neither deleting it nor
+overwriting it with the backup's copy, so events logged since the backup survive a restore; the
+backup's copy stays in the archive. A file you put elsewhere with `audit.path` is yours to back
+up and to rotate the same way.
 
 ### Content-Security-Policy
 

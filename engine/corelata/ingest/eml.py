@@ -265,6 +265,18 @@ def _is_armoured(text: str, html: bool) -> bool:
     return blocks > 0 and other < PGP_OTHER_TEXT_MAX_CHARS
 
 
+def unreadable_notice(count: int) -> SourceNotice:
+    """CRL-229's notice: `count` characters no charset could read, shown as replacement marks.
+    The MSG reader gives it too, for its RTF body's bytes (CRL-293)."""
+    verb = "shows" if count == 1 else "show"
+    return SourceNotice(
+        code=NoticeCode.UNREADABLE_CHARACTERS,
+        count=count,
+        text=f"{plural(count, 'character')} could not be read and {verb} as a replacement mark "
+        "(the text does not match its declared charset)",
+    )
+
+
 def _part_text(part: EmailMessage, path: Path) -> tuple[str, int]:
     text, unreadable = _text(part)
     if _is_armoured(text, part.get_content_type() == "text/html"):
@@ -418,15 +430,7 @@ class _Reader:
                 )
             )
         if self.unreadable:
-            verb = "shows" if self.unreadable == 1 else "show"
-            out.append(
-                SourceNotice(
-                    code=NoticeCode.UNREADABLE_CHARACTERS,
-                    count=self.unreadable,
-                    text=f"{plural(self.unreadable, 'character')} could not be read and "
-                    f"{verb} as a replacement mark (the text does not match its declared charset)",
-                )
-            )
+            out.append(unreadable_notice(self.unreadable))
         return out
 
     def unnamed_attachments(self, msg: EmailMessage) -> None:
