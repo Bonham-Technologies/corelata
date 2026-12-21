@@ -2,7 +2,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { PROJECTS_POLL_MS } from "../api/projects";
 import type { ProjectView } from "../api/types";
-import { noRuns, packs, project, RUN_ID, runProgress } from "../test/fixtures";
+import { info, noRuns, packs, project, RUN_ID, runProgress } from "../test/fixtures";
 import { projectsRefetchInterval } from "../test/poll";
 import { renderApp } from "../test/render";
 import { server } from "../test/server";
@@ -193,4 +193,36 @@ it("puts the version at the sidebar's foot, outside the navigation, and shows no
   expect(foot.parentElement).toBe(sidebar().parentElement);
   // in a landmark of its own, so all the page's content sits in one (axe's `region`, CRL-50)
   expect(screen.getByRole("contentinfo", { name: "Version" })).toBe(foot);
+});
+
+describe("restricted projects (CRL-292)", () => {
+  const groupsOn = () =>
+    server.use(
+      http.get("*/api/system/info", () =>
+        HttpResponse.json({ ...info, project_groups: { groups: ["red"], admin: false } }),
+      ),
+    );
+
+  it("marks a restricted project in words, in its link's name, and an open one not at all", async () => {
+    groupsOn();
+    serve([named("Danube", { groups: ["blue", "red"] }), named("Volga")]);
+    renderApp("/new");
+    const danube = await within(sidebar()).findByRole("link", {
+      name: "Danube Restricted no reports yet",
+    });
+    expect(within(danube).getByText("Restricted")).toBeVisible();
+    // the visible text keeps the words apart too (axe's label-content-name-mismatch)
+    expect(danube.textContent).toBe("Danube Restricted no reports yet");
+    const volga = within(sidebar()).getByRole("link", { name: /^Volga/ });
+    expect(volga).toHaveAccessibleName("Volga no reports yet");
+    expect(within(volga).queryByText("Restricted")).toBeNull();
+  });
+
+  it("marks nothing while project groups are off", async () => {
+    serve([named("Danube", { groups: ["red"] })]);
+    renderApp("/new");
+    const danube = await within(sidebar()).findByRole("link", { name: /^Danube/ });
+    expect(danube).toHaveAccessibleName("Danube no reports yet");
+    expect(within(sidebar()).queryByText("Restricted")).toBeNull();
+  });
 });
