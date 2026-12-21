@@ -6,6 +6,13 @@ deploy=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# true when the YAML file $1 has a top-level audit block whose sink is file (CRL-291)
+file_sink() {
+  awk '/^audit:/ { a = 1; if ($0 ~ /sink:[[:space:]]*file([^A-Za-z0-9_]|$)/) f = 1; next }
+       a && /^[^[:space:]#]/ { a = 0 }
+       a && /^[[:space:]]+sink:[[:space:]]*file([[:space:]#]|$)/ { f = 1 }
+       END { exit !f }' "$1"
+}
 
 mkdir -p "$work/bin"
 cat >"$work/bin/sha256" <<'EOF'
@@ -51,6 +58,7 @@ install "$b" || fail "fresh install: $(cat "$work/out")"
 { grep -qx "load -i images/app.tar" "$work/log" && grep -qx "load -i images/postgres.tar" "$work/log"; } \
   || fail "fresh install: images not loaded: $(cat "$work/log")"
 cmp -s "$b/config/corelata.yaml" "$b/config/corelata.example.yaml" || fail "config not created"
+file_sink "$b/config/corelata.yaml" || fail "the new config does not set audit: { sink: file }"
 cmp -s "$b/config/packs/icd203-base/pack.yaml" "$b/config/packs.example/icd203-base/pack.yaml" \
   || fail "config/packs/icd203-base/pack.yaml not created"
 grep -Eq '^CORELATA_DB_PASSWORD=[0-9a-f]{48}$' "$b/.env" || fail ".env has no 48-hex password"
@@ -226,6 +234,7 @@ grep -Eq '^CORELATA_DB_PASSWORD=[0-9a-f]{48}$' "$b/.env" || fail "podman install
 grep -q 'base_url: http://host.containers.internal:8000/v1' "$b/config/corelata.yaml" \
   || fail "podman install: the new config does not name host.containers.internal: $(grep base_url "$b/config/corelata.yaml")"
 if grep -q 'base_url: http://host.docker.internal' "$b/config/corelata.yaml"; then fail "podman install: host.docker.internal left in the config"; fi
+file_sink "$b/config/corelata.yaml" || fail "podman install: the new config does not set audit: { sink: file }"
 units=$(units_of)
 for f in "$deploy"/podman/*; do
   u="$units/$(basename "$f")"
