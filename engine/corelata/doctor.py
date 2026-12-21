@@ -22,6 +22,7 @@ from corelata.config import (
     ModelConfig,
     ModelKind,
     StructuredOutput,
+    audit_file,
     load_config,
 )
 from corelata.ingest import ocr
@@ -357,6 +358,8 @@ async def run_doctor(
     checks.append(await _aguard("database", lambda: _database(cfg)))
     # off the event loop: the API runs doctor for Settings, and S3 is a network call
     checks.append(await storage_call(_guard, "storage", lambda: _storage(cfg)))
+    # off the event loop: it looks at the audit file's path, which may be on a slow disk
+    checks.append(await asyncio.to_thread(_guard, "audit", lambda: _audit_sink(cfg)))
     checks.append(await _aguard("coglossa", lambda: _coglossa(cfg, probe, coglossa_transport)))
     # off the event loop: it starts tesseract, and the API runs doctor for Settings
     checks.append(await asyncio.to_thread(_guard, "ocr", lambda: _ocr(cfg)))
@@ -1240,3 +1243,62 @@ def _storage(cfg: CorelataConfig) -> DoctorCheck:
     except StorageError as e:
         return _check("storage", CheckStatus.FAIL, str(e), fix)
     return _check("storage", CheckStatus.PASS, f"{describe_storage(cfg.storage)} is writable")
+
+
+# A container engine leaves one of these at the root of a container's filesystem: Docker
+# /.dockerenv, Podman /run/.containerenv. Tests point it elsewhere.
+CONTAINER_MARKERS: tuple[Path, ...] = (Path("/.dockerenv"), Path("/run/.containerenv"))
+
+
+def _in_container() -> bool:
+    return any(marker.exists() for marker in CONTAINER_MARKERS)
+
+
+def _audit_sink(cfg: CorelataConfig) -> DoctorCheck:
+    """The access audit (CRL-291): its sink, the file's path and whether this user can write
+    it, without creating or touching the file; a warning for stderr inside a container, whose
+    log the container engine may cap or delete with the container."""
+    if not cfg.audit.events:
+        return _check("audit", CheckStatus.PASS, "audit.events is false: the access audit is off")
+    if cfg.audit.sink == "stderr":
+        if _in_container():
+            return _check(
+                "audit",
+                CheckStatus.WARN,
+                "sink stderr inside a container: stderr is kept only as long as the container's "
+                "log, which the container engine may cap in size or delete with the container",
+                "set audit: { sink: file } to append the events to audit/events.jsonl on the "
+                "files volume (operator guide, The access audit log)",
+            )
+        return _check(
+            "audit", CheckStatus.PASS, "sink stderr: each event goes to the API's standard error"
+        )
+    path = audit_file(cfg)
+    if path is None:  # validate_config refuses this; said here all the same
+        return _check(
+            "audit",
+            CheckStatus.FAIL,
+            "sink file has no path: S3 storage has no files volume",
+            "set audit.path",
+        )
+    where = f"sink file at {path}"
+    # os.path.exists: False, not an error, for a path this user may not even look at
+    existing = next(p for p in (path, *path.parents) if os.path.exists(p))
+    if existing == path:
+        if path.is_dir():
+            problem = "a directory, not a file"
+        elif os.access(path, os.W_OK):  # a file, or a device such as /dev/stderr
+            return _check("audit", CheckStatus.PASS, f"{where}: writable")
+        else:
+            problem = "not writable by this user"
+    elif existing.is_dir() and os.access(existing, os.W_OK | os.X_OK):
+        return _check("audit", CheckStatus.PASS, f"{where}: writable; the first event creates it")
+    else:
+        problem = f"not writable: {existing} is not a directory this user can write"
+    return _check(
+        "audit",
+        CheckStatus.FAIL,
+        f"{where}: {problem}",
+        "let the API's user (uid 10001 in the image) write the file and its directory, or set "
+        "audit.path to a file it can write; the API does not start until it can",
+    )
