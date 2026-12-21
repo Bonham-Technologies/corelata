@@ -654,18 +654,19 @@ config/packs/icd203-base/
   With `fail` each such figure fails `icd203.tc.8` as an engine check routed to the writer, so
   the draft goes back for a revision as for any engine finding, at most `pipeline.max_iterations`
   times; a check run (CRL-94, CRL-168) has no writer and delivers the report with `icd203.tc.8`
-  open. Two kinds of figure are only ever worded softly and never fail a rule: those of a
-  `judgment` claim (estimates), and a figure the claim works out from two figures of its
-  evidence (a sum, difference, ratio as a percent or percent change, at the precision the claim
-  writes it). The writer marks every claim it writes `derived: true` or `false` (CRL-232): it
-  answers whether the claim states a figure it worked out. A claim marked `true` has its figure
+  open. Three kinds of figure are only ever worded softly and never fail a rule: those of a
+  `judgment` claim (estimates), those of an `assumption` claim (its own premise, CRL-221), and a
+  figure the claim works out from two figures of its evidence (a sum, difference, ratio as a
+  percent or percent change, at the precision the claim writes it). The writer marks every
+  claim it writes `derived: true` or `false` (CRL-232): it answers whether the claim states a
+  figure it worked out. A claim marked `true` has its figure
   taken as worked out only when the arithmetic checks out, and one marked `false` never does, so
   under `fail` a wrong figure that happens to equal a sum of the evidence still fails. A claim
   with no marker (a run from before it, a check run's claims, a sentence the analyst edited) is
   read by its wording instead, as worked out when it says so with a word such as "fewer",
-  "rose", "total" or "percent". Assumption claims are checked like facts. A profile that
-  disables `icd203.tc.8` or lowers it below major records the figures without sending the draft
-  back.
+  "rose", "total" or "percent". An assumption claim's figures are still recorded and shown to the
+  reviewer like any other. A profile that disables `icd203.tc.8` or lowers it below major records
+  the figures without sending the draft back.
 - **The documents' language, author and subject (CRL-172).** Three more `format` settings, left
   out of the pack's hash at their defaults:
 
@@ -780,15 +781,15 @@ config/packs/icd203-base/
   when it is left out.
 
   A `pattern` is a regular expression from a limited set, so that no pattern can make a check
-  slow: at most 200 characters of literal characters, `.`, character classes (`[a-z]`,
+  slow: at most 200 characters long, made of literal characters, `.`, character classes (`[a-z]`,
   `[^0-9]`), `\d`, `\w`, `\s` and their capitals, `\b`, `^`, `$`, a backslash before
   punctuation, `(?:...)` groups, `|`, and the repeats `?`, `{m}` and `{m,n}` with `n` at
   most 50. Anything else is refused, including `*`, `+`, `{m,}`, capturing groups,
   backreferences, lookarounds and inline flags, and so is a pattern that could match the same
   text in more than 10,000 ways or would take too many steps; `corelata pack validate` says
   why. Write `\w{1,50}` where you would write `\w+`. A pattern is matched sentence by sentence
-  and reads at most the first 5,000 characters of each sentence. When a sentence of the delivered report
-  is longer and the pattern found nothing in what it read, the report is delivered
+  and reads at most the first 5,000 characters of each sentence. When a sentence of the
+  delivered report is longer and the pattern found nothing in what it read, the report is delivered
   `findings_open` with "pattern check cut short", the rule and where the sentence is, under
   "Stages incomplete at delivery" (`docs/trace-format.md`).
 
