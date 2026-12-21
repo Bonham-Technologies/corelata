@@ -1282,11 +1282,15 @@ def _audit_sink(cfg: CorelataConfig) -> DoctorCheck:
             "set audit.path",
         )
     where = f"sink file at {path}"
-    existing = next(p for p in (path, *path.parents) if p.exists())
+    # os.path.exists: False, not an error, for a path this user may not even look at
+    existing = next(p for p in (path, *path.parents) if os.path.exists(p))
     if existing == path:
-        if path.is_file() and os.access(path, os.W_OK):
+        if path.is_dir():
+            problem = "a directory, not a file"
+        elif os.access(path, os.W_OK):  # a file, or a device such as /dev/stderr
             return _check("audit", CheckStatus.PASS, f"{where}: writable")
-        problem = "not writable by this user"
+        else:
+            problem = "not writable by this user"
     elif existing.is_dir() and os.access(existing, os.W_OK | os.X_OK):
         return _check("audit", CheckStatus.PASS, f"{where}: writable; the first event creates it")
     else:

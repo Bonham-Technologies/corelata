@@ -2292,6 +2292,22 @@ async def test_audit_file_sink_existing_file_not_writable(tmp_path, server, monk
     assert not report.ok
 
 
+async def test_audit_file_sink_at_a_device_passes_and_at_a_directory_fails(
+    tmp_path, server, monkeypatch
+):
+    """The API appends to whatever is not a directory (O_APPEND), a device included."""
+    _, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path="/dev/null")
+    assert check.status is CheckStatus.PASS
+    assert check.message == "sink file at /dev/null: writable"
+
+    target = tmp_path / "a-directory"
+    target.mkdir()
+    report, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path=str(target))
+    assert check.status is CheckStatus.FAIL
+    assert check.message == f"sink file at {target}: a directory, not a file"
+    assert not report.ok
+
+
 async def test_audit_file_sink_not_writable(tmp_path, server, monkeypatch):
     blocker = tmp_path / "blocker"
     blocker.write_text("x", encoding="utf-8")

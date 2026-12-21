@@ -1646,21 +1646,22 @@ and a file moved aside is picked up at the next event, which creates a new
 directory, so move it from inside the API container:
 
 ```sh
-docker compose exec -T api mv /data/files/audit/events.jsonl "/data/files/audit/events-$(date +%F).jsonl"
+docker compose exec -T api mv /data/files/audit/events.jsonl "/data/files/audit/events-$(date +%F-%H%M%S).jsonl"
 ```
 
 On Podman:
 
 ```sh
-podman exec corelata-api mv /data/files/audit/events.jsonl "/data/files/audit/events-$(date +%F).jsonl"
+podman exec corelata-api mv /data/files/audit/events.jsonl "/data/files/audit/events-$(date +%F-%H%M%S).jsonl"
 ```
 
-`$(date +%F)` is expanded by your shell, so the moved file is named after today's date. To
-rotate on a schedule, put the line in the crontab of the user that runs Corelata, run from the
-bundle directory on Docker, with each `%` written as `\%` (cron reads `%` as a new line). Moved
+`$(date +%F-%H%M%S)` is expanded by your shell, so the moved file is named after the date and
+time, and a second rotation never overwrites an earlier one. To rotate on a schedule, put the line
+in the crontab of the user that runs Corelata, run from the bundle directory on Docker, with each
+`%` written as `\%` (cron reads `%` as a new line). Moved
 files stay on the files volume next to the current one; copy one out with
-`docker compose cp api:/data/files/audit/events-2026-12-01.jsonl .` (on Podman,
-`podman cp corelata-api:/data/files/audit/events-2026-12-01.jsonl .`). logrotate's
+`docker compose cp api:/data/files/audit/events-2026-12-01-020000.jsonl .` (on Podman,
+`podman cp corelata-api:/data/files/audit/events-2026-12-01-020000.jsonl .`). logrotate's
 `copytruncate` also works, but it can lose the lines written between the copy and the
 truncation; prefer moving the file.
 `corelata audit` reads only the current file, `events.jsonl` (or `audit.path`): a moved file is
