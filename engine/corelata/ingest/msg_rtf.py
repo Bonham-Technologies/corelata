@@ -161,6 +161,8 @@ _SYMBOLS = {b"~": "\u00a0", b"_": "\u2011", b"-": ""}
 # byte (CRL-293): read as the text around them is, never apart from it.
 _ESCAPED = frozenset((b"{", b"}", b"\\"))
 
+# The largest Windows code page number (CRL-293).
+_MAX_CODEPAGE = 65535
 # A font's `\fcharset` (the Windows character sets) as the Windows code page it is read in
 # (CRL-293). ANSI (0), the default (1), the symbol set (2) and any other read in the document's.
 _CHARSET_CODEPAGES = {
@@ -442,7 +444,10 @@ def _word(
     elif word in (b"fcharset", b"cpg") and value is not None:
         if state.fonttbl and reader.defining is not None:
             if word == b"cpg":
-                reader.cpgs[reader.defining] = reader.codec_named(value)
+                # a Windows code page is a 16-bit number: no other value is looked up, so a
+                # hostile table costs at most that many lookups of code pages Python does not know
+                if 0 < value <= _MAX_CODEPAGE:
+                    reader.cpgs[reader.defining] = reader.codec_named(value)
             else:
                 codepage = _CHARSET_CODEPAGES.get(value)
                 codec = None if codepage is None else reader.codec_named(codepage)

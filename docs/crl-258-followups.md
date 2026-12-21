@@ -150,7 +150,10 @@ site text waits for the owner's merge.
   trail byte) show as replacement marks and are counted in CRL-229's notice ("1 character could
   not be read and shows as a replacement mark ..."), as the EML reader counts them; in RTF that
   encapsulates HTML, only the marks in the text the reader sees count. The font table costs one
-  entry for each font it describes, so a 4 MB table of fonts is read in linear time.
+  entry for each font it describes and one lookup for each code page it names, so a 4 MB table of
+  fonts is read in linear time; a `\cpg` that is no Windows code page number (outside 1 to 65535)
+  is ignored, so the font reads in its `\fcharset`'s code page or the document's, and a hostile
+  table of distinct `\cpg` numbers costs at most 65,535 lookups (about 1.5 s for 4 MB).
 - ~~Units are counted against the 50,000-unit cap only after a reader has built them all, so a
   hostile 4 MB RTF body of 1.39 million paragraphs took 23 seconds and 2.6 GB before it was refused
   (QC's measurement; the MSG, EML and HTML readers share it, as before this change)~~: CRL-273 stops

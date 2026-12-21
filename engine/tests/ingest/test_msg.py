@@ -1040,14 +1040,52 @@ def _font_table(size: int) -> bytes:
     return b"{\\rtf1\\ansi{\\fonttbl" + fonts + b"}\\f7\\'cf\\par}"
 
 
+def _font_table_message(tmp_path, size: int):
+    """The path of a message whose RTF body is `_font_table(size)`, stored as literal LZFu
+    bytes, which cost nothing to build."""
+    raw = _font_table(size)
+    body = b"".join(b"\0" + raw[i : i + 8] for i in range(0, len(raw), 8))
+    data = m.message({m.RTF_COMPRESSED: _lzfu(body, len(raw))})
+    return _write(tmp_path, data, f"fonts-{size}.msg")
+
+
 def test_a_huge_font_table_is_read_in_linear_time(tmp_path):
-    """A font table of tens of thousands of fonts costs what its size does (CRL-293)."""
-    small = _write(tmp_path, _rtf_message(_font_table(msg_rtf.MAX_RTF_BYTES // 8)), "s.msg")
-    large = _write(tmp_path, _rtf_message(_font_table(msg_rtf.MAX_RTF_BYTES // 2)), "l.msg")
-    small_took, small_texts = _timed(_texts, small)
-    large_took, large_texts = _timed(_texts, large)
-    assert small_texts == large_texts == [("П", "para:1")]
+    """A font table of a hundred thousand fonts costs what its size does (CRL-293). Each read is
+    timed twice and the faster counts, so one stall on a busy runner does not fail it."""
+    small = _font_table_message(tmp_path, msg_rtf.MAX_RTF_BYTES // 4)
+    large = _font_table_message(tmp_path, msg_rtf.MAX_RTF_BYTES)
+    small_runs = [_timed(_texts, small) for _ in range(2)]
+    large_runs = [_timed(_texts, large) for _ in range(2)]
+    assert {tuple(t) for _, t in small_runs + large_runs} == {(("П", "para:1"),)}
+    small_took = min(took for took, _ in small_runs)
+    large_took = min(took for took, _ in large_runs)
     assert _linear(small_took, large_took), (small_took, large_took)
+
+
+@pytest.mark.parametrize(
+    ("table", "text"),
+    [
+        # a hundred thousand fonts in two code pages: each looked up once
+        (b"".join(b"{\\f%d\\fcharset%d F;}" % (n, (128, 204)[n % 2]) for n in range(100_000)), "П"),
+        # code page numbers no Windows code page has, looked up never: the font's charset, then
+        # the document's code page, reads its bytes
+        (b"".join(b"{\\f%d\\fcharset204\\cpg%d F;}" % (n, -n - 1) for n in range(10)), "П"),
+        (b"{\\f7\\cpg99999999\\fcharset-5 F;}{\\f7\\cpg65536 F;}", "Ï"),
+    ],
+)
+def test_a_font_table_looks_up_each_code_page_once(table, text):
+    """The font table's code pages cost one lookup each, however many fonts name them, and a
+    malformed `\\cpg` or `\\fcharset` none (CRL-293)."""
+    looked_up: list[int | None] = []
+
+    def codec_for(codepage: int | None) -> str:
+        looked_up.append(codepage)
+        return msg_module._codec(codepage)
+
+    rtf = b"{\\rtf1\\ansi{\\fonttbl" + table + b"}\\f7\\'cf\\par}"
+    body = msg_rtf.read_rtf(rtf, codec_for, None)
+    assert body.paragraphs == [(text, False)]
+    assert len(looked_up) == len(set(looked_up)) <= 3, looked_up
 
 
 def test_an_rtf_body_is_read_only_when_the_message_has_no_other_body(tmp_path):
