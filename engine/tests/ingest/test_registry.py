@@ -163,6 +163,34 @@ def test_the_web_upload_picker_accepts_exactly_the_built_in_extensions(monkeypat
     assert set(accepted) == built_in
 
 
+def _source_formats_table_rows(guide: str) -> list[str]:
+    """The data rows of the operator guide's "### Source formats" table: the first pipe table
+    under that heading, before the next heading."""
+    section = guide.split("\n### Source formats\n", 1)[1]
+    section = re.split(r"^#{1,6} ", section, maxsplit=1, flags=re.MULTILINE)[0]
+    rows: list[str] = []
+    for line in section.splitlines():
+        if line.startswith("|"):
+            rows.append(line)
+        elif rows:
+            break  # the table has ended
+    assert len(rows) > 2, "no table under ### Source formats"
+    assert re.fullmatch(r"\|(?: -+ \|)+", rows[1]), f"not a table header: {rows[:2]}"
+    return rows[2:]
+
+
+def test_the_operator_guide_lists_every_built_in_extension(monkeypatch):
+    """CRL-294: the guide's "Source formats" table names every extension the registry reads, so
+    a new format is documented when it lands."""
+    monkeypatch.setattr(registry, "entry_points", lambda group: [])  # built-ins only
+    built_in = {e for i in registry.available_ingestors() for e in i.extensions}
+    guide = Path(__file__).parents[3] / "docs" / "operator-guide.md"
+    rows = _source_formats_table_rows(guide.read_text(encoding="utf-8"))
+    listed = {ext for row in rows for ext in re.findall(r"`(\.[a-z0-9]+)`", row.split("|")[1])}
+    assert sorted(built_in - listed) == []
+    assert sorted(listed - built_in) == []
+
+
 LEGACY_SAVE_AS = {
     ".xls": ".xlsx",
     ".xlsm": ".xlsx",
