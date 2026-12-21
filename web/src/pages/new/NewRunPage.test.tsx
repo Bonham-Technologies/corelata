@@ -401,6 +401,51 @@ it("the project page names the project, has no picker, folds the options and has
   expect(within(main).getByRole("button", { name: "Write the report" })).toHaveClass("primary");
 });
 
+describe("who can open the project (CRL-292)", () => {
+  const groupsOn = () =>
+    server.use(
+      http.get("*/api/system/info", () =>
+        HttpResponse.json({ ...info, project_groups: { groups: ["Red"], admin: false } }),
+      ),
+    );
+  const serveProject = (groups?: string[]) => {
+    serve();
+    server.use(http.get("*/api/projects", () => HttpResponse.json([{ ...project, groups }])));
+  };
+  const accessLine = (main: HTMLElement) =>
+    within(main).queryByText((_, el) => el?.tagName === "P" && /^Open to/.test(el.textContent));
+
+  it("names a restricted project's groups, each in its own direction, and admins", async () => {
+    groupsOn();
+    serveProject(["Red", "Blue"]);
+    renderApp(`/new?project=${project.id}`);
+    const main = screen.getByRole("main");
+    await waitFor(() => expect(accessLine(main)).not.toBeNull());
+    const line = accessLine(main)!;
+    expect(line).toHaveTextContent(/^Open to: Red, Blue \(and admins\)$/);
+    expect(within(line).getByText("Red")).toHaveAttribute("dir", "auto");
+    expect(within(line).getByText("Blue")).toHaveAttribute("dir", "auto");
+  });
+
+  it("says when every signed-in user can open the project", async () => {
+    groupsOn();
+    serveProject();
+    renderApp(`/new?project=${project.id}`);
+    const main = screen.getByRole("main");
+    await waitFor(() => expect(accessLine(main)).not.toBeNull());
+    expect(accessLine(main)).toHaveTextContent(/^Open to every signed-in user$/);
+  });
+
+  it("says nothing of who can open it while project groups are off", async () => {
+    serveProject(["Red"]);
+    renderApp(`/new?project=${project.id}`);
+    const main = screen.getByRole("main");
+    await within(main).findByRole("heading", { name: project.name });
+    await screen.findByText("Corelata 0.1.0"); // the info has answered
+    expect(accessLine(main)).toBeNull();
+  });
+});
+
 it("shows no engine word on the project page, with sources, suggestions and reports (M18 spec §4)", async () => {
   serve();
   server.use(

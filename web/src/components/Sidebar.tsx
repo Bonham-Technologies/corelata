@@ -2,6 +2,7 @@ import { type Ref, useState } from "react";
 import { Link } from "react-router";
 import { useProjects } from "../api/projects";
 import { useInfo } from "../api/system";
+import type { ProjectView } from "../api/types";
 import { groupByDate } from "../lib/dates";
 import { projectStatus } from "../lib/status";
 import { ErrorMessage } from "./ErrorMessage";
@@ -32,6 +33,9 @@ export function Sidebar({
   const all = [...(projects.data ?? [])].sort(
     (a, b) => Date.parse(b.last_activity_at) - Date.parse(a.last_activity_at),
   );
+  // project groups on (CRL-292): a project open only to some groups says so, in words
+  const restricted = (p: ProjectView) =>
+    Boolean(info.data?.project_groups) && (p.groups?.length ?? 0) > 0;
   const term = search.trim().toLocaleLowerCase();
   const shown = term ? all.filter((p) => p.name.toLocaleLowerCase().includes(term)) : all;
   return (
@@ -69,12 +73,26 @@ export function Sidebar({
                     to={`/new?project=${p.id}`}
                     className="project-link"
                     aria-current={p.id === activeProject ? "page" : undefined}
-                    aria-labelledby={`project-name-${p.id} project-status-${p.id}`}
+                    aria-labelledby={
+                      restricted(p)
+                        ? `project-name-${p.id} project-access-${p.id} project-status-${p.id}`
+                        : `project-name-${p.id} project-status-${p.id}`
+                    }
                     onClick={onNavigate}
                   >
                     <span id={`project-name-${p.id}`} className="project-name" dir="auto">
                       {p.name}
                     </span>
+                    {restricted(p) ? (
+                      // the spaces keep the words apart in the link's text (axe's visible text);
+                      // the column layout does not render them
+                      <>
+                        {" "}
+                        <span id={`project-access-${p.id}`} className="status muted">
+                          Restricted
+                        </span>{" "}
+                      </>
+                    ) : null}
                     <StatusText id={`project-status-${p.id}`} status={projectStatus(p)} />
                   </Link>
                 </li>

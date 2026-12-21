@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { isNotFound } from "../../api/client";
 import { useProjects, useSources } from "../../api/projects";
@@ -283,6 +283,7 @@ export function NewRunPage() {
         <h1 ref={heading} tabIndex={-1} dir="auto">
           {current?.name ?? "Project"}
         </h1>
+        {current && info.data?.project_groups ? <ProjectAccess groups={current.groups} /> : null}
         <SourcesPanel projectId={projectId} selected={selected} onToggle={toggle} onAdded={added} />
         <ValueStatement
           ref={statementBox}
@@ -315,6 +316,24 @@ export function NewRunPage() {
         <RunList key={`runs:${projectId}`} projectId={projectId} onUse={takeStatement} />
       </article>
     </SearchParamsWriterProvider>
+  );
+}
+
+/** Who can open the project, while project groups are on (CRL-292): its groups and admins, or
+ * every signed-in user when it has none, as the API decides (CRL-214). */
+function ProjectAccess({ groups }: { groups?: string[] }) {
+  if (!groups?.length) return <p className="muted project-access">Open to every signed-in user</p>;
+  return (
+    <p className="muted project-access">
+      Open to:{" "}
+      {groups.map((group, i) => (
+        <Fragment key={group}>
+          {i > 0 ? ", " : null}
+          <span dir="auto">{group}</span>
+        </Fragment>
+      ))}{" "}
+      (and admins)
+    </p>
   );
 }
 
