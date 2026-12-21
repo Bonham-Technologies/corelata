@@ -8,7 +8,8 @@
 }
 
 .new-report > h1,
-.project-page > h1 {
+.project-page > h1,
+.project-page > .project-access {
   margin: 0;
 }
 
