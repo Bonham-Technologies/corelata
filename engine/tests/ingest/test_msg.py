@@ -933,6 +933,123 @@ def test_an_rtf_body_in_the_message_code_page_and_with_surrogate_pairs(tmp_path)
     assert _texts(_write(tmp_path, data)) == [("Док \U0001f600 \ufffd.", "para:1")]
 
 
+# CRL-293: `\'hh` bytes are decoded in the current font's code page, from the font table's
+# `\fcharset` (or `\cpg`), not only in the document's `\ansicpg`.
+_UNREADABLE_1 = SourceNotice(
+    code=NoticeCode.UNREADABLE_CHARACTERS,
+    count=1,
+    text="1 character could not be read and shows as a replacement mark (the text does not "
+    "match its declared charset)",
+)
+
+
+@pytest.mark.parametrize(
+    ("rtf", "texts"),
+    [
+        # the ticket's message: a Cyrillic font (charset 204) in a Western document
+        (
+            rb"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fswiss Arial;}"
+            rb"{\f1\fcharset204 Arial CYR;}}\pard Report: \f1 \'cf\'f0\'e8\'e2\'e5\'f2 "
+            rb"\'ec\'e8\'f0\par}",
+            ["Report: Привет мир"],
+        ),
+        # a font table written without a group per font, and a font's own `\cpg`, which wins
+        (
+            rb"{\rtf1\ansi\ansicpg1252{\fonttbl\f0\froman Times;\f1\fcharset128\cpg1251 X;}"
+            rb"\f1\'cf\'f0\f0\'e9\par}",
+            ["Прé"],
+        ),
+        # Shift_JIS (charset 128): pairs written as two escapes, a trail byte written as a
+        # literal character (0x83 0x41) or as an escaped backslash (0x95 0x5C), and a pair
+        # across a line end
+        (
+            rb"{\rtf1\ansi\ansicpg1252{\fonttbl{\f1\fcharset128 MS Mincho;}}\f1 "
+            rb"\'93\'fa\'96\'7b\'8c" + b"\r\n" + rb"\'ea \'83A \'95\\\par}",
+            ["日本語 ア 表"],
+        ),
+        # the other double-byte charsets: Hangul (129), GBK (134) and Big5 (136)
+        (
+            rb"{\rtf1\ansi{\fonttbl{\f1\fcharset129 K;}{\f2\fcharset134 G;}{\f3\fcharset136 B;}}"
+            rb"\f1\'c7\'d1 {\f2\'d6\'d0} \f3\'a4\'a4\par}",
+            ["한 中 中"],
+        ),
+        # a font switch inside a group lasts to the group's end; `\fcharset` outside the font
+        # table changes nothing
+        (
+            rb"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}{\f1\fcharset204 Arial CYR;}}"
+            rb"\f0\fcharset204\'e9 {\f1\'cf\'f0} \'e9\par}",
+            ["é Пр é"],
+        ),
+        # `\plain` restores the default font, `\deff`
+        (
+            rb"{\rtf1\ansi\ansicpg1252\deff1{\fonttbl{\f0 Times;}{\f1\fcharset204 Arial CYR;}}"
+            rb"\'cf\'f0 \f0\'e9 \plain\'e8\par}",
+            ["Пр é и"],
+        ),
+        # an unknown charset, or none, or the ANSI one, reads in `\ansicpg`
+        (
+            rb"{\rtf1\ansi\ansicpg1251{\fonttbl{\f0\fcharset0 A;}{\f1\fcharset99 B;}{\f2 C;}}"
+            rb"\f0\'cf \f1\'f0 \f2\'e8 \f9\'e2\par}",
+            ["П р и в"],
+        ),
+    ],
+)
+def test_rtf_bytes_are_decoded_in_the_current_fonts_code_page(tmp_path, rtf, texts):
+    doc = ingest_file(_write(tmp_path, _rtf_message(rtf)))
+    assert [b.text for b in doc.blocks] == texts
+    assert doc.notices == []
+
+
+@pytest.mark.parametrize(
+    "rtf",
+    [
+        # a Shift_JIS lead byte whose group ends before its trail byte
+        rb"{\rtf1\ansi{\fonttbl{\f1\fcharset128 MS Mincho;}}{\f1 Lead \'82}\par}",
+        # and one at the very end of the body, which never closes its group
+        rb"{\rtf1\ansi{\fonttbl{\f1\fcharset128 MS Mincho;}}\f1 Lead \'82",
+        # a byte no character of the document's code page is
+        rb"{\rtf1\ansi\ansicpg65001 Lead \'ff\par}",
+    ],
+)
+def test_undecodable_rtf_bytes_give_the_unreadable_characters_notice(tmp_path, rtf):
+    """CRL-229's notice, as the EML reader gives it: a byte the font's code page cannot read
+    shows as a replacement mark, and the notice counts it."""
+    doc = ingest_file(_write(tmp_path, _rtf_message(rtf)))
+    assert [b.text for b in doc.blocks] == ["Lead \ufffd"]
+    assert doc.notices == [_UNREADABLE_1]
+
+
+def test_undecodable_bytes_in_rtf_that_encapsulates_html_are_counted_as_shown(tmp_path):
+    """In RTF that encapsulates HTML, the marks the reader sees are counted, not the markup's,
+    as the EML reader counts them."""
+    rtf = (
+        rb"{\rtf1\ansi\ansicpg65001\fromhtml1 {\*\htmltag <p title='\'ff'>}Shown \'fe"
+        rb"{\*\htmltag </p>}}"
+    )
+    doc = ingest_file(_write(tmp_path, _rtf_message(rtf)))
+    assert [b.text for b in doc.blocks] == ["Shown \ufffd"]
+    assert doc.notices == [_UNREADABLE_1]
+    shown = rb"{\rtf1\ansi\ansicpg65001\fromhtml1 {\*\htmltag <p title='\'ff'>}Shown}"
+    assert ingest_file(_write(tmp_path, _rtf_message(shown), "n.msg")).notices == []
+
+
+def _font_table(size: int) -> bytes:
+    """An RTF body of `size` bytes, nearly all of it a font table of distinct fonts."""
+    entry = b"{\\f%d\\fcharset204 F;}"
+    fonts = b"".join(entry % n for n in range((size - 40) // len(entry % 9_999_999)))
+    return b"{\\rtf1\\ansi{\\fonttbl" + fonts + b"}\\f7\\'cf\\par}"
+
+
+def test_a_huge_font_table_is_read_in_linear_time(tmp_path):
+    """A font table of tens of thousands of fonts costs what its size does (CRL-293)."""
+    small = _write(tmp_path, _rtf_message(_font_table(msg_rtf.MAX_RTF_BYTES // 8)), "s.msg")
+    large = _write(tmp_path, _rtf_message(_font_table(msg_rtf.MAX_RTF_BYTES // 2)), "l.msg")
+    small_took, small_texts = _timed(_texts, small)
+    large_took, large_texts = _timed(_texts, large)
+    assert small_texts == large_texts == [("П", "para:1")]
+    assert _linear(small_took, large_took), (small_took, large_took)
+
+
 def test_an_rtf_body_is_read_only_when_the_message_has_no_other_body(tmp_path):
     data = _rtf_message(rb"{\rtf1 From RTF.\par}", {m.BODY: "From the plain body."})
     assert _texts(_write(tmp_path, data)) == [("From the plain body.", "para:1")]

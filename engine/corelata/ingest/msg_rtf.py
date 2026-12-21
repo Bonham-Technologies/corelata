@@ -6,7 +6,9 @@ text marked; any other RTF (`\\fromtext`, or RTF written as RTF) gives its parag
 conservatively: text in RTF-only destinations (the font and colour tables, pictures, objects,
 headers, footers, footnotes, field instructions, and any `\\*` destination it does not know) is
 left out, hidden text (`\\v`, or a font size of zero) is kept apart and marked hidden, and the
-characters are decoded in the RTF's own code page (`\\ansicpg`) or the message's. Reading stops
+characters are decoded in the current font's code page (its `\\cpg`, else its `\\fcharset`, from
+the font table, CRL-293), else in the RTF's own (`\\ansicpg`) or the message's; bytes that code
+page cannot read are counted, for CRL-229's notice. Reading stops
 where the document's own group closes, as an RTF reader stops (CRL-275); what follows is only
 looked at for text, which is then reported as not read. Nothing here recurses: groups are a
 stack, at most `MAX_GROUP_DEPTH` deep."""
@@ -154,7 +156,30 @@ _CHARACTERS = {
     b"ldblquote": "\u201c",
     b"rdblquote": "\u201d",
 }
-_SYMBOLS = {b"~": "\u00a0", b"_": "\u2011", b"-": "", b"{": "{", b"}": "}", b"\\": "\\"}
+_SYMBOLS = {b"~": "\u00a0", b"_": "\u2011", b"-": ""}
+# Control symbols that stand for a byte of text, which can be a double-byte character's trail
+# byte (CRL-293): read as the text around them is, never apart from it.
+_ESCAPED = frozenset((b"{", b"}", b"\\"))
+
+# A font's `\fcharset` (the Windows character sets) as the Windows code page it is read in
+# (CRL-293). ANSI (0), the default (1), the symbol set (2) and any other read in the document's.
+_CHARSET_CODEPAGES = {
+    128: 932,  # Shift_JIS
+    129: 949,  # Hangul
+    130: 1361,  # Johab
+    134: 936,  # GB2312, read as GBK
+    136: 950,  # Big5
+    161: 1253,  # Greek
+    162: 1254,  # Turkish
+    163: 1258,  # Vietnamese
+    177: 1255,  # Hebrew
+    178: 1256,  # Arabic
+    186: 1257,  # Baltic
+    204: 1251,  # Cyrillic
+    222: 874,  # Thai
+    238: 1250,  # Central European
+    255: 437,  # OEM
+}
 
 
 @dataclass
@@ -167,9 +192,20 @@ class _State:
     uc: int = 1  # how many characters follow a `\uN` for readers that do not know it
     rtf_only: bool = False  # `\htmlrtf`: RTF the HTML did not hold
     tag: bool = False  # in an `\*\htmltag` destination: the HTML's own markup
+    font: int | None = None  # `\fN`; None for the default font, `\deff`
+    fonttbl: bool = False  # in the font table, where `\fN` names the font being described
 
     def copy(self) -> "_State":
-        return _State(self.skip, self.hidden, self.no_size, self.uc, self.rtf_only, self.tag)
+        return _State(
+            self.skip,
+            self.hidden,
+            self.no_size,
+            self.uc,
+            self.rtf_only,
+            self.tag,
+            self.font,
+            self.fonttbl,
+        )
 
 
 @dataclass
@@ -180,6 +216,7 @@ class RtfBody:
     html: str | None = None
     paragraphs: list[tuple[str, bool]] = field(default_factory=list)
     past_end: bool = False
+    unreadable: int = 0  # characters its code pages could not read (CRL-229, CRL-293)
 
 
 class _Reader:
@@ -193,9 +230,32 @@ class _Reader:
         self.chunks: list[str] = []  # the HTML, or the open paragraph's text
         self.chunk_hidden: list[bool] = []
         self.paragraphs: list[tuple[str, bool]] = []
-        self.pending = bytearray()  # text bytes not yet decoded, all in one state
+        self.pending = bytearray()  # text bytes not yet decoded, all in one state and code page
         self.pending_hidden = False
+        self.pending_codec = self.codec
         self.units: UnitCount | None = None
+        self.unreadable = 0  # replacement marks decoding put in place of bytes (CRL-229)
+        # CRL-293: the font table's code pages, as codecs, by font number: a font's `\cpg`, and
+        # its `\fcharset`; the font it describes; the default font (`\deff`); and each code
+        # page's codec, looked up once.
+        self.cpgs: dict[int, str] = {}
+        self.charsets: dict[int, str | None] = {}
+        self.defining: int | None = None
+        self.deff: int | None = None
+        self._codecs: dict[int, str] = {}
+
+    def codec_named(self, codepage: int) -> str:
+        codec = self._codecs.get(codepage)
+        if codec is None:
+            codec = self._codecs[codepage] = self.codec_for(codepage)
+        return codec
+
+    def font_codec(self, state: _State) -> str:
+        """The codec of the current font's code page; the document's for a font with none."""
+        font = self.deff if state.font is None else state.font
+        if font is None:
+            return self.codec
+        return self.cpgs.get(font) or self.charsets.get(font) or self.codec
 
     def shown(self, state: _State) -> bool:
         if state.skip:
@@ -206,10 +266,12 @@ class _Reader:
         if not self.shown(state) or not raw:
             return
         hidden = state.hidden or state.no_size
-        if self.pending and hidden != self.pending_hidden:
+        codec = self.font_codec(state)
+        if self.pending and (hidden != self.pending_hidden or codec != self.pending_codec):
             self.flush()
         self.pending += raw
         self.pending_hidden = hidden
+        self.pending_codec = codec
 
     def char(self, state: _State, text: str) -> None:
         if not self.shown(state):
@@ -220,7 +282,14 @@ class _Reader:
 
     def flush(self) -> None:
         if self.pending:
-            self.chunks.append(self.pending.decode(self.codec, errors="replace"))
+            try:
+                text = self.pending.decode(self.pending_codec)
+            except UnicodeDecodeError:  # each byte it cannot read gives one replacement mark
+                text = self.pending.decode(self.pending_codec, errors="replace")
+                self.unreadable += len(text) - len(
+                    self.pending.decode(self.pending_codec, errors="ignore")
+                )
+            self.chunks.append(text)
             self.chunk_hidden.append(self.pending_hidden)
             self.pending.clear()
 
@@ -276,10 +345,10 @@ def read_rtf(
     pos = _read(reader, rtf, 0)
     reader.flush()
     if reader.html:
-        body = RtfBody(html=_whole("".join(reader.chunks)))
+        body = RtfBody(html=_whole("".join(reader.chunks)), unreadable=reader.unreadable)
     else:
         reader.paragraph(_State())
-        body = RtfBody(paragraphs=reader.paragraphs)
+        body = RtfBody(paragraphs=reader.paragraphs, unreadable=reader.unreadable)
     if pos < len(rtf):  # past the closing brace: looked at only for text, never as a header
         tail = _Reader(codec_for, codepage, document=False)
         try:
@@ -311,10 +380,14 @@ def _read(reader: _Reader, rtf: bytes, pos: int) -> int:
         word, param, hexbyte, symbol, brace, line_end, run = token.groups()
         if line_end is not None:
             continue
-        if hexbyte is not None or run is not None:
-            raw = bytes.fromhex(hexbyte.decode()) if hexbyte is not None else run
-            if skip_chars:
-                taken = min(skip_chars, len(raw)) if run is not None else 1
+        raw = run
+        if hexbyte is not None:
+            raw = bytes.fromhex(hexbyte.decode())
+        elif symbol in _ESCAPED:
+            raw = symbol
+        if raw is not None:
+            if skip_chars:  # a hex byte or an escaped symbol is one character, as a byte of text
+                taken = min(skip_chars, len(raw))
                 raw, skip_chars = raw[taken:], skip_chars - taken
             reader.text(state, raw)
             star = False
@@ -358,6 +431,24 @@ def _word(
     `\\binN`'s data)."""
     if word in _SKIPPED:
         state.skip = True
+        if word == b"fonttbl":
+            state.fonttbl = True
+            reader.defining = None
+    elif word == b"f" and value is not None:
+        if state.fonttbl:
+            reader.defining = value
+        else:
+            state.font = value
+    elif word in (b"fcharset", b"cpg") and value is not None:
+        if state.fonttbl and reader.defining is not None:
+            if word == b"cpg":
+                reader.cpgs[reader.defining] = reader.codec_named(value)
+            else:
+                codepage = _CHARSET_CODEPAGES.get(value)
+                codec = None if codepage is None else reader.codec_named(codepage)
+                reader.charsets[reader.defining] = codec
+    elif word == b"deff" and value is not None:
+        reader.deff = value
     elif word == b"bin":
         return pos + max(value or 0, 0)
     elif word == b"htmltag":
@@ -388,6 +479,7 @@ def _word(
         state.no_size = value == 0
     elif word == b"plain":
         state.hidden = state.no_size = False
+        state.font = None
     elif word == b"uc" and value is not None:
         state.uc = max(value, 0)
     elif word == b"u" and value is not None:
