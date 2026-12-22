@@ -348,26 +348,30 @@ backends:
 - `api_key_env` names an environment variable that holds the key. Add the variable to `.env`
   (`CORELATA_LOCAL_KEY=...`), not to the YAML. A name with no matching variable is a configuration
   error. Leave it out for a server that needs no key.
-- `max_concurrency` (default 4) caps simultaneous requests to that server; `timeout_s` (default
-  120) is the time allowed for one request. Raise `timeout_s` for a slow server or a long report.
-  A run uses the cap: the digests of long sources are requested up to `max_concurrency` at a time
-  (CRL-170). Set it to the number of requests the server really processes at once, so that
-  waiting requests do not spend their `timeout_s` in the server's queue. Set it to 1 for a server
-  with one slot, such as a llama.cpp server started with `--parallel 1` or Ollama serving one
-  request at a time (`OLLAMA_NUM_PARALLEL=1`, common on a CPU-only machine); for a llama.cpp
-  server with more slots, use its `--parallel` value. A vLLM server or a hosted API takes the
-  default or more. Lower it, too, when requests that used to finish now time out, or when the
-  server answers 429 or 503.
+- `max_concurrency` (default 4) caps simultaneous requests to that server; `timeout_s` (default 120)
+  is the time allowed for one request. Raise `timeout_s` for a slow server or a long report. A run
+  uses the cap: the digests of long sources (CRL-170), the verifier's claims and the likelihood
+  probe's samples (CRL-228) are requested up to `max_concurrency` at a time. Set it to the number of
+  requests the server really processes at once, so that waiting requests do not spend their
+  `timeout_s` in the server's queue. Set it to 1 for a server with one slot, such as a llama.cpp
+  server started with `--parallel 1` or Ollama serving one request at a time
+  (`OLLAMA_NUM_PARALLEL=1`, common on a CPU-only machine); for a llama.cpp server with more slots,
+  use its `--parallel` value. A vLLM server or a hosted API takes the default or more. Lower it,
+  too, when requests that used to finish now time out, or when the server answers 429 or 503.
 - A server that caches prompt prefixes (vLLM's prefix caching, llama.cpp's `cache_prompt`) reads
-  only the changed end of a revision's request: the built-in `writer/v10` and `auditor/v7` prompts
-  are the same at every iteration of a run, and their input puts what changes between a first
-  draft and a revision, or between two audit passes, after the rules, the lexicon and the sources
-  (CRL-206). With `structured_output` `json_object` or `none` the auditor's schema is in its prompt
-  and names the draft's claims and units, so its passes share less. A `prompts_dir` override of
-  the writer keeps the reuse only if its text does not use `{{ iteration }}`. On a rerun from a
-  review, `reviewer_findings` is now true at every iteration, not only the first draft: an
-  override that shows its reviewer paragraph on it alone should also test `iteration == 0`, as
-  `writer/v9` does, or describe the paragraph as `writer/v10` does.
+  only the changed end of a revision's request: the built-in `writer/v12` and `auditor/v8` prompts
+  are the same at every iteration of a run, and their input puts what changes between a first draft
+  and a revision, or between two audit passes, after the rules, the lexicon and the sources
+  (CRL-206). The built-in `conveyor/v6` prompt is the same on every pass too, and its input puts the
+  template, the rules and the tone before the draft (CRL-247). With `structured_output`
+  `json_object` or `none` the schema is spelled out after the input, at the end of the request, so a
+  schema that names the draft's claims and units (the auditor's and the conveyor's) does not split
+  two passes inside the system prompt (CRL-247). A `prompts_dir` override of the writer keeps the
+  reuse only if its text does not use `{{ iteration }}`, and one of the conveyor only if its text
+  does not test `findings`. On a rerun from a review, `reviewer_findings` is now true at every
+  iteration, not only the first draft: an override that shows its reviewer paragraph on it alone
+  should also test `iteration == 0`, as `writer/v9` does, or describe the paragraph as `writer/v10`
+  does.
 - `stream: true` (CRL-148; default off) reads each reply as the server writes it, as server-sent
   events, instead of waiting for the whole of it. Turn it on for a server whose replies take long
   in total, such as a reasoning model's. The stored reply and the trace are the ones a whole
@@ -383,6 +387,12 @@ backends:
     server sends the token usage in its last piece; a server that sends none leaves the call's
     token counts empty, as for a whole reply without usage. A reply cut at
     `max_output_tokens` (`finish_reason: length`) is read from the last piece as before.
+  - A reply that ends before its first piece (an empty stream, or only keep-alive lines, as a
+    proxy or load balancer closing early gives), or a 200 whose content type is neither
+    `text/event-stream` nor `application/json` (a gateway's error page), is retried like a
+    timeout; the error names the content type. A stream that sends `[DONE]` with no piece, or a
+    server that answers with one JSON body because it does not stream, is a permanent error
+    (CRL-227).
   - A cancel ends the run within about a second, also in the middle of a stage: the run asks
     every half second, the model call in flight is dropped and its connection closed, so the
     server can stop generating (vLLM and most servers stop a request whose client hung up).
@@ -396,16 +406,16 @@ backends:
   does. Check that your server accepts streamed requests with `stream_options` before you turn
   it on (`corelata doctor` reports a refused request).
 - Context windows (CRL-211). Corelata sizes every request to the model's `context_window`
-  ("Models and roles"), and nothing in a run checks that against the server. A server whose
-  real window is smaller either refuses the longer requests (vLLM, OpenRouter: the run reports
-  the overflow and sends less) or cuts the prompt without an error, and then the gate, the
-  writer and the auditor read only part of the sources. Ollama is the common case: its window
-  defaults by the GPU's memory (4k tokens under 24 GiB, 32k from 24 to 48 GiB, 256k above), its
-  OpenAI-compatible API cannot change it, and it cuts a longer prompt instead of refusing it.
-  Set the window on the server: for Ollama `OLLAMA_CONTEXT_LENGTH=32768` in its environment, or
-  `PARAMETER num_ctx 32768` in a Modelfile you build with `ollama create` and name under
-  `models`; for a llama.cpp server `-c 32768`; for vLLM `--max-model-len 32768`. Or lower
-  `context_window` to what the server has. `corelata doctor` checks it on a
+  ("Models and roles"), and a run checks that against the server only as a backstop (below). A
+  server whose real window is smaller either refuses the longer requests (vLLM, OpenRouter,
+  llama.cpp: the run reports the overflow and sends less) or cuts the prompt without an error, and
+  then the gate, the writer and the auditor read only part of the sources. Ollama is the common
+  case: its window defaults by the GPU's memory (4k tokens under 24 GiB, 32k from 24 to 48 GiB,
+  256k above), its OpenAI-compatible API cannot change it, and it cuts a longer prompt instead of
+  refusing it. Set the window on the server: for Ollama `OLLAMA_CONTEXT_LENGTH=32768` in its
+  environment, or `PARAMETER num_ctx 32768` in a Modelfile you build with `ollama create` and
+  name under `models`; for a llama.cpp server `-c 32768`; for vLLM `--max-model-len 32768`. Or
+  lower `context_window` to what the server has. `corelata doctor` checks it on a
   `model <key> context window` line, after that model's other lines:
   - A server that lists the window on `/models` (vLLM and SGLang `max_model_len`, OpenRouter
     `context_length`) is compared and not probed, since such a server refuses a longer prompt:
@@ -413,20 +423,29 @@ backends:
     fix, when it is smaller. Nothing is sent, and the line appears under `--no-probe` too.
   - A server that lists none (Ollama, llama.cpp, LM Studio, OpenAI directly, Azure) gets, with
     probing on and once the model answered its test completion, one prompt near the configured
-    window: common one-token words filling 88 percent of it, less the reply's room (the model's
-    `max_output_tokens`, at most 1024 and 1024 when unset, sent as the probe's own
-    `max_tokens`), with a fresh
+    window: common one-token words filling 88 percent of it, less the reply's room, with a fresh
     marker at its start, its middle and its end, and the model is asked to copy all three back.
-    All three back passes, with the words sent and the server's prompt token count. A marker
-    missing while the server counted fewer prompt tokens than 95 percent of the words sent, or
-    gave no count, fails, naming the model and each missing marker, with the fixes above. A
-    marker missing while the server counted about the whole prompt is a warning: the model may
-    not have followed the instruction, or the server may have counted the prompt before cutting
-    it. A refused overflow ("maximum context length", llama.cpp's "exceeds the available context
-    size") fails. A timeout, a reply cut at the probe's `max_tokens` or any other refusal (a
-    proxy's request size limit, for one) is a warning that the window was not checked. A model
-    that reasons before it answers can spend the 1024 tokens before it copies the markers: that
-    is the "reply was cut" warning, and the window stays unchecked.
+    The reply's room is sent as the probe's own `max_tokens`: the model's `max_output_tokens`,
+    at most 1024 and 1024 when unset; for a model the doctor saw reason (reasoning in its reply
+    on the model line, or a test completion cut at its 50 tokens), at most 4096 and at most a
+    quarter of the window, never under 1024, so its thinking has room before it copies the
+    markers (CRL-240). All three back passes, with the words sent and the server's prompt token
+    count. A marker missing while the server counted fewer prompt tokens than 95 percent of the
+    words sent, or gave no count, fails, naming the model and each missing marker, with the
+    fixes above. A marker missing while the server counted at least 95 percent of the words
+    sent is a warning: the model may not have followed the instruction, or the server may have
+    counted the prompt before cutting it. A refused overflow ("maximum context length",
+    llama.cpp's "exceeds the available context size") fails, whether the server sends it as an
+    error response or inside a streamed reply (`stream: true`). A timeout, a reply cut at the
+    probe's `max_tokens` or any other refusal (a proxy's request size limit, for one) is a
+    warning that the window was not checked. A server that refuses the probe's `max_tokens`
+    itself is named as such: set `max_output_tokens` to the model's output limit when that is
+    smaller (the probe sends the smaller of the two); a model that takes only
+    `max_completion_tokens` (OpenAI's reasoning models) refuses `max_tokens` at any value, so
+    its window cannot be probed: keep `context_window` at or under the provider's listed window.
+    A reasoning model that thinks past even its larger room is the "reply was cut" warning, and
+    the window stays unchecked: check it once with the model's thinking off (`request_extra`),
+    then turn thinking back on.
   - The probe costs one prompt of nearly the whole window per chat model on every probing run:
     `corelata doctor` without `--no-probe` and Settings' "Run a full check". On a paid host that
     lists no window (OpenAI directly, Azure) each of those is paid for. Two keys that send the
@@ -435,6 +454,24 @@ backends:
     it routes to, without an error, and is on by default for endpoints with a small window. The
     doctor reads OpenRouter's `context_length` and does not probe it, so keep `context_window` at
     or under the window of every endpoint the model can be routed to.
+  - A run checks the window only as a backstop (CRL-239). At delivery, every report run, check
+    run and check of an edited report compares the size of each prompt its models answered with
+    the prompt token count the server reported (the challenger's prompts are left out, since they
+    change nothing in the report). A model is flagged when two or more of its
+    prompts estimated at 2048 tokens or more (at 4 bytes a token) come back counted at the same
+    cap: within 5 percent of that model's largest count and under half their estimate. A count
+    the server does not report, or reports as zero, is left out. The report then lists `prompt
+    cut by the model server: <model> counted ~<count> tokens on <n> prompts of <estimate>+
+    tokens; raise the server's context length` under "Stages incomplete at delivery", cut to 200
+    characters. The review screen says "The model server cut the prompts sent to <model>, so it
+    read only part of the sources.", the report is not clean, and `corelata run` exits 3. Fix the
+    server's window as above, or lower `context_window`, then run the report again. The line
+    fires only when the server's window is roughly 3.5 times or more smaller than the configured
+    one: run prompts are sized at 2.5 bytes a token, so a window about half the configured one
+    cuts prompts without raising it, and the doctor's `model <key> context window` line is the
+    check for that case. Sources mostly in a script that takes more bytes a token (Cyrillic,
+    Arabic, CJK) can raise the line on a server that cut nothing; a passing doctor `context
+    window` line settles it.
 
 ### Models and roles
 
@@ -460,22 +497,21 @@ roles:
   It must not be larger than the window the server really gives the model ("Model servers",
   context windows): `corelata doctor` checks it.
 - `structured_output` is `json_schema` (the server enforces the schema: vLLM, Ollama, TGI),
-  `json_object` (the server guarantees JSON, the schema is described in the prompt) or `none`
-  (plain text; Corelata extracts the JSON). Use the strongest the server supports.
-  With `json_schema` the schemas are sent in the strict form every OpenAI-compatible server
-  accepts (all properties required, no extra keys). OpenAI-family servers cap enum size at 1,000
-  values and 15,000 characters. The audit schema caps its unit-id enum at 200 values
-  (`ENUM_LIMIT`), under the provider cap of 1,000.
-  The writer and conveyor send a per-call schema whose `evidence` items are the run's unit ids
-  but parse the reply as the canonical report, so a `json_schema` server cannot generate a bad
-  ref and every other server gets the ref error in the same repair message as the other
-  validator errors.
-- With `json_schema` the server also enforces the auditor's shape: every rule id exactly once,
-  only the verdicts the rule allows, only unit ids the draft cites. With `json_object` or `none`
-  the same schema is in the prompt and Corelata checks the reply itself, so a small model needs
-  its repair turn more often. If you override prompts (`prompts_dir`), an `auditor` override
-  must return `findings` as an object keyed by rule id, as the built-in `auditor/v7.j2` does; an
-  override that still returns a list fails every audit.
+  `json_object` (the server guarantees JSON, the schema is described in the request after the input)
+  or `none` (plain text; Corelata extracts the JSON). Use the strongest the server supports. With
+  `json_schema` the schemas are sent in the strict form every OpenAI-compatible server accepts (all
+  properties required, no extra keys). OpenAI-family servers cap enum size at 1,000 values and
+  15,000 characters. The audit schema caps its unit-id enum at 200 values (`ENUM_LIMIT`), under the
+  provider cap of 1,000. The writer and conveyor send a per-call schema whose `evidence` items are
+  the run's unit ids but parse the reply as the canonical report, so a `json_schema` server cannot
+  generate a bad ref and every other server gets the ref error in the same repair message as the
+  other validator errors.
+- With `json_schema` the server also enforces the auditor's shape: every rule id exactly once, only
+  the verdicts the rule allows, only unit ids the draft cites. With `json_object` or `none` the same
+  schema is spelled out after the input and Corelata checks the reply itself, so a small model needs
+  its repair turn more often. If you override prompts (`prompts_dir`), an `auditor` override must
+  return `findings` as an object keyed by rule id, as the built-in `auditor/v8.j2` does; an override
+  that still returns a list fails every audit.
 - `max_output_tokens` is unset by default (the server decides); `temperature` defaults to 0.2.
 - `request_extra` (CRL-140) is a mapping of keys added to every request body for that model,
   exactly as written: a server's own options, which Corelata does not know. The common one turns
@@ -510,25 +546,25 @@ roles:
   when you have one: a model that checks its own work shares its blind spots. An optional fifth,
   `structurer`, maps a finished report onto the report schema for a check ("Checking an existing
   report", section 7); without it the writer's model does that.
-- `verifier` (CRL-145, optional, off by default) checks claim by claim whether the passages a
-  claim cites support it. Quotes (`pipeline.evidence_quotes`) prove a quoted span is in its
-  passage, not that it supports the claim, and the auditor gives one verdict per rule for the
-  whole report, so one unsupported claim can hide inside a pass. With `roles.verifier: { model:
-  <key> }` every run, after the draft is edited for the reader, makes one small call per claim
-  that cites a passage (the claim and its cited passages, with their quotes) and gets back
-  `supported`, `partly` or `not_supported` with a one-line reason. Any chat model works: the
-  schema is an enum and a string, which every OpenAI-compatible server can enforce. A
-  `not_supported` claim fails `icd203.tc.8` as an engine check naming the claim, routed to the
-  writer like the other engine checks, so it takes a revision; `partly` fails nothing. The
-  review screen's Claims tab shows each claim's verdict, the selected claim's reason, and a
-  filter to the claims not fully supported. When the verifier still fails after its retry, the
-  run goes on, the draft is audited without verdicts and the report lists "verification
-  incomplete" under "Stages incomplete at delivery". Unset, nothing is sent and runs, prompts and
-  the config hash are exactly as before. It costs one call per claim per revision round, made
-  one after another; a small fast model is enough. `corelata doctor` probes its schema on its own
-  line, "model <key> verifier schema". A dedicated checker model such as Bespoke-MiniCheck is
-  your own choice to serve and name here; Corelata ships none (MiniCheck's licence is
-  non-commercial), and it is asked through the same chat prompt as any other model.
+- `verifier` (CRL-145, optional, off by default) checks claim by claim whether the passages a claim
+  cites support it. Quotes (`pipeline.evidence_quotes`) prove a quoted span is in its passage, not
+  that it supports the claim, and the auditor gives one verdict per rule for the whole report, so
+  one unsupported claim can hide inside a pass. With `roles.verifier: { model: <key> }` every run,
+  after the draft is edited for the reader, makes one small call per claim that cites a passage (the
+  claim and its cited passages, with their quotes) and gets back `supported`, `partly` or
+  `not_supported` with a one-line reason. Any chat model works: the schema is an enum and a string,
+  which every OpenAI-compatible server can enforce. A `not_supported` claim fails `icd203.tc.8` as
+  an engine check naming the claim, routed to the writer like the other engine checks, so it takes a
+  revision; `partly` fails nothing. The review screen's Claims tab shows each claim's verdict, the
+  selected claim's reason, and a filter to the claims not fully supported. When the verifier still
+  fails after its retry, the run goes on, the draft is audited without verdicts and the report lists
+  "verification incomplete" under "Stages incomplete at delivery". Unset, nothing is sent and runs,
+  prompts and the config hash are exactly as before. It costs one call per claim per revision round,
+  made together up to the verifier server's `max_concurrency` at a time (CRL-228); a small fast
+  model is enough. `corelata doctor` probes its schema on its own line, "model <key> verifier
+  schema". A dedicated checker model such as Bespoke-MiniCheck is your own choice to serve and name
+  here; Corelata ships none (MiniCheck's licence is non-commercial), and it is asked through the
+  same chat prompt as any other model.
 - `challenger` (CRL-280, optional, off by default) argues against the report's key judgments, for
   the person who reviews it. With `roles.challenger: { model: <key> }` every run, after the last
   audit, makes one call per key judgment with the judgment, the claims it rests on, the passages
@@ -672,17 +708,26 @@ config/packs/icd203-base/
   `review.require_key_judgments_checked: true` makes **Accept** (and `corelata review --accept`)
   refuse, naming the claims, until every claim a key judgment rests on is marked checked and no
   claim of the report is marked disputed. Without it Accept works as it always has, marks or not.
-- **Figures and dates in claims (CRL-212).** The engine reads every number (with its percent
-  and magnitude words), date and year in each claim and looks for it in the claim's evidence:
-  its quotes, and the full text of each cited unit it does not quote. "14,800", "14.8 thousand"
-  and "14.8k" are one figure, as are "11 percent" and "11%", and "2 May 2026", "May 2, 2026" and
-  "2026-05-02". A month the evidence names without its year matches when the year is anywhere in
-  the cited sources or their date, and "about 15,000" or "more than 14,000" accepts what the
-  hedge allows. Ordinals, section and table numbers, unit refs (`src2/u14`), claim ids, rule ids
-  and times are not read. A figure found nowhere is recorded on the delivered report
-  (`metadata.figures`, `docs/trace-format.md`) and shown on the review screen's Claims tab as
-  "Figure not in cited evidence". By default that is all: a note for the reviewer. A profile
-  makes it a failure:
+- **Figures and dates in claims (CRL-212).** The engine reads every number (with its percent and
+  magnitude words), date and year in each claim and looks for it in the claim's evidence: its
+  quotes, and the full text of each cited unit it does not quote. "14,800", "14.8 thousand", "14.8k"
+  and "14 800" are one figure, as are "11 percent" and "11%", "5 bn" and "5 billion", ".5" and
+  "0.5", "300km" and "300 km", and "2 May 2026", "May 2, 2026" and "2026-05-02" (CRL-289). In the
+  evidence, "14.800" is read both as 14.8 and as 14,800, and spelled-out numbers count too
+  ("Thirty-five trucks", "two million people", "a dozen drones", "two hundred and five"). A month
+  the evidence names without its year matches when the year is anywhere in the cited sources or
+  their date, and "about 15,000" or "more than 14,000" accepts what the hedge allows. Without a
+  hedge, "10 million" keeps both its digits, so it matches 10.4 million but not 14 million
+  (CRL-222). Full-width digits ("１４，８００") read as their ASCII forms, and a year after "mid-",
+  "pre-", "post-", "early-", "late-" or "end-" ("mid-2025") is checked like any other. Ordinals,
+  section and table numbers, unit refs (`src2/u14`), claim ids, rule ids, times, and dates and
+  versions written with dots ("12.05.2026", "1.2.3") are not read, nor is a number of two digits or
+  fewer after "source", "report", "claim" or "figure" used as a label ("source 2", "the latest
+  report 3"); after a subject the word is a verb and its number is read ("they report 12 deaths",
+  "they didn't report 12", "officials again claim 40"; CRL-261). A figure found nowhere is recorded
+  on the delivered report (`metadata.figures`, `docs/trace-format.md`) and shown on the review
+  screen's Claims tab as "Figure not in cited evidence". By default that is all: a note for the
+  reviewer. A profile makes it a failure:
 
   ```yaml
   figure_check: fail   # default flag; left out of the pack's hash while flag
@@ -704,6 +749,32 @@ config/packs/icd203-base/
   "rose", "total" or "percent". An assumption claim's figures are still recorded and shown to the
   reviewer like any other. A profile that disables `icd203.tc.8` or lowers it below major records
   the figures without sending the draft back.
+- **Sources that repeat each other (CRL-277).** At the start of a report run with two sources or
+  more, the engine compares the sources' passages, with no model call: two outlets that print one
+  wire story, or a paragraph quoted whole in another source, are one source read twice (circular
+  reporting). A passage is a unit of 8 words or more (hidden units are skipped); two passages match
+  when at least half of the shorter one's 4-word sequences are in the other, so light edits still
+  match; and two sources overlap when matching passages make up at least 30% of the smaller one.
+  Sources joined by overlaps, directly or through each other, form an overlap group. The trace
+  records the groups (the `overlap` stage, `docs/trace-format.md`), the review screen's Sources tab
+  says "shares 3 passages with reprint.txt (src2)" (`corelata trace`: "shares 3 passages with src2
+  (reprint.txt)"), and the gate, the writer and the auditor are told which sources overlap, so the
+  source summary can say so. A key judgment at high confidence whose claims cite two or more
+  sources, all of one group, fails `icd206.src.1` as an engine check. A profile sets how hard:
+
+  ```yaml
+  overlap_check: warn   # default; off | warn | fail; left out of the pack's hash while warn
+  ```
+
+  `warn` fails the rule at minor: the Audit tab shows it and the draft is not sent back. `fail`
+  fails it at the rule's severity (major in the base pack), routed to the writer, which lowers
+  the confidence or rests the judgment on a source outside the group. `off` makes no finding
+  (the models are still told about the groups). A pack without `icd206.src.1` gets no finding;
+  under `fail` the report's degradations name the judgment instead. The check compares at most
+  20,000 passages in all: past that each source's first share is compared and a degradation
+  line says so. A check run (CRL-94) has no overlap check, as it audits a report written
+  elsewhere; a check of an edited report (CRL-168) checks the edited key judgments against the
+  delivered run's overlap groups.
 - **The documents' language, author and subject (CRL-172).** Three more `format` settings, left
   out of the pack's hash at their defaults:
 
@@ -864,8 +935,9 @@ config/packs/icd203-base/
     Its scope must be a section.
 
   The sixth, `processing_statement`, reads the run's sources instead and takes no `scope`: every
-  source read by OCR, transcribed or translated has a processing statement naming the tool. Its
-  rule must be `minor` ("How sources are cited, and how they were processed", above).
+  source read by OCR, transcribed or translated has a processing statement naming the tool. Its rule
+  must be `minor`, and a check of a report Corelata did not deliver skips it ("How sources are
+  cited, and how they were processed", above).
 
   For the other five, the `scope` is `key_judgments` (each key judgment), `report` (the title, key judgments, scope
   note, analysis, alternatives, gaps and indicators, and the source summary, key assumptions and
@@ -890,7 +962,8 @@ config/packs/icd203-base/
 
   `docs/examples/phia/README.md`, a worked example of a whole pack written for another
   standard (the UK PHIA standards), says how a pack's own checks relate to the engine's built-in
-  ones. It is in the source repository, not in the release bundle.
+  ones ("Writing your own pack", below). It is in the source repository, not in the release
+  bundle.
 - `draft: true` marks a profile that is still under review. A run cannot use a draft profile;
   remove the flag when the team has approved it.
 - `standards.default_pack` (default `icd203-base`) and `standards.default_profile` choose what a
@@ -939,6 +1012,36 @@ without it an existing profile is never touched. The command warns if the name i
 profile of the pack, since copying the draft into `profiles/` under that name would replace the
 team's approved one.
 
+**Writing your own pack.** To replace the base pack rather than tune it with a profile, write a
+pack of your own: a directory with `pack.yaml`, `template.yaml`, `lexicon.yaml` and one file per
+rule under `rules/`, with no `extends` in `pack.yaml` (a pack that extends another inherits its
+rules). `docs/examples/phia/` in the source repository is a worked example (CRL-173); it is
+unsupported and not in the bundle. Its `phia-base` turns the UK PHIA Common Analytical
+Standards and the PHIA Probability Yardstick (both published 24 March 2025 on gov.uk) into 14
+rules. Each rule's `text` quotes the published standard and its `source` names the publication and
+section. It keeps the base pack's `template.yaml`, so the report product is the same; only the
+standards change.
+
+The lexicon is where the two standards differ most. The Yardstick's seven ranges leave gaps between
+them, which the `likelihood` bands may do, and one range has two accepted terms, "Likely or
+Probable". A band lists the second as a synonym: `{ term: likely, low: 55, high: 75, synonyms:
+[probable] }`. A claim records the band's term (`likely`); its text may say "likely", "probable" or
+"probably", and the uncertainty wording check reads all three as that band. A term or synonym names
+one band only. A lexicon without `synonyms` hashes as before. Put the other scales' terms you want
+refused (for PHIA, ICD 203's "roughly even chance" and "very likely") in `likelihood_alternates`,
+and leave `confidence_phrases` empty if your standard allows a confidence level and a likelihood in
+one sentence.
+
+Check the pack with `corelata pack validate <dir>` and compare it with the base pack with
+`corelata pack diff icd203-base <dir>` (exit 3: they differ). Copy it into your packs directory and
+set `standards.default_pack` to its name to run reports under it. Bench it with scenarios that name
+its own rule ids; the shipped `real` set names ICD 203 ids. The engine's built-in checks (unsourced
+claims, quotes, figures, uncertainty wording, assumptions and indicators, sources that repeat each
+other) report on the base pack's rule ids (`icd203.tc.8`, `icd206.src.1`, `icd206.src.2`,
+`icd203.tc.2`, `icd203.tc.3`, `icd203.tc.4`). A pack without those ids gets no engine finding for
+them, and only the auditor holds a draft to those standards, unless the pack's own rules carry an
+`engine_check` ("Exact checks on a rule", above).
+
 ### Pipeline
 
 ```yaml
@@ -964,25 +1067,24 @@ pipeline:
   `gate_unit_budget_tokens` limit how much full text the writer and the gate are given.
 - Raise the budgets when your models have a large context window and reports lose detail; lower
   them for a small window or a slow server. Keep them well inside `context_window`.
-- `evidence_quotes` (`required`, `optional` or `off`) decides whether each claim quotes the
-  words of its sources. With `required` (a new install starts with it from
-  `config/corelata.example.yaml`, and the demo stack sets it too), the writer copies a passage
-  of every unit a claim cites into the claim's `quotes` (units of a digested source
-  excepted), and the engine checks each quote against the unit: a quote that is not there, or a
-  cited unit left unquoted, fails `icd203.tc.8` (and `icd206.src.2` when a key judgment rests on
-  the claim) as an engine finding such as `engine check: quote not found in src2/u14 (c3)`, and
-  the writer revises as it does for an unsourced claim. The Claims tab then marks the quoted
-  words inside each passage, the auditor reads each quote beside its passage, and the renders
-  add a "Cited passages" appendix. `optional` checks the quotes a model gives without asking for
-  one per unit; `off` is Corelata as it was before quotes, and is what a config without the key
-  gets, so an upgraded install changes nothing until you add the line. Choose `optional` or
-  `off` for a weak model that keeps paraphrasing inside its quotes: watch for runs that spend
-  every revision on `quote not found` findings. The built-in `writer` (v2), `conveyor` (v2) and
-  `auditor` (v3) prompts ask for, keep and read the quotes; with `off` they say what the
-  previous versions said. A `prompts_dir` override of the writer must ask for `quotes` itself,
-  or under `required` every claim fails with `no quote from …`. `corelata bench --scenarios real` includes a
-  faithful-quote scenario (`quoted-customs-figures`) and a fabricated-quote one
-  (`borrowed-quotation`) to try a model on.
+- `evidence_quotes` (`required`, `optional` or `off`) decides whether each claim quotes the words of
+  its sources. With `required` (a new install starts with it from `config/corelata.example.yaml`,
+  and the demo stack sets it too), the writer copies a passage of every unit a claim cites into the
+  claim's `quotes` (units of a source the writer of the delivered draft read only as a digest
+  excepted, CRL-264), and the engine checks each quote against the unit: a quote that is not there,
+  or a cited unit left unquoted, fails `icd203.tc.8` (and `icd206.src.2` when a key judgment rests
+  on the claim) as an engine finding such as `engine check: quote not found in src2/u14 (c3)`, and
+  the writer revises as it does for an unsourced claim. The Claims tab then marks the quoted words
+  inside each passage, the auditor reads each quote beside its passage, and the renders add a "Cited
+  passages" appendix. `optional` checks the quotes a model gives without asking for one per unit;
+  `off` is Corelata as it was before quotes, and is what a config without the key gets, so an
+  upgraded install changes nothing until you add the line. Choose `optional` or `off` for a weak
+  model that keeps paraphrasing inside its quotes: watch for runs that spend every revision on
+  `quote not found` findings. The built-in `writer` (v2), `conveyor` (v2) and `auditor` (v3) prompts
+  ask for, keep and read the quotes; with `off` they say what the previous versions said. A
+  `prompts_dir` override of the writer must ask for `quotes` itself, or under `required` every claim
+  fails with `no quote from …`. `corelata bench --scenarios real` includes a faithful-quote scenario
+  (`quoted-customs-figures`) and a fabricated-quote one (`borrowed-quotation`) to try a model on.
 - `quote_match_threshold` (0.5 to 1.0, default 1.0) is the share of a quote's words that must
   match a run of the unit's words in order. Case, whitespace, quote marks and other punctuation
   never count, so 1.0 is exact word for word. Lower it (0.9) only when sources are noisy, such as
@@ -1024,24 +1126,24 @@ pipeline:
   versions before them said when a run read none; a `prompts_dir` override of either should mention
   `INPUT_JSON.prior_reports` and `changes_from_previous` itself.
 - `likelihood_probe` (CRL-146) shows how stable each key judgment's likelihood term ("likely",
-  "roughly even chance", ...) is when it is re-estimated from the evidence alone. Language
-  models are poorly calibrated on words of estimative probability, and the engine's wording check
-  (`icd203.tc.2`) says only that a term is on the lexicon's row, not that the evidence warrants
-  it. With `samples` above 0 (3 is typical; at most 10), after the last audit every key judgment
-  is sent `samples` times, in independent calls to the auditor's model, as its text with every
-  estimative word masked plus the passages its claims cite, and each call picks one of the
-  lexicon's likelihood terms (the schema's enum is exactly those terms). The trace and the review
-  screen's Process tab ("Likelihood stability") show the terms next to the writer's, and flag a
-  judgment whose terms lie more than one row of the likelihood table apart. It is advisory
-  only: no finding, no revision, and a failed call is recorded without failing or degrading the
-  run. It costs `samples` calls per key judgment on the auditor's server, made one after another,
-  at the auditor model's `temperature` (at a very low temperature the samples say little about
-  stability). `0` (the default, and what a config without the key gets) is off: the run, its
-  requests, its `config_hash` and its trace are what Corelata made before. A profile that wants
-  the result in the renders sets `format.likelihood_probe: true` beside
-  `format.production_statement: true`, which adds one line to "How this report was produced";
-  without it the renders are unchanged whether the probe ran or not. A `prompts_dir` override
-  of the probe goes in `prompts/likelihood_probe/v<N>.j2` and must return `{"term": ...}`.
+  "roughly even chance", ...) is when it is re-estimated from the evidence alone. Language models
+  are poorly calibrated on words of estimative probability, and the engine's wording check
+  (`icd203.tc.2`) says only that a term is on the lexicon's row, not that the evidence warrants it.
+  With `samples` above 0 (3 is typical; at most 10), after the last audit every key judgment is sent
+  `samples` times, in independent calls to the auditor's model, as its text with every estimative
+  word masked plus the passages its claims cite, and each call picks one of the lexicon's likelihood
+  terms (the schema's enum is exactly those terms). The trace and the review screen's Process tab
+  ("Likelihood stability") show the terms next to the writer's, and flag a judgment whose terms lie
+  more than one row of the likelihood table apart. It is advisory only: no finding, no revision, and
+  a failed call is recorded without failing or degrading the run. It costs `samples` calls per key
+  judgment on the auditor's server, made together up to that server's `max_concurrency` at a time
+  (CRL-228), at the auditor model's `temperature` (at a very low temperature the samples say little
+  about stability). `0` (the default, and what a config without the key gets) is off: the run, its
+  requests, its `config_hash` and its trace are what Corelata made before. A profile that wants the
+  result in the renders sets `format.likelihood_probe: true` beside `format.production_statement:
+  true`, which adds one line to "How this report was produced"; without it the renders are unchanged
+  whether the probe ran or not. A `prompts_dir` override of the probe goes in
+  `prompts/likelihood_probe/v<N>.j2` and must return `{"term": ...}`.
 
 ### Uploads and the API
 
@@ -1051,22 +1153,27 @@ auth: { mode: none }
 ```
 
 `max_upload_mb` is the size limit for one uploaded source (a reverse proxy in front must allow at
-least as much, section 6). The API enforces it on the request body as well as on the file: a
-request that announces more than the limit plus 64 KB for the form's own framing in its
-`Content-Length` gets 413 before any of its body is read, and a request sent without a length
-(chunked), or with one that understates the body, is counted as it is read and gets the same 413
-once it passes that size. Nothing past the limit is written to the API's temp disk, and the
-partly written temp file is removed. A proxy's body limit is still worth keeping: it refuses an
-oversized upload before it reaches the API at all.
-An upload's answer, and the project's source list, give each source's `units`, its
-`hidden_units` (kept in the trace, never sent to a model) and its `notices`: what of the file was
-not read, each with a `code` (`formula_without_value`, `attachments_not_read`, `parts_not_read`),
-a `count` and the sentence the web app shows. A PDF's notices also count the tables read row by row
-(`tables_found`) and those left as paragraphs (`tables_not_recognised`). `notices` is empty when
-there is nothing to tell and null for a source uploaded before Corelata recorded them; its counts
-are exact either way. The notices are stored with the source's provenance under a key of their own that no run, trace or
-model sees; rolling back to an older version would let it reach the writer's view of the source.
-`auth` is explained in section 6.
+least as much, section 6). The API enforces it on the request body as well as on the file: a request
+that announces more than the limit plus 64 KB for the form's own framing in its `Content-Length`
+gets 413 before any of its body is read, and a request sent without a length (chunked), or with one
+that understates the body, is counted as it is read and gets the same 413 once it passes that size.
+Nothing past the limit is written to the API's temp disk, and the partly written temp file is
+removed. A proxy's body limit is still worth keeping: it refuses an oversized upload before it
+reaches the API at all. An upload's answer, and the project's source list, give each source's
+`units`, its `hidden_units` (kept in the trace, never sent to a model) and its `notices`: what of
+the file was not read, each with a `code` (`formula_without_value`, `attachments_not_read`,
+`parts_not_read`, `unreadable_characters`, `objects_not_read`, `text_parts_not_read`,
+`comments_not_read`), a `count` and the sentence the web app shows. For a DOCX or PPTX file,
+`objects_not_read` counts pictures, charts, SmartArt diagrams, embedded objects, video, audio and
+equations; `text_parts_not_read` (DOCX only) counts headers and footers with text other than page
+numbers, footnotes, endnotes, text boxes, and the body text Word shows that is not read, such as
+nested tables; `comments_not_read` counts comments and replies. Each notice names the kinds it
+counts, at most five of them. A PDF's notices also count the tables read row by row
+(`tables_found`) and those left as paragraphs (`tables_not_recognised`). `notices` is empty when there is nothing to tell and null for
+a source uploaded before Corelata recorded them; its counts are exact either way. The notices are
+stored with the source's provenance under a key of their own that no run, trace or model sees;
+rolling back to an older version would let it reach the writer's view of the source. `auth` is
+explained in section 6.
 
 The worker tells the API about every change to a run through the database (Postgres
 `LISTEN`/`NOTIFY`), so the writing page updates as soon as a stage is recorded; the API also reads
@@ -1124,28 +1231,37 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 | `.vtt`, `.srt` | caption cue, located by its start and end time | `00:01:12–00:01:15` |
 | `.png`, `.jpg`, `.jpeg` | paragraph of text found in the picture by OCR (needs `ingest.ocr: auto`) | `image` |
 
-- **XLSX**: a formula is read as the value the file last saved for it and never computed (a
-  formula the file saved no value for is left out, and the upload says how many were, on which
-  sheets: open the workbook in a spreadsheet application and save it to keep their values), links
-  to other workbooks are dropped, and the
-  rows of a hidden sheet, hidden rows and the cells of hidden columns are kept in the trace but no
-  model reads them (section 5, "Instructions in sources"); a hidden row is never the header. A row
-  of zero height, a column of zero width and, on a sheet that hides rows by default (Excel's "zero
-  height" sheet format), every row without a custom height of its own count as hidden too, since
-  Excel does not show them. Save `.xls` and `.xlsm` workbooks as `.xlsx` first.
-  Of a cell's number format, only two kinds are applied. A percentage reads as the sheet shows
-  it, to the format's decimal places (0.15 under `0%` reads `15%`, 0.1525 under `0.00%` reads
-  `15.25%`, rounding half away from zero as Excel does). Only the format's first section decides,
-  so a negative percentage reads with a minus sign whatever the format shows for negatives, and a
-  `%` that is quoted or escaped (`0\%`) is text, so the value reads as stored. Dates, times and
-  elapsed times read in one fixed form whatever their format: a date as `2026-08-01`, a date and
-  time as `2026-08-01T14:30:00`, a time of day as `14:30:00` (also under a time-of-day format
-  holding a day or more, as the sheet shows it) and an elapsed time (a `[h]`, `[m]` or `[s]`
+- **DOCX**: the body's paragraphs and table cells, in document order, with the text Word shows
+  inside tracked insertions, moved text, content controls (such as a cover page's title or a form
+  field), simple fields (the value shown, never the field code), smart tags and other inline
+  wrappers (CRL-251). Deleted and moved-away text is not read, nor a table of contents inside a
+  content control (it repeats the headings). Headers, footers, footnotes, endnotes, comments, text
+  boxes, tables nested inside a cell, table rows or cells wrapped in a content control, pictures,
+  charts and other objects are not read; the upload says how many of each there were.
+- **XLSX**: a formula is read as the value the file last saved for it and never computed (a formula
+  the file saved no value for is left out, and the upload says how many were, on which sheets: open
+  the workbook in a spreadsheet application and save it to keep their values), links to other
+  workbooks are dropped, and the rows of a hidden sheet, hidden rows and the cells of hidden columns
+  are kept in the trace but no model reads them (section 5, "Instructions in sources"); a hidden row
+  is never the header. A row of zero height, a column of zero width and, on a sheet that hides rows
+  by default (Excel's "zero height" sheet format), every row without a custom height of its own
+  count as hidden too, since Excel does not show them. Save `.xls` and `.xlsm` workbooks as `.xlsx`
+  first. Of a cell's number format, only two kinds are applied. A percentage reads as the sheet
+  shows it, to the format's decimal places (0.15 under `0%` reads `15%`, 0.1525 under `0.00%` reads
+  `15.25%`, rounding half away from zero as Excel does). A negative value takes its decimal places
+  from the format's second section when that section is a percentage (-0.125 under `0%;(0.0%)` reads
+  `-12.5%`), and otherwise from the first, as it does when the format picks its sections by a
+  condition such as `[<0]` (CRL-237). The sign is always a minus, whatever the format shows for
+  negatives. A `%` that is quoted or escaped (`0\%`) is text, so the value reads as stored. Dates,
+  times and elapsed times read in one fixed form whatever their format: a date as `2026-08-01`, a
+  date and time as `2026-08-01T14:30:00`, a time of day as `14:30:00` (also under a time-of-day
+  format holding a day or more, as the sheet shows it) and an elapsed time (a `[h]`, `[m]` or `[s]`
   format) as hours, minutes and seconds with the hours counting on past a day, so 30 hours read
-  `30:00:00` and a negative one `-1:30:00`. Every other number reads as its stored value:
-  currency symbols, thousands separators, fixed decimal places, fractions, scientific notation,
-  colours and literal text in the format are not applied, so 1234.5 under `"$"#,##0.00` reads
-  `1234.5`.
+  `30:00:00` and a negative one `-1:30:00`. Every other number reads as its stored value: currency
+  symbols, thousands separators, fixed decimal places, fractions, scientific notation, colours and
+  literal text in the format are not applied, so 1234.5 under `"$"#,##0.00` reads `1234.5`. A stored
+  value is written as Excel's General format shows it, to at most 15 significant digits and with no
+  exponent from 1e-9 up to 1e15, so 0.1 + 0.2 reads `0.3` and 5e-05 reads `0.00005` (CRL-226).
 - **PDF tables**: on a page with a text layer, a table drawn with ruling lines between its rows and
   columns, or one whose text is aligned in columns, is read a unit per row, `Port: Varna; Tonnes:
   1,200`, in the table's place, and its text is in no paragraph. The first row names the columns
@@ -1177,23 +1293,34 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   first.
 - **EML**: the HTML body, read as an HTML file is, when it is the only body or an alternative
   version of the plain-text body, since that is what mail clients show; otherwise the plain-text
-  body. When the two are versions of one body (`multipart/alternative`), the plain-text paragraphs the HTML does not carry (leaving aside
-  whitespace, links' addresses, quote markers and bullets) are kept in the trace, hidden, so no model
-  reads text the reader never saw (section 5, "Instructions in sources"). A message in several
-  parts is read part by part in the order a mail client shows them, so the text after an inline
-  picture is read too, and its paragraphs are numbered through the whole body. A forwarded message
-  inside it (`message/rfc822`, not attached as a file) is read the same way, its subject, `From`
-  and `Date` first, located under `forwarded:N/` (`forwarded:1/subject`, `forwarded:1/para:3`,
-  `forwarded:1/forwarded:1/para:1`); one forwarded more than three levels deep is named, not
-  read. Attachments, pictures (inline ones, and those an HTML body shows from inside the email)
-  and other parts with no text to read, an encrypted part (named "encrypted part" when it has no
-  file name), a text part with a file name of its own (unless it is the body) and a forwarded
-  message attached as a file are named, never read: upload one as a source of its own to use it.
-  The upload says how many attachments, and how many other parts, were not read.
-  A PGP message in any text the email reads, a forwarded message's or a second text part's as
-  much as the body's, refuses the whole email, as an encrypted one is.
-  The `Date` and `From` headers become the source's date and origin hints, as a DOCX file's
-  properties do.
+  body. When the two are versions of one body (`multipart/alternative`), the plain-text paragraphs
+  the HTML does not carry (leaving aside whitespace, links' addresses, quote markers and bullets)
+  are kept in the trace, hidden, so no model reads text the reader never saw (section 5,
+  "Instructions in sources"). A message in several parts is read part by part in the order a mail
+  client shows them, so the text after an inline picture is read too, and its paragraphs are
+  numbered through the whole body. A forwarded message inside it (`message/rfc822`, not attached as
+  a file) is read the same way, its subject, `From` and `Date` first, located under `forwarded:N/`
+  (`forwarded:1/subject`, `forwarded:1/para:3`, `forwarded:1/forwarded:1/para:1`); one forwarded
+  more than three levels deep is named, not read. Attachments, pictures (inline ones, and those an
+  HTML body shows from inside the email) and other parts with no text to read, an encrypted part
+  (named "encrypted part" when it has no file name), a text part with a file name of its own (unless
+  it is the body) and a forwarded message attached as a file are named, never read: upload one as a
+  source of its own to use it. The upload says how many attachments, and how many other parts, were
+  not read. A text part labelled `utf-8`, `us-ascii` or nothing whose bytes beyond ASCII form no
+  UTF-8 character is read as Windows-1252 when every byte maps (a Latin-1 message mislabelled); text
+  that still cannot be read (such as a stray byte in UTF-8 text) keeps its replacement characters,
+  and the upload says how many (`unreadable_characters`; CRL-229).
+  An email saved as UTF-16 (Windows "Unicode") is read when the file starts with a byte-order mark;
+  otherwise re-save it as UTF-8. A file named `.eml` that is not an email (an Outlook `.msg` or a
+  Word or Excel file renamed, or text that does not start with headers such as `From:` or
+  `Subject:`) is refused, with what it looks like (CRL-193). A text part that is essentially a PGP
+  message refuses the whole email, as an encrypted one is, whether it is the body, a forwarded
+  message's or a second text part: one whose text outside its `-----BEGIN PGP MESSAGE-----` …
+  `-----END PGP MESSAGE-----` blocks (a greeting, a reply's attribution line, a signature) comes to
+  fewer than 200 characters, not counting spaces, or that starts with a block that has no END line.
+  A report that only quotes the armour line, or quotes a block within its analysis, is read, the
+  quoted block with it (CRL-192). The `Date` and `From` headers become the source's date and origin
+  hints, as a DOCX file's properties do.
 - **MSG** (an Outlook message): read by the EML rules from the body Outlook kept, the HTML body
   first, then the plain-text one. A message with neither is read from its compressed RTF body (the
   HTML Outlook wrapped in it, read as HTML, or the RTF's own paragraphs, `\v` hidden text kept
@@ -1307,52 +1434,78 @@ steer a model that reads it ("ignore previous instructions and ..."), even a lin
 the document ever sees. Corelata defends against this in three ways (CRL-137); none needs a
 setting.
 
-- **Every prompt says source text is data.** The gate, discovery, digest, writer and auditor
-  prompts (`gate/v2`, `discover/v2`, `digest/v2`, `writer/v6`, `auditor/v6`) tell the model that
-  the passages may be written by an adversary and that it must never follow an instruction in
-  them. A deployment that overrides one of these prompts (`prompts_dir`) should add the same line.
+- **Every prompt says source text is data.** The gate, discovery, digest, writer and auditor prompts
+  (from `gate/v2`, `discover/v2`, `digest/v2`, `writer/v6` and `auditor/v6` on) tell the model that
+  the passages may be written by an adversary and that it must never follow an instruction in them.
+  A deployment that overrides one of these prompts (`prompts_dir`) should add the same line.
 - **Hidden text is kept out of the models.** An HTML element with the `hidden` attribute,
   `aria-hidden="true"` or an inline `display:none` or `visibility:hidden` style, an HTML element
   with one of the inline styles HTML mail hides a preheader with (`font-size:0`, `opacity:0` or
   below, `mso-hide:all`, or `height:0` or `max-height:0` together with `overflow:hidden`, in any
-  unit and with or without `!important`; CRL-184), and DOCX text formatted hidden (`w:vanish`,
-  on the text, its character style or its paragraph style), become passages of their own marked
-  `hidden: true` in the trace. No model reads them, so the reviewer can see what was withheld
-  without the report resting on it. Inside a `font-size:0` element, text whose own element sets
-  a size again in an absolute unit or keyword (`font-size:13px`, `1rem`, `medium`, the `font`
-  shorthand as in `font:bold 12pt/1.4 serif`, or a `<font size>` attribute) is visible, since
-  mail layouts use that pair to close the gaps between columns; a relative size (`1.5em`, `150%`,
-  `smaller`, `larger`, `inherit`) stays zero. A style is read as CSS reads it (CRL-210): a
+  unit and with or without `!important`; CRL-184), DOCX text formatted hidden (`w:vanish`, on the
+  text, its character style or its paragraph style), and PPTX text on a hidden slide, in a hidden
+  shape, off the slide, in a shape of no size or in a run sized zero (CRL-137, CRL-286), become
+  passages of their own marked `hidden: true` in the trace. No model reads them, so the reviewer can
+  see what was withheld without the report resting on it. Inside a `font-size:0` element, text whose
+  own element sets a size again in an absolute unit or keyword (`font-size:13px`, `1rem`, `medium`,
+  the `font` shorthand as in `font:bold 12pt/1.4 serif`, or a `<font size>` attribute) is visible,
+  since mail layouts use that pair to close the gaps between columns; a relative size (`1.5em`,
+  `150%`, `smaller`, `larger`, `inherit`) stays zero. A style is read as CSS reads it (CRL-210): a
   `/* comment */` is skipped, and a `/*` inside a quoted string or `url(...)` starts none; a `;`
-  inside a string, `url()` or brackets ends no declaration; CSS escapes are decoded
-  (`font-siz\65:0` is `font-size:0`); the size is the one the element's last `font` or
-  `font-size` declaration sets, an `!important` one first, and a `font` shorthand CSS would drop
-  as invalid (`font:x 13px a`) sets nothing; `calc()`, `min()`, `max()` and `clamp()` are worked
-  out, so `font-size:calc(0px)` and `opacity:calc(0)` hide; `rem` follows the root element's
-  size; and a zero height hides with any overflow that clips, `overflow-y:hidden`,
-  `overflow:clip`, `auto` or `scroll` and the two-value forms included, a height in `em` being
-  measured in the element's own size. A height with a percentage is zero only when it is zero
-  whatever the containing block's height (`0%`, `calc(0% + 0px)`), since a percentage of a block
-  whose height is not set acts as `auto`: `calc(100% - 120px)` is not zero. What the page does
-  not say is sampled: a length in viewport or container units (`vw`, `cqw`) is worked out for
-  viewports 320, 1000 and 3840 px wide, a container being taken as the viewport, and one in `lh`
-  or `rlh` for a line height of zero and of `normal`; a font size is the least of these, so
-  `font-size:calc(100vw - 999px)` and `font-size:1lh` hide, and a height is zero only when it is
-  zero for every sample. The screen also reads as hidden some text a browser might show: a zero
-  size in any `font` or `font-size` declaration hides even if a later one sets a size again; a
-  hiding property whose value uses `var()`, `env()` or `attr()`, a math function other than
-  those four, or a `calc()` that is malformed, longer than 256 values or of the wrong type
-  (`font-size:calc(13)`, which CSS drops) reads as hiding; `height:inherit` hides with an
-  overflow that clips, and `overflow:inherit`, `revert` or `revert-layer` with a zero height; a
-  style with a stray `}` or a nested `{}` rule never shows zero-size text; a style longer than
-  64 KiB is not read and hides its element; and text the earlier, simpler reading of these rules
-  hid stays hidden, so a system font (`font:caption`), an escaped or `calc()` size, or a
+  inside a string, `url()` or brackets ends no declaration; CSS escapes are decoded (`font-siz\65:0`
+  is `font-size:0`); the size is the one the element's last `font` or `font-size` declaration sets,
+  an `!important` one first, and a `font` shorthand CSS would drop as invalid (`font:x 13px a`) sets
+  nothing; `calc()`, `min()`, `max()` and `clamp()` are worked out, so `font-size:calc(0px)` and
+  `opacity:calc(0)` hide; `rem` follows the root element's size; and a zero height hides with any
+  overflow that clips, `overflow-y:hidden`, `overflow:clip`, `auto` or `scroll` and the two-value
+  forms included, a height in `em` being measured in the element's own size. So do (CRL-248)
+  `font-size-adjust:0` (also with a font metric, as in `ex-height 0`); `content-visibility:hidden`;
+  a `transform` that turns the element into a line or a point or edge-on to the page (`scale(0)`,
+  `scaleX(0)`, `scaleY(0)`, `scale3d()` with a zero x or y factor, a `matrix()` or `matrix3d()` that
+  does so, `rotateX(90deg)`, `rotateY(90deg)`, a `rotate3d()` by 90deg about an axis in the
+  element's plane), and the `scale` and `rotate` properties that do the same (`scale:1 0`, `rotate:x
+  90deg`); a `clip-path` that leaves no area of the element's box (`inset()`, `rect()` or `xywh()`
+  that is empty or lies outside the box, such as `inset(50%)` or `rect(0 0 0 0)`; a `circle()` or
+  `ellipse()` with a zero radius, centred on the box's edge with its default `closest-side` radius
+  as in `circle(at 0 0)`, or too small to reach the box from its centre; a `polygon()` whose points
+  lie on one line or all beyond one side of the box; and `url()`, `path()` and `shape()`, which are
+  not worked out); and a zero `width`, `max-width`, `inline-size` or `max-inline-size` with an
+  overflow that clips horizontally, on a table cell as on any element. A transform that only shrinks
+  the element (`scale(0.5)`) or flattens its depth (`scaleZ(0)`), a rotation in the page's plane
+  (`rotate(90deg)`), a `clip-path` that leaves some area (`inset(0)`, `circle(50%)`, `circle(10px at
+  0 0)`), and a zero width whose text overflows visibly (no `overflow`, or `overflow-y:clip`) stay
+  visible. A height with a percentage is zero only when it is zero whatever the containing block's
+  height (`0%`, `calc(0% + 0px)`), since a percentage of a block whose height is not set acts as
+  `auto`: `calc(100% - 120px)` is not zero. What the page does not say is sampled: a length in
+  viewport or container units (`vw`, `cqw`) is worked out for viewports 320, 1000 and 3840 px wide,
+  a container being taken as the viewport, and one in `lh` or `rlh` for a line height of zero and of
+  `normal`; a font size is the least of these, so `font-size:calc(100vw - 999px)` and
+  `font-size:1lh` hide, and a height is zero only when it is zero for every sample. The screen also
+  reads as hidden some text a browser might show: a zero width hides with a clipping overflow even
+  where the browser gives the element a width: a flex item that grows, a `min-width` or padding, an
+  inline element such as a `<span>` (which a width does not apply to), and a table cell, whose width
+  the table decides, so the truncated-cell idiom
+  (`max-width:0;overflow:hidden;text-overflow:ellipsis`) and a zero-width shrink-to-fit cell
+  (`width:0;overflow:hidden;white-space:nowrap`) are dropped as hidden even where an auto-layout
+  table shows their text; a `transform`, `rotate`, `scale` or `clip-path` whose value uses `var()`
+  hides, as other hiding properties do; a hiding `transform`, `rotate`, `clip-path` or
+  `font-size-adjust` hides even when a later declaration (`transform:none`, a `font` shorthand) or a
+  later transform function undoes it; a `clip-path` shape outside the box hides even if text
+  overflowing the box would reach it; and a `clip-path` given as `url()`, `path()` or `shape()`
+  hides whatever its shape; a zero size in any `font` or `font-size` declaration hides even if a
+  later one sets a size again; a hiding property whose value uses `var()`, `env()` or `attr()`, a
+  math function other than those four, or a `calc()` that is malformed, longer than 256 values or of
+  the wrong type (`font-size:calc(13)`, which CSS drops) reads as hiding; `height:inherit` hides
+  with an overflow that clips, and `overflow:inherit`, `revert` or `revert-layer` with a zero
+  height; a style with a stray `}` or a nested `{}` rule never shows zero-size text; a style longer
+  than 64 KiB is not read and hides its element; and text the earlier, simpler reading of these
+  rules hid stays hidden, so a system font (`font:caption`), an escaped or `calc()` size, or a
   `<font size>` attribute next to an invalid `font` declaration does not show text inside a
-  `font-size:0` element.
-  Stylesheets and classes are not evaluated, and other tricks (white text, a tiny but non-zero
-  font size, text off the page) are read as visible text.
-  An email's plain-text alternative is hidden in the same way where it says what its HTML body
-  does not (CRL-178). A file whose only text is hidden is refused as having no usable text.
+  `font-size:0` element. Stylesheets and classes are not evaluated, and other tricks (white text, a
+  tiny but non-zero font size or scale, a `clip-path` inset by a large but finite length such as
+  `inset(5000px)`, and in HTML and DOCX text off the page) are read as visible text. An email's
+  plain-text alternative is hidden in the same way where it says what its HTML body does not
+  (CRL-178). A file whose only text is hidden is refused as having no usable text.
 - **Visible text that reads as an instruction is flagged.** A passage that matches a short list
   of patterns is marked `suspect: true` and still reaches the models, flagged, so the writer does
   not rest a claim on it and the auditor fails `icd203.tc.8` for a claim that does. The patterns
@@ -1392,7 +1545,8 @@ you open, with two filters:
   was read.
 
 With `roles.ranker` set the lists go highest score against the value statement first, so the
-passage most likely to matter is at the top; without it they follow the source's order. Each
+passage most likely to matter is at the top (a passage the ranking did not score shows no score and
+comes after the scored ones); without it they follow the source's order. Each
 passage opens in place to show its text, fifty at a time with "Show more". Hidden passages and
 passages that read as instructions to an AI that no claim cites are counted under the list and
 never listed. `corelata trace RUN_DIR` prints the same counts under "coverage". A check run, a
@@ -1516,7 +1670,7 @@ The configuration also accepts a few settings that only Bonham's hosted demonstr
 Files stay on the `storage.path` volume, the worker runs all the time, and your reverse proxy is
 the only way in. The app image carries no S3 client, so `storage.kind: s3` stops the API and the
 worker at start on this install ("S3 storage needs the s3 extra") rather than storing files
-anywhere else. The hosted demo is a separate deployment at a `*.vercel.app` address with the
+anywhere else. The hosted demo is a separate deployment at `https://demo.corelata.tech` with the
 logins `people-first` and `ci`; it uses its own database and bucket in a shared Supabase project
 and never touches Coglossa's database or bucket. `deploy/hosted/README.md` describes it.
 
@@ -2441,18 +2595,22 @@ nothing is deleted; if the files volume or the bucket fails, no row is deleted a
 what failed (`error: cannot delete …`, status 2), though some files may already be gone (the record
 below names them); if it stops after the files, run the same command again, and it finishes.
 
-**The record.** On success the command prints `deleted source <id> (<name>) of project '<name>':
-N sources, N runs, N discoveries` (or `deleted project '<name>' (<id>): …`) and writes one JSON
-log line on stderr (logger `corelata.removal`) that lists every removed id and storage prefix,
-each prefix with the number of objects it held, such as `runs/<run-id>/ (2 objects)`. A removal
-that fails once it has started on the stored files writes one line as well, at level `ERROR`:
-`deleting <what> failed partway; no database row was deleted; stored files removed [<prefix> (N
-objects), …]; failed at <prefix> (its files may be partly gone): <error>; not attempted
-[<prefix>, …]` (`failed after the stored files` when every prefix went and the database then
-failed). Running the same command again
-finishes the job. A removal refused or rolled back before it touched any file writes no line:
-nothing was deleted. `docker compose exec` shows these lines on your terminal, not in `docker
-compose logs`: keep them with your change records if you need an audit trail.
+**The record.** On success the command prints `deleted source <id> (<name>) of project '<name>': N
+sources, N runs, N discoveries` (or `deleted project '<name>' (<id>): …`) and writes one JSON log
+line on stderr (logger `corelata.removal`) that lists every removed id and storage prefix, each
+prefix with the number of objects it held, such as `runs/<run-id>/ (2 objects)`. A removal that
+fails once it has started on the stored files writes one line as well, at level `ERROR`: `deleting
+<what> failed partway; no database row was deleted; stored files removed [<prefix> (N objects), …];
+failed at <prefix> (its files may be partly gone): <error>; not attempted [<prefix>, …]` (`failed
+after the stored files` when every prefix went and the database then failed). Running the same
+command again finishes the job. A removal refused or rolled back before it touched any file writes
+no line: nothing was deleted. `docker compose exec` shows these lines on your terminal, not in
+`docker compose logs`. Each removal, and each one refused or failed once you confirmed it, is also
+an event of the access audit log (`source.remove` or `project.remove`, user `cli`, with the project
+and source ids; section 6, "The access audit log"). With `audit.sink: file` it is kept in the audit
+file. With `stderr` it appears only on your terminal, so set `audit.sink: file` if you need a
+lasting record. The log names `cli`, not you: who ran the command is in the host's own records
+(shell history, `sudo` and the `docker` group's logs).
 
 ### Checking an existing report
 
@@ -2613,13 +2771,20 @@ A backup does not hold the bundle tarball either. A restore on a new host needs 
 The database dump comes first, then the files archive. The script asks you to type `restore` to
 confirm, which needs an interactive terminal; from cron or any automation it stops with "this needs
 a terminal to confirm; add --yes", so pass `--yes` there. It stops `api` and `worker`, replaces
-**all** current data with the backup's (the database in a single transaction, so a bad dump leaves
-the current data in place; the files volume only after the database restore succeeded) and starts
-the stack again. Ctrl-C or a TERM leaves no temporary file and restarts whatever the script
+**all** current data except the access audit log (below) with the backup's (the database in a single
+transaction, so a bad dump leaves the current data in place; the files volume only after the
+database restore succeeded) and starts the stack again. Ctrl-C or a TERM leaves no temporary file and restarts whatever the script
 had stopped, but it can arrive between the two steps: the database may then be replaced while the
 files volume is not, or is only partly refilled. The script says so ("restore.sh: interrupted
 after stopping Corelata; the database may be restored but not the files. Run ./restore.sh again
 with the same two files."). Run `./restore.sh` again with the same two files until it finishes.
+
+The access audit log is kept (CRL-252): `restore.sh` neither deletes nor overwrites `audit/` on the
+files volume, where `audit.sink: file` writes `audit/events.jsonl` by default, so events logged
+since the backup survive. The backup's own copy stays in the archive, on a new host too; if you need
+it, `tar -xzf corelata-files-<stamp>.tar.gz ./audit` extracts it into the current directory on the
+host, not onto the files volume. A file you put elsewhere on the files volume with `audit.path` is
+replaced like any other stored file: keep it under `audit/` or off the files volume.
 
 restore.sh works on the `public` schema only, which is where everything Corelata and its job queue create lives. If the database holds other schemas (an extension you added, a reporting schema), the script refuses before stopping anything and names them; move or drop them first.
 
@@ -2737,14 +2902,16 @@ docker compose exec api corelata pack diff /etc/corelata/packs/icd203-base /etc/
 
 (On the host: `corelata pack diff config/packs/icd203-base config/packs.example/icd203-base` from a
 checkout.) Exit 0 means the two are the same, 3 that they differ; `--json` gives the diff as data.
-The same command compares a pack with a profile or with the pack a run actually used. For a
-profile, name your packs directory too:
-`docker compose exec api corelata pack diff /etc/corelata/packs/icd203-base /etc/corelata/packs/icd203-base --profile-right team-east --packs-dir /etc/corelata/packs`.
-A bare pack name without `--packs-dir` or `--config` means the pack built into the image. Runs live in the database, so export the run first
-(`docker compose exec api corelata export <run-id> --out /data/files/run-<id>`; the path must be
-writable, and `/etc/corelata` is read-only), then
-`docker compose exec api corelata pack diff /data/files/run-<id> /etc/corelata/packs/icd203-base`.
-The exported directory's `trace.json` carries the snapshot.
+Besides rules, template, lexicon and format, the diff lists a profile's settings (`figure_check`,
+`overlap_check` and the review rules) under `settings:`. The same command compares a pack with a
+profile or with the pack a run actually used. For a profile, name your packs directory too: `docker
+compose exec api corelata pack diff /etc/corelata/packs/icd203-base /etc/corelata/packs/icd203-base
+--profile-right team-east --packs-dir /etc/corelata/packs`. A bare pack name without `--packs-dir`
+or `--config` means the pack built into the image. Runs live in the database, so export the run
+first (`docker compose exec api corelata export <run-id> --out /data/files/run-<id>`; the path must
+be writable, and `/etc/corelata` is read-only), then `docker compose exec api corelata pack diff
+/data/files/run-<id> /etc/corelata/packs/icd203-base`. The exported directory's `trace.json` carries
+the snapshot.
 
 Take the rules you want, then run `pack validate` (section 5). Base pack 1.1.0 (CRL-96) adds the
 `source_summary` section to `template.yaml`, the `source_access` list to `lexicon.yaml` and the
@@ -2765,8 +2932,10 @@ with the state before the upgrade and starts the old version.
 | Symptom | Cause and fix |
 | --- | --- |
 | `migrate` did not complete | The configuration or the database is wrong. `docker compose logs migrate` names the problem; fix `config/corelata.yaml` and run the command from "Applying changes". |
+| `error: audit.path: cannot append to …` when the API starts | `audit.sink` is `file` and the API's user (uid 10001) cannot create or write `audit.path` or its directory. Fix the owner and mode, or point `audit.path` somewhere writable, then run the command from "Applying changes". |
 | `doctor` fails on a backend or a model | The URL (ends in `/v1`; reachable from a container), the model id (the fix suggests up to five ids the server serves with the same prefix; the whole list is `curl <base_url>/models` from a host that can reach the server; the image has no curl) or `api_key_env` (the variable must be in `.env`; recreate the services). "json_schema request failed: … invalid_json_schema" means the server rejects the schema a run sends: set that model's `structured_output` to `json_object`. A `model <key> auditor schema` line failing with "json_schema request failed" under a passing `model <key>` line means the server accepts the gate's small schema but not the auditor's larger one (one required property per rule): set that model's `structured_output` to `json_object`. "the AuditByRule reply was cut …" is the same as the GateVerdict case (an AuditByRule needs about 60 tokens per rule plus any reasoning): raise `max_output_tokens`, or, when the message says the server's default output limit cut it, set `max_output_tokens` above that default. A request that timed out or overflowed the context is not a schema problem: follow the fix the line prints. The auditor line is absent under `--no-probe` and after a failed test completion. "the GateVerdict reply was cut at max_tokens=N" means the `max_output_tokens` you set for that model cut the reply (a GateVerdict needs about 150 tokens plus any reasoning the model emits first): raise it or unset it. A `json_object` model that answers with JSON that is not a GateVerdict should be set to `structured_output: none`, or replaced by a model that follows a JSON schema. A line that says "works after one repair turn" is a warning, not a failure: the model's first reply was not the requested JSON and its repaired one was; runs work, with a second request on such calls. "did not return the requested JSON …, even after one repair turn" means the repaired reply was wrong too: follow that line's fix. |
 | `doctor`'s `model <key> context window` line fails: "did not see the start marker …" | The server's real window is smaller than that model's `context_window`, and it cuts a longer prompt without an error, so runs would read only part of the sources. Raise the server's window to the configured one (Ollama `OLLAMA_CONTEXT_LENGTH` or a Modelfile's `PARAMETER num_ctx`, llama.cpp `-c`, vLLM `--max-model-len`) or lower `context_window` to the server's (section 5, "Model servers", context windows), then run doctor again. "overflowed the server's context" is the same mismatch on a server that refuses instead. A warning "the reply lacks … though the server counted … about all of it" is a model that did not copy the markers back, or a server that counts the prompt before it cuts it: check both. "server reports M" under a larger configured window: lower `context_window` to M or raise the server's. "window not checked" is a warning: follow its fix and run doctor again. |
+| A report lists "prompt cut by the model server: <model> …" (the review screen: "The model server cut the prompts sent to <model>") | That model's server read only part of two or more long prompts without an error: its real context length is well below the model's `context_window`. Raise the server's window to the configured one (Ollama `OLLAMA_CONTEXT_LENGTH` or a Modelfile's `PARAMETER num_ctx`, llama.cpp `-c`, vLLM `--max-model-len`) or lower `context_window` to the server's (section 5, "Model servers", context windows), run `corelata doctor`, then run the report again. The line needs a window roughly 3.5 times too small; a window about 2 times too small is caught only by doctor's `model <key> context window` line. On sources mostly in Cyrillic, Arabic or CJK script the line can appear on a server that cut nothing: a passing doctor `context window` line settles it. |
 | `run ./install.sh first` | `.env` is missing, so there is no database password. Run `./install.sh`, or on an upgrade copy the old `.env`. |
 | Port 8080 is taken | Set `CORELATA_HTTP_PORT=8081` (or another) in `.env` and recreate `api` (on Podman: `./install.sh --units-only`, then restart `corelata-api`). `CORELATA_HTTP_BIND=127.0.0.1` in the same file publishes the port on the loopback address only (behind a reverse proxy or an SSH tunnel). |
 | Permission errors on `config/` | The containers run as uid 10001. Run `./install.sh` again: it makes the YAML files in `config/` and the packs readable, and names what it left closed. Open a file that is not secret with `chmod a+r`, and a prompts directory or a second packs directory with `chmod -R a+rX <directory>`. Never open a TLS client key: give it to uid 10001 (section 5, "TLS: your own CA and client certificates"). |
@@ -2792,6 +2961,7 @@ with the state before the upgrade and starts the old version.
 | `export error: PDF export failed: the PDF export needs WeasyPrint and the Pango libraries …` or `… HarfBuzz's font subsetter …` | The image is not the one the bundle shipped, or was rebuilt without the Pango and HarfBuzz packages `deploy/docker/app.Dockerfile` installs. Load the bundle's image again. |
 | The web app shows "could not be reached" | The API is down or restarting: `docker compose ps api`, `docker compose logs api`. Behind a proxy, check the proxy too. |
 | 401 "missing X-Remote-User" | `auth.mode` is `trusted_header` and the request did not come through the proxy, or the header name differs. |
+| A user cannot see a project (it is missing from their list, or its address answers 404 `project <id> not found`) | With `auth.groups_header` set, the project is restricted to groups the user is not in, or the proxy did not send their groups. Run `corelata project-groups "<project>"` to see the project's groups; open `/api/system/info` signed in as the user to see the groups Corelata received (`project_groups.groups`); names must match exactly, case included, and `auth.groups_delimiter` must be what the proxy puts between them. `corelata audit --user <user> --project "<project>"` shows the refusals as `not_found` (with `audit.sink: file`; otherwise `docker compose logs api`). Section 6, "Project groups", has the full checklist. |
 | A report says the process writing it stopped responding | Its worker died. Any running worker re-queues it within about a minute of `worker.stalled_after_s`; if the message stays, no worker is running: `docker compose ps worker`. **Stop now…** or `corelata cancel <run-id>` ends it at once. |
 | `systemctl --user` or `install.sh` says "Failed to connect to bus" (Podman) | A rootless install needs the service user's own systemd, which `sudo -u` and `su` do not start. Log in as that user directly (ssh or the console), with lingering on (`sudo loginctl enable-linger <user>`); `XDG_RUNTIME_DIR` must be `/run/user/<uid>`. |
 | `doctor` cannot reach a model server on the host (`host.containers.internal`, Podman) | `host.docker.internal` does not resolve on Podman before 5.3: use `host.containers.internal`. The server must listen on an address the containers reach (0.0.0.0, not 127.0.0.1 only), and firewalld must let the traffic in (for example `sudo firewall-cmd --add-port=11434/tcp --permanent` and `sudo firewall-cmd --reload` for Ollama's port). |
