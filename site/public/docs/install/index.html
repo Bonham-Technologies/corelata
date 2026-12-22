@@ -124,10 +124,10 @@ docker compose exec api corelata doctor</code></pre></div>
 sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 corelata</code></pre></div>
 <p>Choose a range that no other line of <code>/etc/subuid</code> overlaps; <code>install.sh</code> stops with this command when the uids are missing.</p>
 </li>
-<li>Log in as the service user itself (ssh or the console): <code>sudo -u</code> and <code>su</code> start no systemd session for the user, and <code>systemctl --user</code> then fails with "Failed to connect to bus". As that user, check and unpack the bundle (section 3, step 1) in a directory whose path holds only letters, digits and <code>. _ - + /</code> (the units name it).</li>
+<li>Log in as the service user itself (ssh or the console): <code>sudo -u</code> and <code>su</code> start no systemd session for the user, and <code>systemctl --user</code> then fails with "Failed to connect to bus". As that user, check and unpack the bundle (<a href="#install">section 3</a>, step 1) in a directory whose path holds only letters, digits and <code>. _ - + /</code> (the units name it).</li>
 <li>Run <code>./install.sh</code>. Besides what it does on Docker, it checks for Podman 4.9 or newer, for netavark and aardvark-dns, and when rootless for lingering and the subordinate uids, each with its fix; loads the images with <code>podman load</code>; writes <code>podman.env</code> (mode 600: the database password and URL, derived from <code>.env</code> at every run); writes the units into <code>~/.config/containers/systemd/</code> (<code>$XDG_CONFIG_HOME</code> is honoured), or <code>/etc/containers/systemd/</code> as root; and runs <code>systemctl --user daemon-reload</code>. A <code>config/corelata.yaml</code> it creates names a model server on this host <code>host.containers.internal</code>.</li>
 <li>
-<p>Edit <code>config/corelata.yaml</code> (section 3, step 3), then start it and check it:</p>
+<p>Edit <code>config/corelata.yaml</code> (<a href="#install">section 3</a>, step 3), then start it and check it:</p>
 <div class="code" role="region" aria-label="Shell example 6" tabindex="0"><pre><code>systemctl --user restart corelata-postgres corelata-migrate corelata-api corelata-worker
 podman exec corelata-api corelata doctor</code></pre></div>
 </li>

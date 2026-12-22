@@ -1342,5 +1342,5 @@ def _fips() -> DoctorCheck:
             else "Python's OpenSSL does not follow it"
         ),
         "nothing to change in Corelata: its image has no FIPS provider. Tell your security "
-        'officer (operator guide, section 3, "Hosts in FIPS mode")',
+        'officer (operator guide, section 13, "Hosts in FIPS mode")',
     )

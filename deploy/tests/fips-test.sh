@@ -18,7 +18,8 @@ cleanup() {
 trap cleanup EXIT
 
 step "1. build the image: OpenSSL's FIPS provider on the app image's base"
-build() { docker build -t "$name" - <"$repo/deploy/tests/fips.Dockerfile"; }
+# linux/amd64, as deploy/bundle.sh: the only platform the image ships for
+build() { docker build --platform linux/amd64 -t "$name" - <"$repo/deploy/tests/fips.Dockerfile"; }
 # once more after a pause: the build downloads OpenSSL's source and Debian packages
 build || { sleep 30; build; } || die "the image did not build (a failed download? run it again)"
 

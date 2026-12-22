@@ -101,7 +101,7 @@ gh attestation verify corelata-&lt;version&gt;-linux-amd64.tar --repo Bonham-Tec
 <h2 id="upgrades">Upgrades</h2>
 <ol>
 <li>In the old directory, take a backup outside the bundle directories, which an upgrade leaves behind: <code>./backup.sh /srv/backups/corelata</code> (any directory outside the bundle directories works; create it first and make it writable for you, for example <code>sudo install -d -o "$(id -un)" -m 700 /srv/backups/corelata</code>). Keep the old bundle's <code>corelata-&lt;version&gt;-linux-amd64.tar</code> and <code>.sha256</code> too: going back needs both.</li>
-<li>Check and unpack the new bundle beside the old one (section 3, step 1).</li>
+<li>Check and unpack the new bundle beside the old one (<a href="/docs/install/#install">section 3</a>, step 1).</li>
 <li>Copy <code>config/corelata.yaml</code>, <code>config/packs/</code> and <code>.env</code> from the old directory to the new one.</li>
 <li>In the old directory: <code>docker compose down</code> (the data volumes stay).</li>
 <li>In the new directory: <code>./install.sh</code>, then <code>docker compose up -d --wait</code>, then <code>docker compose exec api corelata doctor</code>.</li>
