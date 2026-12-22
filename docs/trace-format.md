@@ -319,7 +319,7 @@ and one entry per key judgment of the delivered report, in report order:
 | `key_judgment` | the key judgment's number, from 1 |
 | `judgment` | its text |
 | `counter_case` | the model's argument against it, on one line; empty when the model found none or the call failed |
-| `quotes` | `[{ref, text}]`: the words the counter-case rests on, each found in its unit by the engine's quote check (`pipeline.quote_match_threshold`), whatever `pipeline.evidence_quotes` says |
+| `quotes` | `[{ref, text}]`: the words the counter-case rests on, each found in its unit by the engine's quote check (`pipeline.quote_match_threshold`), whatever `pipeline.evidence_quotes` says; never the words a `suspect` unit was flagged for |
 | `error` | why the call failed; absent when it did not |
 
 Each call is an `llm_calls` entry with the role and prompt `challenger`, and `prompt_versions`

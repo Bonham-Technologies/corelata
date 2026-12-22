@@ -532,12 +532,13 @@ roles:
   `pipeline.gate_unit_budget_tokens` and to what the challenger model's `context_window` leaves.
   It gets back a counter-case and the words of the passages it rests on, or none when the model
   found no ground for one. The engine checks every quote against its passage whatever
-  `pipeline.evidence_quotes` says, and a quote that is not there goes back once for repair. It is
-  read-only and advisory: no finding, no revision, and a call that fails is recorded for its
-  judgment without failing or degrading the run. The review screen's Process tab shows the
-  result under "Counter-cases to the key judgments" (`corelata trace` prints the same), and a
-  profile can add it to the renders (`format.challenge_annex`, "Standards packs"). The calls are
-  sent side by side up to the backend's `max_concurrency`. Use a model from a different family
+  `pipeline.evidence_quotes` says, and a quote that is not there, or that is itself text a
+  passage was flagged for as an instruction to an AI system ("Instructions in sources"), goes
+  back once for repair. It is read-only and advisory: no finding, no revision, and a call that
+  fails is recorded for its judgment without failing or degrading the run. The review screen's
+  Process tab shows the result under "Counter-cases to the key judgments" (`corelata trace`
+  prints the same), and a profile can add it to the renders (`format.challenge_annex`,
+  "Standards packs"). The calls are sent side by side up to the backend's `max_concurrency`. Use a model from a different family
   from the writer's when you have one. `corelata doctor` probes its schema on its own line,
   "model <key> challenger schema", and warns on a `challenger role` line when it is the writer's
   model. A check of a finished report has no challenger. Unset, nothing is sent and runs, prompts
@@ -657,7 +658,8 @@ config/packs/icd203-base/
   `format.challenge_annex: true` appends an annex, "Counter-cases to the key judgments", to the
   Markdown, HTML, Word and PDF renders of a run that had a challenger (`roles.challenger`). It
   names the challenger's model, says that it is a model's argument and not part of the
-  assessment, and lists each key judgment's counter-case with the passages it quotes. The report
+  assessment, and lists each key judgment's counter-case with the passages it quotes. In the PDF a
+  character of the annex that its fonts lack is shown as □, with a line that says so. The report
   itself (`report.json`) and the "How this report was produced" section do not change; without the
   setting the renders are the same whether a challenger ran or not.
   `review.require_key_judgments_checked: true` makes **Accept** (and `corelata review --accept`)
@@ -1814,7 +1816,8 @@ subsets of Noto Sans Symbols 2 and Noto Sans Math for arrows (→ ⇒), comparis
 (≤ ≥ ≠ ≈), check and cross marks (✓ ✕) and geometric bullets (■ ● ◆ ▪ ◦). The bullet Word lists
 leave in pasted text (U+F0B7, a private-use character) is drawn as • in the PDF; the run's record
 and the other files keep the source's character. A report with a character outside these fonts
-(Chinese, Arabic, Hebrew, emoji, ...) gets no PDF; the run's `export error` names the characters,
+(Chinese, Arabic, Hebrew, emoji, ...) gets no PDF, unless only its annex of counter-cases has it
+(`format.challenge_annex`), which shows it as □; the run's `export error` names the characters,
 and the Word, HTML and Markdown files are unaffected. The same run always gives the same PDF
 bytes. When the PDF or the Word export fails, the run still completes: `corelata status` shows
 `export error: PDF export failed: ...` (a line per format), and only that format's download

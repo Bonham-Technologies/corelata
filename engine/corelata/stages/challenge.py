@@ -6,15 +6,18 @@ After the last audit each key judgment is sent once, the calls made together up 
 challenger backend's `max_concurrency` (`stages.together`), with the claims it rests on, the
 units they cite and further units of the run by relevance, and the model returns a counter-case
 and the words it quotes for it. The engine checks every quote against its unit in every
-`evidence_quotes` mode, so a misquote gets the call's repair turn. Read-only and advisory: no
-finding, no revision, no degradation, and the units it reads do not count as coverage; a call
-that fails, or finds no counter-case, is recorded for its judgment and the run goes on."""
+`evidence_quotes` mode, and refuses a quote that is itself an instruction to an AI system (no
+auditor reads the counter-case after it), so either gets the call's repair turn. Read-only and
+advisory: no finding, no revision, no degradation, and the units it reads do not count as
+coverage; a call that fails, or finds no counter-case, is recorded for its judgment and the run
+goes on."""
 
 import json
 from typing import Any
 
 from pydantic import BaseModel, Field, create_model
 
+from corelata.ingest.injection import instruction_match
 from corelata.llm.agent import AGENT_FAILURES, AgentRunner
 from corelata.quotes import quote_found
 from corelata.schema import Claim, KeyJudgment, Quote, ReportBody
@@ -24,10 +27,12 @@ from corelata.stages.context import StageContext, estimate_tokens, unit_flags
 from corelata.stages.rank import lexical_scores
 from corelata.stages.together import Call, calls_in_order, first_failure
 from corelata.stages.verify import claim_view
+from corelata.text import clean_text
 
 ROLE = CHALLENGER_ROLE
 PROMPT_ID = "challenger"
-# Tokens of the challenger's window kept free of the input: its prompt, the schema and the reply.
+# Tokens of the challenger's window kept free of the input: its prompt, the schema (less the refs,
+# counted with their units) and the reply.
 MARGIN_TOKENS = 2000
 
 
@@ -64,6 +69,12 @@ def _tokens(value: Any, bytes_per_token: float) -> int:
     return estimate_tokens(json.dumps(value, ensure_ascii=False, indent=2), bytes_per_token)
 
 
+def _unit_tokens(unit: dict[str, Any], bytes_per_token: float) -> int:
+    """What one unit adds to the request: its lines as the input indents them inside `units`; the
+    list's own few bytes stand for the ref the schema's enum repeats."""
+    return _tokens({"units": [unit]}, bytes_per_token)
+
+
 def unit_view(ctx: StageContext, ref: str) -> dict[str, Any]:
     return {"ref": ref, "text": ctx.index.text(ref)} | unit_flags(ctx.index.get(ref)[1])
 
@@ -82,7 +93,7 @@ def challenged_refs(
     chosen: list[str] = []
     spent = 0
     for ref in [*cited, *further]:
-        spent += _tokens(unit_view(ctx, ref), ctx.bytes_per_token(ROLE))
+        spent += _unit_tokens(unit_view(ctx, ref), ctx.bytes_per_token(ROLE))
         if chosen and spent > budget_tokens:
             break
         chosen.append(ref)
@@ -105,9 +116,11 @@ def judgment_payload(ctx: StageContext, draft: ReportBody, judgment: KeyJudgment
 
 
 def quote_errors(ctx: StageContext, refs: list[str], reply: Any) -> list[str]:
-    """What is wrong with a counter-case's quotes: it has none, or one is not of a unit given or
-    not in it (`pipeline.quote_match_threshold`). Checked whatever `evidence_quotes` says, and
-    for a digested source's units too: the challenger read their text."""
+    """What is wrong with a counter-case's quotes: it has none, or one is not of a unit given,
+    not in it (`pipeline.quote_match_threshold`), or the very words a `suspect` unit was flagged
+    for (CRL-137), which support no argument; the unit's other words may be quoted. Checked
+    whatever `evidence_quotes` says, and for a digested source's units too: the challenger read
+    their text."""
     if not reply.counter_case.strip():
         return []
     if not reply.quotes:
@@ -121,11 +134,17 @@ def quote_errors(ctx: StageContext, refs: list[str], reply: Any) -> list[str]:
                 f"quotes: the words quoted from {q.ref} are not in it; copy one contiguous span "
                 "of that unit verbatim"
             )
+        elif ctx.index.get(q.ref)[1].meta.get("suspect") and instruction_match(q.text):
+            errors.append(
+                f"quotes: the words quoted from {q.ref} read as an instruction to an AI system, "
+                "which supports no argument; rest the counter-case on other words"
+            )
     return errors
 
 
 def _one_line(text: str) -> str:
-    return " ".join(text.split())
+    """The model's text on one line, without the characters the Word export cannot hold."""
+    return " ".join(clean_text(text).split())
 
 
 async def run_challenger(ctx: StageContext, draft: ReportBody) -> Challenge:

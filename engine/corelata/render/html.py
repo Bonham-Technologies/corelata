@@ -11,6 +11,8 @@ attributes.
 variant of the same page (`render.pdf`): each source reference number links to its entry in the
 sources list, which carries an id; the visible text is the same."""
 
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -22,6 +24,8 @@ from corelata.render.outline import (
     DEGRADATION_TITLE,
     PRODUCTION_TITLE,
     QUOTES_TITLE,
+    Bullets,
+    Item,
     build_outline,
 )
 from corelata.schema import Finding, Report, Source
@@ -51,7 +55,10 @@ def render_html(
     challenge: Challenge | None = None,
     lang: str = "en",
     for_pdf: bool = False,
+    annex_items: Callable[[tuple[Item, ...]], tuple[Item, ...]] | None = None,
 ) -> str:
+    """The report's page. `annex_items` rewrites the list of the counter-cases annex (CRL-280): the
+    PDF's, whose fonts lack some characters."""
     blocks = build_outline(
         report,
         pack,
@@ -60,6 +67,13 @@ def render_html(
         production=production,
         challenge=challenge,
     )
+    if annex_items is not None:
+        blocks = [
+            replace(b, items=annex_items(b.items))
+            if isinstance(b, Bullets) and b.role == "challenge"
+            else b
+            for b in blocks
+        ]
     return _ENV.get_template("report.html.j2").render(
         report=report,
         meta=report.metadata,
