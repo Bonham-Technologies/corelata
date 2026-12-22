@@ -356,6 +356,34 @@
       "title": "PriorReportsRule",
       "type": "object"
     },
+    "ProcessingStatement": {
+      "additionalProperties": false,
+      "description": "Every source read by OCR, transcribed or translated has a processing statement naming the\ntool (CRL-278, `corelata.processing`). It reads the run's sources, not the report, so it has\nno scope.",
+      "properties": {
+        "fix": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fix"
+        },
+        "kind": {
+          "const": "processing_statement",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "ProcessingStatement",
+      "type": "object"
+    },
     "ProfileFormat": {
       "additionalProperties": false,
       "properties": {
@@ -369,6 +397,15 @@
           "default": false,
           "title": "Challenge Annex",
           "type": "boolean"
+        },
+        "citation_style": {
+          "default": "default",
+          "enum": [
+            "default",
+            "ics206-01"
+          ],
+          "title": "Citation Style",
+          "type": "string"
         },
         "docx_reference": {
           "anyOf": [
@@ -521,6 +558,7 @@
                   "forbidden_terms": "#/$defs/ForbiddenTerms",
                   "max_sentence_words": "#/$defs/MaxSentenceWords",
                   "pattern": "#/$defs/PatternCheck",
+                  "processing_statement": "#/$defs/ProcessingStatement",
                   "required_terms": "#/$defs/RequiredTerms",
                   "section_required": "#/$defs/SectionRequired"
                 },
@@ -541,6 +579,9 @@
                 },
                 {
                   "$ref": "#/$defs/SectionRequired"
+                },
+                {
+                  "$ref": "#/$defs/ProcessingStatement"
                 }
               ]
             },

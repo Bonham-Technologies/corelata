@@ -43,6 +43,7 @@ def stub_ocr(monkeypatch, tsv_text=PORT_TSV):
 
     monkeypatch.setattr(ocr, "tesseract_path", lambda: "/usr/bin/tesseract")
     monkeypatch.setattr(ocr, "read_image", read)
+    monkeypatch.setattr("corelata.ingest.units.ocr_engine", lambda: "Tesseract 5.3.0")
     return seen
 
 
@@ -60,7 +61,11 @@ def test_a_picture_file_becomes_units_of_ocr_text(tmp_path, monkeypatch, name, f
         ("Varna port", "image", {"ocr": True, "ocr_confidence": 80.0}),
         ("Second", "image", {"ocr": True, "ocr_confidence": 60.0}),
     ]
-    assert source.provenance == {"ocr_pictures": ["image"], "ocr_languages": ["eng", "fra"]}
+    assert source.provenance == {
+        "ocr_pictures": ["image"],
+        "ocr_languages": ["eng", "fra"],
+        "ocr_engine": "Tesseract 5.3.0",
+    }
     assert ocr_picture_count(source) == 1
     assert seen[0].startswith(b"P5\n8 8\n255\n")  # decoded to greyscale before Tesseract
 

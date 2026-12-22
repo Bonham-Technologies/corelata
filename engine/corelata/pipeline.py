@@ -216,6 +216,7 @@ class _Run:
             else options.max_iterations
         )
         self.derived_from = options.derived_from
+        self.ctx.outside_report = self.checked is not None and self.derived_from is None
         self.record = RunRecord(
             corelata_version=__version__,
             run_id=options.run_id or secrets.token_hex(6),
@@ -548,6 +549,7 @@ class _Run:
                         verifier_problems(self.ctx.verifications),
                         self.ctx.figure_problems(draft),
                         self.ctx.overlap_problems(draft),
+                        self.ctx.processing_sources(),
                     )
                     findings = merge_engine_findings(findings, engine)
                     rec.findings.extend(engine)
@@ -866,6 +868,7 @@ class _Run:
                     0,
                     self.ctx.quote_check(),
                     figures=self.ctx.figure_problems(draft),
+                    sources=self.ctx.processing_sources(),
                 )
             rec.findings.extend(findings)
             await self._deliver(draft, findings, degradations, 0)
@@ -936,8 +939,9 @@ class _Run:
                         self._degradation(AUDIT_INCOMPLETE, RunState.AUDITING, 0, e)
                     )
             carried = set(aligned.carried)
+            sources = self.ctx.processing_sources()  # the delivered run's own (CRL-278)
             merged = merge_findings(
-                self.ctx.pack, audited, delivered.findings, carried, delivered.report
+                self.ctx.pack, audited, delivered.findings, carried, delivered.report, sources
             )
             # the engine's own checks run on the whole report (spec §8.4 invariant 1); a rule
             # neither audit has a finding for still gets the engine's failure (R-M11-6)
@@ -950,10 +954,17 @@ class _Run:
                 self.ctx.quote_check(),
                 figures=figures,
                 overlap=overlap,
+                sources=sources,
             )
             have = {f.rule_id for f in findings}
             engine = engine_only_findings(
-                draft, self.ctx.pack, 0, self.ctx.quote_check(), figures=figures, overlap=overlap
+                draft,
+                self.ctx.pack,
+                0,
+                self.ctx.quote_check(),
+                figures=figures,
+                overlap=overlap,
+                sources=sources,
             )
             findings += [f for f in engine if f.rule_id not in have]
             rec.findings.extend(findings)
@@ -1045,8 +1056,8 @@ class _Run:
         orders its markings or another source states one, stops here, naming each source, before
         any model is called; so does a stated marking the run's lexicon does not list, and, under
         an ordered list, an earlier report the writer would read whose marking is off it, and a
-        return's rerun whose returned report's marking is off it or unrecorded. A check run states
-        nothing over the report it checks."""
+        return's rerun whose returned report's marking is off it or unrecorded. A check run keeps
+        the marking of the report it checks."""
         if self.checked is not None:
             return
         ctx = self.ctx

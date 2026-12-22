@@ -893,6 +893,7 @@ def merge_findings(
     delivered: list[Finding],
     carried: set[str],
     delivered_body: ReportBody | None = None,
+    sources: list[Source] | None = None,
 ) -> list[Finding]:
     """One finding per rule for the edited report, before the engine's own checks: the audit of
     the analyst's sentences (`audited`, None when there was none) and the delivered report's
@@ -903,11 +904,13 @@ def merge_findings(
     rule reads not applicable. Nor does one only a pack's engine check made (CRL-217): the engine
     checks the edited report again and fails the rule if the problem is still there. On a rule the
     engine fails itself (`ENGINE_RULES`) that is a failure whose evidence is exactly the check's
-    problems on the delivered report (`delivered_body`); one naming the engine's own stands. Nor
-    does the engine's source overlap failure (CRL-277), whose severity under `overlap_check:
-    warn` is minor, not the rule's: the engine checks the edited report again against the
-    delivered run's overlap, at the severity the profile gives it."""
-    pack_checks = engine_check_problems(pack, delivered_body) if delivered_body is not None else {}
+    problems on the delivered report (`delivered_body`) and its `sources`; one naming the
+    engine's own stands. Nor does the engine's source overlap failure (CRL-277), whose severity
+    under `overlap_check: warn` is minor, not the rule's: the engine checks the edited report
+    again against the delivered run's overlap, at the severity the profile gives it."""
+    pack_checks = (
+        engine_check_problems(pack, delivered_body, sources) if delivered_body is not None else {}
+    )
     fresh = {f.rule_id: f for f in audited or []}
     old = {f.rule_id: f for f in delivered}
     out: list[Finding] = []

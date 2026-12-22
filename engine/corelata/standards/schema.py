@@ -128,8 +128,22 @@ class SectionRequired(_Check):
     scope: SectionScope
 
 
+class ProcessingStatement(_Strict):
+    """Every source read by OCR, transcribed or translated has a processing statement naming the
+    tool (CRL-278, `corelata.processing`). It reads the run's sources, not the report, so it has
+    no scope."""
+
+    kind: Literal["processing_statement"]
+    fix: str | None = Field(None, exclude_if=_unset)
+
+
 EngineCheck = Annotated[
-    ForbiddenTerms | RequiredTerms | PatternCheck | MaxSentenceWords | SectionRequired,
+    ForbiddenTerms
+    | RequiredTerms
+    | PatternCheck
+    | MaxSentenceWords
+    | SectionRequired
+    | ProcessingStatement,
     Field(discriminator="kind"),
 ]
 
@@ -166,7 +180,8 @@ class Rule(_Strict):
     def engine_check_problem(self) -> str | None:
         """Why the rule may not carry its engine check: an advisory rule is attested, never
         failed, so a check could not fail it (as written, or as a run with earlier reports reads
-        it, `with_prior_reports`)."""
+        it, `with_prior_reports`). A processing check is for a minor rule alone (CRL-278): only
+        the analyst can state what it asks for, so its failure must not send the draft back."""
         if self.engine_check is None:
             return None
         prior = self.with_prior_reports
@@ -176,6 +191,13 @@ class Rule(_Strict):
             return (
                 f"rule '{self.id}' is advisory and cannot carry an engine_check; make it "
                 "verifiable or remove the check"
+            )
+        if self.severity is not Severity.MINOR and isinstance(
+            self.engine_check, ProcessingStatement
+        ):
+            return (
+                f"rule '{self.id}' carries a processing_statement check and must be minor: the "
+                "writer cannot fix what it finds"
             )
         return None
 
@@ -371,6 +393,13 @@ def _blank(value: str) -> bool:
     return not value
 
 
+CitationStyle = Literal["default", "ics206-01"]
+
+
+def _default_style(value: str) -> bool:
+    return value == "default"
+
+
 # A BCP 47 language tag in its common shape: a 2-3 letter language, then subtags ("en", "en-GB",
 # "sr-Latn-RS"); the renderers write it as given.
 LANGUAGE_TAG = r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$"
@@ -397,6 +426,10 @@ class ProfileFormat(_Strict):
     language: str = Field("en", pattern=LANGUAGE_TAG, exclude_if=_english)
     author: str = Field("", max_length=200, exclude_if=_blank)
     subject: str = Field("", max_length=500, exclude_if=_blank)
+    # CRL-278: how the sources section writes each source. `ics206-01` follows the layout of ICS
+    # 206-01: elements between pipes, the source descriptor last (`render.outline.source_line`).
+    # Left out of every dump at its default, so a pack without it hashes and renders as before.
+    citation_style: CitationStyle = Field("default", exclude_if=_default_style)
 
 
 class ProfileReview(_Strict):

@@ -11,8 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from corelata.ingest.base import MAX_UNITS, IngestError, file_sha256, read_utf8, too_many_units
 from corelata.ingest.injection import suspect_meta
 from corelata.schema import BlockKind, Source, SourceKind, SourceUnit
+from corelata.text import short_line
 
 VENDORED_SCHEMA = Path(__file__).parent / "vendor" / "coglossa-report-1.schema.json"
+MAX_MODELS = 20  # model names recorded from one export (CRL-278); the rest are counted
 
 
 class CoglossaExportError(IngestError):
@@ -65,6 +67,22 @@ class CoglossaExport(_Loose):
     document: _Document
     spans: list[_Span]
     guide: _Guide = Field(default_factory=_Guide)
+    # read only for the names of the models (`_models`), so neither can refuse an export
+    candidates: Any = None
+    config: Any = None
+
+
+def _models(export: CoglossaExport) -> dict[str, Any]:
+    """The provenance's `coglossa_models` (CRL-278): the models that wrote the candidate
+    translations, then those of the other roles, each once; empty when the export names none."""
+    candidates = export.candidates if isinstance(export.candidates, list) else []
+    named = [c.get("model") for c in candidates if isinstance(c, dict)]
+    roles = export.config.get("roles") if isinstance(export.config, dict) else None
+    named += roles.values() if isinstance(roles, dict) else []
+    names = list(dict.fromkeys(n for m in named if isinstance(m, str) and (n := short_line(m))))
+    if len(names) > MAX_MODELS:
+        names = [*names[:MAX_MODELS], f"and {len(names) - MAX_MODELS} more"]
+    return {"coglossa_models": names} if names else {}
 
 
 def _parse(path: Path) -> CoglossaExport:
@@ -112,6 +130,7 @@ def load_coglossa_export(source_id: str, path: Path, *, max_units: int = MAX_UNI
     if len(units) > max_units:
         raise too_many_units(path.name, max_units)
     sha = file_sha256(path)
+    made_by = {"coglossa_version": export.coglossa_version, **_models(export)}
     main = Source(
         id=source_id,
         kind=SourceKind.COGLOSSA_EXPORT,
@@ -120,7 +139,7 @@ def load_coglossa_export(source_id: str, path: Path, *, max_units: int = MAX_UNI
         sha256=sha,
         provenance={
             "coglossa_run_id": run_id,
-            "coglossa_version": export.coglossa_version,
+            **made_by,
             "document": export.document.model_dump(),
         },
         units=units,
@@ -143,7 +162,7 @@ def load_coglossa_export(source_id: str, path: Path, *, max_units: int = MAX_UNI
         name=f"{path.name} (translation guide)",
         format="coglossa-guide",
         sha256=sha,
-        provenance={"coglossa_run_id": run_id, "part": "guide"},
+        provenance={"coglossa_run_id": run_id, "part": "guide", **made_by},
         units=[
             SourceUnit(
                 id=f"u{i}",

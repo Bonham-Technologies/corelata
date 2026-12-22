@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from corelata.ingest.units import ocr_note, ocr_page_count, ocr_picture_count
+from corelata.processing import GUIDE_FORMAT, processing_statement
 from corelata.schema import (
     ChangeKind,
     Finding,
@@ -27,7 +28,7 @@ from corelata.schema import (
 )
 from corelata.schema.challenge import Challenge
 from corelata.schema.source import split_ref
-from corelata.standards.schema import ResolvedPack
+from corelata.standards.schema import CitationStyle, ResolvedPack
 
 SECTION_TITLES = {
     "key_judgments": "Key judgments",
@@ -106,7 +107,45 @@ class Bullets:
 Block = Marking | Title | Heading | Para | Bullets
 
 
-def source_line(entry: SourceEntry, source: Source | None) -> str:
+def _element(value: str) -> str:
+    """A value inside an ICS line: on one line, without the pipe that ends an element."""
+    return " ".join(value.replace("|", " ").split())
+
+
+def _source_type(source: Source) -> str:
+    if source.kind is SourceKind.COGLOSSA_EXPORT:
+        guide = " guide" if source.format == GUIDE_FORMAT else ""
+        return f"Coglossa translation{guide}"
+    return source.format.upper()
+
+
+def _ics_line(entry: SourceEntry, source: Source | None) -> str:
+    """The source in the layout of ICS 206-01 (CRL-278): its elements between pipes, the source
+    descriptor last with the access, the reliability note and the processing statement. One with
+    no value is left out, so each but the leading handling marking is named."""
+    described = [
+        ("", entry.descriptor),
+        ("access: ", entry.access),
+        ("", entry.reliability_note),
+        ("Processing: ", processing_statement(source) if source else ""),
+    ]
+    descriptor = "; ".join(label + text for label, value in described if (text := _element(value)))
+    elements = [
+        ("", source.stated.handling_marking if source else ""),
+        ("Source Type: ", _source_type(source) if source else ""),
+        ("Title: ", source.name if source else entry.source_id),
+        ("Originator: ", entry.origin),
+        ("Date of Information: ", entry.date_of_information),
+        ("File SHA-256: ", source.sha256 if source else ""),
+        ("Source Descriptor: ", descriptor),
+    ]
+    return " | ".join(label + text for label, value in elements if (text := _element(value)))
+
+
+def source_line(entry: SourceEntry, source: Source | None, style: CitationStyle = "default") -> str:
+    """The source as the sources section writes it, in the pack's `format.citation_style`."""
+    if style == "ics206-01":
+        return _ics_line(entry, source)
     name = source.name if source else entry.source_id
     extra = f"sha256 {source.sha256[:8]}" if source else "sha256 unknown"
     if source and source.kind is SourceKind.COGLOSSA_EXPORT:
@@ -122,7 +161,9 @@ def source_line(entry: SourceEntry, source: Source | None) -> str:
         )
         if value
     ]
-    note = "".join(f"; {part}" for part in [*details, entry.reliability_note] if part)
+    stated = " ".join(source.stated.processing.split()) if source else ""  # CRL-278
+    processing = f"processing: {stated}" if stated else ""
+    note = "".join(f"; {part}" for part in [*details, entry.reliability_note, processing] if part)
     return f"{name} — {entry.descriptor}{note} ({extra})"
 
 
@@ -324,7 +365,10 @@ def build_outline(
             out.append(Para(report.scope_note))
         elif section == "sources":
             out.append(heading(SECTION_TITLES[section]))
-            items = tuple(Item(source_line(e, by_id.get(e.source_id))) for e in report.sources)
+            style = pack.format.citation_style
+            items = tuple(
+                Item(source_line(e, by_id.get(e.source_id), style)) for e in report.sources
+            )
             out.append(Bullets(items, "sources", numbered=True))
         elif section == "source_summary" and report.source_summary is not None:
             out.append(heading(SECTION_TITLES[section]))

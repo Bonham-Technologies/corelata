@@ -172,6 +172,32 @@ it("labels each value of a source's reference as stated by the analyst or inferr
   expectNoEngineWords(table);
 });
 
+it("shows how a source's text was made, by record and by the analyst (CRL-278)", async () => {
+  const [plain, coglossa] = runTrace.summary.sources;
+  const made = "translated by Coglossa 0.6.0, Coglossa run run-42, models not recorded";
+  const trace = {
+    ...runTrace,
+    summary: {
+      ...runTrace.summary,
+      sources: [
+        { ...plain!, processing: "transcript", stated: { processing: "Whisper large-v3" } },
+        { ...coglossa!, processing: made },
+        { ...plain!, id: "src3" },
+      ],
+    },
+  };
+  server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  const table = await screen.findByRole("table", { name: "Sources" });
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows[0]).toHaveTextContent("Processing: transcript recorded by Corelata");
+  expect(rows[0]).toHaveTextContent("Processing: Whisper large-v3 stated by analyst");
+  expect(rows[1]).toHaveTextContent(`Processing: ${made} recorded by Corelata`);
+  expect(rows[1]).not.toHaveTextContent("stated by analyst");
+  expect(rows[2]).not.toHaveTextContent("Processing");
+  expectNoEngineWords(table);
+});
+
 it("shows only the analyst's values for a run without a report", async () => {
   const [plain, coglossa] = runTrace.summary.sources;
   const trace = {
@@ -328,6 +354,30 @@ it("says a stated marking did not set the report's when the marking was not deri
   );
   expect(screen.queryByText(/set by/)).toBeNull();
   expectNoEngineWords(table);
+});
+
+it("does not say a stated marking went unused in a check of an edited report (CRL-278)", async () => {
+  // the check keeps the delivered report's marking, which these stated markings may have set
+  const [plain] = runTrace.summary.sources;
+  const trace = {
+    ...runTrace,
+    summary: {
+      ...runTrace.summary,
+      sources: [{ ...plain!, stated: { handling_marking: "SECRET" } }],
+    },
+  };
+  const edits = { unchanged: 2, edited: 0, added: 1, removed: 0, sentences: [] };
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+      HttpResponse.json({ ...report, metadata: { ...report.metadata, edits } }),
+    ),
+  );
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  const table = await screen.findByRole("table", { name: "Sources" });
+  expect((await within(table).findAllByText("inferred by model")).length).toBeGreaterThan(0);
+  expect(table).toHaveTextContent("Handling marking: SECRET stated by analyst");
+  expect(table).not.toHaveTextContent("not used for the report's marking");
 });
 
 it("names the source by its id when the trace does not list it", async () => {
