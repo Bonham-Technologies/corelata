@@ -73,6 +73,18 @@
             ],
             "title": "Origin"
           },
+          "processing": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processing"
+          },
           "reliability_note": {
             "anyOf": [
               {
@@ -1758,6 +1770,33 @@
         "title": "PriorReportsRule",
         "type": "object"
       },
+      "ProcessingStatement": {
+        "additionalProperties": false,
+        "description": "Every source read by OCR, transcribed or translated has a processing statement naming the\ntool (CRL-278, `corelata.processing`). It reads the run's sources, not the report, so it has\nno scope.",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "processing_statement",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ProcessingStatement",
+        "type": "object"
+      },
       "ProfileFormat": {
         "additionalProperties": false,
         "properties": {
@@ -1765,6 +1804,15 @@
             "default": "",
             "maxLength": 200,
             "title": "Author",
+            "type": "string"
+          },
+          "citation_style": {
+            "default": "default",
+            "enum": [
+              "default",
+              "ics206-01"
+            ],
+            "title": "Citation Style",
             "type": "string"
           },
           "docx_reference": {
@@ -2447,6 +2495,7 @@
                     "forbidden_terms": "#/components/schemas/ForbiddenTerms",
                     "max_sentence_words": "#/components/schemas/MaxSentenceWords",
                     "pattern": "#/components/schemas/PatternCheck",
+                    "processing_statement": "#/components/schemas/ProcessingStatement",
                     "required_terms": "#/components/schemas/RequiredTerms",
                     "section_required": "#/components/schemas/SectionRequired"
                   },
@@ -2467,6 +2516,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/SectionRequired"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ProcessingStatement"
                   }
                 ]
               },
@@ -3065,6 +3117,19 @@
             "description": "Who originated, authored or published the information",
             "title": "Origin"
           },
+          "processing": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tool that transcribed, translated or read the source outside Corelata",
+            "title": "Processing"
+          },
           "reliability_note": {
             "anyOf": [
               {
@@ -3225,6 +3290,13 @@
             "title": "Origin",
             "type": "string"
           },
+          "processing": {
+            "default": "",
+            "description": "The tool that transcribed, translated or read the source outside Corelata",
+            "maxLength": 500,
+            "title": "Processing",
+            "type": "string"
+          },
           "reliability_note": {
             "default": "",
             "description": "The source's reliability, currency and completeness",
@@ -3286,6 +3358,10 @@
             },
             "title": "Overlaps",
             "type": "array"
+          },
+          "processing": {
+            "title": "Processing",
+            "type": "string"
           },
           "reliability_tier": {
             "anyOf": [
@@ -4680,7 +4756,7 @@
         ]
       },
       "post": {
-        "description": "Store and parse one upload (spec §5): one source, or two for a Coglossa export that\ncarries a translation guide. Nothing is kept when the file cannot be parsed. With\n`ingest.ocr: auto` a PDF's scanned pages are read by OCR before the answer (CRL-95). A file\nthe project has already (same sha256 and kind) is not added again: 200 with that source\n(CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`,\n`access` and `handling_marking` (CRL-169) are what the analyst states about the source, as\n`PATCH` sets them (CRL-138); for a file the project has already they are set on that\nsource.",
+        "description": "Store and parse one upload (spec §5): one source, or two for a Coglossa export that\ncarries a translation guide. Nothing is kept when the file cannot be parsed. With\n`ingest.ocr: auto` a PDF's scanned pages are read by OCR before the answer (CRL-95). A file\nthe project has already (same sha256 and kind) is not added again: 200 with that source\n(CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`,\n`access`, `handling_marking` (CRL-169) and `processing` (CRL-278) are what the analyst\nstates about the source, as `PATCH` sets them (CRL-138); for a file the project has already\nthey are set on that source.",
         "operationId": "upload_source_api_projects__project_id__sources_post",
         "parameters": [
           {

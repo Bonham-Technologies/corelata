@@ -675,6 +675,60 @@ config/packs/icd203-base/
   proofing language, while `en` keeps the reference document's own English variant. `author`
   and `subject` become the PDF's and the Word file's document properties; the Word file's author
   is otherwise left empty.
+- **How sources are cited, and how they were processed (CRL-278).** One more `format` setting
+  chooses how the Markdown, HTML, PDF and Word files write each source in the Sources section; at its default it is left
+  out of the pack's hash and the lines read as they always have:
+
+  ```yaml
+  format:
+    citation_style: ics206-01   # default: default
+  ```
+
+  `ics206-01` follows the layout of ICS 206-01: elements separated by pipes, the source descriptor
+  last.
+
+  ```
+  UNCLASSIFIED | Source Type: VTT | Title: call.vtt | Originator: Varna Port Authority | Date of Information: 2026-08-10 | File SHA-256: <64 characters> | Source Descriptor: open-source report; access: direct; Recorded at the briefing.; Processing: transcript; transcribed with Whisper large-v3
+  ```
+
+  The first element is the source's handling marking, when one is stated. An element with no value is
+  left out, the SHA-256 of the uploaded file is given in full, and a `|` or a line break inside a
+  value becomes a space. The setting changes the layout only: what the elements say is still for
+  the analyst and the reviewer to check.
+
+  "Processing" says how the source's text was made. Corelata writes it from its own records, never
+  from a model: the text recovered by OCR with the engine and languages, a Coglossa translation or
+  its guide with the version, run and models, or a transcript (`.vtt`, `.srt`), whose tool the
+  file does not name. What the analyst states ("What the analyst knows about a source") follows
+  it. The default style adds only what the analyst stated.
+
+  A pack or profile can also check that every source read by OCR, transcribed or translated has a
+  processing statement naming the tool, with an `engine_check` on a rule:
+
+  ```yaml
+  rules:
+    add:
+      - id: team.processing.1
+        title: Processing stated
+        text: Each source that a tool transcribed, translated or read has a statement naming the tool.
+        severity: minor            # the only severity this check accepts
+        checkability: verifiable
+        applies_to: [auditor]
+        evidence_required: None. Corelata checks this from the run's sources; answer pass.
+        route_to: writer
+        engine_check: {kind: processing_statement}
+  ```
+
+  The auditor is asked about every rule but is never shown how a source was processed, so
+  `evidence_required` tells it to leave this one to Corelata.
+
+  Corelata names the tool itself for OCR and Coglossa, so in practice the check fails for a
+  transcript whose processing nobody stated. The rule must be `minor`, because the writer cannot
+  fix what it finds: the draft is not sent back and the run is not refused. **A failure is not in
+  the delivered report**, whose findings appendix lists only blocking and major findings; it shows
+  on the review screen's Audit tab and in the trace. State the processing on the source and start a
+  new run to clear it. A check of an edited report reads what was stated for the run that delivered
+  it; a check of any other report skips this check.
 - **Sourcing (ICD 206).** A lexicon with a `source_access` list (the base pack's is `direct`,
   `indirect`, `unknown`) has every source entry carry its date of information, its originator
   and its access, one of those terms; a template whose `section_order` lists `source_summary`
@@ -2000,16 +2054,19 @@ This removes only closed jobs older than 30 days; it never touches runs, reports
 ### What the analyst knows about a source
 
 The writer fills in each source's descriptor, reliability note, date of information, origin and
-access from the text alone. An analyst who knows better can state any of them (CRL-138): on the
-new report page, **Details** next to a source; in the API, the optional form fields
-`descriptor`, `reliability_note`, `date_of_information`, `origin` and `access` of an upload, or
-`PATCH /api/projects/{id}/sources/{sid}` with any of them (an empty string clears one); on the
-command line:
+access from the text alone. An analyst who knows better can state any of them (CRL-138), and also
+its handling marking (next section) and its `processing`: the tool that transcribed, translated or
+read the source outside Corelata, at most 500 characters (CRL-278). State them on the new report
+page, **Details** next to a source; in the API, the optional form fields `descriptor`,
+`reliability_note`, `date_of_information`, `origin`, `access`, `handling_marking` and `processing`
+of an upload, or `PATCH /api/projects/{id}/sources/{sid}` with any of them (an empty string clears
+one); on the command line:
 
 ```sh
 docker compose exec api corelata ingest /data/files/port.pdf --project "Black Sea" --origin "Varna Port Authority"
 docker compose exec api corelata source set <source-id> --project "Black Sea" --access direct --date-of-information "August 2026"
 docker compose exec api corelata source set <source-id> --project "Black Sea" --origin ""   # back to the model
+docker compose exec api corelata source set <source-id> --project "Black Sea" --processing "transcribed with Whisper large-v3"
 ```
 
 A stated descriptor must be one of the default pack's source descriptors (any of its profiles'
@@ -2018,9 +2075,12 @@ lexicon it uses and is refused, naming the source, when its profile does not all
 stated value goes into the report's source entry exactly as given, in place of what the writer or
 the reviewer wrote (the date, origin and access only when the pack asks for them); the trace
 records each value the engine wrote over (`stated_overrides`, `docs/trace-format.md`) and the
-review screen's Sources tab marks each value "stated by analyst" or "inferred by model". A run
+review screen's Sources tab marks each value "stated by analyst" or "inferred by model". The
+processing is not part of the entry: no model is sent it or fills it in, the Markdown, HTML, PDF
+and Word files write it on the source's line, and the Sources tab shows it beside what Corelata itself recorded. A run
 keeps the values it was queued with: an edit changes reports started after it, and a return. A
-check (`kind: check`) does not apply them: it audits the report as its author wrote it.
+check (`kind: check`) does not apply them: it audits the report as its author wrote it. A check of
+an edited report keeps those of the run that delivered it.
 
 ### The report's handling marking
 
@@ -2549,6 +2609,35 @@ podman image rm corelata/app:<version> postgres:16-alpine
   (`docker image inspect corelata/app:<version>`), `manifest.json`, `GET /api/health`, the foot of
   the web app's sidebar, Settings ▸ Technical details and `corelata --version` all carry the bundle's version. The Python package
   inside has its own version (`corelata --version` prints both when they differ).
+
+### Hosts in FIPS mode
+
+Corelata is not FIPS validated, and nothing here claims that it is. Its image is based on Debian,
+has no FIPS provider, and does not switch to FIPS mode when the host is in it. What can be said:
+
+- **What is tested.** The project's CI runs the engine's tests and one report on the image's own
+  base and Python with OpenSSL's FIPS provider turned on as the system's default, so OpenSSL
+  refuses algorithms such as MD5. The provider is built from OpenSSL's source for the test: it is
+  not a validated module, and it is not in the image or the bundle.
+- **What that covers.** Python's calls to the system's OpenSSL, such as the hashes of files and
+  configurations. HTTPS to a model server uses the same OpenSSL, but the test's model server
+  speaks plain HTTP, so HTTPS is not tested with the provider on.
+- **MD5.** The PDF export still uses it to make each file's identifier, which protects nothing;
+  the call is marked as not for security, which Python allows with the provider on.
+- **What it does not cover.** Code that never asks the system's OpenSSL: Python's built-in digests
+  (the overlap check uses BLAKE2), and the two Python packages that carry an OpenSSL of their own,
+  `psycopg` (the database connection) and `cryptography` (reading encrypted PDFs). Postgres, the
+  model servers and the reverse proxy are separate programs with their own cryptography. Neither
+  a Red Hat host in FIPS mode nor the API's own tests are part of the test.
+- **What fails with it on.** One thing is known: a PDF with the older encryption (RC4 or AES-128)
+  that opens without a password, such as one whose author only turned off printing, needs MD5 to
+  be read, so it is refused as "not a readable PDF file". Save it without encryption and upload it
+  again. The shipped image, whose OpenSSL does not follow the host, still reads it.
+
+`corelata doctor` prints a `fips` line: whether the host is in FIPS mode and, if it is, whether the
+OpenSSL that Python uses follows it. On a host in FIPS mode the shipped image gives a warning, not
+a failure: Corelata runs, with the image's own cryptography, which is not a validated module.
+Whether that is acceptable is your security officer's decision.
 
 ## 14. Common questions
 

@@ -31,9 +31,12 @@ def _blank(value: str) -> bool:
 ENTRY_FIELDS = ("descriptor", "reliability_note", "date_of_information", "origin", "access")
 # CRL-169: and the source's handling marking, which is not part of its entry: with an ordered list
 # of markings the engine sets the report's marking from those of all the run's sources.
-STATED_FIELDS = (*ENTRY_FIELDS, "handling_marking")
+# CRL-278: and how the text was made, when that was done outside Corelata (`corelata.processing`);
+# no part of the entry either.
+STATED_FIELDS = (*ENTRY_FIELDS, "handling_marking", "processing")
 # Lengths an analyst's statement may take: a descriptor or access term is a lexicon phrase, a
-# date a short phrase, an origin a name, a reliability note a few sentences.
+# date a short phrase, an origin a name, a reliability note a few sentences, the processing a tool
+# and its settings.
 STATED_MAX_LENGTH = {
     "descriptor": 200,
     "reliability_note": 2000,
@@ -41,6 +44,7 @@ STATED_MAX_LENGTH = {
     "origin": 500,
     "access": 200,
     "handling_marking": 200,
+    "processing": 500,
 }
 
 
@@ -86,6 +90,12 @@ class SourceStatement(BaseModel):
         description="The source's handling marking, one of the pack's handling_markings",
         exclude_if=_blank,
     )
+    processing: str = Field(
+        "",
+        max_length=STATED_MAX_LENGTH["processing"],
+        description="The tool that transcribed, translated or read the source outside Corelata",
+        exclude_if=_blank,
+    )
 
     @field_validator(*STATED_FIELDS, mode="before")
     @classmethod
@@ -95,8 +105,8 @@ class SourceStatement(BaseModel):
         return clean_text(value).strip() if isinstance(value, str) else value
 
     def values(self) -> dict[str, str]:
-        """The stated fields and their values, in source entry order and the handling marking
-        last; empty when none is."""
+        """The stated fields and their values, in source entry order, then the handling
+        marking and the processing; empty when none is."""
         return {name: getattr(self, name) for name in STATED_FIELDS if getattr(self, name)}
 
 

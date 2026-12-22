@@ -11,6 +11,7 @@ from corelata.ingest.injection import suspect_flag
 from corelata.ingest.units import UnitIndex
 from corelata.llm.agent import AgentRunner
 from corelata.overlap import OVERLAP_RULE, OverlapFinding, overlap_problems, unenforced_line
+from corelata.processing import model_provenance
 from corelata.quotes import QuoteCheck
 from corelata.schema import (
     ClaimVerification,
@@ -124,6 +125,9 @@ class StageContext:
     # for a run with one source and for a check run, which gets no overlap finding. A check of an
     # edited report (CRL-168) takes the delivered run's, as recorded there.
     overlap: SourceOverlap | None = None
+    # CRL-278: the run checks a report Corelata did not deliver, so the pack's processing check
+    # does not apply (`processing_sources`).
+    outside_report: bool = False
 
     def source(self, source_id: str) -> Source:
         return next(s for s in self.sources if s.id == source_id)
@@ -156,10 +160,10 @@ class StageContext:
         """Each source as the writer reads it; a Coglossa export with scored spans adds its
         `reliability_tier` (CRL-96). Ingest's date and origin hints (`HINT_KEYS`) are offered
         only when the pack asks for source details, so without them the payload is the one
-        sent before CRL-96."""
+        sent before CRL-96. What ingest records for the processing statement never is."""
         out = []
         for s in self.sources:
-            provenance = s.provenance
+            provenance = model_provenance(s)
             if not self.pack.source_details:
                 provenance = {k: v for k, v in provenance.items() if k not in HINT_KEYS}
             item = {"id": s.id, "name": s.name, "format": s.format, "provenance": provenance}
@@ -168,6 +172,12 @@ class StageContext:
                 item["reliability_tier"] = tier
             out.append(item)
         return out
+
+    def processing_sources(self) -> list[Source] | None:
+        """The sources the pack's processing check reads (CRL-278): the run's, those of the
+        delivered run in a check of its edited report. None in a check of any other report,
+        whose sources state nothing, as with their markings (CRL-169)."""
+        return None if self.outside_report else self.sources
 
     @property
     def evidence_quotes(self) -> EvidenceQuotes:

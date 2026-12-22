@@ -260,6 +260,7 @@ export const resolvedPack: ResolvedPack = {
     language: "en",
     author: "",
     subject: "",
+    citation_style: "default",
   },
 };
 

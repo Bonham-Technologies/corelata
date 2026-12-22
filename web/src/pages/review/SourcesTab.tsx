@@ -198,13 +198,30 @@ export function SourcesTab({ runId }: { runId: string }) {
                         <span className="badge">sets the report&apos;s marking</span>
                       </>
                     ) : null}
-                    {report.data && !basis ? (
+                    {report.data && !basis && !report.data.metadata.edits ? (
                       <>
                         {" "}
-                        {/* the model chose the marking: the pack does not order its markings */}
+                        {/* the model chose the marking: the pack does not order its markings. A
+                            check of an edited report (CRL-278) carries the delivered report's
+                            marking, and the run that delivered it says what set that */}
                         <span className="muted">not used for the report&apos;s marking</span>
                       </>
                     ) : null}
+                  </div>
+                ) : null}
+                {/* CRL-278: how the text was made, as ingest recorded it and as the analyst says */}
+                {s.processing ? (
+                  <div className="reference-line">
+                    <span className="muted">Processing:</span>{" "}
+                    <span dir="auto">{s.processing}</span>{" "}
+                    <span className="muted">recorded by Corelata</span>
+                  </div>
+                ) : null}
+                {s.stated?.processing ? (
+                  <div className="reference-line">
+                    <span className="muted">Processing:</span>{" "}
+                    <span dir="auto">{s.stated.processing}</span>{" "}
+                    <span className="badge stated">stated by analyst</span>
                   </div>
                 ) : null}
               </td>

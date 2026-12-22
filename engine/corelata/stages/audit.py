@@ -22,7 +22,7 @@ from corelata.config import EvidenceQuotes
 from corelata.hypotheses import HYPOTHESES_FIX, hypothesis_problems
 from corelata.overlap import OVERLAP_FIX, OVERLAP_RULE, OverlapFinding
 from corelata.quotes import QuoteCheck, quote_problems
-from corelata.schema import AuditOutput, Finding, ReportBody, Verdict
+from corelata.schema import AuditOutput, Finding, ReportBody, Source, Verdict
 from corelata.stages.audit_schema import audit_output_type, to_audit_output
 from corelata.stages.context import StageContext, unit_flags
 from corelata.stages.verify import verifier_problems
@@ -140,6 +140,7 @@ def apply_engine_checks(
     unsupported: dict[str, list[str]] | None = None,
     figures: dict[str, list[str]] | None = None,
     overlap: OverlapFinding | None = None,
+    sources: list[Source] | None = None,
 ) -> list[Finding]:
     """Engine-owned checks that a lenient model cannot waive (spec §8.4 invariant 1): any
     unsourced claim fails icd203.tc.8, and one cited by a key judgment fails icd206.src.2. With
@@ -159,7 +160,8 @@ def apply_engine_checks(
     confidence resting only on sources that repeat each other's passages fails icd206.src.1: at
     minor under the profile's `overlap_check: warn` (unless the rule's own engine check fails it
     too), at the rule's severity under `fail`. A rule with an engine check (CRL-217,
-    `corelata.checks`) fails on what its check finds. A rule the auditor already failed keeps the
+    `corelata.checks`) fails on what its check finds, in `sources` for the processing check
+    (CRL-278). A rule the auditor already failed keeps the
     auditor's finding, with any quote, verifier, figure, wording, assumption, indicator,
     hypotheses, overlap or check problems added to its evidence."""
     unsourced = [c.id for c in draft.unsourced_claims()]
@@ -185,7 +187,7 @@ def apply_engine_checks(
     if overlap is not None:
         own[OVERLAP_RULE] = (overlap.found, OVERLAP_FIX)
     pack_checked: set[str] = set()
-    for rule_id, (found, fix) in engine_check_problems(pack, draft).items():
+    for rule_id, (found, fix) in engine_check_problems(pack, draft, sources).items():
         if found.problems:  # CRL-217: the pack's own checks, beside the engine's
             pack_checked.add(rule_id)
             have, have_fix = own.get(rule_id, (Problems(), ""))
@@ -313,6 +315,7 @@ def engine_only_findings(
     unsupported: dict[str, list[str]] | None = None,
     figures: dict[str, list[str]] | None = None,
     overlap: OverlapFinding | None = None,
+    sources: list[Source] | None = None,
 ) -> list[Finding]:
     """Spec §8.4 invariant 1 without an auditor (R-M11-6): the engine fails icd203.tc.8 on every
     unsourced or misquoted claim and icd206.src.2 on one a key judgment cites, and (CRL-136)
@@ -337,7 +340,9 @@ def engine_only_findings(
         )
         if rid in rules
     ]
-    checked = apply_engine_checks(draft, seeds, pack, quotes, unsupported, figures, overlap)
+    checked = apply_engine_checks(
+        draft, seeds, pack, quotes, unsupported, figures, overlap, sources
+    )
     return [f for f in checked if f.verdict is Verdict.FAIL]
 
 
@@ -512,6 +517,7 @@ async def run_auditor(
             unsupported,
             ctx.figure_problems(draft),
             None if edited_report else ctx.overlap_problems(draft),
+            None if edited_report else ctx.processing_sources(),
         ),
         out.summary,
     )

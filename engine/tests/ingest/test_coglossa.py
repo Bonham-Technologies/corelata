@@ -140,3 +140,41 @@ def test_an_export_past_the_unit_cap_is_refused(tmp_path):
     assert "split it into smaller files and retry" in str(e.value)
     with pytest.raises(IngestError, match=r"letter\.coglossa\.json holds more than 1 "):
         load_coglossa_export("src1", path, max_units=1)
+
+
+def test_the_models_that_made_the_translation_are_recorded(tmp_path):
+    """CRL-278: the candidates' models, then the roles', each once, on the translation and on
+    its guide, which carries the version too; an export that names none records none."""
+    named = export(
+        candidates=[{"model": "qwen3"}, {"model": "gemma3"}, {"model": "qwen3"}],
+        config={"roles": {"judge": "gemma3", "guide": "mistral"}},
+    )
+    main, guide = load_coglossa_export("src1", write(tmp_path, named))
+    for source in (main, guide):
+        assert source.provenance["coglossa_models"] == ["qwen3", "gemma3", "mistral"]
+        assert source.provenance["coglossa_version"] == "0.1.0"
+    main, guide = load_coglossa_export("src1", write(tmp_path, export()))
+    assert "coglossa_models" not in main.provenance and "coglossa_models" not in guide.provenance
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"candidates": "x", "config": "x"},
+        {"candidates": ["x", {"model": 7}, {}], "config": {"roles": ["x"]}},
+        {"candidates": [{"model": " \x00\n "}], "config": {"roles": {"judge": None}}},
+    ],
+)
+def test_an_export_with_odd_model_names_is_still_read(tmp_path, extra):
+    main, _ = load_coglossa_export("src1", write(tmp_path, export(**extra)))
+    assert "coglossa_models" not in main.provenance
+
+
+def test_model_names_are_cleaned_and_capped(tmp_path):
+    """They are text from a file anyone can write (CRL-278)."""
+    names = ["a\nb\x00", "x" * 500, *(f"m{i}" for i in range(30))]
+    data = export(candidates=[{"model": n} for n in names])
+    main, _ = load_coglossa_export("src1", write(tmp_path, data))
+    models = main.provenance["coglossa_models"]
+    assert models[:3] == ["a b", "x" * 99 + "…", "m0"]
+    assert models[-1] == "and 12 more" and len(models) == 21
