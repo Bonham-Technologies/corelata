@@ -456,7 +456,8 @@ backends:
     or under the window of every endpoint the model can be routed to.
   - A run checks the window only as a backstop (CRL-239). At delivery, every report run, check
     run and check of an edited report compares the size of each prompt its models answered with
-    the prompt token count the server reported. A model is flagged when two or more of its
+    the prompt token count the server reported (the challenger's prompts are left out, since they
+    change nothing in the report). A model is flagged when two or more of its
     prompts estimated at 2048 tokens or more (at 4 bytes a token) come back counted at the same
     cap: within 5 percent of that model's largest count and under half their estimate. A count
     the server does not report, or reports as zero, is left out. The report then lists `prompt
@@ -1013,8 +1014,9 @@ team's approved one.
 
 **Writing your own pack.** To replace the base pack rather than tune it with a profile, write a
 pack of your own: a directory with `pack.yaml`, `template.yaml`, `lexicon.yaml` and one file per
-rule under `rules/`. `docs/examples/phia/` in the source repository is a worked example (CRL-173);
-it is unsupported and not in the bundle. Its `phia-base` turns the UK PHIA Common Analytical
+rule under `rules/`, with no `extends` in `pack.yaml` (a pack that extends another inherits its
+rules). `docs/examples/phia/` in the source repository is a worked example (CRL-173); it is
+unsupported and not in the bundle. Its `phia-base` turns the UK PHIA Common Analytical
 Standards and the PHIA Probability Yardstick (both published 24 March 2025 on gov.uk) into 14
 rules. Each rule's `text` quotes the published standard and its `source` names the publication and
 section. It keeps the base pack's `template.yaml`, so the report product is the same; only the
@@ -1166,8 +1168,8 @@ the file was not read, each with a `code` (`formula_without_value`, `attachments
 equations; `text_parts_not_read` (DOCX only) counts headers and footers with text other than page
 numbers, footnotes, endnotes, text boxes, and the body text Word shows that is not read, such as
 nested tables; `comments_not_read` counts comments and replies. Each notice names the kinds it
-counts. A PDF's notices also count the tables read row by row (`tables_found`) and those left as
-paragraphs (`tables_not_recognised`). `notices` is empty when there is nothing to tell and null for
+counts, at most five of them. A PDF's notices also count the tables read row by row
+(`tables_found`) and those left as paragraphs (`tables_not_recognised`). `notices` is empty when there is nothing to tell and null for
 a source uploaded before Corelata recorded them; its counts are exact either way. The notices are
 stored with the source's provenance under a key of their own that no run, trace or model sees;
 rolling back to an older version would let it reach the writer's view of the source. `auth` is
@@ -1304,9 +1306,10 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   (named "encrypted part" when it has no file name), a text part with a file name of its own (unless
   it is the body) and a forwarded message attached as a file are named, never read: upload one as a
   source of its own to use it. The upload says how many attachments, and how many other parts, were
-  not read. A text part labelled `utf-8`, `us-ascii` or nothing whose bytes are not UTF-8 is read as
-  Windows-1252 when every byte maps (a Latin-1 message mislabelled); text that still cannot be read
-  keeps its replacement characters, and the upload says how many (`unreadable_characters`; CRL-229).
+  not read. A text part labelled `utf-8`, `us-ascii` or nothing whose bytes beyond ASCII form no
+  UTF-8 character is read as Windows-1252 when every byte maps (a Latin-1 message mislabelled); text
+  that still cannot be read (such as a stray byte in UTF-8 text) keeps its replacement characters,
+  and the upload says how many (`unreadable_characters`; CRL-229).
   An email saved as UTF-16 (Windows "Unicode") is read when the file starts with a byte-order mark;
   otherwise re-save it as UTF-8. A file named `.eml` that is not an email (an Outlook `.msg` or a
   Word or Excel file renamed, or text that does not start with headers such as `From:` or
@@ -2768,9 +2771,9 @@ A backup does not hold the bundle tarball either. A restore on a new host needs 
 The database dump comes first, then the files archive. The script asks you to type `restore` to
 confirm, which needs an interactive terminal; from cron or any automation it stops with "this needs
 a terminal to confirm; add --yes", so pass `--yes` there. It stops `api` and `worker`, replaces
-**all** current data with the backup's (the database in a single transaction, so a bad dump leaves
-the current data in place; the files volume only after the database restore succeeded) and starts
-the stack again. Ctrl-C or a TERM leaves no temporary file and restarts whatever the script
+**all** current data except the access audit log (below) with the backup's (the database in a single
+transaction, so a bad dump leaves the current data in place; the files volume only after the
+database restore succeeded) and starts the stack again. Ctrl-C or a TERM leaves no temporary file and restarts whatever the script
 had stopped, but it can arrive between the two steps: the database may then be replaced while the
 files volume is not, or is only partly refilled. The script says so ("restore.sh: interrupted
 after stopping Corelata; the database may be restored but not the files. Run ./restore.sh again
