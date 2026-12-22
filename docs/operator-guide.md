@@ -155,7 +155,8 @@ gh attestation verify corelata-<version>-linux-amd64.tar --repo Bonham-Technolog
    the same model (the same config key, or two keys that serve the same model id on the same
    backend): a model tends to favour its own drafts when it audits them, so give
    `roles.auditor` a second model, preferably from a different family, when you have one; it is
-   a warning only, and runs work either way. Every check must pass or warn; a failing check says what
+   a warning only, and runs work either way. With `roles.challenger` set, a `challenger role` line
+   warns the same way when the challenger is the writer's model. Every check must pass or warn; a failing check says what
    to fix. A model whose first reply to a probe is not the requested JSON gets one repair turn,
    as every call in a run does: if the repaired reply works, the line is a warning
    ("json_object output works after one repair turn") and the model can be used, at the price of
@@ -382,7 +383,7 @@ backends:
     server can stop generating (vLLM and most servers stop a request whose client hung up).
     That stage is recorded with the error `cancelled while it ran`, and the call it cut is not
     recorded. This holds for every stage of a run once any backend has `stream: true`, the
-    likelihood probe, the ranking and the re-digest after an oversize reply included; with
+    likelihood probe, the challenger, the ranking and the re-digest after an oversize reply included; with
     none, a cancel waits for the current stage to end, as before. A poll that fails while a
     stage runs (the database briefly unreachable) is logged as a warning and the stage goes on.
 
@@ -523,6 +524,29 @@ roles:
   line, "model <key> verifier schema". A dedicated checker model such as Bespoke-MiniCheck is
   your own choice to serve and name here; Corelata ships none (MiniCheck's licence is
   non-commercial), and it is asked through the same chat prompt as any other model.
+- `challenger` (CRL-280, optional, off by default) argues against the report's key judgments, for
+  the person who reviews it. With `roles.challenger: { model: <key> }` every run, after the last
+  audit, makes one call per key judgment with the judgment, the claims it rests on, the passages
+  they cite and further passages of the run's own sources (by the ranker's scores when
+  `roles.ranker` is set, else by the words they share with the judgment), up to
+  `pipeline.gate_unit_budget_tokens` and to what the challenger model's `context_window` leaves.
+  It gets back a counter-case and the words of the passages it rests on, or none when the model
+  found no ground for one. The engine checks every quote against its passage whatever
+  `pipeline.evidence_quotes` says, and a quote that is not there, or that is itself text a
+  passage was flagged for as an instruction to an AI system ("Instructions in sources"), goes
+  back once for repair. It is read-only and advisory: no finding, no revision, and a call that
+  fails is recorded for its judgment without failing or degrading the run. The report is delivered
+  after the challenger ends, so a challenger server that is down delays it by each call's retries.
+  The review screen's
+  Process tab shows the result under "Counter-cases to the key judgments" (`corelata trace`
+  prints the same), and a profile can add it to the renders (`format.challenge_annex`,
+  "Standards packs"). The calls are sent side by side up to the backend's `max_concurrency`. Use a model from a different family
+  from the writer's when you have one. `corelata doctor` probes its schema on its own line,
+  "model <key> challenger schema", and warns on a `challenger role` line when it is the writer's
+  model. A check of a finished report has no challenger. Unset, nothing is sent and runs, prompts
+  and the config hash are exactly as before. A `prompts_dir` override goes in
+  `prompts/challenger/v<N>.j2` and must return `{"counter_case": ..., "quotes": [{"ref": ...,
+  "text": ...}]}`.
 - `ranker` (CRL-171, optional, off by default) chooses which passages the models read in full.
   Without it the gate reads the passages that share the most words with the value statement
   first, up to `pipeline.gate_unit_budget_tokens`, and the writer knows a long (digested) source
@@ -611,7 +635,7 @@ config/packs/icd203-base/
   (`profiles/team-east.docx`) and name it relative to the pack directory
   (`docx_reference: profiles/team-east.docx`); a file that is not a readable .docx is refused when
   the pack loads.
-- **How a report was produced, and what review requires (CRL-139).** Two profile settings, both
+- **How a report was produced, and what review requires (CRL-139).** Profile settings, all
   off by default; a profile without them resolves, hashes and renders exactly as before:
 
   ```yaml
@@ -621,6 +645,7 @@ config/packs/icd203-base/
   format:
     production_statement: true          # end every render with "How this report was produced"
     likelihood_probe: true              # and add the likelihood probe's line to it (CRL-146)
+    challenge_annex: true               # append the challenger's counter-cases (CRL-280)
   review:
     require_key_judgments_checked: true # Accept only once the key judgments' claims are checked
   ```
@@ -632,6 +657,13 @@ config/packs/icd203-base/
   ran the likelihood probe (`pipeline.likelihood_probe`) adds "Likelihood probe (advisory): ...;
   N of M key judgments flagged as unstable." The download is re-rendered once reviewers have
   marked claims, so it counts the marks made since the report was written.
+  `format.challenge_annex: true` appends an annex, "Counter-cases to the key judgments", to the
+  Markdown, HTML, Word and PDF renders of a run that had a challenger (`roles.challenger`). It
+  names the challenger's model, says that it is a model's argument and not part of the
+  assessment, and lists each key judgment's counter-case with the passages it quotes. In the PDF a
+  character of the annex that its fonts lack is shown as □, with a line that says so. The report
+  itself (`report.json`) and the "How this report was produced" section do not change; without the
+  setting the renders are the same whether a challenger ran or not.
   `review.require_key_judgments_checked: true` makes **Accept** (and `corelata review --accept`)
   refuse, naming the claims, until every claim a key judgment rests on is marked checked and no
   claim of the report is marked disputed. Without it Accept works as it always has, marks or not.
@@ -675,6 +707,60 @@ config/packs/icd203-base/
   proofing language, while `en` keeps the reference document's own English variant. `author`
   and `subject` become the PDF's and the Word file's document properties; the Word file's author
   is otherwise left empty.
+- **How sources are cited, and how they were processed (CRL-278).** One more `format` setting
+  chooses how the Markdown, HTML, PDF and Word files write each source in the Sources section; at its default it is left
+  out of the pack's hash and the lines read as they always have:
+
+  ```yaml
+  format:
+    citation_style: ics206-01   # default: default
+  ```
+
+  `ics206-01` follows the layout of ICS 206-01: elements separated by pipes, the source descriptor
+  last.
+
+  ```
+  UNCLASSIFIED | Source Type: VTT | Title: call.vtt | Originator: Varna Port Authority | Date of Information: 2026-08-10 | File SHA-256: <64 characters> | Source Descriptor: open-source report; access: direct; Recorded at the briefing.; Processing: transcript; transcribed with Whisper large-v3
+  ```
+
+  The first element is the source's handling marking, when one is stated. An element with no value is
+  left out, the SHA-256 of the uploaded file is given in full, and a `|` or a line break inside a
+  value becomes a space. The setting changes the layout only: what the elements say is still for
+  the analyst and the reviewer to check.
+
+  "Processing" says how the source's text was made. Corelata writes it from its own records, never
+  from a model: the text recovered by OCR with the engine and languages, a Coglossa translation or
+  its guide with the version, run and models, or a transcript (`.vtt`, `.srt`), whose tool the
+  file does not name. What the analyst states ("What the analyst knows about a source") follows
+  it. The default style adds only what the analyst stated.
+
+  A pack or profile can also check that every source read by OCR, transcribed or translated has a
+  processing statement naming the tool, with an `engine_check` on a rule:
+
+  ```yaml
+  rules:
+    add:
+      - id: team.processing.1
+        title: Processing stated
+        text: Each source that a tool transcribed, translated or read has a statement naming the tool.
+        severity: minor            # the only severity this check accepts
+        checkability: verifiable
+        applies_to: [auditor]
+        evidence_required: None. Corelata checks this from the run's sources; answer pass.
+        route_to: writer
+        engine_check: {kind: processing_statement}
+  ```
+
+  The auditor is asked about every rule but is never shown how a source was processed, so
+  `evidence_required` tells it to leave this one to Corelata.
+
+  Corelata names the tool itself for OCR and Coglossa, so in practice the check fails for a
+  transcript whose processing nobody stated. The rule must be `minor`, because the writer cannot
+  fix what it finds: the draft is not sent back and the run is not refused. **A failure is not in
+  the delivered report**, whose findings appendix lists only blocking and major findings; it shows
+  on the review screen's Audit tab and in the trace. State the processing on the source and start a
+  new run to clear it. A check of an edited report reads what was stated for the run that delivered
+  it; a check of any other report skips this check.
 - **Sourcing (ICD 206).** A lexicon with a `source_access` list (the base pack's is `direct`,
   `indirect`, `unknown`) has every source entry carry its date of information, its originator
   and its access, one of those terms; a template whose `section_order` lists `source_summary`
@@ -905,9 +991,10 @@ oversized upload before it reaches the API at all.
 An upload's answer, and the project's source list, give each source's `units`, its
 `hidden_units` (kept in the trace, never sent to a model) and its `notices`: what of the file was
 not read, each with a `code` (`formula_without_value`, `attachments_not_read`, `parts_not_read`),
-a `count` and the sentence the web app shows. `notices` is empty when everything was read and
-null for a source uploaded before Corelata recorded them; its counts are exact either way. The
-notices are stored with the source's provenance under a key of their own that no run, trace or
+a `count` and the sentence the web app shows. A PDF's notices also count the tables read row by row
+(`tables_found`) and those left as paragraphs (`tables_not_recognised`). `notices` is empty when
+there is nothing to tell and null for a source uploaded before Corelata recorded them; its counts
+are exact either way. The notices are stored with the source's provenance under a key of their own that no run, trace or
 model sees; rolling back to an older version would let it reach the writer's view of the source.
 `auth` is explained in section 6.
 
@@ -955,7 +1042,7 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 | Extension | One unit per | Locator |
 | --- | --- | --- |
 | `.docx` | paragraph or table cell | `table 1 row 2 col 3` for cells |
-| `.pdf` | text box, with its page (scanned pages: below) | `page 4` |
+| `.pdf` | text box, with its page (scanned pages: below); row of each table recognised, each value named by its column's header where the table shows one | `page 4`, `page 4 / table 1 / row 2` |
 | `.txt`, `.md`, `.markdown` | paragraph, heading or list item | `para 7` |
 | `.html`, `.htm`, `.xhtml` | block (heading, paragraph, list item, table cell) | `para 7` |
 | `.json` | top-level record or key | `record 3`, `key summary` |
@@ -986,6 +1073,24 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   currency symbols, thousands separators, fixed decimal places, fractions, scientific notation,
   colours and literal text in the format are not applied, so 1234.5 under `"$"#,##0.00` reads
   `1234.5`.
+- **PDF tables**: on a page with a text layer, a table drawn with ruling lines between its rows and
+  columns, or one whose text is aligned in columns, is read a unit per row, `Port: Varna; Tonnes:
+  1,200`, in the table's place, and its text is in no paragraph. The first row names the columns
+  only when the table shows that it does: it is in a style of its own (bold, or another colour or
+  size), or a column of values stands under a name. A row holding a figure or a date, a merged cell,
+  a header of two levels, and names and values in turn, as in a form, name no column; the columns
+  are then `col1`, `col2` and so on, and the first row is a unit too. Tables are numbered down each
+  page, and rows from the table's first, the header included. An aligned table without ruling lines
+  is recognised only when it has at least three rows, short cells and a column of numbers after the
+  first, so prose, two-column pages and contents lists stay paragraphs, and so does a table that
+  misses one of these. A table also stays paragraphs when a value in it could be misread: one shared
+  by several rows or columns, printed over other text or running past its cell's lines, or a label
+  that goes on in the next line of an aligned table; so does a table on its side or written from
+  right to left, one whose lines split an instruction to an AI system (section 5, "Instructions in
+  sources"), and everything on a page with very many lines or characters. The upload says how many
+  tables were read, and how many ruled ones were not recognised (a page with ruling lines that was
+  not searched counts as one). Scanned pages' tables are not recognised. No model and no network is
+  used. A PDF uploaded before Corelata read tables keeps its passages.
 - **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
   treated like a hidden sheet's.
   Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.
@@ -1786,7 +1891,8 @@ subsets of Noto Sans Symbols 2 and Noto Sans Math for arrows (→ ⇒), comparis
 (≤ ≥ ≠ ≈), check and cross marks (✓ ✕) and geometric bullets (■ ● ◆ ▪ ◦). The bullet Word lists
 leave in pasted text (U+F0B7, a private-use character) is drawn as • in the PDF; the run's record
 and the other files keep the source's character. A report with a character outside these fonts
-(Chinese, Arabic, Hebrew, emoji, ...) gets no PDF; the run's `export error` names the characters,
+(Chinese, Arabic, Hebrew, emoji, ...) gets no PDF, unless only its annex of counter-cases has it
+(`format.challenge_annex`), which shows it as □; the run's `export error` names the characters,
 and the Word, HTML and Markdown files are unaffected. The same run always gives the same PDF
 bytes. When the PDF or the Word export fails, the run still completes: `corelata status` shows
 `export error: PDF export failed: ...` (a line per format), and only that format's download
@@ -1981,16 +2087,19 @@ This removes only closed jobs older than 30 days; it never touches runs, reports
 ### What the analyst knows about a source
 
 The writer fills in each source's descriptor, reliability note, date of information, origin and
-access from the text alone. An analyst who knows better can state any of them (CRL-138): on the
-new report page, **Details** next to a source; in the API, the optional form fields
-`descriptor`, `reliability_note`, `date_of_information`, `origin` and `access` of an upload, or
-`PATCH /api/projects/{id}/sources/{sid}` with any of them (an empty string clears one); on the
-command line:
+access from the text alone. An analyst who knows better can state any of them (CRL-138), and also
+its handling marking (next section) and its `processing`: the tool that transcribed, translated or
+read the source outside Corelata, at most 500 characters (CRL-278). State them on the new report
+page, **Details** next to a source; in the API, the optional form fields `descriptor`,
+`reliability_note`, `date_of_information`, `origin`, `access`, `handling_marking` and `processing`
+of an upload, or `PATCH /api/projects/{id}/sources/{sid}` with any of them (an empty string clears
+one); on the command line:
 
 ```sh
 docker compose exec api corelata ingest /data/files/port.pdf --project "Black Sea" --origin "Varna Port Authority"
 docker compose exec api corelata source set <source-id> --project "Black Sea" --access direct --date-of-information "August 2026"
 docker compose exec api corelata source set <source-id> --project "Black Sea" --origin ""   # back to the model
+docker compose exec api corelata source set <source-id> --project "Black Sea" --processing "transcribed with Whisper large-v3"
 ```
 
 A stated descriptor must be one of the default pack's source descriptors (any of its profiles'
@@ -1999,9 +2108,12 @@ lexicon it uses and is refused, naming the source, when its profile does not all
 stated value goes into the report's source entry exactly as given, in place of what the writer or
 the reviewer wrote (the date, origin and access only when the pack asks for them); the trace
 records each value the engine wrote over (`stated_overrides`, `docs/trace-format.md`) and the
-review screen's Sources tab marks each value "stated by analyst" or "inferred by model". A run
+review screen's Sources tab marks each value "stated by analyst" or "inferred by model". The
+processing is not part of the entry: no model is sent it or fills it in, the Markdown, HTML, PDF
+and Word files write it on the source's line, and the Sources tab shows it beside what Corelata itself recorded. A run
 keeps the values it was queued with: an edit changes reports started after it, and a return. A
-check (`kind: check`) does not apply them: it audits the report as its author wrote it.
+check (`kind: check`) does not apply them: it audits the report as its author wrote it. A check of
+an edited report keeps those of the run that delivered it.
 
 ### The report's handling marking
 
@@ -2233,7 +2345,10 @@ findings in their place and the engine's own checks run on the whole edited repo
 delivered report's key judgments, scope note, alternatives and gaps are read as delivered; only
 the claims and the analysis follow the edit. With the profile's `format.production_statement`,
 the statement says "N of M sentences edited by the analyst after drafting". `trace.json` records
-who wrote each sentence (`report.metadata.edits`, `docs/trace-format.md`).
+who wrote each sentence (`report.metadata.edits`, `docs/trace-format.md`). An edited report's
+exports have no annex of counter-cases (`format.challenge_annex`): the check runs no challenger,
+and the delivered run's counter-cases argue against that run's wording. The annex in the uploaded
+Word file is not read as part of the report.
 
 Through the API, upload the edited report as a source and `POST /api/runs` with
 `{"project_id", "kind": "check", "report_source_id": <its source id>, "derived_from_run_id":
@@ -2530,6 +2645,35 @@ podman image rm corelata/app:<version> postgres:16-alpine
   (`docker image inspect corelata/app:<version>`), `manifest.json`, `GET /api/health`, the foot of
   the web app's sidebar, Settings ▸ Technical details and `corelata --version` all carry the bundle's version. The Python package
   inside has its own version (`corelata --version` prints both when they differ).
+
+### Hosts in FIPS mode
+
+Corelata is not FIPS validated, and nothing here claims that it is. Its image is based on Debian,
+has no FIPS provider, and does not switch to FIPS mode when the host is in it. What can be said:
+
+- **What is tested.** The project's CI runs the engine's tests and one report on the image's own
+  base and Python with OpenSSL's FIPS provider turned on as the system's default, so OpenSSL
+  refuses algorithms such as MD5. The provider is built from OpenSSL's source for the test: it is
+  not a validated module, and it is not in the image or the bundle.
+- **What that covers.** Python's calls to the system's OpenSSL, such as the hashes of files and
+  configurations. HTTPS to a model server uses the same OpenSSL, but the test's model server
+  speaks plain HTTP, so HTTPS is not tested with the provider on.
+- **MD5.** The PDF export still uses it to make each file's identifier, which protects nothing;
+  the call is marked as not for security, which Python allows with the provider on.
+- **What it does not cover.** Code that never asks the system's OpenSSL: Python's built-in digests
+  (the overlap check uses BLAKE2), and the two Python packages that carry an OpenSSL of their own,
+  `psycopg` (the database connection) and `cryptography` (reading encrypted PDFs). Postgres, the
+  model servers and the reverse proxy are separate programs with their own cryptography. Neither
+  a Red Hat host in FIPS mode nor the API's own tests are part of the test.
+- **What fails with it on.** One thing is known: a PDF with the older encryption (RC4 or AES-128)
+  that opens without a password, such as one whose author only turned off printing, needs MD5 to
+  be read, so it is refused as "not a readable PDF file". Save it without encryption and upload it
+  again. The shipped image, whose OpenSSL does not follow the host, still reads it.
+
+`corelata doctor` prints a `fips` line: whether the host is in FIPS mode and, if it is, whether the
+OpenSSL that Python uses follows it. On a host in FIPS mode the shipped image gives a warning, not
+a failure: Corelata runs, with the image's own cryptography, which is not a validated module.
+Whether that is acceptable is your security officer's decision.
 
 ## 14. Common questions
 

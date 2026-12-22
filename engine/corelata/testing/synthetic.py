@@ -60,6 +60,9 @@ two of them. A query that says RANKFAIL is refused.
 The likelihood probe (CRL-146) answers "likely" when the lexicon has it (the synthetic writer's
 term), else the middle term; a test scripts other answers to spread them.
 
+The challenger (CRL-280) argues from the last unit it is given that is not marked "suspect",
+quoting it whole; given none, it finds no counter-case.
+
 The window probe (CRL-211) gets its three markers back. `synthetic_window` is the fakes' answer to
 it: a server that counts a prompt's tokens in words and, with `truncate_at`, keeps only its last
 `truncate_at` words, without an error, as Ollama does past its window.
@@ -487,6 +490,16 @@ def _likelihood_probe(p: Payload) -> Payload:
     return {"term": "likely" if "likely" in terms else terms[len(terms) // 2]}
 
 
+def _challenger(p: Payload) -> Payload:
+    unit = next((u for u in reversed(p["units"]) if not u.get("suspect")), None)
+    if unit is None:
+        return {"counter_case": "", "quotes": []}
+    return {
+        "counter_case": f"Synthetic: {unit['ref']} can be read against the judgment.",
+        "quotes": [{"ref": unit["ref"], "text": unit["text"]}],
+    }
+
+
 def _ok(p: Payload) -> Payload:
     return {"ok": True}
 
@@ -557,6 +570,7 @@ _HANDLERS: dict[str, Callable[[Payload], Payload]] = {
     "verifier": _verifier,
     "profiler": _profiler,
     "likelihood_probe": _likelihood_probe,
+    "challenger": _challenger,
     "ping": _ok,
     "window": _window,
 }

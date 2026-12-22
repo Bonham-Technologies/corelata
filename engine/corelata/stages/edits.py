@@ -37,8 +37,8 @@ sources, alternatives and gaps (their claim ids follow the claims), its indicato
 assumptions of the claims it carries over (CRL-147) and the hypotheses matrix for those claims
 (CRL-149), and reads its analysis from the edited report: every paragraph, under its heading.
 The sections the renders add (cited passages, incomplete stages, open findings, how the report
-was produced) are Corelata's own text, written as lists, and their list items are not read; any
-other paragraph under their headings is the analyst's.
+was produced, the counter-cases) are Corelata's own text, written as lists, and their list items
+are not read; any other paragraph under their headings is the analyst's.
 
 Pairing the analyst's sentences with the delivered sentences that are gone compares each with
 each, so it is bounded (CRL-223): pairs are compared nearest first, and only `PAIR_BUDGET` of
@@ -59,6 +59,7 @@ from corelata.ingest.units import model_view
 from corelata.overlap import OVERLAP_RULE
 from corelata.render.outline import (
     APPENDIX_TITLE,
+    CHALLENGE_TITLE,
     DEGRADATION_TITLE,
     PRODUCTION_TITLE,
     QUOTES_TITLE,
@@ -108,7 +109,9 @@ SIMILAR = 0.6
 PAIR_BUDGET = 2_000
 PAIR_CHARS = 150
 # The sections every render adds after the report's own: never the analyst's text to check.
-GENERATED = frozenset({QUOTES_TITLE, DEGRADATION_TITLE, APPENDIX_TITLE, PRODUCTION_TITLE})
+GENERATED = frozenset(
+    {QUOTES_TITLE, DEGRADATION_TITLE, APPENDIX_TITLE, PRODUCTION_TITLE, CHALLENGE_TITLE}
+)
 # The template's own sections in every pack; the analysis is read from every other heading.
 # CRL-147: the optional `assumptions` and `indicators` sections are the template's only in a pack
 # that lists them (`template_headings`), so a writer's own analysis section headed "Indicators"
@@ -890,6 +893,7 @@ def merge_findings(
     delivered: list[Finding],
     carried: set[str],
     delivered_body: ReportBody | None = None,
+    sources: list[Source] | None = None,
 ) -> list[Finding]:
     """One finding per rule for the edited report, before the engine's own checks: the audit of
     the analyst's sentences (`audited`, None when there was none) and the delivered report's
@@ -900,11 +904,13 @@ def merge_findings(
     rule reads not applicable. Nor does one only a pack's engine check made (CRL-217): the engine
     checks the edited report again and fails the rule if the problem is still there. On a rule the
     engine fails itself (`ENGINE_RULES`) that is a failure whose evidence is exactly the check's
-    problems on the delivered report (`delivered_body`); one naming the engine's own stands. Nor
-    does the engine's source overlap failure (CRL-277), whose severity under `overlap_check:
-    warn` is minor, not the rule's: the engine checks the edited report again against the
-    delivered run's overlap, at the severity the profile gives it."""
-    pack_checks = engine_check_problems(pack, delivered_body) if delivered_body is not None else {}
+    problems on the delivered report (`delivered_body`) and its `sources`; one naming the
+    engine's own stands. Nor does the engine's source overlap failure (CRL-277), whose severity
+    under `overlap_check: warn` is minor, not the rule's: the engine checks the edited report
+    again against the delivered run's overlap, at the severity the profile gives it."""
+    pack_checks = (
+        engine_check_problems(pack, delivered_body, sources) if delivered_body is not None else {}
+    )
     fresh = {f.rule_id: f for f in audited or []}
     old = {f.rule_id: f for f in delivered}
     out: list[Finding] = []

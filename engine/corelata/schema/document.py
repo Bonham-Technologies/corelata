@@ -35,7 +35,8 @@ class Block(BaseModel):
 
 
 class NoticeCode(StrEnum):
-    """What an upload's file held that was not read (CRL-182)."""
+    """What an upload's file held that was not read (CRL-182), or was read in a way worth telling:
+    a PDF's tables (CRL-279)."""
 
     FORMULA_WITHOUT_VALUE = "formula_without_value"  # an XLSX formula cell with no saved value
     ATTACHMENTS_NOT_READ = "attachments_not_read"  # an EML's or MSG's attached files
@@ -47,11 +48,15 @@ class NoticeCode(StrEnum):
     # CRL-208: a DOCX's headers, footers, footnotes, text boxes and body text ingest does not read
     TEXT_PARTS_NOT_READ = "text_parts_not_read"
     COMMENTS_NOT_READ = "comments_not_read"  # CRL-208: a DOCX's or PPTX's comments and replies
+    TABLES_FOUND = "tables_found"  # CRL-279: a PDF's tables, read one unit per row
+    # CRL-279: a PDF's ruled tables read as paragraphs, and pages with ruling lines not searched
+    TABLES_NOT_RECOGNISED = "tables_not_recognised"
 
 
 class SourceNotice(BaseModel):
-    """Something of a file the source was not read from, as the upload's answer reports it
-    (CRL-182): its code, how many there were, and the sentence a reader is shown."""
+    """Something of a file the source was not read from, or a PDF's tables and how they were read
+    (CRL-279), as the upload's answer reports it (CRL-182): its code, how many there were, and
+    the sentence a reader is shown."""
 
     code: NoticeCode
     count: int = Field(ge=1)
@@ -67,6 +72,6 @@ class SourceDocument(BaseModel):
     # (when it was issued, ISO 8601 where the file gives one) and "origin" (its author or
     # publisher). They become the source's provenance.
     meta: dict[str, str] = Field(default_factory=dict)
-    # CRL-182: what the file held that was not read, reported on the upload's answer; never part
-    # of the source a run reads
+    # CRL-182: what the file held that was not read, and a PDF's tables (CRL-279), reported on the
+    # upload's answer; never part of the source a run reads
     notices: list[SourceNotice] = Field(default_factory=list)

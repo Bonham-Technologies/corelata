@@ -453,6 +453,7 @@ async def test_a_scanned_pdf_is_read_by_ocr_off_the_event_loop(make_api, monkeyp
         return tsv(_word(1, 1, 1, 1, 91, "Varna."))
 
     monkeypatch.setattr(ocr, "tesseract_path", lambda: "/usr/bin/tesseract")
+    monkeypatch.setattr("corelata.ingest.units.ocr_engine", lambda: "Tesseract 5.3.0")
     monkeypatch.setattr(ocr, "DPI", 20)
     monkeypatch.setattr(ocr, "read_image", read)
     pdf = make_pdf([Scan(("Varna.",)), ["Page two."]])
@@ -461,7 +462,11 @@ async def test_a_scanned_pdf_is_read_by_ocr_off_the_event_loop(make_api, monkeyp
         response = await _upload(api, project["id"], "scan.pdf", pdf)
         assert response.status_code == 201, response.text
         [source] = response.json()
-        assert source["provenance"] == {"ocr_pages": [1], "ocr_languages": ["eng", "fra"]}
+        assert source["provenance"] == {
+            "ocr_pages": [1],
+            "ocr_languages": ["eng", "fra"],
+            "ocr_engine": "Tesseract 5.3.0",
+        }
         assert on_loop == [False]
     async with make_api() as api:
         project = await _project(api, "No OCR")
@@ -478,6 +483,7 @@ async def test_a_picture_upload_is_read_by_ocr(make_api, monkeypatch):
     from PIL import Image
 
     monkeypatch.setattr(ocr, "tesseract_path", lambda: "/usr/bin/tesseract")
+    monkeypatch.setattr("corelata.ingest.units.ocr_engine", lambda: "Tesseract 5.3.0")
     monkeypatch.setattr(
         ocr, "read_image", lambda image, languages: tsv(_word(1, 1, 1, 1, 88, "Varna."))
     )
@@ -489,7 +495,11 @@ async def test_a_picture_upload_is_read_by_ocr(make_api, monkeypatch):
         assert response.status_code == 201, response.text
         [source] = response.json()
         assert source["format"] == "png"
-        assert source["provenance"] == {"ocr_pictures": ["image"], "ocr_languages": ["eng"]}
+        assert source["provenance"] == {
+            "ocr_pictures": ["image"],
+            "ocr_languages": ["eng"],
+            "ocr_engine": "Tesseract 5.3.0",
+        }
     async with make_api() as api:
         project = await _project(api, "No OCR")
         refused = await _upload(api, project["id"], "photo.png", picture.getvalue())

@@ -4,10 +4,12 @@ import pytest
 
 from corelata.bench import REAL_SCENARIOS_DIR
 from corelata.figures import check_claim, claim_values, figure_checks, figure_problems
-from corelata.ingest.units import UnitIndex
+from corelata.ingest.pdf_tables import TableSearch
+from corelata.ingest.units import UnitIndex, make_source
 from corelata.quotes import quote_found
 from corelata.scenarios import load_scenario, scenario_sources
 from corelata.schema import Claim, ReportBody, Source
+from corelata.testing.pdf import Table, make_pdf
 from corelata.testing.sources import text_source
 
 RAIL = scenario_sources(load_scenario(REAL_SCENARIOS_DIR / "conflicting-rail-figures.yaml"))
@@ -781,3 +783,22 @@ def test_crl289_qc_the_plain_numbers_are_still_checked(claim, evidence, unmatche
 
 def test_crl289_qc_a_time_zone_letter_is_no_unit():
     assert _values("at 1400Z and 0600UTC, then 9 GMT") == ["9"]
+
+
+@pytest.mark.parametrize("ruled", [True, False])
+def test_a_claim_that_cites_a_pdf_tables_row_finds_its_figures(tmp_path, monkeypatch, ruled):
+    """CRL-279: read as paragraphs, the passage that names the port holds none of its figures."""
+    rows = (("Port", "Tonnes", "Ships"), ("Varna", "1,200", "31"), ("Burgas", "900", "24"))
+    path = tmp_path / "ports.pdf"
+    path.write_bytes(make_pdf([["Arrivals by port.", Table(rows, ruled=ruled)]]))
+
+    def unmatched(claim):
+        source = make_source("src1", path)
+        (unit,) = (u for u in source.units if "Varna" in u.text)
+        return _unmatched(_fact("c1", claim, f"src1/{unit.id}"), sources=[source])
+
+    claim = "Varna handled 1,200 tonnes from 31 ships."
+    assert unmatched(claim) == {}
+    assert unmatched(claim.replace("1,200", "900")) == {"c1": ["900"]}  # another row's figure
+    monkeypatch.setattr(TableSearch, "tables", lambda *args: [])  # as read before CRL-279
+    assert unmatched(claim) == {"c1": ["1,200", "31"]}

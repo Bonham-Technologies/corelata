@@ -5,9 +5,16 @@ import re
 
 from bonham_keel.text import clean_text
 
-__all__ = ["clean_text", "key_terms"]
+__all__ = ["clean_text", "key_terms", "short_line"]
 
 _WORD = re.compile(r"[A-Za-z][A-Za-z\-']{3,}")
+
+
+def short_line(text: str, limit: int = 100) -> str:
+    """`text` cleaned (`clean_text`) onto one line, cut to `limit` characters: a name or version
+    from a file anyone can write."""
+    line = " ".join(clean_text(text).split())
+    return line if len(line) <= limit else line[: limit - 1].rstrip() + "…"
 
 
 def key_terms(statement: str) -> list[str]:

@@ -4,6 +4,7 @@ import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
 import { formatDateTime, formatDuration, formatInt } from "../../lib/format";
 import { STEP_LABEL } from "../../lib/words";
+import { CounterCases } from "./CounterCases";
 import { LikelihoodProbeTable } from "./LikelihoodProbe";
 import { RankedPassages } from "./RankedPassages";
 
@@ -84,6 +85,7 @@ export function ProcessTab({ runId }: { runId: string }) {
       <PriorReports reports={summary.prior_reports} />
       <RankedPassages ranking={summary.ranking} sources={summary.sources} />
       <LikelihoodProbeTable probe={summary.likelihood_probe} />
+      <CounterCases challenge={summary.challenge} sources={summary.sources} />
       <h3>Drafts</h3>
       <ol aria-label="Drafts">
         {drafts.map((d, i) => (

@@ -127,6 +127,23 @@ def test_version_and_installed_languages(tmp_path, monkeypatch):
     assert ocr.installed_languages() == ["eng", "fra", "osd"]
 
 
+def test_the_engine_is_named_with_its_version_asked_once(tmp_path, monkeypatch):
+    """CRL-278: an ingest never fails on the version: Tesseract is named without it, and asked
+    again next time."""
+    ocr._version.cache_clear()
+    monkeypatch.setattr(ocr, "tesseract_path", lambda: str(tmp_path / "gone"))
+    assert ocr.ocr_engine() == "Tesseract"  # OSError
+    monkeypatch.setattr(ocr, "tesseract_path", lambda: None)
+    assert ocr.ocr_engine() == "Tesseract"  # not installed
+    _fake_tesseract(tmp_path, monkeypatch, "exit 0")
+    assert ocr.ocr_engine() == "Tesseract"  # it says nothing
+    _fake_tesseract(tmp_path, monkeypatch, 'echo "tesseract 5.3.0"')
+    assert ocr.ocr_engine() == "Tesseract 5.3.0"
+    _fake_tesseract(tmp_path, monkeypatch, "exit 1")
+    assert ocr.ocr_engine() == "Tesseract 5.3.0"
+    ocr._version.cache_clear()
+
+
 def test_tesseract_path_is_looked_up_on_the_path(monkeypatch):
     monkeypatch.setattr(ocr.shutil, "which", lambda name: f"/opt/bin/{name}")
     assert ocr.tesseract_path() == "/opt/bin/tesseract"

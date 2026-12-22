@@ -12,8 +12,10 @@ vendored ones, subset by HarfBuzz: Noto Serif and Noto Sans (Latin, Greek and Cy
 subsets of Noto Sans Symbols 2 and Noto Sans Math for arrows, math signs, check marks and
 geometric shapes (CRL-209, `scripts/build_symbol_fonts.py`). Pango silently falls back to the
 host's fonts for a character the vendored ones lack, so such a report is refused (`RenderError`)
-instead. U+F0B7, the bullet Word's Symbol font leaves in pasted lists, is drawn as U+2022: only
-in the page and title handed to WeasyPrint, so every other export keeps the source's character.
+instead; the counter-cases annex (CRL-280), which is no part of the report, never is: it shows
+such a character as a box and says so. U+F0B7, the bullet Word's Symbol font leaves in pasted
+lists, is drawn as U+2022: only in the page and title handed to WeasyPrint, so every other export
+keeps the source's character.
 
 WeasyPrint is imported on the first render, not with this module: a host without Pango loses the
 PDF (a `RenderError`) and nothing else. Renders run one at a time (`_LOCK`); the callers run them
@@ -23,6 +25,7 @@ import importlib
 import threading
 import unicodedata
 import warnings
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 
@@ -31,7 +34,9 @@ from lxml import html as lxml_html
 
 from corelata.render.docx import RenderError
 from corelata.render.html import render_html
+from corelata.render.outline import Item
 from corelata.schema import Finding, Report, Source
+from corelata.schema.challenge import Challenge
 from corelata.standards.schema import ResolvedPack
 
 _HERE = Path(__file__).parent
@@ -48,6 +53,11 @@ FONT_FILES = (
 _PDF_ONLY = str.maketrans({"\uf0b7": "\u2022"})
 PRINT_CSS_PATH = _HERE / "templates" / "report-print.css"
 PDF_VARIANT = "pdf/a-2a"  # with pdfuaid:part 1 added to its XMP (render._weasy.Metadata)
+BOX = "\u25a1"  # stands for a character the fonts lack, in the counter-cases annex only
+BOX_NOTE = (
+    f"{BOX} stands for a character this PDF's fonts lack; the Word, HTML and Markdown exports "
+    "show it."
+)
 _LOCK = threading.Lock()
 _SHOWN = 10  # missing characters named in the error
 
@@ -80,6 +90,18 @@ def _describe(chars: list[str]) -> str:
     return shown + more
 
 
+def _annex_items(items: tuple[Item, ...]) -> tuple[Item, ...]:
+    """The counter-cases annex as the fonts can draw it (CRL-280): an advisory annex, which may
+    quote passages the report does not, never costs the report its PDF."""
+    shown = "".join(i.lead + i.text for i in items).translate(_PDF_ONLY)
+    missing = missing_glyphs(shown)
+    if not missing:
+        return items
+    boxed = str.maketrans(dict.fromkeys(missing, BOX))
+    drawn = [replace(i, lead=i.lead.translate(boxed), text=i.text.translate(boxed)) for i in items]
+    return (*drawn, Item(BOX_NOTE))
+
+
 def _weasy():  # noqa: ANN202 - the module, imported here so a host without Pango keeps the rest
     try:
         with warnings.catch_warnings():
@@ -106,6 +128,7 @@ def render_pdf(
     with_claim_ids: bool = False,
     open_findings: list[Finding] | None = None,
     production: list[str] | None = None,
+    challenge: Challenge | None = None,
 ) -> bytes:
     fmt = pack.format
     page = render_html(
@@ -115,8 +138,10 @@ def render_pdf(
         with_claim_ids=with_claim_ids,
         open_findings=open_findings,
         production=production,
+        challenge=challenge,
         lang=fmt.language,
         for_pdf=True,
+        annex_items=_annex_items,
     ).translate(_PDF_ONLY)
     missing = missing_glyphs(lxml_html.document_fromstring(page).body.text_content())
     if missing:

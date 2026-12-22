@@ -586,6 +586,31 @@ async def test_with_a_streamed_backend_a_cancel_cuts_the_likelihood_probe(
     assert probe_of(rec.stages) is None
 
 
+async def test_with_a_streamed_backend_a_cancel_cuts_the_challenger(run, fake_backend, monkeypatch):
+    """CRL-280: cut like any other stage, and its cut row is not read as the run's challenge."""
+    from corelata import pipeline
+    from corelata.schema import RunState
+    from corelata.schema.challenge import CHALLENGE_STAGE, challenge_of
+
+    monkeypatch.setattr(pipeline, "CANCEL_POLL_S", 0.01)
+    observer = _Observer()
+    seen = _hangs_on(fake_backend, observer, "challenger")
+    cfg = build_config(
+        backends={"fake": {**BASE_CONFIG["backends"]["fake"], "stream": True}},
+        roles={**BASE_CONFIG["roles"], "challenger": {"model": "model-a"}},
+    )
+    rec = await asyncio.wait_for(run(cfg=cfg, observer=observer), 5)
+    assert rec.state is RunState.CANCELLED and rec.report is None
+    assert seen["calls"] == seen["cut"] == 1  # the draft has one key judgment
+    last = rec.stages[-1]
+    assert (last.stage, last.ok, last.error) == (
+        CHALLENGE_STAGE,
+        False,
+        pipeline.CANCELLED_IN_STAGE,
+    )
+    assert last.iteration == rec.iterations and challenge_of(rec.stages) is None
+
+
 async def test_with_a_streamed_backend_a_cancel_cuts_the_oversize_redigest(
     run, fake_backend, monkeypatch
 ):
