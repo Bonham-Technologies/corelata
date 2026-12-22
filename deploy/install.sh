@@ -265,7 +265,7 @@ for packs in config/packs config/packs.example; do
 done
 # Name the rest: closed files the containers may not reach, and keys that are open (install.sh
 # opened everything in config/ up to 0.1.9).
-closed=$(find config -mindepth 1 -maxdepth 1 ! -type l ! -perm -004 | sort)
+closed=$(find config -mindepth 1 ! -type l \( ! -perm -004 -o -type d ! -perm -005 \) -print -prune 2>/dev/null | sort) || true
 if [ -n "$closed" ]; then
   echo "Not readable by every user of this host, and left so:"
   printf '%s\n' "$closed" | sed 's/^/  /'
@@ -274,11 +274,11 @@ fi
 open_keys=""
 while IFS= read -r f; do
   if grep -q -e '-----BEGIN .*PRIVATE KEY-----' "$f" 2>/dev/null; then open_keys="$open_keys  $f"$'\n'; fi
-done < <(find config \( -path config/packs -o -path config/packs.example \) -prune -o -type f -perm -004 -print 2>/dev/null | sort)
+done < <(find config -type f -perm -004 2>/dev/null | sort)
 if [ -n "$open_keys" ]; then
-  echo "warning: every user of this host can read these private keys:" >&2
+  echo "warning: the mode of these private keys lets every user of this host read them:" >&2
   printf '%s' "$open_keys" >&2
-  echo "Give each to the containers' user alone (operator guide, \"TLS: your own CA and client certificates\"), and consider replacing it: an earlier install.sh opened it." >&2
+  echo "Give each to the containers' user alone (operator guide, \"TLS: your own CA and client certificates\"), and consider replacing it. An earlier install.sh may have opened it, and this one opens everything in config/packs/: keep no key there." >&2
 fi
 if [ ! -f .env ]; then
   password=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')

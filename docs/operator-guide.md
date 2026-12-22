@@ -1377,7 +1377,8 @@ changes the owner or the mode of these files, at any run: it opens only the YAML
 `config/` and the packs. It prints the names of the files other users cannot read, which is
 expected for the key, and warns when it finds a private key that they can. When Docker itself
 runs rootless or with `userns-remap`, uid 10001 is another uid on the host: give the key to that
-one. To replace a key, remove the old file first (`sudo rm`, or `podman unshare rm`).
+one. Keep no key in `config/packs/`, which `install.sh` opens whole. To replace a key, remove
+the old file first (`sudo rm`, or `podman unshare rm`).
 
 - Docker Compose: `compose.yaml` mounts `./config:/etc/corelata:ro`. Apply the change with the
   command in "Applying changes".
@@ -2658,7 +2659,7 @@ with the state before the upgrade and starts the old version.
 | `doctor`'s `model <key> context window` line fails: "did not see the start marker …" | The server's real window is smaller than that model's `context_window`, and it cuts a longer prompt without an error, so runs would read only part of the sources. Raise the server's window to the configured one (Ollama `OLLAMA_CONTEXT_LENGTH` or a Modelfile's `PARAMETER num_ctx`, llama.cpp `-c`, vLLM `--max-model-len`) or lower `context_window` to the server's (section 5, "Model servers", context windows), then run doctor again. "overflowed the server's context" is the same mismatch on a server that refuses instead. A warning "the reply lacks … though the server counted … about all of it" is a model that did not copy the markers back, or a server that counts the prompt before it cuts it: check both. "server reports M" under a larger configured window: lower `context_window` to M or raise the server's. "window not checked" is a warning: follow its fix and run doctor again. |
 | `run ./install.sh first` | `.env` is missing, so there is no database password. Run `./install.sh`, or on an upgrade copy the old `.env`. |
 | Port 8080 is taken | Set `CORELATA_HTTP_PORT=8081` (or another) in `.env` and recreate `api` (on Podman: `./install.sh --units-only`, then restart `corelata-api`). `CORELATA_HTTP_BIND=127.0.0.1` in the same file publishes the port on the loopback address only (behind a reverse proxy or an SSH tunnel). |
-| Permission errors on `config/` | The containers run as uid 10001. Run `./install.sh` again: it makes the YAML files in `config/` and the packs readable, and names what it left closed. Open a file that is not secret with `chmod a+r`. Never open a TLS client key: give it to uid 10001 (section 5, "TLS: your own CA and client certificates"). |
+| Permission errors on `config/` | The containers run as uid 10001. Run `./install.sh` again: it makes the YAML files in `config/` and the packs readable, and names what it left closed. Open a file that is not secret with `chmod a+r`, and a prompts directory or a second packs directory with `chmod -R a+rX <directory>`. Never open a TLS client key: give it to uid 10001 (section 5, "TLS: your own CA and client certificates"). |
 | `install.sh` says the bundle is damaged | A file differs from `SHA256SUMS`. Copy the bundle again and check it with `sha256sum -c corelata-<version>-linux-amd64.tar.sha256`. |
 | `password authentication failed` in `docker compose logs migrate` | After an upgrade, `.env` was not copied, so `install.sh` wrote a new random password while the existing `corelata_pgdata` volume still holds the old one. Copy the old directory's `.env` into the new one, then run the command from "Applying changes". Do not use `down -v`: it deletes the data. |
 | A run stays `created` | The worker is down: `docker compose ps worker`, then `docker compose logs worker`. |

@@ -184,17 +184,35 @@ install "$b" || fail "no TLS key: $(cat "$work/out")"
 if grep -q "Not readable by every user" "$work/out"; then fail "no TLS key: something is listed as left alone: $(cat "$work/out")"; fi
 if grep -q "private keys" "$work/out"; then fail "no TLS key: a warning about open keys: $(cat "$work/out")"; fi
 # a key an earlier install.sh opened: named, not changed
-mkdir -p "$b/config/tls"
-for f in old.key tls/old.key; do
+mkdir -p "$b/config/tls" "$b/config/packs/site"
+for f in old.key tls/old.key packs/site/old.key; do
   printf -- '-----BEGIN %s KEY-----\nnot a real key\n' PRIVATE >"$b/config/$f"
   chmod 644 "$b/config/$f"
 done
 install "$b" || fail "an open key: $(cat "$work/out")"
-grep -q "^warning: every user of this host can read these private keys:" "$work/out" || fail "an open key: no warning: $(cat "$work/out")"
-for f in old.key tls/old.key; do
+grep -q "^warning: the mode of these private keys lets every user of this host read them:" "$work/out" || fail "an open key: no warning: $(cat "$work/out")"
+for f in old.key tls/old.key packs/site/old.key; do
   grep -qx "  config/$f" "$work/out" || fail "an open key: config/$f is not named: $(cat "$work/out")"
   [ "$(mode_of "$b/config/$f")" = 644 ] || fail "an open key: install.sh changed the mode of config/$f"
 done
+# a closed directory inside an open one is named too: the containers may need it
+b=$(new_bundle)
+mkdir -p "$b/config/prompts/writer" && chmod 755 "$b/config/prompts" && chmod 750 "$b/config/prompts/writer"
+install "$b" || fail "a closed prompts directory: $(cat "$work/out")"
+grep -qx "  config/prompts/writer" "$work/out" || fail "a closed prompts directory is not named: $(cat "$work/out")"
+[ "$(mode_of "$b/config/prompts/writer")" = 750 ] || fail "install.sh changed a prompts directory"
+# a config install.sh cannot open stops it, naming the file; one that is already open does not
+b=$(new_bundle)
+printf 'x: 1\n' >"$b/config/corelata.yaml"
+mkdir -p "$work/nochmod"
+# shellcheck disable=SC2016  # $2 is the fake chmod's own argument
+printf '#!/bin/sh\necho "chmod: $2: Operation not permitted" >&2\nexit 1\n' >"$work/nochmod/chmod"
+chmod 755 "$work/nochmod/chmod"
+chmod 600 "$b/config/corelata.yaml"
+if PATH="$work/nochmod:$PATH" install "$b"; then fail "a config it cannot open was accepted"; fi
+grep -q "chmod: config/corelata.yaml: Operation not permitted" "$work/out" || fail "the closed config is not named: $(cat "$work/out")"
+grep -q "^error: cannot make the files above readable for the containers" "$work/out" || fail "a config it cannot open: $(cat "$work/out")"
+[ ! -f "$b/.env" ] || fail "a config it cannot open: .env was created"
 echo "ok - install.sh never opens a TLS client key"
 
 b=$(new_bundle)
