@@ -55,9 +55,9 @@ assert unit.meta["ocr"] and "Varna" in unit.text, unit
 ' || die "the image cannot read a scanned PDF page (ingest.ocr)"
 # CRL-186: openpyxl and python-pptx are in the image, and an XLSX and a PPTX are read with no
 # network, their hidden sheet and hidden slide marked hidden; CRL-258: and an Outlook message
-# (olefile), its hidden text marked too.
+# (olefile), its hidden text marked too; CRL-279: and a PDF's tables, row by row (pdfplumber).
 docker run --rm -i --network none --entrypoint "" "$image" python - <"$here/office_smoke.py" \
-  || die "the image cannot read an XLSX, PPTX or MSG file (openpyxl, python-pptx, olefile)"
+  || die "the image cannot read an XLSX, PPTX or MSG file or a PDF's tables (openpyxl, python-pptx, olefile, pdfplumber)"
 # CRL-172: the PDF export renders with no network, from the packaged fonts alone.
 run python -c '
 import io

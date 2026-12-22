@@ -108,8 +108,9 @@ class SourceView(BaseModel):
     notices: list[SourceNotice] | None = Field(
         description=(
             "What of the file was not read, each with its count and a sentence to show (CRL-182): "
-            "formula cells without a saved value, attachments and other parts of a message. "
-            "Empty when everything was read; null for a source uploaded before CRL-182, which has "
+            "formula cells without a saved value, attachments and other parts of a message; and "
+            "how many of a PDF's tables were read, and not recognised (CRL-279). Empty when "
+            "there is nothing to tell; null for a source uploaded before CRL-182, which has "
             "no record of it."
         )
     )
