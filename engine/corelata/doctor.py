@@ -61,6 +61,7 @@ from corelata.schema import (
 )
 from corelata.stages.audit import auditor_payload
 from corelata.stages.audit_schema import audit_output_type, to_audit_output
+from corelata.stages.challenge import challenger_payload, counter_case_type
 from corelata.stages.context import estimate_tokens
 from corelata.stages.rank import score_batch
 from corelata.stages.verify import verifier_payload
@@ -214,6 +215,14 @@ def verify_probe_payload(quoting: bool) -> dict[str, Any]:
     return verifier_payload(claim, cited)
 
 
+# CRL-280: the challenger probe sends the challenger's real schema (`CounterCase`) with the auditor
+# probe's key judgment, its claims and the units they cite, in the shape a run sends.
+CHALLENGE_PROBE_SYSTEM = (
+    "You argue against INPUT_JSON.judgment from the passages in INPUT_JSON.units alone.\n"
+    "Return the counter-case and the words of the passages it quotes as one JSON object."
+)
+
+
 # CRL-171: the ranker probe, one small embeddings or rerank call as a run sends it
 # (`stages.rank.score_batch`): the probe statement against its unit and an unrelated one.
 RANKER_PROBE_DOCUMENTS = [
@@ -354,6 +363,9 @@ async def run_doctor(
     checks.append(await asyncio.to_thread(_guard, "pack", lambda: _pack(cfg)))
     checks.append(await asyncio.to_thread(_guard, "pack names", lambda: _pack_names(cfg)))
     checks.append(_guard("roles", lambda: _auditor_independence(cfg)))
+    if cfg.roles.challenger is not None:
+        challenger = cfg.roles.challenger.model
+        checks.append(_guard("challenger role", lambda: _challenger_independence(cfg, challenger)))
     checks += await _backends(cfg, probe, backends_factory)
     checks.append(await _aguard("database", lambda: _database(cfg)))
     # off the event loop: the API runs doctor for Settings, and S3 is a network call
@@ -477,21 +489,28 @@ def _ocr(cfg: CorelataConfig) -> DoctorCheck:
     return _check("ocr", CheckStatus.PASS, f"ingest.ocr is auto ({', '.join(wanted)}); {found}")
 
 
-def _auditor_independence(cfg: CorelataConfig) -> DoctorCheck:
-    """CRL-141: warn, never fail, when the auditor is the writer's model. A model judging its own
-    drafts tends to favour them; the same served model under two config keys counts as the same."""
-    writer, auditor = cfg.roles.writer.model, cfg.roles.auditor.model
+def _same_model(cfg: CorelataConfig, one: str, other: str) -> str | None:
+    """How two config keys are the same served model, or None when they are not: the same key, or
+    two keys that name one model on one backend."""
 
     def served(key: str) -> tuple[str, str]:
         model = cfg.models[key]
         return model.backend, model.name or key
 
-    if writer == auditor:
-        same = writer
-    elif served(writer) == served(auditor):
-        backend, model_id = served(writer)
-        same = f"{writer} and {auditor} both serve {model_id} on {backend}"
-    else:
+    if one == other:
+        return one
+    if served(one) == served(other):
+        backend, model_id = served(one)
+        return f"{one} and {other} both serve {model_id} on {backend}"
+    return None
+
+
+def _auditor_independence(cfg: CorelataConfig) -> DoctorCheck:
+    """CRL-141: warn, never fail, when the auditor is the writer's model. A model judging its own
+    drafts tends to favour them; the same served model under two config keys counts as the same."""
+    writer, auditor = cfg.roles.writer.model, cfg.roles.auditor.model
+    same = _same_model(cfg, writer, auditor)
+    if same is None:
         return _check(
             "roles",
             CheckStatus.PASS,
@@ -504,6 +523,26 @@ def _auditor_independence(cfg: CorelataConfig) -> DoctorCheck:
         "own drafts when it audits them",
         "if you have a second model, preferably from a different model family, set "
         "roles.auditor.model to it; runs work as they are",
+    )
+
+
+def _challenger_independence(cfg: CorelataConfig, challenger: str) -> DoctorCheck:
+    """CRL-280: likewise when the challenger is the writer's model."""
+    writer = cfg.roles.writer.model
+    same = _same_model(cfg, writer, challenger)
+    if same is None:
+        return _check(
+            "challenger role",
+            CheckStatus.PASS,
+            f"the challenger ({challenger}) is a different model from the writer ({writer})",
+        )
+    return _check(
+        "challenger role",
+        CheckStatus.WARN,
+        f"the writer and the challenger are the same model ({same}): a model tends to favour its "
+        "own drafts when it argues against them",
+        "if you have a second model, preferably from a different model family, set "
+        "roles.challenger.model to it; runs work as they are",
     )
 
 
@@ -629,6 +668,16 @@ async def _backend(
             checks.append(
                 await _aguard(
                     verify, lambda v=verify, k=key, m=model: _verifier_schema(cfg, v, k, m, backend)
+                )
+            )
+        # CRL-280: the challenger's schema, when the role is set, on its own line likewise
+        challenger = cfg.roles.challenger
+        if challenger is not None and key == challenger.model and pinged:
+            challenge = f"model {key} challenger schema"
+            checks.append(
+                await _aguard(
+                    challenge,
+                    lambda c=challenge, k=key, m=model: _challenger_schema(c, k, m, backend),
                 )
             )
         # CRL-211: the model's context window, last of its lines
@@ -960,6 +1009,28 @@ async def _verifier_schema(
         ClaimSupport.model_validate_json,
         works="ClaimSupport",
         needs="a ClaimSupport needs about 80 tokens plus any reasoning the model emits first",
+    )
+    return check
+
+
+async def _challenger_schema(
+    label: str, key: str, model: ModelConfig, backend: Backend
+) -> DoctorCheck:
+    """CRL-280: the challenger's schema, `CounterCase`, sent as a run sends it; passes only on a
+    reply that parses as one."""
+    output_type = counter_case_type([u["ref"] for u in AUDIT_PROBE_UNITS])
+    [judgment] = AUDIT_PROBE_DRAFT.key_judgments
+    check, _ = await _probe(
+        label,
+        key,
+        model,
+        backend,
+        output_type,
+        CHALLENGE_PROBE_SYSTEM,
+        challenger_payload(judgment, AUDIT_PROBE_DRAFT.claims, AUDIT_PROBE_UNITS),
+        output_type.model_validate_json,
+        works="CounterCase",
+        needs="a CounterCase needs about 400 tokens plus any reasoning the model emits first",
     )
     return check
 

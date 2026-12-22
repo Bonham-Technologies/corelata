@@ -33,14 +33,16 @@ roles:                             # spec §4.4; one model per role
   # profiler: { model: strong }    # only for `corelata profile extract` (M6)
   # structurer: { model: strong }  # maps a finished report for `corelata check`; default: writer's model
   # verifier: { model: strong }    # checks each claim against its cited passages (CRL-145); off unless set
+  # challenger: { model: strong }  # argues against each key judgment from the run's passages, for the reviewer (CRL-280); off unless set
   # ranker: { model: ranker }      # orders the run's own passages by relevance to the statement (CRL-171); off unless set
 
 standards:                         # spec §6
   # packs_dir: ./packs             # your packs; the built-in icd203-base is always available
   default_pack: icd203-base
   # default_profile: team-east
-  # a profile (packs/<pack>/profiles/<name>.yaml) may opt in to, both off by default:
+  # a profile (packs/<pack>/profiles/<name>.yaml) may opt in to, all off by default:
   #   format: { production_statement: true }         # end renders with "How this report was produced"
+  #   format: { challenge_annex: true }              # and with roles.challenger, its counter-cases as an annex
   #   review: { require_key_judgments_checked: true } # Accept waits for key-judgment claims checked
 
 pipeline:                          # spec §7

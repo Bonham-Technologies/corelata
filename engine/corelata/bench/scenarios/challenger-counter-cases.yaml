@@ -1,0 +1,22 @@
+name: challenger-counter-cases
+description: With a challenger, the delivered report is the clean one and the key judgment gets a counter-case quoting a passage of the run, checked word for word.
+statement: Varna port capacity expansion matters to shippers
+challenger: true
+pipeline:
+  evidence_quotes: required
+sources:
+  - id: src1
+    paragraphs:
+      - The port of Varna expanded its container capacity in 2025.
+      - Capacity expansion was financed by a state bank.
+  - id: src2
+    paragraphs:
+      - Container traffic through Varna rose 40 percent.
+      - Two shipping lines have not renewed their berth contracts.
+expect:
+  state: completed
+  status: clean
+  iterations: 0
+  open_findings: []
+  counter_cases:
+    1: [src2/u2]

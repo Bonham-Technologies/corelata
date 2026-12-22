@@ -67,11 +67,12 @@ def config(work: Path, llm_port: int, web_dir: Path | None, progress_poll_s: flo
             },
         },
         # with the optional verifier (CRL-145), so the Claims tab shows its verdicts and filter,
-        # and the optional ranker (CRL-171), so the Process tab shows the passages it chose
+        # and the optional ranker (CRL-171) and challenger (CRL-280), so the Process tab shows the
+        # passages the one chose and the other's counter-cases
         "roles": {
             **{
                 role: {"model": "m1"}
-                for role in ("gate", "writer", "conveyor", "auditor", "verifier")
+                for role in ("gate", "writer", "conveyor", "auditor", "verifier", "challenger")
             },
             "ranker": {"model": "r1"},
         },

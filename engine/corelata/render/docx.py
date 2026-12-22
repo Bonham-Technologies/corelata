@@ -17,6 +17,7 @@ from lxml import etree
 
 from corelata.render.outline import Bullets, Heading, Marking, Para, Title, build_outline
 from corelata.schema import Finding, Report, Source
+from corelata.schema.challenge import Challenge
 from corelata.standards.loader import DOCX_OPEN_ERRORS
 from corelata.standards.schema import ProfileFormat, ResolvedPack
 
@@ -183,13 +184,19 @@ def render_docx(
     with_claim_ids: bool = False,
     open_findings: list[Finding] | None = None,
     production: list[str] | None = None,
+    challenge: Challenge | None = None,
     reference: Path | None = None,
 ) -> bytes:
     doc = _open(reference)
     _properties(doc, report.title, pack.format)
     marked = False
     for block in build_outline(
-        report, pack, sources, open_findings=open_findings, production=production
+        report,
+        pack,
+        sources,
+        open_findings=open_findings,
+        production=production,
+        challenge=challenge,
     ):
         match block:
             case Marking(text):

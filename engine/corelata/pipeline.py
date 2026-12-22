@@ -41,6 +41,7 @@ from corelata.schema import (
     StageResult,
     Substance,
 )
+from corelata.schema.challenge import CHALLENGE_STAGE, CHALLENGER_ROLE
 from corelata.schema.coverage import COVERAGE, SourceCoverage
 from corelata.schema.overlap import OVERLAP_STAGE
 from corelata.schema.probe import PROBE_STAGE
@@ -54,6 +55,7 @@ from corelata.stages.audit import (
     open_findings,
     run_auditor,
 )
+from corelata.stages.challenge import run_challenger
 from corelata.stages.context import ReturnedReport, StageContext, StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.digest import run_digests, writer_overflow
@@ -231,7 +233,10 @@ class _Run:
             pack_snapshot=pack.model_dump(mode="json"),
             config_hash=config_hash(cfg),
             prompt_versions=prompts.versions(
-                run_prompt_ids(verifier=cfg.roles.verifier is not None)
+                run_prompt_ids(
+                    verifier=cfg.roles.verifier is not None,
+                    challenger=cfg.roles.challenger is not None,
+                )
                 + probe_prompt_ids(cfg.pipeline.likelihood_probe.samples)
                 if self.checked is None
                 else check_prompt_ids()
@@ -558,6 +563,7 @@ class _Run:
                 prior = draft
             rec.iterations = iteration
             await self._probe(draft, iteration)
+            await self._challenge(draft, iteration)
             await self._deliver(draft, findings, degradations, iteration)
         except RunCancelled:
             rec.state = RunState.CANCELLED
@@ -646,13 +652,14 @@ class _Run:
         stage: str,
         started: datetime,
         *,
+        iteration: int = 0,
         output: dict[str, Any] | None = None,
         error: str | None = None,
     ) -> None:
-        """Record a stage that is no run state (`overlap`), at iteration 0."""
+        """Record a stage that is no run state (`overlap`, `challenge`)."""
         result = StageResult(
             stage=stage,
-            iteration=0,
+            iteration=iteration,
             ok=error is None,
             output=output,
             error=error,
@@ -695,13 +702,14 @@ class _Run:
         """`rendering`: the delivered report with the engine's metadata, then `completed`. A
         source overlap check the profile set to `fail` on a pack without its rule (CRL-277), then
         a pattern check that read only part of a sentence of the delivered draft (CRL-256), then a
-        model whose server cut its prompts (CRL-239), gets a line after the stages' own."""
+        model whose server cut its prompts (CRL-239), gets a line after the stages' own; the
+        challenger's prompts get none, since nothing it does changes the report (CRL-280)."""
         rec = self.record
         degradations = [
             *degradations,
             *map(_short, self.ctx.overlap_unenforced(draft)),
             *map(_short, pattern_cut_lines(self.ctx.pack, draft)),
-            *map(_short, prompt_cut_lines(self.log.sizes)),
+            *map(_short, prompt_cut_lines(s for s in self.log.sizes if s.role != CHALLENGER_ROLE)),
         ]
         marking = None
         if self.checked is None:
@@ -794,6 +802,26 @@ class _Run:
         )
         self.record.stages.append(result)
         await self.observer.stage_recorded(self.record, result)
+
+    async def _challenge(self, draft: ReportBody, iteration: int) -> None:
+        """CRL-280: with `roles.challenger` set, a counter-case to each key judgment of the
+        delivered draft, recorded as the `challenge` stage's output; unset, nothing runs and
+        nothing is recorded. Advisory, as the likelihood probe is."""
+        if self.ctx.cfg.roles.challenger is None:
+            return
+        if await self.observer.cancel_requested():
+            raise RunCancelled
+        started = self.now()
+        try:
+            found = await self._watched(lambda: run_challenger(self.ctx, draft))
+        except RunCancelled:  # CRL-148: cut like any other stage; `challenge_of` skips the row
+            await self._record_bare(
+                CHALLENGE_STAGE, started, iteration=iteration, error=CANCELLED_IN_STAGE
+            )
+            raise
+        await self._record_bare(
+            CHALLENGE_STAGE, started, iteration=iteration, output=found.model_dump(mode="json")
+        )
 
     async def _execute_check(self, report: Source) -> RunRecord:
         """A check run (CRL-94): ingest → structuring → auditing → rendering, with no gate,

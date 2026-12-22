@@ -26,6 +26,7 @@ from corelata.schema import (
     SourceKind,
     SourceSummaryStatement,
 )
+from corelata.schema.challenge import Challenge
 from corelata.schema.source import split_ref
 from corelata.standards.schema import CitationStyle, ResolvedPack
 
@@ -49,8 +50,9 @@ CHANGE_LEADS = {
 QUOTES_TITLE = "Cited passages"  # CRL-93: the words each claim quotes, when any claim quotes
 APPENDIX_TITLE = "Audit findings open at delivery"
 DEGRADATION_TITLE = "Stages incomplete at delivery"  # R-M11-2: stages it was delivered without
-# CRL-139: `format.production_statement`, the last section (`render.production`)
+# CRL-139: `format.production_statement`, the last section of the report (`render.production`)
 PRODUCTION_TITLE = "How this report was produced"
+CHALLENGE_TITLE = "Counter-cases to the key judgments"  # CRL-280: `format.challenge_annex`
 
 
 @dataclass(frozen=True)
@@ -97,7 +99,7 @@ class Bullets:
     kind: ClassVar[str] = "bullets"
     items: tuple[Item, ...]
     # key_judgments | changes | sources | alternatives | assumptions | indicators | gaps | quotes
-    # | degradations | findings | production
+    # | degradations | findings | production | challenge
     role: str = "list"
     numbered: bool = False  # items are numbered from 1: the sources section (CRL-96)
 
@@ -218,7 +220,8 @@ def summary_blocks(
 
 
 def passage_lead(claim_id: str, ref: str, by_id: dict[str, Source]) -> str:
-    """ "c3 · port-notice.txt, para 2": where a quoted passage is, in the reader's terms."""
+    """ "c3 · port-notice.txt, para 2": where a quoted passage is, in the reader's terms, after
+    the claim (or the key judgment) it is quoted for."""
     try:
         source_id, unit_id = split_ref(ref)
     except ValueError:
@@ -286,6 +289,27 @@ def finding_line(f: Finding) -> str:
     return f"{f.rule_id} ({f.severity}): {f.evidence}{rec}"
 
 
+def challenge_items(challenge: Challenge, by_id: dict[str, Source]) -> tuple[Item, ...]:
+    """The annex's list (CRL-280): what it is, then each key judgment's counter-case and the
+    passages it quotes. All of it is list items, which a check of an edited report does not read
+    (`stages.edits.GENERATED`)."""
+    items = [
+        Item(
+            f"A model ({challenge.model}) wrote these arguments against the key judgments from the "
+            "run's own passages. They are a model's argument and not part of the assessment."
+        )
+    ]
+    for j in challenge.judgments:
+        # named for what it is: a line read or copied alone must not pass for the judgment
+        lead = f"Counter-case to key judgment {j.key_judgment}"
+        text = j.counter_case or "The model found none in the passages it read."
+        if j.error is not None:
+            text = "None: the model's call failed."
+        items.append(Item(text, f"{lead}."))
+        items += [Item(f"\u201c{q.text}\u201d", passage_lead(lead, q.ref, by_id)) for q in j.quotes]
+    return tuple(items)
+
+
 def build_outline(
     report: Report,
     pack: ResolvedPack,
@@ -293,11 +317,12 @@ def build_outline(
     *,
     open_findings: list[Finding] | None = None,
     production: list[str] | None = None,
+    challenge: Challenge | None = None,
 ) -> list[Block]:
     """Blocks in reading order. `handling_marking` in the template is honoured by the marking
     blocks at top and bottom; a section name this version does not know is skipped. `production`
     is the lines of "How this report was produced" (CRL-139), the last section; None leaves it
-    out."""
+    out. `challenge` is the annex after it (CRL-280), and None leaves that out."""
     numbered = pack.format.heading_style == "numbered"
     by_id = {s.id: s for s in sources}
     cites = SourceRefs(report)
@@ -393,5 +418,8 @@ def build_outline(
     if production:
         out.append(Heading(PRODUCTION_TITLE))
         out.append(Bullets(tuple(Item(line) for line in production), "production"))
+    if challenge is not None and challenge.judgments:
+        out.append(Heading(CHALLENGE_TITLE))
+        out.append(Bullets(challenge_items(challenge, by_id), "challenge"))
     out.append(Marking(report.handling_marking))
     return out

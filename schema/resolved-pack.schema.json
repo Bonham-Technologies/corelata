@@ -393,6 +393,11 @@
           "title": "Author",
           "type": "string"
         },
+        "challenge_annex": {
+          "default": false,
+          "title": "Challenge Annex",
+          "type": "boolean"
+        },
         "citation_style": {
           "default": "default",
           "enum": [
