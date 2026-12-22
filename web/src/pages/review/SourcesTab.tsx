@@ -198,10 +198,12 @@ export function SourcesTab({ runId }: { runId: string }) {
                         <span className="badge">sets the report&apos;s marking</span>
                       </>
                     ) : null}
-                    {report.data && !basis ? (
+                    {report.data && !basis && !report.data.metadata.edits ? (
                       <>
                         {" "}
-                        {/* the model chose the marking: the pack does not order its markings */}
+                        {/* the model chose the marking: the pack does not order its markings. A
+                            check of an edited report (CRL-278) carries the delivered report's
+                            marking, and the run that delivered it says what set that */}
                         <span className="muted">not used for the report&apos;s marking</span>
                       </>
                     ) : null}

@@ -1028,8 +1028,8 @@ class _Run:
         orders its markings or another source states one, stops here, naming each source, before
         any model is called; so does a stated marking the run's lexicon does not list, and, under
         an ordered list, an earlier report the writer would read whose marking is off it, and a
-        return's rerun whose returned report's marking is off it or unrecorded. A check run states
-        nothing over the report it checks."""
+        return's rerun whose returned report's marking is off it or unrecorded. A check run keeps
+        the marking of the report it checks."""
         if self.checked is not None:
             return
         ctx = self.ctx

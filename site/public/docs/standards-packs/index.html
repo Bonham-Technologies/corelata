@@ -115,9 +115,10 @@ review:
       severity: minor            # the only severity this check accepts
       checkability: verifiable
       applies_to: [auditor]
-      evidence_required: Checked by the engine from the run's sources.
+      evidence_required: None. Corelata checks this from the run's sources; answer pass.
       route_to: writer
       engine_check: {kind: processing_statement}</code></pre></div>
+<p>The auditor is asked about every rule but is never shown how a source was processed, so <code>evidence_required</code> tells it to leave this one to Corelata.</p>
 <p>Corelata names the tool itself for OCR and Coglossa, so in practice the check fails for a transcript whose processing nobody stated. The rule must be <code>minor</code>, because the writer cannot fix what it finds: the draft is not sent back and the run is not refused. <strong>A failure is not in the delivered report</strong>, whose findings appendix lists only blocking and major findings; it shows on the review screen's Audit tab and in the trace. State the processing on the source and start a new run to clear it. A check of an edited report reads what was stated for the run that delivered it; a check of any other report skips this check.</p>
 </li>
 <li><strong>Sourcing (ICD 206).</strong> A lexicon with a <code>source_access</code> list (the base pack's is <code>direct</code>, <code>indirect</code>, <code>unknown</code>) has every source entry carry its date of information, its originator and its access, one of those terms; a template whose <code>section_order</code> lists <code>source_summary</code> has the report carry a source summary statement (the source base's strengths and weaknesses, the sources the key judgments depend on most, which sources corroborate and which conflict). Every render numbers the sources and cites them by superscript number. A profile turns either off with <code>template: {source_details: false}</code> or <code>template: {source_summary: false}</code>. The writer reads a date and an author or publisher from an HTML page's <code>&lt;meta&gt;</code> elements and a Word file's properties as hints, and a Coglossa export's note names its reliability tier (the lowest tier among its scored spans), which the review screen's Sources tab shows too.</li>

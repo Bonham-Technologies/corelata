@@ -714,10 +714,13 @@ config/packs/icd203-base/
         severity: minor            # the only severity this check accepts
         checkability: verifiable
         applies_to: [auditor]
-        evidence_required: Checked by the engine from the run's sources.
+        evidence_required: None. Corelata checks this from the run's sources; answer pass.
         route_to: writer
         engine_check: {kind: processing_statement}
   ```
+
+  The auditor is asked about every rule but is never shown how a source was processed, so
+  `evidence_required` tells it to leave this one to Corelata.
 
   Corelata names the tool itself for OCR and Coglossa, so in practice the check fails for a
   transcript whose processing nobody stated. The rule must be `minor`, because the writer cannot
