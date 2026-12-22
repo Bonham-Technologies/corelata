@@ -231,6 +231,10 @@ class RolesConfig(_Strict):
     # left out of the dump, so `config_hash` and every request are unchanged. Not a chat role, so
     # not in `all_roles`.
     ranker: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
+    # CRL-280: argues against each key judgment of the delivered draft from the run's own
+    # passages, for the reviewer alone. Unset (the default), no challenger runs: left out of the
+    # dump, so `config_hash`, the prompts and every request are unchanged.
+    challenger: RoleConfig | None = Field(None, exclude_if=lambda v: v is None)
 
     def all_roles(self) -> list[tuple[str, str]]:
         roles = [
@@ -245,6 +249,8 @@ class RolesConfig(_Strict):
             roles.append(("structurer", self.structurer.model))
         if self.verifier is not None:
             roles.append(("verifier", self.verifier.model))
+        if self.challenger is not None:
+            roles.append(("challenger", self.challenger.model))
         return roles
 
     def model_for(self, role: str) -> str:

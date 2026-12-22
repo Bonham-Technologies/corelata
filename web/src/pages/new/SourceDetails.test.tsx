@@ -58,6 +58,7 @@ it("states a source's details, suggesting the lexicon's terms (CRL-138)", async 
   );
   expectNoEngineWords(dialog);
   await user.type(access, "direct");
+  await user.type(within(dialog).getByLabelText("Processing"), "Whisper large-v3"); // CRL-278
   await user.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(sent).toEqual({
@@ -67,6 +68,7 @@ it("states a source's details, suggesting the lexicon's terms (CRL-138)", async 
     origin: "Varna Daily",
     access: "direct",
     handling_marking: "",
+    processing: "Whisper large-v3",
   });
   expect(await within(region).findByText("You stated: origin, access")).toBeInTheDocument();
 });
@@ -109,5 +111,8 @@ it("names nothing for a source with nothing stated", () => {
   ).toBe("You stated: reliability note, date of information");
   expect(statedText({ ...source, stated: { handling_marking: "SECRET" } })).toBe(
     "You stated: handling marking",
+  );
+  expect(statedText({ ...source, stated: { processing: "Whisper" } })).toBe(
+    "You stated: processing",
   );
 });

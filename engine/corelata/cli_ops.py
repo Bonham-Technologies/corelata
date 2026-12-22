@@ -79,6 +79,7 @@ STATEMENT_OPTIONS = {
     "origin": "who originated, authored or published the information",
     "access": "the source's access to what it reports, a term from the lexicon's source_access",
     "handling_marking": "the source's handling marking, one of the lexicon's handling_markings",
+    "processing": "the tool that transcribed, translated or read the source outside Corelata",
 }
 
 
@@ -110,8 +111,9 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     source_sub = source.add_subparsers(dest="source_command", required=True)
     source_set = source_sub.add_parser(
         "set",
-        help="set a source's descriptor, reliability note, date of information, origin or "
-        "access; an empty value clears one, and the model infers it again",
+        help="set a source's descriptor, reliability note, date of information, origin, access, "
+        "handling marking or processing; an empty value clears one, and the model infers a "
+        "cleared entry field again",
     )
     _config_arg(source_set)
     source_set.add_argument("source_id")

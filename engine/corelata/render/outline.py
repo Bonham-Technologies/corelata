@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import ClassVar
 
 from corelata.ingest.units import ocr_note, ocr_page_count, ocr_picture_count
+from corelata.processing import GUIDE_FORMAT, processing_statement
 from corelata.schema import (
     ChangeKind,
     Finding,
@@ -25,8 +26,9 @@ from corelata.schema import (
     SourceKind,
     SourceSummaryStatement,
 )
+from corelata.schema.challenge import Challenge
 from corelata.schema.source import split_ref
-from corelata.standards.schema import ResolvedPack
+from corelata.standards.schema import CitationStyle, ResolvedPack
 
 SECTION_TITLES = {
     "key_judgments": "Key judgments",
@@ -48,8 +50,9 @@ CHANGE_LEADS = {
 QUOTES_TITLE = "Cited passages"  # CRL-93: the words each claim quotes, when any claim quotes
 APPENDIX_TITLE = "Audit findings open at delivery"
 DEGRADATION_TITLE = "Stages incomplete at delivery"  # R-M11-2: stages it was delivered without
-# CRL-139: `format.production_statement`, the last section (`render.production`)
+# CRL-139: `format.production_statement`, the last section of the report (`render.production`)
 PRODUCTION_TITLE = "How this report was produced"
+CHALLENGE_TITLE = "Counter-cases to the key judgments"  # CRL-280: `format.challenge_annex`
 
 
 @dataclass(frozen=True)
@@ -96,7 +99,7 @@ class Bullets:
     kind: ClassVar[str] = "bullets"
     items: tuple[Item, ...]
     # key_judgments | changes | sources | alternatives | assumptions | indicators | gaps | quotes
-    # | degradations | findings | production
+    # | degradations | findings | production | challenge
     role: str = "list"
     numbered: bool = False  # items are numbered from 1: the sources section (CRL-96)
 
@@ -104,7 +107,45 @@ class Bullets:
 Block = Marking | Title | Heading | Para | Bullets
 
 
-def source_line(entry: SourceEntry, source: Source | None) -> str:
+def _element(value: str) -> str:
+    """A value inside an ICS line: on one line, without the pipe that ends an element."""
+    return " ".join(value.replace("|", " ").split())
+
+
+def _source_type(source: Source) -> str:
+    if source.kind is SourceKind.COGLOSSA_EXPORT:
+        guide = " guide" if source.format == GUIDE_FORMAT else ""
+        return f"Coglossa translation{guide}"
+    return source.format.upper()
+
+
+def _ics_line(entry: SourceEntry, source: Source | None) -> str:
+    """The source in the layout of ICS 206-01 (CRL-278): its elements between pipes, the source
+    descriptor last with the access, the reliability note and the processing statement. One with
+    no value is left out, so each but the leading handling marking is named."""
+    described = [
+        ("", entry.descriptor),
+        ("access: ", entry.access),
+        ("", entry.reliability_note),
+        ("Processing: ", processing_statement(source) if source else ""),
+    ]
+    descriptor = "; ".join(label + text for label, value in described if (text := _element(value)))
+    elements = [
+        ("", source.stated.handling_marking if source else ""),
+        ("Source Type: ", _source_type(source) if source else ""),
+        ("Title: ", source.name if source else entry.source_id),
+        ("Originator: ", entry.origin),
+        ("Date of Information: ", entry.date_of_information),
+        ("File SHA-256: ", source.sha256 if source else ""),
+        ("Source Descriptor: ", descriptor),
+    ]
+    return " | ".join(label + text for label, value in elements if (text := _element(value)))
+
+
+def source_line(entry: SourceEntry, source: Source | None, style: CitationStyle = "default") -> str:
+    """The source as the sources section writes it, in the pack's `format.citation_style`."""
+    if style == "ics206-01":
+        return _ics_line(entry, source)
     name = source.name if source else entry.source_id
     extra = f"sha256 {source.sha256[:8]}" if source else "sha256 unknown"
     if source and source.kind is SourceKind.COGLOSSA_EXPORT:
@@ -120,7 +161,9 @@ def source_line(entry: SourceEntry, source: Source | None) -> str:
         )
         if value
     ]
-    note = "".join(f"; {part}" for part in [*details, entry.reliability_note] if part)
+    stated = " ".join(source.stated.processing.split()) if source else ""  # CRL-278
+    processing = f"processing: {stated}" if stated else ""
+    note = "".join(f"; {part}" for part in [*details, entry.reliability_note, processing] if part)
     return f"{name} — {entry.descriptor}{note} ({extra})"
 
 
@@ -177,7 +220,8 @@ def summary_blocks(
 
 
 def passage_lead(claim_id: str, ref: str, by_id: dict[str, Source]) -> str:
-    """ "c3 · port-notice.txt, para 2": where a quoted passage is, in the reader's terms."""
+    """ "c3 · port-notice.txt, para 2": where a quoted passage is, in the reader's terms, after
+    the claim (or the key judgment) it is quoted for."""
     try:
         source_id, unit_id = split_ref(ref)
     except ValueError:
@@ -245,6 +289,27 @@ def finding_line(f: Finding) -> str:
     return f"{f.rule_id} ({f.severity}): {f.evidence}{rec}"
 
 
+def challenge_items(challenge: Challenge, by_id: dict[str, Source]) -> tuple[Item, ...]:
+    """The annex's list (CRL-280): what it is, then each key judgment's counter-case and the
+    passages it quotes. All of it is list items, which a check of an edited report does not read
+    (`stages.edits.GENERATED`)."""
+    items = [
+        Item(
+            f"A model ({challenge.model}) wrote these arguments against the key judgments from the "
+            "run's own passages. They are a model's argument and not part of the assessment."
+        )
+    ]
+    for j in challenge.judgments:
+        # named for what it is: a line read or copied alone must not pass for the judgment
+        lead = f"Counter-case to key judgment {j.key_judgment}"
+        text = j.counter_case or "The model found none in the passages it read."
+        if j.error is not None:
+            text = "None: the model's call failed."
+        items.append(Item(text, f"{lead}."))
+        items += [Item(f"\u201c{q.text}\u201d", passage_lead(lead, q.ref, by_id)) for q in j.quotes]
+    return tuple(items)
+
+
 def build_outline(
     report: Report,
     pack: ResolvedPack,
@@ -252,11 +317,12 @@ def build_outline(
     *,
     open_findings: list[Finding] | None = None,
     production: list[str] | None = None,
+    challenge: Challenge | None = None,
 ) -> list[Block]:
     """Blocks in reading order. `handling_marking` in the template is honoured by the marking
     blocks at top and bottom; a section name this version does not know is skipped. `production`
     is the lines of "How this report was produced" (CRL-139), the last section; None leaves it
-    out."""
+    out. `challenge` is the annex after it (CRL-280), and None leaves that out."""
     numbered = pack.format.heading_style == "numbered"
     by_id = {s.id: s for s in sources}
     cites = SourceRefs(report)
@@ -299,7 +365,10 @@ def build_outline(
             out.append(Para(report.scope_note))
         elif section == "sources":
             out.append(heading(SECTION_TITLES[section]))
-            items = tuple(Item(source_line(e, by_id.get(e.source_id))) for e in report.sources)
+            style = pack.format.citation_style
+            items = tuple(
+                Item(source_line(e, by_id.get(e.source_id), style)) for e in report.sources
+            )
             out.append(Bullets(items, "sources", numbered=True))
         elif section == "source_summary" and report.source_summary is not None:
             out.append(heading(SECTION_TITLES[section]))
@@ -349,5 +418,8 @@ def build_outline(
     if production:
         out.append(Heading(PRODUCTION_TITLE))
         out.append(Bullets(tuple(Item(line) for line in production), "production"))
+    if challenge is not None and challenge.judgments:
+        out.append(Heading(CHALLENGE_TITLE))
+        out.append(Bullets(challenge_items(challenge, by_id), "challenge"))
     out.append(Marking(report.handling_marking))
     return out

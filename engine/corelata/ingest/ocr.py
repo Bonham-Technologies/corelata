@@ -16,6 +16,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import pypdfium2 as pdfium
@@ -105,6 +106,20 @@ def tesseract_version() -> str:
     """ "5.3.0" from `tesseract --version`'s first line, "tesseract 5.3.0"."""
     first = _call(["--version"], timeout=30).strip().splitlines()[0]
     return first.removeprefix("tesseract").strip()
+
+
+@lru_cache(maxsize=1)
+def _version() -> str:
+    return tesseract_version()
+
+
+def ocr_engine() -> str:
+    """ "Tesseract 5.3.0", the version asked once per process (CRL-278); "Tesseract" when it does
+    not say, since the pages are read by then and the version is no reason to refuse them."""
+    try:
+        return f"Tesseract {_version()}"
+    except (OcrError, OSError, IndexError):
+        return "Tesseract"
 
 
 def installed_languages() -> list[str]:

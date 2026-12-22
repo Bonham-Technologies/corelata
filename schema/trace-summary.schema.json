@@ -1,5 +1,28 @@
 {
   "$defs": {
+    "Challenge": {
+      "properties": {
+        "judgments": {
+          "description": "Every key judgment, in report order",
+          "items": {
+            "$ref": "#/$defs/JudgmentChallenge"
+          },
+          "title": "Judgments",
+          "type": "array"
+        },
+        "model": {
+          "description": "The model the calls went to (roles.challenger)",
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model",
+        "judgments"
+      ],
+      "title": "Challenge",
+      "type": "object"
+    },
     "Confidence": {
       "enum": [
         "high",
@@ -219,6 +242,52 @@
       "title": "IterationFindings",
       "type": "object"
     },
+    "JudgmentChallenge": {
+      "properties": {
+        "counter_case": {
+          "description": "The argument against it; empty when the model found none or its call failed",
+          "title": "Counter Case",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "judgment": {
+          "description": "The key judgment's text",
+          "title": "Judgment",
+          "type": "string"
+        },
+        "key_judgment": {
+          "description": "The key judgment's number in the report, from 1",
+          "title": "Key Judgment",
+          "type": "integer"
+        },
+        "quotes": {
+          "description": "The words it rests on, each found in its unit by the engine's quote check",
+          "items": {
+            "$ref": "#/$defs/Quote"
+          },
+          "title": "Quotes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "key_judgment",
+        "judgment",
+        "counter_case"
+      ],
+      "title": "JudgmentChallenge",
+      "type": "object"
+    },
     "JudgmentProbe": {
       "properties": {
         "errors": {
@@ -361,6 +430,27 @@
         "key_judgments"
       ],
       "title": "PriorReport",
+      "type": "object"
+    },
+    "Quote": {
+      "description": "Words copied verbatim from one of the units a claim cites.",
+      "properties": {
+        "ref": {
+          "description": "The unit ref the words are copied from, one of the claim's evidence",
+          "title": "Ref",
+          "type": "string"
+        },
+        "text": {
+          "description": "Words copied verbatim from that unit: one contiguous span, no ellipses",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "text"
+      ],
+      "title": "Quote",
       "type": "object"
     },
     "RankedUnit": {
@@ -568,6 +658,13 @@
           "title": "Origin",
           "type": "string"
         },
+        "processing": {
+          "default": "",
+          "description": "The tool that transcribed, translated or read the source outside Corelata",
+          "maxLength": 500,
+          "title": "Processing",
+          "type": "string"
+        },
         "reliability_note": {
           "default": "",
           "description": "The source's reliability, currency and completeness",
@@ -629,6 +726,10 @@
           },
           "title": "Overlaps",
           "type": "array"
+        },
+        "processing": {
+          "title": "Processing",
+          "type": "string"
         },
         "reliability_tier": {
           "anyOf": [
@@ -770,6 +871,17 @@
     }
   },
   "properties": {
+    "challenge": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Challenge"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "coverage": {
       "anyOf": [
         {

@@ -6,7 +6,7 @@ import time
 import pytest
 
 from corelata.checks import PATTERN_CUT, checked_rules, engine_check_problems, pattern_cut_lines
-from corelata.schema import Finding, ReportBody, Verdict
+from corelata.schema import Finding, ReportBody, Source, SourceStatement, Verdict
 from corelata.stages.audit import (
     ENGINE_CHECK,
     WORDING_RULE,
@@ -21,6 +21,7 @@ from corelata.stages.write import run_writer
 from corelata.standards.loader import load_pack, pack_hash
 from corelata.standards.patterns import MAX_SENTENCE
 from corelata.standards.schema import ResolvedPack, Rule
+from corelata.testing.sources import coglossa_source, text_source
 from tests.stages.test_audit import lenient_reply
 from tests.standards.test_loader import RULE
 
@@ -585,3 +586,54 @@ def test_a_failing_check_on_an_engine_rule_never_hides_the_engines_own_problems(
         f"{ENGINE_CHECK}verifier: c1 not supported by src1/u2: no; "
         f"{ENGINE_CHECK}the analysis has no section headed 'Rail'"
     )
+
+
+PROCESSING = {"kind": "processing_statement"}
+
+
+def _transcript(source_id: str = "src1", **stated) -> Source:
+    return text_source(source_id, "Text.", name="call.vtt").model_copy(
+        update={"format": "vtt", "stated": SourceStatement(**stated)}
+    )
+
+
+def test_a_transcript_nobody_described_fails_the_processing_check():
+    """CRL-278: ingest names the tool for OCR and Coglossa, so only a transcript can lack one."""
+    pack = _pack({**PROCESSING, "fix": "Ask the desk."}, PROCESSING, severity="minor")
+    scan = text_source("src3", "Text.").model_copy(update={"provenance": {"ocr_pages": [1]}})
+    described = _transcript("src2", processing="Whisper")
+    sources = [_transcript(), described, scan, coglossa_source("src4"), text_source("src5", "x")]
+    checked = engine_check_problems(pack, _draft(), sources)
+    found, fix = checked["test.c.2"]
+    assert found.problems == [
+        "source src1 (call.vtt) has no processing statement naming the tool that transcribed it"
+    ]
+    assert found.claim_ids == [] and fix.startswith("State the source's processing")
+    assert checked["test.c.1"][1] == "Ask the desk."
+    assert engine_check_problems(pack, _draft(), sources[1:])["test.c.2"][0].problems == []
+    # None: the check does not apply (a check of an outside report)
+    assert engine_check_problems(pack, _draft())["test.c.2"][0].problems == []
+
+
+def test_an_edited_report_repeats_a_processing_failure_only_while_it_holds():
+    """Carried as its own evidence, it is dropped and made again from the delivered run's
+    sources, on a rule the engine fails itself too."""
+    rules = [
+        Rule.model_validate({**r.model_dump(), "severity": "minor", "engine_check": PROCESSING})
+        if r.id == "icd203.tc.8"
+        else r
+        for r in BASE.rules
+    ]
+    pack = BASE.model_copy(update={"rules": rules})
+    delivered = [
+        f
+        for f in engine_only_findings(_draft(), pack, 0, sources=[_transcript()])
+        if f.rule_id == "icd203.tc.8"
+    ]
+    assert delivered[0].evidence.startswith(f"{ENGINE_CHECK}source src1 (call.vtt)")
+    [merged] = merge_findings(
+        pack, None, delivered, {"c0", "c1"}, _draft(), sources=[_transcript()]
+    )
+    assert merged.verdict is Verdict.NOT_APPLICABLE and merged.evidence == CARRIED_CHECK_ONLY
+    [again] = apply_engine_checks(_draft(), [merged], pack, sources=[_transcript()])
+    assert again.verdict is Verdict.FAIL and again.evidence == delivered[0].evidence

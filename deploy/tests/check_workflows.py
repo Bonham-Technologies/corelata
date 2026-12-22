@@ -38,6 +38,7 @@
 - Every syft run, in the workflows, the Makefile and the deploy scripts, turns off syft's update
   check (`SYFT_CHECK_FOR_APP_UPDATE=false`), so the bundle never calls out from a sealed network
   and CI logs carry no update notice (CRL-259).
+- The FIPS test's image starts from the app image's Python base (CRL-281).
 
 Reads the workflow files as text, so it needs nothing beyond Python's standard library."""
 
@@ -50,6 +51,8 @@ CHECKED = ("ci.yml", "hosted.yml", "release.yml")
 BUNDLE = Path(__file__).resolve().parents[1] / "bundle.sh"
 MAKEFILE = Path(__file__).resolve().parents[2] / "Makefile"
 TEST_SCRIPTS = Path(__file__).resolve().parent
+APP_DOCKERFILE = Path(__file__).resolve().parents[1] / "docker" / "app.Dockerfile"
+FIPS_DOCKERFILE = TEST_SCRIPTS / "fips.Dockerfile"
 # A pipe (`|` or `|&`, not `||`) into grep, with the option words that follow it.
 PIPE_INTO_GREP = re.compile(r"(?<!\|)\|(?!\|)&?\s*grep((?:\s+-\S+)*)")
 # Quoted strings and comments, blanked before looking for a pipe, so a die message or a
@@ -401,6 +404,18 @@ def check_airgap_engines(lines: list[str]) -> list[str]:
     return []
 
 
+def python_bases(dockerfile: Path) -> set[str]:
+    return set(re.findall(r"^FROM (python:\S+)", dockerfile.read_text(), re.M))
+
+
+def check_fips_base() -> list[str]:
+    """The FIPS test runs on the app image's own base, or it says nothing about the image."""
+    app, fips = python_bases(APP_DOCKERFILE), python_bases(FIPS_DOCKERFILE)
+    if app and app == fips:
+        return []
+    return [f"fips.Dockerfile: base {sorted(fips)} is not app.Dockerfile's {sorted(app)} (CRL-281)"]
+
+
 def check_pdf_validation(lines: list[str]) -> list[str]:
     errors = []
     engine = jobs(lines).get("engine", [])
@@ -522,6 +537,7 @@ def main() -> None:
     errors = [e for name in CHECKED for e in check(name)]
     errors += check_script_pipes(sorted(TEST_SCRIPTS.glob("*.sh")))
     errors += check_syft_update_check_scripts()
+    errors += check_fips_base()
     for e in errors:
         print(f"check_workflows: {e}", file=sys.stderr)
     if errors:

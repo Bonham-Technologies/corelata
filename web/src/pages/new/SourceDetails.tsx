@@ -16,6 +16,7 @@ export const STATED_FIELDS: { field: Field; label: string; long?: boolean }[] = 
   { field: "origin", label: "Origin" },
   { field: "access", label: "Access" },
   { field: "handling_marking", label: "Handling marking" },
+  { field: "processing", label: "Processing", long: true },
 ];
 
 function filled(stated: SourceStatement | undefined): Required<SourceStatement> {
@@ -26,6 +27,7 @@ function filled(stated: SourceStatement | undefined): Required<SourceStatement> 
     origin: stated?.origin ?? "",
     access: stated?.access ?? "",
     handling_marking: stated?.handling_marking ?? "",
+    processing: stated?.processing ?? "",
   };
 }
 
@@ -85,7 +87,8 @@ export function SourceDetails({ projectId, source }: { projectId: string; source
           <p className="muted">
             What you know about this source. Reports started from now on use what you give here in
             place of what the model infers from the text; leave a field empty to let the model fill
-            it.
+            it. Processing names the tool that transcribed, translated or read the source outside
+            Corelata; no model fills it.
           </p>
           {STATED_FIELDS.map(({ field, label, long }) => {
             const fieldId = `${id}-${field}`;
