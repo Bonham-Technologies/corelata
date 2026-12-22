@@ -527,7 +527,8 @@ async def test_the_annex_is_in_every_export_only_when_the_profile_asks(run, fake
         "- A model (model-a) wrote these arguments against the key judgments from the run's own "
         "passages. They are a model's argument and not part of the assessment.\n"
         "- **Counter-case to key judgment 1.** The money may stop.\n"
-        "- **Counter-case to key judgment 1 · src1.txt, para 2** \u201cfinanced by a state bank\u201d\n\n"
+        "- **Counter-case to key judgment 1 · src1.txt, para 2** "
+        "\u201cfinanced by a state bank\u201d\n\n"
         "UNCLASSIFIED\n"
     )
     assert md.index("How this report was produced") < md.index(CHALLENGE_TITLE)
@@ -553,7 +554,8 @@ async def test_a_character_an_export_cannot_hold_never_costs_the_report_that_exp
     rec.sources[0].name = "port.txt"
     text = extract_text(io.BytesIO(_renders(rec, pack, ("pdf",))["report.pdf"]))
     shown = " ".join(text.split())
-    assert "Counter-case to key judgment 1. Money \u25a1." in shown and "\u25a1\u25a1 berth" in shown
+    assert "Counter-case to key judgment 1. Money \u25a1." in shown
+    assert "\u25a1\u25a1 berth" in shown
     assert BOX_NOTE in shown and "not part of the assessment" in shown
 
 
@@ -561,7 +563,7 @@ async def test_the_annex_says_when_a_judgment_has_no_counter_case(run, fake_back
     pack = _annexed(load_run_pack(build_config(), None))
     fake_backend.script(ROLE, _reply(""), PermanentBackendError("secret-host refused"))
     none = _renders(await run(cfg=build_config(**ON)), pack, ("md",))["report.md"]
-    assert "- **Counter-case to key judgment 1.** The model found none in the passages it read." in none
+    assert "judgment 1.** The model found none in the passages it read." in none
     failed = _renders(await run(cfg=build_config(**ON)), pack, ("md",))["report.md"]
     assert "- **Counter-case to key judgment 1.** None: the model's call failed." in failed
     assert "secret-host" not in failed
