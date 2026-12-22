@@ -167,9 +167,9 @@ export interface paths {
          *     `ingest.ocr: auto` a PDF's scanned pages are read by OCR before the answer (CRL-95). A file
          *     the project has already (same sha256 and kind) is not added again: 200 with that source
          *     (CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`,
-         *     `access` and `handling_marking` (CRL-169) are what the analyst states about the source, as
-         *     `PATCH` sets them (CRL-138); for a file the project has already they are set on that
-         *     source.
+         *     `access`, `handling_marking` (CRL-169) and `processing` (CRL-278) are what the analyst
+         *     states about the source, as `PATCH` sets them (CRL-138); for a file the project has already
+         *     they are set on that source.
          */
         post: operations["upload_source_api_projects__project_id__sources_post"];
         delete?: never;
@@ -563,6 +563,8 @@ export interface components {
             kind: components["schemas"]["SourceKind"];
             /** Origin */
             origin?: string | null;
+            /** Processing */
+            processing?: string | null;
             /** Reliability Note */
             reliability_note?: string | null;
         };
@@ -624,6 +626,19 @@ export interface components {
             evidence?: string[];
             /** Text */
             text: string;
+        };
+        /** Challenge */
+        Challenge: {
+            /**
+             * Judgments
+             * @description Every key judgment, in report order
+             */
+            judgments: components["schemas"]["JudgmentChallenge"][];
+            /**
+             * Model
+             * @description The model the calls went to (roles.challenger)
+             */
+            model: string;
         };
         /**
          * CheckStatus
@@ -1024,6 +1039,31 @@ export interface components {
             /** Passed */
             passed: number;
         };
+        /** JudgmentChallenge */
+        JudgmentChallenge: {
+            /**
+             * Counter Case
+             * @description The argument against it; empty when the model found none or its call failed
+             */
+            counter_case: string;
+            /** Error */
+            error?: string | null;
+            /**
+             * Judgment
+             * @description The key judgment's text
+             */
+            judgment: string;
+            /**
+             * Key Judgment
+             * @description The key judgment's number in the report, from 1
+             */
+            key_judgment: number;
+            /**
+             * Quotes
+             * @description The words it rests on, each found in its unit by the engine's quote check
+             */
+            quotes?: components["schemas"]["Quote"][];
+        };
         /** JudgmentProbe */
         JudgmentProbe: {
             /** Errors */
@@ -1153,10 +1193,11 @@ export interface components {
         };
         /**
          * NoticeCode
-         * @description What an upload's file held that was not read (CRL-182).
+         * @description What an upload's file held that was not read (CRL-182), or was read in a way worth telling:
+         *     a PDF's tables (CRL-279).
          * @enum {string}
          */
-        NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read" | "unreadable_characters" | "objects_not_read" | "text_parts_not_read" | "comments_not_read";
+        NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read" | "unreadable_characters" | "objects_not_read" | "text_parts_not_read" | "comments_not_read" | "tables_found" | "tables_not_recognised";
         /**
          * OverlapCheckMode
          * @description CRL-277: what the engine does with a key judgment at high confidence whose claims cite
@@ -1291,6 +1332,21 @@ export interface components {
             /** Evidence Required */
             evidence_required: string;
         };
+        /**
+         * ProcessingStatement
+         * @description Every source read by OCR, transcribed or translated has a processing statement naming the
+         *     tool (CRL-278, `corelata.processing`). It reads the run's sources, not the report, so it has
+         *     no scope.
+         */
+        ProcessingStatement: {
+            /** Fix */
+            fix?: string | null;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "processing_statement";
+        };
         /** ProfileFormat */
         ProfileFormat: {
             /**
@@ -1298,6 +1354,17 @@ export interface components {
              * @default
              */
             author: string;
+            /**
+             * Challenge Annex
+             * @default false
+             */
+            challenge_annex: boolean;
+            /**
+             * Citation Style
+             * @default default
+             * @enum {string}
+             */
+            citation_style: "default" | "ics206-01";
             /** Docx Reference */
             docx_reference?: string | null;
             /**
@@ -1647,7 +1714,7 @@ export interface components {
             applies_to: ("gate" | "writer" | "conveyor" | "auditor")[];
             checkability: components["schemas"]["Checkability"];
             /** Engine Check */
-            engine_check?: (components["schemas"]["ForbiddenTerms"] | components["schemas"]["RequiredTerms"] | components["schemas"]["PatternCheck"] | components["schemas"]["MaxSentenceWords"] | components["schemas"]["SectionRequired"]) | null;
+            engine_check?: (components["schemas"]["ForbiddenTerms"] | components["schemas"]["RequiredTerms"] | components["schemas"]["PatternCheck"] | components["schemas"]["MaxSentenceWords"] | components["schemas"]["SectionRequired"] | components["schemas"]["ProcessingStatement"]) | null;
             /** Evidence Required */
             evidence_required: string;
             /** Id */
@@ -1886,6 +1953,11 @@ export interface components {
              */
             origin?: string | null;
             /**
+             * Processing
+             * @description The tool that transcribed, translated or read the source outside Corelata
+             */
+            processing?: string | null;
+            /**
              * Reliability Note
              * @description The source's reliability, currency and completeness
              */
@@ -1898,8 +1970,9 @@ export interface components {
         SourceKind: "file" | "coglossa_export";
         /**
          * SourceNotice
-         * @description Something of a file the source was not read from, as the upload's answer reports it
-         *     (CRL-182): its code, how many there were, and the sentence a reader is shown.
+         * @description Something of a file the source was not read from, or a PDF's tables and how they were read
+         *     (CRL-279), as the upload's answer reports it (CRL-182): its code, how many there were, and
+         *     the sentence a reader is shown.
          */
         SourceNotice: {
             code: components["schemas"]["NoticeCode"];
@@ -1990,6 +2063,12 @@ export interface components {
              */
             origin: string;
             /**
+             * Processing
+             * @description The tool that transcribed, translated or read the source outside Corelata
+             * @default
+             */
+            processing: string;
+            /**
              * Reliability Note
              * @description The source's reliability, currency and completeness
              * @default
@@ -2017,6 +2096,8 @@ export interface components {
             ocr_pictures: number;
             /** Overlaps */
             overlaps?: components["schemas"]["SourceOverlapCount"][];
+            /** Processing */
+            processing?: string;
             /** Reliability Tier */
             reliability_tier?: string | null;
             /** Sha256 */
@@ -2054,7 +2135,7 @@ export interface components {
             name: string;
             /**
              * Notices
-             * @description What of the file was not read, each with its count and a sentence to show (CRL-182): formula cells without a saved value, attachments and other parts of a message. Empty when everything was read; null for a source uploaded before CRL-182, which has no record of it.
+             * @description What of the file was not read, each with its count and a sentence to show (CRL-182): formula cells without a saved value, attachments and other parts of a message; and how many of a PDF's tables were read, and not recognised (CRL-279). Empty when there is nothing to tell; null for a source uploaded before CRL-182, which has no record of it.
              */
             notices: components["schemas"]["SourceNotice"][] | null;
             /** Project Id */
@@ -2162,6 +2243,7 @@ export interface components {
         };
         /** TraceSummary */
         TraceSummary: {
+            challenge?: components["schemas"]["Challenge"] | null;
             /** Coverage */
             coverage?: components["schemas"]["CoverageCounts"][] | null;
             /** Error */

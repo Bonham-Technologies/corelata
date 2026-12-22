@@ -41,6 +41,7 @@ from corelata.schema import (
     StageResult,
     Substance,
 )
+from corelata.schema.challenge import CHALLENGE_STAGE, CHALLENGER_ROLE
 from corelata.schema.coverage import COVERAGE, SourceCoverage
 from corelata.schema.overlap import OVERLAP_STAGE
 from corelata.schema.probe import PROBE_STAGE
@@ -54,6 +55,7 @@ from corelata.stages.audit import (
     open_findings,
     run_auditor,
 )
+from corelata.stages.challenge import run_challenger
 from corelata.stages.context import ReturnedReport, StageContext, StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.digest import run_digests, writer_overflow
@@ -214,6 +216,7 @@ class _Run:
             else options.max_iterations
         )
         self.derived_from = options.derived_from
+        self.ctx.outside_report = self.checked is not None and self.derived_from is None
         self.record = RunRecord(
             corelata_version=__version__,
             run_id=options.run_id or secrets.token_hex(6),
@@ -230,7 +233,10 @@ class _Run:
             pack_snapshot=pack.model_dump(mode="json"),
             config_hash=config_hash(cfg),
             prompt_versions=prompts.versions(
-                run_prompt_ids(verifier=cfg.roles.verifier is not None)
+                run_prompt_ids(
+                    verifier=cfg.roles.verifier is not None,
+                    challenger=cfg.roles.challenger is not None,
+                )
                 + probe_prompt_ids(cfg.pipeline.likelihood_probe.samples)
                 if self.checked is None
                 else check_prompt_ids()
@@ -543,6 +549,7 @@ class _Run:
                         verifier_problems(self.ctx.verifications),
                         self.ctx.figure_problems(draft),
                         self.ctx.overlap_problems(draft),
+                        self.ctx.processing_sources(),
                     )
                     findings = merge_engine_findings(findings, engine)
                     rec.findings.extend(engine)
@@ -556,6 +563,7 @@ class _Run:
                 prior = draft
             rec.iterations = iteration
             await self._probe(draft, iteration)
+            await self._challenge(draft, iteration)
             await self._deliver(draft, findings, degradations, iteration)
         except RunCancelled:
             rec.state = RunState.CANCELLED
@@ -644,13 +652,14 @@ class _Run:
         stage: str,
         started: datetime,
         *,
+        iteration: int = 0,
         output: dict[str, Any] | None = None,
         error: str | None = None,
     ) -> None:
-        """Record a stage that is no run state (`overlap`), at iteration 0."""
+        """Record a stage that is no run state (`overlap`, `challenge`)."""
         result = StageResult(
             stage=stage,
-            iteration=0,
+            iteration=iteration,
             ok=error is None,
             output=output,
             error=error,
@@ -693,13 +702,14 @@ class _Run:
         """`rendering`: the delivered report with the engine's metadata, then `completed`. A
         source overlap check the profile set to `fail` on a pack without its rule (CRL-277), then
         a pattern check that read only part of a sentence of the delivered draft (CRL-256), then a
-        model whose server cut its prompts (CRL-239), gets a line after the stages' own."""
+        model whose server cut its prompts (CRL-239), gets a line after the stages' own; the
+        challenger's prompts get none, since nothing it does changes the report (CRL-280)."""
         rec = self.record
         degradations = [
             *degradations,
             *map(_short, self.ctx.overlap_unenforced(draft)),
             *map(_short, pattern_cut_lines(self.ctx.pack, draft)),
-            *map(_short, prompt_cut_lines(self.log.sizes)),
+            *map(_short, prompt_cut_lines(s for s in self.log.sizes if s.role != CHALLENGER_ROLE)),
         ]
         marking = None
         if self.checked is None:
@@ -793,6 +803,26 @@ class _Run:
         self.record.stages.append(result)
         await self.observer.stage_recorded(self.record, result)
 
+    async def _challenge(self, draft: ReportBody, iteration: int) -> None:
+        """CRL-280: with `roles.challenger` set, a counter-case to each key judgment of the
+        delivered draft, recorded as the `challenge` stage's output; unset, nothing runs and
+        nothing is recorded. Advisory, as the likelihood probe is."""
+        if self.ctx.cfg.roles.challenger is None:
+            return
+        if await self.observer.cancel_requested():
+            raise RunCancelled
+        started = self.now()
+        try:
+            found = await self._watched(lambda: run_challenger(self.ctx, draft))
+        except RunCancelled:  # CRL-148: cut like any other stage; `challenge_of` skips the row
+            await self._record_bare(
+                CHALLENGE_STAGE, started, iteration=iteration, error=CANCELLED_IN_STAGE
+            )
+            raise
+        await self._record_bare(
+            CHALLENGE_STAGE, started, iteration=iteration, output=found.model_dump(mode="json")
+        )
+
     async def _execute_check(self, report: Source) -> RunRecord:
         """A check run (CRL-94): ingest → structuring → auditing → rendering, with no gate,
         writer, conveyor or loop. The structurer maps the report word for word; a structurer
@@ -838,6 +868,7 @@ class _Run:
                     0,
                     self.ctx.quote_check(),
                     figures=self.ctx.figure_problems(draft),
+                    sources=self.ctx.processing_sources(),
                 )
             rec.findings.extend(findings)
             await self._deliver(draft, findings, degradations, 0)
@@ -908,8 +939,9 @@ class _Run:
                         self._degradation(AUDIT_INCOMPLETE, RunState.AUDITING, 0, e)
                     )
             carried = set(aligned.carried)
+            sources = self.ctx.processing_sources()  # the delivered run's own (CRL-278)
             merged = merge_findings(
-                self.ctx.pack, audited, delivered.findings, carried, delivered.report
+                self.ctx.pack, audited, delivered.findings, carried, delivered.report, sources
             )
             # the engine's own checks run on the whole report (spec §8.4 invariant 1); a rule
             # neither audit has a finding for still gets the engine's failure (R-M11-6)
@@ -922,10 +954,17 @@ class _Run:
                 self.ctx.quote_check(),
                 figures=figures,
                 overlap=overlap,
+                sources=sources,
             )
             have = {f.rule_id for f in findings}
             engine = engine_only_findings(
-                draft, self.ctx.pack, 0, self.ctx.quote_check(), figures=figures, overlap=overlap
+                draft,
+                self.ctx.pack,
+                0,
+                self.ctx.quote_check(),
+                figures=figures,
+                overlap=overlap,
+                sources=sources,
             )
             findings += [f for f in engine if f.rule_id not in have]
             rec.findings.extend(findings)
@@ -1017,8 +1056,8 @@ class _Run:
         orders its markings or another source states one, stops here, naming each source, before
         any model is called; so does a stated marking the run's lexicon does not list, and, under
         an ordered list, an earlier report the writer would read whose marking is off it, and a
-        return's rerun whose returned report's marking is off it or unrecorded. A check run states
-        nothing over the report it checks."""
+        return's rerun whose returned report's marking is off it or unrecorded. A check run keeps
+        the marking of the report it checks."""
         if self.checked is not None:
             return
         ctx = self.ctx

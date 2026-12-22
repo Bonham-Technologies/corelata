@@ -23,6 +23,7 @@ from corelata.config import (
     ModelConfig,
     ModelKind,
     StructuredOutput,
+    audit_file,
     load_config,
 )
 from corelata.ingest import ocr
@@ -61,6 +62,7 @@ from corelata.schema import (
 )
 from corelata.stages.audit import auditor_payload
 from corelata.stages.audit_schema import audit_output_type, to_audit_output
+from corelata.stages.challenge import challenger_payload, counter_case_type
 from corelata.stages.context import estimate_tokens
 from corelata.stages.rank import score_batch
 from corelata.stages.verify import verifier_payload
@@ -215,6 +217,14 @@ def verify_probe_payload(quoting: bool) -> dict[str, Any]:
     return verifier_payload(claim, cited)
 
 
+# CRL-280: the challenger probe sends the challenger's real schema (`CounterCase`) with the auditor
+# probe's key judgment, its claims and the units they cite, in the shape a run sends.
+CHALLENGE_PROBE_SYSTEM = (
+    "You argue against INPUT_JSON.judgment from the passages in INPUT_JSON.units alone.\n"
+    "Return the counter-case and the words of the passages it quotes as one JSON object."
+)
+
+
 # CRL-171: the ranker probe, one small embeddings or rerank call as a run sends it
 # (`stages.rank.score_batch`): the probe statement against its unit and an unrelated one.
 RANKER_PROBE_DOCUMENTS = [
@@ -355,13 +365,19 @@ async def run_doctor(
     checks.append(await asyncio.to_thread(_guard, "pack", lambda: _pack(cfg)))
     checks.append(await asyncio.to_thread(_guard, "pack names", lambda: _pack_names(cfg)))
     checks.append(_guard("roles", lambda: _auditor_independence(cfg)))
+    if cfg.roles.challenger is not None:
+        challenger = cfg.roles.challenger.model
+        checks.append(_guard("challenger role", lambda: _challenger_independence(cfg, challenger)))
     checks += await _backends(cfg, probe, backends_factory)
     checks.append(await _aguard("database", lambda: _database(cfg)))
     # off the event loop: the API runs doctor for Settings, and S3 is a network call
     checks.append(await storage_call(_guard, "storage", lambda: _storage(cfg)))
+    # off the event loop: it looks at the audit file's path, which may be on a slow disk
+    checks.append(await asyncio.to_thread(_guard, "audit", lambda: _audit_sink(cfg)))
     checks.append(await _aguard("coglossa", lambda: _coglossa(cfg, probe, coglossa_transport)))
     # off the event loop: it starts tesseract, and the API runs doctor for Settings
     checks.append(await asyncio.to_thread(_guard, "ocr", lambda: _ocr(cfg)))
+    checks.append(await asyncio.to_thread(_guard, "fips", _fips))
     checks += _hosted(cfg)
     return DoctorReport.of(checks)
 
@@ -484,21 +500,28 @@ def _ocr(cfg: CorelataConfig) -> DoctorCheck:
     return _check("ocr", CheckStatus.PASS, f"ingest.ocr is auto ({', '.join(wanted)}); {found}")
 
 
-def _auditor_independence(cfg: CorelataConfig) -> DoctorCheck:
-    """CRL-141: warn, never fail, when the auditor is the writer's model. A model judging its own
-    drafts tends to favour them; the same served model under two config keys counts as the same."""
-    writer, auditor = cfg.roles.writer.model, cfg.roles.auditor.model
+def _same_model(cfg: CorelataConfig, one: str, other: str) -> str | None:
+    """How two config keys are the same served model, or None when they are not: the same key, or
+    two keys that name one model on one backend."""
 
     def served(key: str) -> tuple[str, str]:
         model = cfg.models[key]
         return model.backend, model.name or key
 
-    if writer == auditor:
-        same = writer
-    elif served(writer) == served(auditor):
-        backend, model_id = served(writer)
-        same = f"{writer} and {auditor} both serve {model_id} on {backend}"
-    else:
+    if one == other:
+        return one
+    if served(one) == served(other):
+        backend, model_id = served(one)
+        return f"{one} and {other} both serve {model_id} on {backend}"
+    return None
+
+
+def _auditor_independence(cfg: CorelataConfig) -> DoctorCheck:
+    """CRL-141: warn, never fail, when the auditor is the writer's model. A model judging its own
+    drafts tends to favour them; the same served model under two config keys counts as the same."""
+    writer, auditor = cfg.roles.writer.model, cfg.roles.auditor.model
+    same = _same_model(cfg, writer, auditor)
+    if same is None:
         return _check(
             "roles",
             CheckStatus.PASS,
@@ -511,6 +534,26 @@ def _auditor_independence(cfg: CorelataConfig) -> DoctorCheck:
         "own drafts when it audits them",
         "if you have a second model, preferably from a different model family, set "
         "roles.auditor.model to it; runs work as they are",
+    )
+
+
+def _challenger_independence(cfg: CorelataConfig, challenger: str) -> DoctorCheck:
+    """CRL-280: likewise when the challenger is the writer's model."""
+    writer = cfg.roles.writer.model
+    same = _same_model(cfg, writer, challenger)
+    if same is None:
+        return _check(
+            "challenger role",
+            CheckStatus.PASS,
+            f"the challenger ({challenger}) is a different model from the writer ({writer})",
+        )
+    return _check(
+        "challenger role",
+        CheckStatus.WARN,
+        f"the writer and the challenger are the same model ({same}): a model tends to favour its "
+        "own drafts when it argues against them",
+        "if you have a second model, preferably from a different model family, set "
+        "roles.challenger.model to it; runs work as they are",
     )
 
 
@@ -650,6 +693,16 @@ async def _backend(
             checks.append(
                 await _aguard(
                     verify, lambda v=verify, k=key, m=model: _verifier_schema(cfg, v, k, m, backend)
+                )
+            )
+        # CRL-280: the challenger's schema, when the role is set, on its own line likewise
+        challenger = cfg.roles.challenger
+        if challenger is not None and key == challenger.model and pinged:
+            challenge = f"model {key} challenger schema"
+            checks.append(
+                await _aguard(
+                    challenge,
+                    lambda c=challenge, k=key, m=model: _challenger_schema(c, k, m, backend),
                 )
             )
         # CRL-211: the model's context window, last of its lines
@@ -995,6 +1048,28 @@ async def _verifier_schema(
     return check
 
 
+async def _challenger_schema(
+    label: str, key: str, model: ModelConfig, backend: Backend
+) -> DoctorCheck:
+    """CRL-280: the challenger's schema, `CounterCase`, sent as a run sends it; passes only on a
+    reply that parses as one."""
+    output_type = counter_case_type([u["ref"] for u in AUDIT_PROBE_UNITS])
+    [judgment] = AUDIT_PROBE_DRAFT.key_judgments
+    check, _ = await _probe(
+        label,
+        key,
+        model,
+        backend,
+        output_type,
+        CHALLENGE_PROBE_SYSTEM,
+        challenger_payload(judgment, AUDIT_PROBE_DRAFT.claims, AUDIT_PROBE_UNITS),
+        output_type.model_validate_json,
+        works="CounterCase",
+        needs="a CounterCase needs about 400 tokens plus any reasoning the model emits first",
+    )
+    return check
+
+
 def _reported_window(backend: Backend, model_id: str) -> int | None:
     """The window the server reported for the model on /models (CRL-211), looked up as `_served`
     finds it; None for a server that reports none, or a backend kind that keeps none."""
@@ -1275,3 +1350,103 @@ def _storage(cfg: CorelataConfig) -> DoctorCheck:
     except StorageError as e:
         return _check("storage", CheckStatus.FAIL, str(e), fix)
     return _check("storage", CheckStatus.PASS, f"{describe_storage(cfg.storage)} is writable")
+
+
+# A container engine leaves one of these at the root of a container's filesystem: Docker
+# /.dockerenv, Podman /run/.containerenv. Tests point it elsewhere.
+CONTAINER_MARKERS: tuple[Path, ...] = (Path("/.dockerenv"), Path("/run/.containerenv"))
+
+
+def _in_container() -> bool:
+    return any(marker.exists() for marker in CONTAINER_MARKERS)
+
+
+def _audit_sink(cfg: CorelataConfig) -> DoctorCheck:
+    """The access audit (CRL-291): its sink, the file's path and whether this user can write
+    it, without creating or touching the file; a warning for stderr inside a container, whose
+    log the container engine may cap or delete with the container."""
+    if not cfg.audit.events:
+        return _check("audit", CheckStatus.PASS, "audit.events is false: the access audit is off")
+    if cfg.audit.sink == "stderr":
+        if _in_container():
+            return _check(
+                "audit",
+                CheckStatus.WARN,
+                "sink stderr inside a container: stderr is kept only as long as the container's "
+                "log, which the container engine may cap in size or delete with the container",
+                "set audit: { sink: file } to append the events to audit/events.jsonl on the "
+                "files volume (operator guide, The access audit log)",
+            )
+        return _check(
+            "audit", CheckStatus.PASS, "sink stderr: each event goes to the API's standard error"
+        )
+    path = audit_file(cfg)
+    if path is None:  # validate_config refuses this; said here all the same
+        return _check(
+            "audit",
+            CheckStatus.FAIL,
+            "sink file has no path: S3 storage has no files volume",
+            "set audit.path",
+        )
+    where = f"sink file at {path}"
+    # os.path.exists: False, not an error, for a path this user may not even look at
+    existing = next(p for p in (path, *path.parents) if os.path.exists(p))
+    if existing == path:
+        if path.is_dir():
+            problem = "a directory, not a file"
+        elif os.access(path, os.W_OK):  # a file, or a device such as /dev/stderr
+            return _check("audit", CheckStatus.PASS, f"{where}: writable")
+        else:
+            problem = "not writable by this user"
+    elif existing.is_dir() and os.access(existing, os.W_OK | os.X_OK):
+        return _check("audit", CheckStatus.PASS, f"{where}: writable; the first event creates it")
+    else:
+        problem = f"not writable: {existing} is not a directory this user can write"
+    return _check(
+        "audit",
+        CheckStatus.FAIL,
+        f"{where}: {problem}",
+        "let the API's user (uid 10001 in the image) write the file and its directory, or set "
+        "audit.path to a file it can write; the API does not start until it can",
+    )
+
+
+# The kernel's FIPS switch: 1 on a host in FIPS mode. A container reads its host's value.
+FIPS_ENABLED = Path("/proc/sys/crypto/fips_enabled")
+
+
+def _openssl_fips() -> bool | None:
+    """Whether the OpenSSL this Python uses asks for FIPS algorithms; None when it cannot say."""
+    try:
+        from _hashlib import get_fips_mode
+    except ImportError:  # a Python built without OpenSSL
+        return None
+    return bool(get_fips_mode())
+
+
+def _fips() -> DoctorCheck:
+    """FIPS mode (CRL-281): the host's, and whether this process's OpenSSL follows it. Says
+    nothing about validation, and never fails: Corelata runs either way."""
+    try:
+        host = FIPS_ENABLED.read_text().strip() == "1"
+    except OSError:  # no such switch: not Linux, or a kernel without it
+        return _check("fips", CheckStatus.PASS, "this host does not report a FIPS mode")
+    if not host:
+        return _check("fips", CheckStatus.PASS, "the host is not in FIPS mode")
+    follows = _openssl_fips()
+    if follows:
+        return _check(
+            "fips", CheckStatus.PASS, "the host is in FIPS mode and Python's OpenSSL follows it"
+        )
+    return _check(
+        "fips",
+        CheckStatus.WARN,
+        "the host is in FIPS mode, but "
+        + (
+            "this Python cannot say whether its OpenSSL follows it"
+            if follows is None
+            else "Python's OpenSSL does not follow it"
+        ),
+        "nothing to change in Corelata: its image has no FIPS provider. Tell your security "
+        'officer (operator guide, section 13, "Hosts in FIPS mode")',
+    )

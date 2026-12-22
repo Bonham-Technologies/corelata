@@ -13,6 +13,7 @@ from corelata.render.markdown import render_markdown
 from corelata.render.pdf import render_pdf
 from corelata.render.production import production_lines
 from corelata.schema import RunKind, RunRecord
+from corelata.schema.challenge import challenge_of
 from corelata.standards.schema import ResolvedPack
 from corelata.trace import delivered_open_findings
 
@@ -90,11 +91,17 @@ def _report_file(
     open_ = delivered_open_findings(record)
     args = (record.report, pack, record.sources)
     production = production_lines(record, pack)  # CRL-139: None unless the profile asks
+    # CRL-280: likewise; a check of an edited report has no `challenge` stage, so no annex either
+    challenge = challenge_of(record.stages) if pack.format.challenge_annex else None
     if fmt == "json":
         return dump_json(record.report.model_dump(mode="json"))
     if fmt == "md":
         return render_markdown(
-            *args, with_claim_ids=with_claim_ids, open_findings=open_, production=production
+            *args,
+            with_claim_ids=with_claim_ids,
+            open_findings=open_,
+            production=production,
+            challenge=challenge,
         )
     if fmt == "html":
         return render_html(
@@ -102,11 +109,16 @@ def _report_file(
             with_claim_ids=with_claim_ids,
             open_findings=open_,
             production=production,
+            challenge=challenge,
             lang=pack.format.language,  # CRL-172
         )
     if fmt == "pdf":
         return render_pdf(
-            *args, with_claim_ids=document_claim_ids, open_findings=open_, production=production
+            *args,
+            with_claim_ids=document_claim_ids,
+            open_findings=open_,
+            production=production,
+            challenge=challenge,
         )
     if fmt != "docx":
         raise ValueError(f"unknown report format '{fmt}'")
@@ -115,6 +127,7 @@ def _report_file(
         with_claim_ids=document_claim_ids,
         open_findings=open_,
         production=production,
+        challenge=challenge,
         reference=docx_reference,
     )
 

@@ -34,6 +34,7 @@ from corelata.schema import (
     Substance,
     Verdict,
 )
+from corelata.schema.challenge import challenge_of
 from corelata.schema.overlap import overlap_of
 from corelata.stages.audit import ENGINE_CHECK
 from corelata.stages.edits import DeliveredRun
@@ -160,6 +161,9 @@ class ScenarioExpect(_Strict):
     unmatched_values: dict[str, list[str]] | None = None
     # CRL-277: exactly these overlap groups, each its sources in the run's order (`[]` for none)
     overlap_groups: list[list[str]] | None = None
+    # CRL-280: exactly these key judgments, by number, got a counter-case from the challenger, each
+    # quoting these unit refs in this order
+    counter_cases: dict[int, list[str]] | None = None
 
     @model_validator(mode="after")
     def _one_form_each(self) -> "ScenarioExpect":
@@ -214,6 +218,8 @@ class Scenario(_Strict):
     edits: list[ScenarioEdit] = Field(default_factory=list)
     # CRL-145: the run has a verifier; the config's `roles.verifier`, else the auditor's model
     verifier: bool = False
+    # CRL-280: the run has a challenger; the config's `roles.challenger`, else the auditor's model
+    challenger: bool = False
     expect: ScenarioExpect
 
     @model_validator(mode="after")
@@ -314,6 +320,9 @@ async def run_scenario(
     if scenario.verifier and cfg.roles.verifier is None:
         verifier = RoleConfig(model=cfg.roles.auditor.model)
         cfg = cfg.model_copy(update={"roles": cfg.roles.model_copy(update={"verifier": verifier})})
+    if scenario.challenger and cfg.roles.challenger is None:
+        role = {"challenger": RoleConfig(model=cfg.roles.auditor.model)}
+        cfg = cfg.model_copy(update={"roles": cfg.roles.model_copy(update=role)})
     if scenario.derived_from is not None:
         llm = {"backends": backends, "prompts": prompts, "log": log}
         return await _run_edited(scenario, cfg, now=now, **llm)
@@ -540,6 +549,11 @@ def compare(scenario: Scenario, record: RunRecord) -> list[str]:
         overlap = overlap_of(record.stages)
         actual_groups = [g.sources for g in overlap.groups] if overlap is not None else []
         check("overlap_groups", e.overlap_groups, actual_groups)
+    if e.counter_cases is not None:
+        challenge = challenge_of(record.stages)
+        cases = [j for j in challenge.judgments if j.counter_case] if challenge is not None else []
+        quoted = {j.key_judgment: [q.ref for q in j.quotes] for j in cases}
+        check("counter_cases", e.counter_cases, quoted)
     return out
 
 

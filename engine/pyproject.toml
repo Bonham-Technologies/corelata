@@ -20,6 +20,7 @@ dependencies = [
   "fonttools>=4.59",  # the PDF's glyph check reads the vendored fonts' character maps (CRL-172)
   "lxml>=5.2,<7",
   "pdfminer.six>=20240706",
+  "pdfplumber>=0.11.11,<0.12",  # finds tables in PDF pages (CRL-279); pins one pdfminer.six exactly
   "pypdfium2>=5,<6",  # renders scanned PDF pages for OCR (ingest.ocr, CRL-95)
   "pillow>=12,<14",  # decodes pictures for OCR (CRL-174); python-pptx already needs it
   "openpyxl>=3.1.5,<3.2",  # XLSX sources: cached values only, never formulas; <3.2: reads rows through its private WorkSheetParser (CRL-142)

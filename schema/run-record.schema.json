@@ -1632,6 +1632,13 @@
           "title": "Origin",
           "type": "string"
         },
+        "processing": {
+          "default": "",
+          "description": "The tool that transcribed, translated or read the source outside Corelata",
+          "maxLength": 500,
+          "title": "Processing",
+          "type": "string"
+        },
         "reliability_note": {
           "default": "",
           "description": "The source's reliability, currency and completeness",

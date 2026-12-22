@@ -68,7 +68,8 @@ site text waits for the owner's merge.
   `\binN` data skipped, each paragraph, table cell and row is a unit (`para:N`), whitespace is
   collapsed, and hidden text (`\v`, or `\fs0`, a zero font size, as HTML's `font-size:0`) is kept
   apart as a hidden unit after its paragraph. Colours are not compared, as HTML's stylesheets are
-  not evaluated. Characters are decoded in the RTF's `\ansicpg`, else the message's code page;
+  not evaluated. Characters are decoded in the current font's code page (CRL-293, under Later),
+  else in the RTF's `\ansicpg`, else the message's code page;
   `\uN` (surrogate pairs joined) and `\ucN` are honoured. Reading stops where the document's own
   group closes (R-CRL275-1). Groups nest at most 512 deep. A body that
   cannot be read (cut off, of an unknown compression, failing its CRC, larger than 4 MB, or nested
@@ -133,8 +134,26 @@ site text waits for the owner's merge.
 - Opaque-signed S/MIME (`IPM.Note.SMIME` with `application/pkcs7-mime; smime-type=signed-data`) is
   still refused as encrypted: telling it from an encrypted message, and reading it, needs a CMS
   (ASN.1) parser.
-- RTF that switches code page by font (`\fcharset` in the font table, such as a Cyrillic or CJK font
-  in a Western `\ansicpg`) reads its `\'hh` bytes in the document's code page, not the font's.
+- ~~RTF that switches code page by font (`\fcharset` in the font table, such as a Cyrillic or CJK font
+  in a Western `\ansicpg`) reads its `\'hh` bytes in the document's code page, not the font's~~:
+  CRL-293 reads each font's `\fcharset` and `\cpg` from the font table (a font's `\cpg` wins over
+  its `\fcharset`) and decodes text bytes in the current font's code page: `\fN` sets the font,
+  `\plain` restores the default one (`\deff`), and a group's end restores the font of the group
+  around it. The Windows character sets map to their code pages (204 to 1251, 128 to 932, 129 to
+  949, 134 to 936, 136 to 950, and the other national sets); ANSI (0), the default (1), the symbol
+  set (2) and a charset not mapped read in `\ansicpg`, as before, and so does a font the table does
+  not describe. A double-byte character's lead and trail bytes are decoded together, whether
+  written as two `\'hh` escapes, with a line end between them, as an escape and a literal
+  character, or with an escaped `\\`, `\{` or `\}` as the trail byte (those three symbols are now
+  read as bytes of text, so after a `\uN` each counts as one of the characters it skips). Bytes
+  the font's code page cannot read (a lead byte whose group ends, or the body ends, before its
+  trail byte) show as replacement marks and are counted in CRL-229's notice ("1 character could
+  not be read and shows as a replacement mark ..."), as the EML reader counts them; in RTF that
+  encapsulates HTML, only the marks in the text the reader sees count. The font table costs one
+  entry for each font it describes and one lookup for each code page it names, so a 4 MB table of
+  fonts is read in linear time; a `\cpg` that is no Windows code page number (outside 1 to 65535)
+  is ignored, so the font reads in its `\fcharset`'s code page or the document's, and a hostile
+  table of distinct `\cpg` numbers costs at most 65,535 lookups (about 1.5 s for 4 MB).
 - ~~Units are counted against the 50,000-unit cap only after a reader has built them all, so a
   hostile 4 MB RTF body of 1.39 million paragraphs took 23 seconds and 2.6 GB before it was refused
   (QC's measurement; the MSG, EML and HTML readers share it, as before this change)~~: CRL-273 stops

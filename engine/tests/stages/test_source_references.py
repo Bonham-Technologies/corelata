@@ -246,3 +246,29 @@ async def test_the_conveyor_check_is_off_without_details_or_summary(make_ctx, fa
     fake_backend.script("conveyor", json.dumps(data))
     out = await run_conveyor(ctx, iteration=0, draft=draft, findings=[])
     assert out.sources[0].access == ""
+
+
+@pytest.mark.parametrize("details", [True, False])
+async def test_no_model_reads_what_ingest_records_for_the_processing_statement(
+    make_ctx, pack, details
+):
+    """CRL-278: the OCR engine and the Coglossa models (and the guide's version) stay on the
+    source, with source details on or off: the payload is the one sent before."""
+    before = {
+        "src1": {"ocr_pages": [1], "ocr_languages": ["eng"]},
+        "src2": {"coglossa_run_id": "run-42", "coglossa_version": "0.6.0"},
+        "src3": {"coglossa_run_id": "run-42", "part": "guide"},
+    }
+    added = {
+        "src1": {"ocr_engine": "Tesseract 5.3.0"},
+        "src2": {"coglossa_models": ["qwen3"]},
+        "src3": {"coglossa_models": ["qwen3"], "coglossa_version": "0.6.0"},
+    }
+    sources = [text_source("src1", *PORT), coglossa_source("src2"), coglossa_source("src3")]
+    sources[2].format = "coglossa-guide"
+    for s in sources:
+        s.provenance = before[s.id] | added[s.id]
+    ctx = make_ctx(*sources)
+    ctx.pack = pack if details else _without(pack)
+    await run_writer(ctx, iteration=0, prior=None, findings=[])
+    assert {s["id"]: s["provenance"] for s in _payload(ctx)["sources"]} == before

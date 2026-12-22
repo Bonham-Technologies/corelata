@@ -1,6 +1,9 @@
 import asyncio
 import json
+import os
+import sys
 from collections.abc import Callable
+from pathlib import Path
 
 import httpx
 import pytest
@@ -15,6 +18,7 @@ from corelata.doctor import (
     AUDIT_PROBE_QUOTES,
     AUDIT_PROBE_SYSTEM,
     AUDIT_PROBE_UNITS,
+    CHALLENGE_PROBE_SYSTEM,
     ERROR_CHARS,
     PING_SCHEMA,
     PROBE_PAYLOAD,
@@ -43,6 +47,7 @@ from corelata.quotes import quote_found
 from corelata.schema import CheckStatus, ClaimSupport, GateVerdict
 from corelata.stages.audit import auditor_payload
 from corelata.stages.audit_schema import audit_output_type
+from corelata.stages.challenge import challenger_payload, counter_case_type
 from corelata.standards.loader import PACK_NAME_MAX_LENGTH, PACK_NAME_PATTERN, load_pack
 from corelata.testing.fake_backend import FakeBackend
 from corelata.testing.fake_openai import FakeOpenAIServer
@@ -1629,6 +1634,91 @@ async def test_a_reply_that_is_not_a_verdict_fails_the_verifier_probe(tmp_path, 
     assert line.fix == "set models.fake-model.structured_output to json_object or none"
 
 
+# ---------------------------------------------------------------- the challenger (CRL-280)
+
+
+def _challenged(tmp_path, url, challenger="fake-model", **cfg):
+    roles = {r: {"model": "fake-model"} for r in ("gate", "writer", "conveyor", "auditor")}
+    return _config(tmp_path, url, roles={**roles, "challenger": {"model": challenger}}, **cfg)
+
+
+async def test_without_a_challenger_doctor_says_and_sends_nothing_of_it(
+    tmp_path, server, monkeypatch
+):
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    report = await run_doctor(_config(tmp_path, server.base_url))
+    assert not [c for c in report.checks if "challenger" in c.name]
+    sent = [r["response_format"]["json_schema"]["name"] for r in server.requests[1:]]
+    assert sent == ["GateVerdict", "AuditByRule", "WindowEcho"]
+
+
+async def test_the_challenger_probe_sends_the_schema_a_run_sends(tmp_path, server, monkeypatch):
+    """On its own line, the request a run's challenger call makes (`challenger_payload`)."""
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    report = await run_doctor(_challenged(tmp_path, server.base_url))
+    line = _by_name(report)["model fake-model challenger schema"]
+    assert line.status is CheckStatus.PASS
+    assert line.message == "json_schema output works (CounterCase)"
+    names = [c.name for c in report.checks]
+    assert names.index(line.name) == names.index("model fake-model auditor schema") + 1
+    sent = server.requests[-2]  # the window probe (CRL-211) comes after it
+    assert sent["response_format"]["json_schema"]["name"] == "CounterCase"
+    assert sent["response_format"]["json_schema"]["schema"] == strict_json_schema(
+        counter_case_type(["probe/u1", "probe/u2"]).model_json_schema()
+    )
+    payload = challenger_payload(
+        AUDIT_PROBE_DRAFT.key_judgments[0], AUDIT_PROBE_DRAFT.claims, AUDIT_PROBE_UNITS
+    )
+    assert [m["content"] for m in sent["messages"]] == [
+        CHALLENGE_PROBE_SYSTEM,
+        render_input(payload),
+    ]
+
+
+async def test_a_reply_that_is_not_a_counter_case_fails_the_challenger_probe(tmp_path, monkeypatch):
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    models = {k: {"backend": "local", "context_window": 4096} for k in ("fake-model", "other")}
+    path = _challenged(tmp_path, "http://127.0.0.1:9/v1", "other", models=models)
+    backend = FakeBackend(models=("fake-model", "other"))
+    backend.script("challenger", '{"counter_case": 1}', '{"quotes": []}')
+    report = await run_doctor(path, backends_factory=lambda cfg: {"local": backend})
+    line = _by_name(report)["model other challenger schema"]  # its own model alone is asked
+    assert line.status is CheckStatus.FAIL and "not a CounterCase" in line.message
+    assert "model fake-model challenger schema" not in _by_name(report)
+
+
+async def test_a_challenger_that_is_the_writers_model_is_a_warning(tmp_path, server):
+    report = await run_doctor(_challenged(tmp_path, server.base_url), probe=False)
+    check = _by_name(report)["challenger role"]
+    assert check.status is CheckStatus.WARN
+    assert check.message == (
+        "the writer and the challenger are the same model (fake-model): a model tends to favour "
+        "its own drafts when it argues against them"
+    )
+    assert "roles.challenger.model" in check.fix and report.ok
+    assert _by_name(report)["roles"].message.startswith("the writer and the auditor are")
+
+
+async def test_a_challenger_served_the_writers_model_under_another_key_is_a_warning(
+    tmp_path, server
+):
+    models = {
+        "fake-model": {"backend": "local", "context_window": 4096},
+        "again": {"backend": "local", "name": "fake-model", "context_window": 4096},
+        "other": {"backend": "local", "context_window": 4096},
+    }
+    path = _challenged(tmp_path, server.base_url, "again", models=models)
+    check = _by_name(await run_doctor(path, probe=False))["challenger role"]
+    assert check.status is CheckStatus.WARN
+    assert "(fake-model and again both serve fake-model on local)" in check.message
+    path = _challenged(tmp_path, server.base_url, "other", models=models)
+    check = _by_name(await run_doctor(path, probe=False))["challenger role"]
+    assert check.status is CheckStatus.PASS
+    assert check.message == (
+        "the challenger (other) is a different model from the writer (fake-model)"
+    )
+
+
 # ---------------------------------------------------------------- the context window (CRL-211)
 
 
@@ -2315,3 +2405,197 @@ async def test_an_unreadable_ca_file_fails_the_config_check_by_name(tmp_path, mo
     assert check.name == "config" and check.status is CheckStatus.FAIL
     assert "tls.ca_file: cannot read" in check.message
     assert str(tmp_path.resolve() / "site-ca.pem") in check.message
+
+
+# CRL-291: the access audit's sink, its path and whether it can be written
+
+
+def _no_container(monkeypatch, tmp_path, *, inside: bool = False):
+    """Point the container markers at tmp_path; `inside` creates one of them."""
+    import corelata.doctor as doctor
+
+    markers = (tmp_path / "markers" / ".dockerenv", tmp_path / "markers" / ".containerenv")
+    if inside:
+        markers[1].parent.mkdir(parents=True, exist_ok=True)
+        markers[1].touch()
+    monkeypatch.setattr(doctor, "CONTAINER_MARKERS", markers)
+
+
+async def _audit_line(tmp_path, server, monkeypatch, *, inside=False, **audit):
+    _no_container(monkeypatch, tmp_path, inside=inside)
+    path = _config(tmp_path, server.base_url, **({"audit": audit} if audit else {}))
+    report = await run_doctor(path, probe=False)
+    return report, _by_name(report)["audit"]
+
+
+async def test_audit_file_sink_writable_and_not_yet_created(tmp_path, server, monkeypatch):
+    report, check = await _audit_line(tmp_path, server, monkeypatch, sink="file")
+    target = tmp_path / "files" / "audit" / "events.jsonl"
+    assert check.status is CheckStatus.PASS
+    assert check.message == f"sink file at {target}: writable; the first event creates it"
+    assert not target.exists() and not target.parent.exists()  # the check creates nothing
+    assert report.ok
+
+
+async def test_audit_file_sink_existing_file_is_writable(tmp_path, server, monkeypatch):
+    target = tmp_path / "audit.jsonl"
+    target.write_text('{"x": 1}\n', encoding="utf-8")
+    _, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path=str(target))
+    assert check.status is CheckStatus.PASS
+    assert check.message == f"sink file at {target}: writable"
+    assert target.read_text(encoding="utf-8") == '{"x": 1}\n'  # left as it was
+
+
+async def test_audit_file_sink_existing_file_not_writable(tmp_path, server, monkeypatch):
+    target = tmp_path / "audit.jsonl"
+    target.write_text("", encoding="utf-8")
+    real_access = os.access
+    monkeypatch.setattr(
+        "corelata.doctor.os.access",
+        lambda p, mode: False if Path(p) == target else real_access(p, mode),
+    )
+    report, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path=str(target))
+    assert check.status is CheckStatus.FAIL
+    assert check.message == f"sink file at {target}: not writable by this user"
+    assert "audit.path" in check.fix and "10001" in check.fix
+    assert not report.ok
+
+
+async def test_audit_file_sink_at_a_device_passes_and_at_a_directory_fails(
+    tmp_path, server, monkeypatch
+):
+    """The API appends to whatever is not a directory (O_APPEND), a device included."""
+    _, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path="/dev/null")
+    assert check.status is CheckStatus.PASS
+    assert check.message == "sink file at /dev/null: writable"
+
+    target = tmp_path / "a-directory"
+    target.mkdir()
+    report, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path=str(target))
+    assert check.status is CheckStatus.FAIL
+    assert check.message == f"sink file at {target}: a directory, not a file"
+    assert not report.ok
+
+
+async def test_audit_file_sink_not_writable(tmp_path, server, monkeypatch):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("x", encoding="utf-8")
+    target = blocker / "audit" / "events.jsonl"
+    report, check = await _audit_line(tmp_path, server, monkeypatch, sink="file", path=str(target))
+    assert check.status is CheckStatus.FAIL
+    assert check.message == (
+        f"sink file at {target}: not writable: {blocker} is not a directory this user can write"
+    )
+    assert not report.ok
+
+
+async def test_audit_stderr_inside_a_container_warns(tmp_path, server, monkeypatch):
+    report, check = await _audit_line(tmp_path, server, monkeypatch, inside=True)
+    assert check.status is CheckStatus.WARN
+    assert check.message.startswith("sink stderr inside a container: ")
+    assert "stderr is kept only as long as the container's log" in check.message
+    assert "Docker" not in check.message and "Podman" not in check.message  # engine-neutral
+    assert "set audit: { sink: file }" in check.fix
+    assert report.ok  # a warning: smoke tests and the air-gap doctor steps still pass
+
+
+async def test_audit_stderr_outside_a_container_passes(tmp_path, server, monkeypatch):
+    _, check = await _audit_line(tmp_path, server, monkeypatch)
+    assert check.status is CheckStatus.PASS
+    assert check.message == "sink stderr: each event goes to the API's standard error"
+
+
+@pytest.mark.parametrize("inside", [False, True])
+async def test_audit_events_off(tmp_path, server, monkeypatch, inside):
+    _, check = await _audit_line(tmp_path, server, monkeypatch, inside=inside, events=False)
+    assert check.status is CheckStatus.PASS
+    assert check.message == "audit.events is false: the access audit is off"
+
+
+@pytest.mark.parametrize("probe", [True, False])
+async def test_the_audit_check_runs_off_the_event_loop(tmp_path, server, monkeypatch, probe):
+    import corelata.doctor as doctor
+
+    on_loop: list[bool] = []
+    real = doctor._audit_sink
+
+    def watched(cfg):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            on_loop.append(False)
+        else:
+            on_loop.append(True)
+        return real(cfg)
+
+    monkeypatch.setattr(doctor, "_audit_sink", watched)
+    _no_container(monkeypatch, tmp_path)
+    report = await run_doctor(_config(tmp_path, server.base_url), probe=probe)
+    assert on_loop == [False]
+    names = [c.name for c in report.checks]
+    assert names.index("audit") == names.index("storage") + 1
+
+
+def test_audit_file_sink_without_a_path(make_config):
+    """validate_config refuses it (S3 storage, no audit.path); the check says so anyway."""
+    from corelata.doctor import _audit_sink
+
+    cfg = make_config(storage={"kind": "s3", "bucket": "corelata-test"}, audit={"sink": "file"})
+    check = _audit_sink(cfg)
+    assert check.status is CheckStatus.FAIL
+    assert check.message == "sink file has no path: S3 storage has no files volume"
+    assert check.fix == "set audit.path"
+
+
+# ---------------------------------------------------------------- FIPS mode (CRL-281)
+
+
+@pytest.mark.parametrize(
+    ("host", "openssl", "status", "message"),
+    [
+        (None, True, "pass", "this host does not report a FIPS mode"),
+        ("0\n", False, "pass", "the host is not in FIPS mode"),
+        ("1\n", True, "pass", "the host is in FIPS mode and Python's OpenSSL follows it"),
+        ("1\n", False, "warn", "the host is in FIPS mode, but Python's OpenSSL does not follow it"),
+        (
+            "1\n",
+            None,
+            "warn",
+            "the host is in FIPS mode, but this Python cannot say whether its OpenSSL follows it",
+        ),
+    ],
+)
+async def test_doctor_reports_fips_mode(
+    tmp_path, server, monkeypatch, host, openssl, status, message
+):
+    """AC2: the host's mode, and whether this process's OpenSSL follows it."""
+    import corelata.doctor as doctor
+
+    switch = tmp_path / "fips_enabled"
+    if host is not None:
+        switch.write_text(host)
+    monkeypatch.setattr(doctor, "FIPS_ENABLED", switch)
+    monkeypatch.setattr(doctor, "_openssl_fips", lambda: openssl)
+    report = await run_doctor(_config(tmp_path, server.base_url), probe=False)
+    check = _by_name(report)["fips"]
+    assert (check.status.value, check.message) == (status, message)
+    assert (check.fix == "") is (status == "pass")
+
+
+def test_a_fips_switch_that_cannot_be_read_is_not_reported(tmp_path, monkeypatch):
+    import corelata.doctor as doctor
+
+    monkeypatch.setattr(doctor, "FIPS_ENABLED", tmp_path)  # a directory: an OSError on reading
+    assert doctor._fips().message == "this host does not report a FIPS mode"
+
+
+def test_openssl_fips_asks_the_openssl_python_uses(monkeypatch):
+    import _hashlib
+
+    import corelata.doctor as doctor
+
+    for mode in (0, 1):
+        monkeypatch.setattr(_hashlib, "get_fips_mode", lambda mode=mode: mode)
+        assert doctor._openssl_fips() is bool(mode)
+    monkeypatch.setitem(sys.modules, "_hashlib", None)  # a Python built without OpenSSL
+    assert doctor._openssl_fips() is None

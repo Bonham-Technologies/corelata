@@ -4,10 +4,14 @@ model each role used, the standards pack and its hash, the audit result and how 
 reviewer checked."""
 
 from corelata.schema import ClaimMark, ReportEdits, RunKind, RunRecord, SentenceOrigin
+from corelata.schema.challenge import CHALLENGER_ROLE
 from corelata.schema.probe import PROBE_STAGE, LikelihoodProbe, probe_of
 from corelata.schema.review import checked_by, current_marks
 from corelata.standards.schema import ResolvedPack
 
+# Roles that had no part in the report, so the statement's models leave them out: the likelihood
+# probe has its own line when asked for (CRL-146), the challenger its annex (CRL-280).
+ADVISORY_ROLES = (PROBE_STAGE, CHALLENGER_ROLE)
 # The roles in the order a run calls them; a role this list does not know comes after, by name.
 ROLE_ORDER = ("gate", "digest", "structurer", "writer", "conveyor", "auditor")
 
@@ -26,7 +30,7 @@ def names(people: list[str]) -> str:
 def _models(record: RunRecord) -> str:
     by_role: dict[str, list[str]] = {}
     for call in record.llm_calls:
-        if call.ok and call.role != PROBE_STAGE:  # CRL-146: its own line, when asked for
+        if call.ok and call.role not in ADVISORY_ROLES:
             models = by_role.setdefault(call.role, [])
             if call.model not in models:
                 models.append(call.model)

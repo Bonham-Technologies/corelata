@@ -33,6 +33,7 @@ def test_shipped_scenarios_load_and_are_the_known_set():
     names = [s.name for s in load_scenarios(SCENARIOS_DIR)]
     assert names == [
         "badterm-fixed-one-loop",
+        "challenger-counter-cases",
         "clean-single-source",
         "clean-two-sources",
         "conflict-named-in-source-summary",

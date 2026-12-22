@@ -108,8 +108,9 @@ class SourceView(BaseModel):
     notices: list[SourceNotice] | None = Field(
         description=(
             "What of the file was not read, each with its count and a sentence to show (CRL-182): "
-            "formula cells without a saved value, attachments and other parts of a message. "
-            "Empty when everything was read; null for a source uploaded before CRL-182, which has "
+            "formula cells without a saved value, attachments and other parts of a message; and "
+            "how many of a PDF's tables were read, and not recognised (CRL-279). Empty when "
+            "there is nothing to tell; null for a source uploaded before CRL-182, which has "
             "no record of it."
         )
     )
@@ -246,6 +247,9 @@ class SourceEdit(BaseModel):
     handling_marking: str | None = _stated(
         "handling_marking", "The source's handling marking, one of the pack's handling_markings"
     )
+    processing: str | None = _stated(
+        "processing", "The tool that transcribed, translated or read the source outside Corelata"
+    )
 
     def changes(self) -> dict[str, str]:
         return self.model_dump(exclude_none=True)
@@ -288,15 +292,16 @@ async def upload_source(
     origin: Annotated[str | None, _form("origin")] = None,
     access: Annotated[str | None, _form("access")] = None,
     handling_marking: Annotated[str | None, _form("handling_marking")] = None,
+    processing: Annotated[str | None, _form("processing")] = None,
 ) -> list[SourceView]:
     """Store and parse one upload (spec §5): one source, or two for a Coglossa export that
     carries a translation guide. Nothing is kept when the file cannot be parsed. With
     `ingest.ocr: auto` a PDF's scanned pages are read by OCR before the answer (CRL-95). A file
     the project has already (same sha256 and kind) is not added again: 200 with that source
     (CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`,
-    `access` and `handling_marking` (CRL-169) are what the analyst states about the source, as
-    `PATCH` sets them (CRL-138); for a file the project has already they are set on that
-    source."""
+    `access`, `handling_marking` (CRL-169) and `processing` (CRL-278) are what the analyst
+    states about the source, as `PATCH` sets them (CRL-138); for a file the project has already
+    they are set on that source."""
     given = {
         "descriptor": descriptor,
         "reliability_note": reliability_note,
@@ -304,6 +309,7 @@ async def upload_source(
         "origin": origin,
         "access": access,
         "handling_marking": handling_marking,
+        "processing": processing,
     }
     stated = {k: v for k, v in given.items() if v is not None}
     await service.get_project(ctx.db, project_id)  # 404 before reading the body

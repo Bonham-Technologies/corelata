@@ -73,6 +73,18 @@
             ],
             "title": "Origin"
           },
+          "processing": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processing"
+          },
           "reliability_note": {
             "anyOf": [
               {
@@ -229,6 +241,29 @@
           "audience"
         ],
         "title": "CandidateStatement",
+        "type": "object"
+      },
+      "Challenge": {
+        "properties": {
+          "judgments": {
+            "description": "Every key judgment, in report order",
+            "items": {
+              "$ref": "#/components/schemas/JudgmentChallenge"
+            },
+            "title": "Judgments",
+            "type": "array"
+          },
+          "model": {
+            "description": "The model the calls went to (roles.challenger)",
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "judgments"
+        ],
+        "title": "Challenge",
         "type": "object"
       },
       "CheckStatus": {
@@ -1141,6 +1176,51 @@
         "title": "IterationFindings",
         "type": "object"
       },
+      "JudgmentChallenge": {
+        "properties": {
+          "counter_case": {
+            "description": "The argument against it; empty when the model found none or its call failed",
+            "title": "Counter Case",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "judgment": {
+            "description": "The key judgment's text",
+            "title": "Judgment",
+            "type": "string"
+          },
+          "key_judgment": {
+            "description": "The key judgment's number in the report, from 1",
+            "title": "Key Judgment",
+            "type": "integer"
+          },
+          "quotes": {
+            "description": "The words it rests on, each found in its unit by the engine's quote check",
+            "items": {
+              "$ref": "#/components/schemas/Quote"
+            },
+            "title": "Quotes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key_judgment",
+          "judgment",
+          "counter_case"
+        ],
+        "title": "JudgmentChallenge",
+        "type": "object"
+      },
       "JudgmentProbe": {
         "properties": {
           "errors": {
@@ -1459,7 +1539,7 @@
         "type": "object"
       },
       "NoticeCode": {
-        "description": "What an upload's file held that was not read (CRL-182).",
+        "description": "What an upload's file held that was not read (CRL-182), or was read in a way worth telling:\na PDF's tables (CRL-279).",
         "enum": [
           "formula_without_value",
           "attachments_not_read",
@@ -1467,7 +1547,9 @@
           "unreadable_characters",
           "objects_not_read",
           "text_parts_not_read",
-          "comments_not_read"
+          "comments_not_read",
+          "tables_found",
+          "tables_not_recognised"
         ],
         "title": "NoticeCode",
         "type": "string"
@@ -1756,6 +1838,33 @@
         "title": "PriorReportsRule",
         "type": "object"
       },
+      "ProcessingStatement": {
+        "additionalProperties": false,
+        "description": "Every source read by OCR, transcribed or translated has a processing statement naming the\ntool (CRL-278, `corelata.processing`). It reads the run's sources, not the report, so it has\nno scope.",
+        "properties": {
+          "fix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fix"
+          },
+          "kind": {
+            "const": "processing_statement",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ProcessingStatement",
+        "type": "object"
+      },
       "ProfileFormat": {
         "additionalProperties": false,
         "properties": {
@@ -1763,6 +1872,20 @@
             "default": "",
             "maxLength": 200,
             "title": "Author",
+            "type": "string"
+          },
+          "challenge_annex": {
+            "default": false,
+            "title": "Challenge Annex",
+            "type": "boolean"
+          },
+          "citation_style": {
+            "default": "default",
+            "enum": [
+              "default",
+              "ics206-01"
+            ],
+            "title": "Citation Style",
             "type": "string"
           },
           "docx_reference": {
@@ -2445,6 +2568,7 @@
                     "forbidden_terms": "#/components/schemas/ForbiddenTerms",
                     "max_sentence_words": "#/components/schemas/MaxSentenceWords",
                     "pattern": "#/components/schemas/PatternCheck",
+                    "processing_statement": "#/components/schemas/ProcessingStatement",
                     "required_terms": "#/components/schemas/RequiredTerms",
                     "section_required": "#/components/schemas/SectionRequired"
                   },
@@ -2465,6 +2589,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/SectionRequired"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ProcessingStatement"
                   }
                 ]
               },
@@ -3063,6 +3190,19 @@
             "description": "Who originated, authored or published the information",
             "title": "Origin"
           },
+          "processing": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tool that transcribed, translated or read the source outside Corelata",
+            "title": "Processing"
+          },
           "reliability_note": {
             "anyOf": [
               {
@@ -3089,7 +3229,7 @@
         "type": "string"
       },
       "SourceNotice": {
-        "description": "Something of a file the source was not read from, as the upload's answer reports it\n(CRL-182): its code, how many there were, and the sentence a reader is shown.",
+        "description": "Something of a file the source was not read from, or a PDF's tables and how they were read\n(CRL-279), as the upload's answer reports it (CRL-182): its code, how many there were, and\nthe sentence a reader is shown.",
         "properties": {
           "code": {
             "$ref": "#/components/schemas/NoticeCode"
@@ -3223,6 +3363,13 @@
             "title": "Origin",
             "type": "string"
           },
+          "processing": {
+            "default": "",
+            "description": "The tool that transcribed, translated or read the source outside Corelata",
+            "maxLength": 500,
+            "title": "Processing",
+            "type": "string"
+          },
           "reliability_note": {
             "default": "",
             "description": "The source's reliability, currency and completeness",
@@ -3284,6 +3431,10 @@
             },
             "title": "Overlaps",
             "type": "array"
+          },
+          "processing": {
+            "title": "Processing",
+            "type": "string"
           },
           "reliability_tier": {
             "anyOf": [
@@ -3374,7 +3525,7 @@
                 "type": "null"
               }
             ],
-            "description": "What of the file was not read, each with its count and a sentence to show (CRL-182): formula cells without a saved value, attachments and other parts of a message. Empty when everything was read; null for a source uploaded before CRL-182, which has no record of it.",
+            "description": "What of the file was not read, each with its count and a sentence to show (CRL-182): formula cells without a saved value, attachments and other parts of a message; and how many of a PDF's tables were read, and not recognised (CRL-279). Empty when there is nothing to tell; null for a source uploaded before CRL-182, which has no record of it.",
             "title": "Notices"
           },
           "project_id": {
@@ -3652,6 +3803,16 @@
       },
       "TraceSummary": {
         "properties": {
+          "challenge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Challenge"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "coverage": {
             "anyOf": [
               {
@@ -4678,7 +4839,7 @@
         ]
       },
       "post": {
-        "description": "Store and parse one upload (spec §5): one source, or two for a Coglossa export that\ncarries a translation guide. Nothing is kept when the file cannot be parsed. With\n`ingest.ocr: auto` a PDF's scanned pages are read by OCR before the answer (CRL-95). A file\nthe project has already (same sha256 and kind) is not added again: 200 with that source\n(CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`,\n`access` and `handling_marking` (CRL-169) are what the analyst states about the source, as\n`PATCH` sets them (CRL-138); for a file the project has already they are set on that\nsource.",
+        "description": "Store and parse one upload (spec §5): one source, or two for a Coglossa export that\ncarries a translation guide. Nothing is kept when the file cannot be parsed. With\n`ingest.ocr: auto` a PDF's scanned pages are read by OCR before the answer (CRL-95). A file\nthe project has already (same sha256 and kind) is not added again: 200 with that source\n(CRL-126). The optional `descriptor`, `reliability_note`, `date_of_information`, `origin`,\n`access`, `handling_marking` (CRL-169) and `processing` (CRL-278) are what the analyst\nstates about the source, as `PATCH` sets them (CRL-138); for a file the project has already\nthey are set on that source.",
         "operationId": "upload_source_api_projects__project_id__sources_post",
         "parameters": [
           {

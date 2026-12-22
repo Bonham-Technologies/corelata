@@ -73,7 +73,9 @@ ingest:                            # reading uploads (operator guide, "Scanned P
   max_units_per_source: 50000      # a file that gives more units (paragraphs, rows, records) is refused
 
 # retry: { max_attempts: 4, base_delay_s: 2, max_delay_s: 60 }
-# audit: { store_llm_io: true }    # keep every prompt and reply in the trace
+audit:                             # the access audit log (operator guide, "The access audit log")
+  sink: file                       # append to audit/events.jsonl on the files volume (stderr: the API's log)
+  # store_llm_io: true             # keep every prompt and reply in the trace
 
 storage: { path: /data/files }     # the `files` volume: uploaded sources, reference documents, exports
 worker:

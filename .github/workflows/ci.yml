@@ -219,7 +219,7 @@ jobs:
       # pinned, in requirements.txt too, to api/uv.lock's version (1.46.0 deprecates a module
       # fastapi 0.165.0 imports, which -W error fails on; CRL-197).
       - run: >-
-          CORELATA_FORBID_SKIP=1 uv run --with pyyaml==6.0.4 --with fastapi==0.168.0 --with httpx
+          CORELATA_FORBID_SKIP=1 uv run --with pyyaml==6.0.5 --with fastapi==0.168.3 --with httpx
           --with opentelemetry-api==1.45.3
           python -m pytest ../deploy/hosted/modal ../deploy/hosted/test_smoke.py
           -q -p no:cacheprovider --no-cov --rootdir ../deploy/hosted/modal
@@ -278,13 +278,23 @@ jobs:
           test -n "$BUNDLE"
           test -f "$BUNDLE"
           make airgap-podman-test BUNDLE="$BUNDLE"
+  fips:
+    # CRL-281: the engine's tests and one report with OpenSSL's FIPS provider on. It downloads
+    # OpenSSL's source, pinned by sha256; if a download fails, run the job again.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45 # about 25 min; a hung job fails instead of holding the runner
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: make fips-test
   ci-status:
     # The one check branch protection requires: green when every job passed or was skipped
     # (airgap runs on pull requests only), red when any job failed or was cancelled.
     # A fork's pull request never runs on the self-hosted runner (CRL-105).
     runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.RUNS_ON && fromJSON(vars.RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 5
-    needs: [engine, api, web, e2e, deploy, hosted-web, hosted-modal, site, airgap]
+    needs: [engine, api, web, e2e, deploy, hosted-web, hosted-modal, site, airgap, fips]
     if: always()
     concurrency:
       group: ci-status-${{ github.event.pull_request.number || github.ref }}

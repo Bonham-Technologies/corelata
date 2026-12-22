@@ -29,6 +29,7 @@ SCENARIOS = load_scenarios(FIXTURES)
 def test_fixture_directory_has_the_expected_set():
     assert [s.name for s in SCENARIOS] == [
         "badterm-fixed-one-loop",
+        "challenger-counter-cases",
         "clean-single-source",
         "clean-two-sources",
         "conflict-named-in-source-summary",
