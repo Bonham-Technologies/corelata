@@ -34,4 +34,5 @@ Our own hosting and releases are not shipped files and still wait for the owner:
 `deploy/hosted/`, `site/vercel.json`, `.github/workflows/hosted.yml`,
 `.github/workflows/release.yml` and `deploy/check-release-tag.sh`. An infrastructure-config path
 this section doesn't name counts as hosting, and so does a named one that our hosting starts to
-use. `deploy/tests/` and `deploy/compose.dev.yaml` are neither: this section lifts nothing for them.
+use. `deploy/tests/` and `deploy/compose.dev.yaml` are not shipped files: this section lifts nothing
+for them.
