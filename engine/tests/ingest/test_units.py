@@ -88,6 +88,7 @@ def test_make_source_records_what_ocr_read(tmp_path, monkeypatch):
     from tests.ingest.test_ocr import _word, tsv
 
     monkeypatch.setattr(ocr, "tesseract_path", lambda: "/usr/bin/tesseract")
+    monkeypatch.setattr("corelata.ingest.units.ocr_engine", lambda: "Tesseract 5.3.0")
     monkeypatch.setattr(ocr, "DPI", 20)
     monkeypatch.setattr(ocr, "read_image", lambda image, langs: tsv(_word(1, 1, 1, 1, 88, "Lu.")))
     path = tmp_path / "scan.pdf"
@@ -99,11 +100,17 @@ def test_make_source_records_what_ocr_read(tmp_path, monkeypatch):
         ("Lu.", "page 3", {"ocr": True, "ocr_confidence": 88.0}),
     ]
     assert source.units[1].locator == source.units[0].locator.replace("1", "2")  # as a text page
-    assert source.provenance == {"ocr_pages": [2, 3], "ocr_languages": ["fra"]}
+    assert source.provenance == {
+        "ocr_pages": [2, 3],
+        "ocr_languages": ["fra"],
+        "ocr_engine": "Tesseract 5.3.0",
+    }
     assert ocr_page_count(source) == 2 and ocr_note(2) == "text recovered by OCR (2 pages)"
     assert ocr_note(1) == "text recovered by OCR (1 page)"
     text = tmp_path / "a.txt"
     text.write_text("plain", encoding="utf-8")
+    # CRL-278: the engine is asked its version only when OCR read something
+    monkeypatch.setattr("corelata.ingest.units.ocr_engine", lambda: pytest.fail("asked"))
     plain = make_source("src2", text, ocr=OcrSettings())
     assert plain.provenance == {} and ocr_page_count(plain) == 0
     assert ocr_page_count(plain.model_copy(update={"provenance": {"ocr_pages": "2"}})) == 0

@@ -119,3 +119,35 @@ async def test_a_handling_marking_is_stated_and_a_mix_is_refused_at_queueing(api
         json={"project_id": pid, "source_ids": [sid, other], "value_statement": STATEMENT},
     )
     assert started.status_code == 202, started.text
+
+
+async def test_a_stated_processing_reaches_the_exports_and_the_summary(api):
+    """CRL-278: by PATCH or as an upload's form field; a transcript's summary also says what the
+    engine recorded."""
+    pid, sid = await project_with_source(api)
+    long = await _patch(api, pid, sid, processing="x" * 501)
+    assert long.status_code == 422
+    edited = await _patch(api, pid, sid, processing="read aloud and typed up")
+    assert edited.json()["stated"] == {"processing": "read aloud and typed up"}
+    vtt = b"WEBVTT\n\n00:00.000 --> 00:02.000\nVarna port capacity rose.\n"
+    added = await api.client.post(
+        f"/api/projects/{pid}/sources",
+        files={"file": ("call.vtt", vtt, "text/vtt")},
+        data={"processing": "Whisper large-v3"},
+    )
+    assert added.status_code == 201, added.text
+    call = added.json()[0]
+    assert call["stated"] == {"processing": "Whisper large-v3"}
+    started = await api.client.post(
+        "/api/runs",
+        json={"project_id": pid, "source_ids": [sid, call["id"]], "value_statement": STATEMENT},
+    )
+    assert started.status_code == 202, started.text
+    run_id = started.json()["run_id"]
+    assert await complete_queued(api) == 1
+    summary = (await api.client.get(f"/api/runs/{run_id}/trace")).json()["summary"]
+    assert "processing" not in summary["sources"][0]
+    assert summary["sources"][1]["processing"] == "transcript"
+    md = (await api.client.get(f"/api/runs/{run_id}/exports/report.md")).text
+    assert "; processing: read aloud and typed up (sha256 " in md
+    assert "; processing: Whisper large-v3 (sha256 " in md

@@ -20,7 +20,7 @@ from pdfminer.psparser import PSLiteral
 from corelata.render import pdf as pdf_mod
 from corelata.render.docx import RenderError
 from corelata.render.html import render_html
-from corelata.render.outline import SourceRefs
+from corelata.render.outline import SourceRefs, source_line
 from corelata.render.pdf import missing_glyphs, render_pdf
 from corelata.schema import Paragraph, Section
 from tests.render.fixtures import PACK, SOURCES, make_finding, make_report
@@ -393,3 +393,13 @@ def test_pdf_symbol_subsets_keep_the_spaces_a_symbol_run_shapes():
     # vendored fonts draw it; one they lack (U+061C, the Arabic letter mark) is refused.
     assert not "\u200b".isspace() and missing_glyphs("a\u200bb") == []
     assert missing_glyphs("a\u061cb") == ["\u061c"]
+
+
+def test_the_pdf_writes_the_ics_line_of_the_packs_format():
+    """CRL-278: the whole hash and the source descriptor last, a pipe in a name replaced."""
+    fmt = PACK.format.model_copy(update={"citation_style": "ics206-01"})
+    ics = PACK.model_copy(update={"format": fmt})
+    sources = [SOURCES[0].model_copy(update={"name": "a|b.txt"}), SOURCES[1]]
+    text = "".join("".join(_page_texts(render_pdf(make_report(), ics, sources))).split())
+    line = source_line(make_report().sources[0], sources[0], "ics206-01")
+    assert "Title: a b.txt | " in line and "".join(line.split()) in text

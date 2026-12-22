@@ -190,3 +190,34 @@ def test_a_pack_error_names_the_rule_file(tmp_path):
     write_pack(tmp_path, "base", rules=[{**CHECKED, "engine_check": {"kind": "x"}}])
     with pytest.raises(PackError, match="test.r.2.yaml: engine_check"):
         load_pack("base", packs_dir=tmp_path)
+
+
+PROCESSING = {"kind": "processing_statement"}
+
+
+def test_a_processing_check_loads_only_on_a_minor_rule(tmp_path):
+    """CRL-278: what it asks for the writer cannot give, so a failure must not send the draft
+    back; an override that would is refused too."""
+    minor = {**CHECKED, "severity": "minor", "engine_check": PROCESSING}
+    write_pack(tmp_path, "base", rules=[RULE, minor])
+    pack = load_pack("base", packs_dir=tmp_path)
+    assert pack.model_dump(mode="json")["rules"][1]["engine_check"] == PROCESSING
+    for n, severity in enumerate(("major", "blocking")):
+        [error] = _errors(tmp_path / str(n), rules=[RULE, {**minor, "severity": severity}])
+        assert "rule 'test.r.2' carries a processing_statement check and must be minor" in error
+    [error] = _errors(tmp_path / "s", rules=[RULE, {**minor, "engine_check": FORBID | PROCESSING}])
+    assert "engine_check" in error  # it takes no scope and no terms
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"id": "test.r.2", "severity": "major"},
+        {"id": "test.r.1", "engine_check": PROCESSING},  # a major rule
+    ],
+)
+def test_a_profile_cannot_give_a_processing_check_another_severity(tmp_path, override):
+    minor = {**CHECKED, "severity": "minor", "engine_check": PROCESSING}
+    [error] = _errors(tmp_path, rules=[RULE, minor], profiles=_profile(override=[override]))
+    assert error.startswith(f"profile 'team' overrides rule '{override['id']}': ")
+    assert "must be minor" in error

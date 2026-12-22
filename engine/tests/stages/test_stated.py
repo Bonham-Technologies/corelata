@@ -3,6 +3,9 @@ source entries, and what the engine overwrote is reported."""
 
 import json
 
+import pytest
+from pydantic import ValidationError
+
 from corelata.schema import SourceStatement
 from corelata.stages.convey import run_conveyor
 from corelata.stages.stated import applied_values, apply_stated, statement_errors
@@ -118,3 +121,22 @@ def test_a_statement_strips_values_and_dumps_only_what_is_stated():
     assert source.model_copy(update={"stated": stated}).model_dump()["stated"] == {
         "origin": "Reuters"
     }
+
+
+async def test_a_stated_processing_changes_neither_the_entry_nor_the_payload(make_ctx):
+    """CRL-278: it is no source entry field, so the writer is not sent it and nothing the model
+    wrote is replaced."""
+    ctx = make_ctx(_stated_source(SourceStatement(processing="transcribed with Whisper")))
+    plain = make_ctx(text_source("src1", *PORT))
+    assert ctx.source_payload() == plain.source_payload()
+    body = await run_writer(ctx, iteration=0, prior=None, findings=[])
+    assert ctx.stated_overrides == []
+    assert body == await run_writer(plain, iteration=0, prior=None, findings=[])
+
+
+def test_values_keep_the_marking_and_the_processing_after_the_entry_fields():
+    stated = SourceStatement(processing=" Whisper ", handling_marking="CUI", descriptor="d")
+    assert list(stated.values()) == ["descriptor", "handling_marking", "processing"]
+    assert stated.values()["processing"] == "Whisper"
+    with pytest.raises(ValidationError):
+        SourceStatement(processing="x" * 501)

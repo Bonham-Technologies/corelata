@@ -1,13 +1,15 @@
 """The exact checks a standards owner adds to a pack's rules (CRL-217, `Rule.engine_check`).
 
-Five kinds, each over a scope: every key judgment, each analysis section with a given heading,
-or the whole report. `forbidden_terms` and `pattern` fail a sentence that uses a listed term or
-matches the pattern, `max_sentence_words` one that is too long, `required_terms` a key judgment,
-section or report that does not use every listed term, and `section_required` an analysis
-without the section. Terms match whole words, ignoring case and treating any run of whitespace as
-one space, as the wording check does (`corelata.wording`, CRL-136), and text is split into
-sentences the same way. A pattern is matched sentence by sentence, never against the whole
-report, so its cost stays linear (`corelata.standards.patterns`), and it reads at most
+Six kinds. Five read the report over a scope: every key judgment, each analysis section with a
+given heading, or the whole report. `forbidden_terms` and `pattern` fail a sentence that uses a
+listed term or matches the pattern, `max_sentence_words` one that is too long, `required_terms`
+a key judgment, section or report that does not use every listed term, and `section_required` an
+analysis without the section. The sixth, `processing_statement` (CRL-278), reads the run's
+sources instead and fails one whose text a tool made that its processing statement does not name
+(`corelata.processing`). Terms match whole words, ignoring case and treating any run of
+whitespace as one space, as the wording check does (`corelata.wording`, CRL-136), and text is
+split into sentences the same way. A pattern is matched sentence by sentence, never against the
+whole report, so its cost stays linear (`corelata.standards.patterns`), and it reads at most
 `MAX_SENTENCE` characters of each (CRL-256): `pattern_cut_lines` names each check that found
 nothing in a sentence it did not read to the end, a degradation of the delivered report.
 
@@ -20,12 +22,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from corelata.assumptions import Problems
-from corelata.schema import ReportBody
+from corelata.processing import names_tool
+from corelata.schema import ReportBody, Source
 from corelata.standards.patterns import MAX_SENTENCE
 from corelata.standards.schema import (
     ForbiddenTerms,
     MaxSentenceWords,
     PatternCheck,
+    ProcessingStatement,
     RequiredTerms,
     ResolvedPack,
     SectionRequired,
@@ -209,6 +213,19 @@ def _section(check: SectionRequired, draft: ReportBody, found: _Found) -> str:
     return f"Add an analysis section headed '{name}' and write it."
 
 
+def _processing(sources: list[Source], found: _Found) -> str:
+    for s in sources:
+        if not names_tool(s):
+            found.add(
+                f"source {s.id} ({' '.join(s.name.split())}) has no processing statement naming "
+                "the tool that transcribed it"
+            )
+    return (
+        "State the source's processing (the tool that transcribed it) where its details are "
+        "stated, then start a new run."
+    )
+
+
 _KINDS = {
     "forbidden_terms": _forbidden,
     "required_terms": _required,
@@ -223,16 +240,22 @@ def checked_rules(pack: ResolvedPack) -> list[str]:
     return [r.id for r in pack.rules if r.engine_check is not None]
 
 
-def engine_check_problems(pack: ResolvedPack, draft: ReportBody) -> dict[str, tuple[Problems, str]]:
+def engine_check_problems(
+    pack: ResolvedPack, draft: ReportBody, sources: list[Source] | None = None
+) -> dict[str, tuple[Problems, str]]:
     """Each checked rule's problems on `draft` (none when its check passes) and the fix the
-    finding recommends: the check's own `fix`, or its kind's."""
+    finding recommends: the check's own `fix`, or its kind's. `sources` are the run's, for the
+    processing check, which finds nothing without them (`StageContext.processing_sources`)."""
     out: dict[str, tuple[Problems, str]] = {}
     for rule in pack.rules:
         check = rule.engine_check
         if check is None:
             continue
         found = _Found()
-        fix = _KINDS[check.kind](check, draft, found)
+        if isinstance(check, ProcessingStatement):
+            fix = _processing(sources or [], found)
+        else:
+            fix = _KINDS[check.kind](check, draft, found)
         out[rule.id] = (found.result(), check.fix or fix)
     return out
 
