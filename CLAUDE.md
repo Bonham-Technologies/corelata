@@ -48,6 +48,7 @@ make site-check            # the public site: links, metadata, CSP, axe (needs w
 cd deploy/hosted/vercel && pnpm install && pnpm typecheck && pnpm test   # hosted-web
 # hosted-modal: the command in deploy/hosted/README.md § Checks and operations
 make airgap-test           # build the image and install the bundle on a sealed network (~15 min)
+make fips-test             # the engine's tests with OpenSSL's FIPS provider on, in Docker (~10 min)
 cd engine && uv run corelata --help
 cd engine && uv run corelata fake-openai   # synthetic model on 127.0.0.1:8000 for smoke tests
 ```
@@ -61,10 +62,10 @@ the full pytest and Vitest suites concurrently; both are timing-sensitive.
 
 - CI jobs (`ci.yml`, on every pull request and every push to `main`) `engine`, `api`, `web`, `e2e`,
   `deploy`, `hosted-web` and `hosted-modal` (the hosted demo, `deploy/hosted/`), `site` (the public
-  site, `site/`), `airgap` (pull requests only) and the aggregate `ci-status`, which branch
-  protection requires. Runners are pinned to `ubuntu-24.04`, except `web` and `ci-status`, which
-  run on `vars.RUNS_ON` when it is set and the pull request is not from a fork
-  (`deploy/tests/check_workflows.py`).
+  site, `site/`), `airgap` (pull requests only), `fips` (`make fips-test`) and the aggregate
+  `ci-status`, which branch protection requires. Runners are pinned to `ubuntu-24.04`, except
+  `web` and `ci-status`, which run on `vars.RUNS_ON` when it is set and the pull request is not
+  from a fork (`deploy/tests/check_workflows.py`).
 - Branch coverage gate 95% for `engine` and `api` (`--cov-fail-under=95`); `filterwarnings = ["error"]`.
 - Vitest thresholds 95% on lines, branches, functions and statements.
 - `make schema` must leave `schema/` and `web/src/api/schema.d.ts` unchanged unless the change is

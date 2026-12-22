@@ -1,4 +1,4 @@
-.PHONY: test test-engine test-api test-web e2e dev-stack lint fmt schema db-up db-down image-app demo demo-down deploy-check site-check bundle airgap-test airgap-podman-test pdf-validate
+.PHONY: test test-engine test-api test-web e2e dev-stack lint fmt schema db-up db-down image-app demo demo-down deploy-check site-check bundle airgap-test airgap-podman-test fips-test pdf-validate
 
 CORELATA_VERSION ?= dev
 # deploy/bundle.sh refuses any other platform: the bundle is linux/amd64 only
@@ -112,3 +112,8 @@ airgap-test:
 # without it the script builds one with Docker.
 airgap-podman-test:
 	deploy/tests/airgap-podman-test.sh $(if $(BUNDLE),--bundle "$(BUNDLE)")
+
+# CRL-281: the engine's tests and one report with OpenSSL's FIPS provider on, on the app image's
+# base; needs Docker and the network (about 10 minutes).
+fips-test:
+	deploy/tests/fips-test.sh

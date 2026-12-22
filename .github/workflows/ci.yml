@@ -278,13 +278,23 @@ jobs:
           test -n "$BUNDLE"
           test -f "$BUNDLE"
           make airgap-podman-test BUNDLE="$BUNDLE"
+  fips:
+    # CRL-281: the engine's tests and one report with OpenSSL's FIPS provider on. It downloads
+    # OpenSSL's source, pinned by sha256; if a download fails, run the job again.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30 # about 10 min; a hung job fails instead of holding the runner
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: make fips-test
   ci-status:
     # The one check branch protection requires: green when every job passed or was skipped
     # (airgap runs on pull requests only), red when any job failed or was cancelled.
     # A fork's pull request never runs on the self-hosted runner (CRL-105).
     runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.RUNS_ON && fromJSON(vars.RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 5
-    needs: [engine, api, web, e2e, deploy, hosted-web, hosted-modal, site, airgap]
+    needs: [engine, api, web, e2e, deploy, hosted-web, hosted-modal, site, airgap, fips]
     if: always()
     concurrency:
       group: ci-status-${{ github.event.pull_request.number || github.ref }}
