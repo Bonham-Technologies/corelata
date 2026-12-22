@@ -1153,10 +1153,11 @@ export interface components {
         };
         /**
          * NoticeCode
-         * @description What an upload's file held that was not read (CRL-182).
+         * @description What an upload's file held that was not read (CRL-182), or was read in a way worth telling:
+         *     a PDF's tables (CRL-279).
          * @enum {string}
          */
-        NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read" | "unreadable_characters" | "objects_not_read" | "text_parts_not_read" | "comments_not_read";
+        NoticeCode: "formula_without_value" | "attachments_not_read" | "parts_not_read" | "unreadable_characters" | "objects_not_read" | "text_parts_not_read" | "comments_not_read" | "tables_found" | "tables_not_recognised";
         /**
          * OverlapCheckMode
          * @description CRL-277: what the engine does with a key judgment at high confidence whose claims cite
@@ -1898,8 +1899,9 @@ export interface components {
         SourceKind: "file" | "coglossa_export";
         /**
          * SourceNotice
-         * @description Something of a file the source was not read from, as the upload's answer reports it
-         *     (CRL-182): its code, how many there were, and the sentence a reader is shown.
+         * @description Something of a file the source was not read from, or a PDF's tables and how they were read
+         *     (CRL-279), as the upload's answer reports it (CRL-182): its code, how many there were, and
+         *     the sentence a reader is shown.
          */
         SourceNotice: {
             code: components["schemas"]["NoticeCode"];
@@ -2054,7 +2056,7 @@ export interface components {
             name: string;
             /**
              * Notices
-             * @description What of the file was not read, each with its count and a sentence to show (CRL-182): formula cells without a saved value, attachments and other parts of a message. Empty when everything was read; null for a source uploaded before CRL-182, which has no record of it.
+             * @description What of the file was not read, each with its count and a sentence to show (CRL-182): formula cells without a saved value, attachments and other parts of a message; and how many of a PDF's tables were read, and not recognised (CRL-279). Empty when there is nothing to tell; null for a source uploaded before CRL-182, which has no record of it.
              */
             notices: components["schemas"]["SourceNotice"][] | null;
             /** Project Id */

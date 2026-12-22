@@ -146,6 +146,21 @@ def strip_nul(text: str) -> str:
     return text.replace("\x00", "")
 
 
+_HYPHENATED = re.compile(r"(\w)-\n(\w)")
+_WHITESPACE = re.compile(r"\s+")
+
+
+def _join_hyphenated(match: re.Match[str]) -> str:
+    before, after = match.group(1), match.group(2)
+    return before + after if after.islower() else match.group(0)
+
+
+def clean_text_box(raw: str) -> str:
+    """A text box's or OCR paragraph's text: hyphenated line breaks joined, whitespace collapsed."""
+    text = _HYPHENATED.sub(_join_hyphenated, strip_nul(raw))
+    return _WHITESPACE.sub(" ", text).strip()
+
+
 def split_paragraphs(text: str) -> list[str]:
     return list(iter_paragraphs(text))
 

@@ -43,13 +43,13 @@ def available_ingestors(
     """`ocr`: the settings of `ingest.ocr: auto`, or None when it is off: it reads a PDF's scanned
     pages and the text in pictures (CRL-174). `max_units`:
     `ingest.max_units_per_source`, which the tabular formats and transcripts (CRL-177) and the
-    HTML, EML and MSG readers (CRL-273) stop reading at."""
+    HTML, EML, MSG (CRL-273) and PDF (CRL-279) readers stop reading at."""
     ingestors: list[Ingestor] = [
         TextIngestor(),
         MarkdownIngestor(),
         DocxIngestor(),
         HtmlIngestor(max_units),
-        PdfIngestor(ocr),
+        PdfIngestor(ocr, max_units),
         JsonIngestor(max_units),
         CsvIngestor(max_units),
         XlsxIngestor(max_units),

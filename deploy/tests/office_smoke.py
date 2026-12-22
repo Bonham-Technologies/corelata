@@ -2,7 +2,8 @@
 small file of each with the image's own openpyxl and python-pptx, reads them with Corelata's
 readers and checks every unit, a hidden sheet's row and a hidden slide's text included. CRL-258:
 and an Outlook message (olefile), built by the package's own writer (`corelata.testing.msgfile`),
-one with an HTML body holding hidden text and one with only a compressed RTF body:
+one with an HTML body holding hidden text and one with only a compressed RTF body. CRL-279: and a
+PDF's ruled and aligned tables (pdfplumber), a unit per row:
     python3 office_smoke.py
 check-app-image.sh pipes it into the image; it also runs against a source checkout's engine
 environment (cd engine && uv run python ../deploy/tests/office_smoke.py). Exit 0 on success."""
@@ -16,6 +17,7 @@ from pptx.util import Inches
 
 from corelata.ingest.units import make_source
 from corelata.testing import msgfile
+from corelata.testing.pdf import Table, make_pdf
 
 
 def workbook(path: Path) -> Path:
@@ -63,6 +65,12 @@ def messages(folder: Path) -> tuple[Path, Path]:
     return html, rtf
 
 
+def tables(path: Path) -> Path:
+    rows = (("port", "tonnes"), ("Varna", "1,200"), ("Burgas", "900"))
+    path.write_bytes(make_pdf([["Arrivals rose.", Table(rows), Table(rows, ruled=False)]]))
+    return path
+
+
 def units(path: Path) -> list[tuple[str, bool]]:
     return [(u.text, bool(u.meta.get("hidden"))) for u in make_source("src1", path).units]
 
@@ -72,6 +80,7 @@ def main() -> None:
         sheet = units(workbook(Path(tmp, "ports.xlsx")))
         slides = units(deck(Path(tmp, "brief.pptx")))
         html, rtf = (units(p) for p in messages(Path(tmp)))
+        pdf = units(tables(Path(tmp, "ports.pdf")))
     expected_sheet = [("port: Varna; tonnes: 1200", False), ("note: Provisional.", True)]
     expected_slides = [("Port activity", False), ("Arrivals rose.", False), ("Draft.", True)]
     if sheet != expected_sheet:
@@ -87,9 +96,12 @@ def main() -> None:
         raise SystemExit(f"office smoke: the PPTX was not read as expected: {slides}")
     if html != expected_html or rtf != expected_rtf:
         raise SystemExit(f"office smoke: the MSG files were not read as expected: {html} {rtf}")
+    rows = [("port: Varna; tonnes: 1,200", False), ("port: Burgas; tonnes: 900", False)]
+    if pdf != [("Arrivals rose.", False), *rows, *rows]:
+        raise SystemExit(f"office smoke: the PDF's tables were not read as expected: {pdf}")
     print(
         f"office smoke: XLSX {len(sheet)} units, PPTX {len(slides)} units, "
-        f"MSG {len(html)} and {len(rtf)} units, hidden ones marked"
+        f"MSG {len(html)} and {len(rtf)} units, hidden ones marked; PDF tables {len(pdf)} units"
     )
 
 

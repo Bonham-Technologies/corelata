@@ -1,12 +1,16 @@
 """Builds small PDFs for tests: text pages (Helvetica, WinAnsi encoding), image-only
 "scanned" pages and blank pages. Paragraphs are drawn 40 points apart, so pdfminer sees
 each one as its own text box; "\\n" inside a paragraph starts a new line 14 points down.
-A `Scan` page is a text page rendered to a greyscale picture: a scan Tesseract can read."""
+A `Scan` page is a text page rendered to a greyscale picture: a scan Tesseract can read. A
+`Table` among a page's paragraphs is drawn 18 points a row, ruled or only aligned, and a `Drawing`
+page is a content stream of the test's own."""
 
 import zlib
 from dataclasses import dataclass
 
 import pypdfium2 as pdfium
+
+_LETTER = (0, 0, 612, 792)
 
 
 @dataclass(frozen=True)
@@ -15,6 +19,25 @@ class Scan:
 
     paragraphs: tuple[str, ...]
     dpi: int = 200
+
+
+@dataclass(frozen=True)
+class Table:
+    """A table's rows, its cells `width` points wide, "\n" in a cell starting a new line.
+    `ruled`: a line around every cell; otherwise the text is only aligned."""
+
+    rows: tuple[tuple[str, ...], ...]
+    ruled: bool = True
+    width: int = 120
+
+
+@dataclass(frozen=True)
+class Drawing:
+    """A page drawn by `content`, a content stream (font /F1, picture /Im1)."""
+
+    content: bytes
+    mediabox: tuple[int, int, int, int] = _LETTER
+    rotate: int = 0
 
 
 def _scan_image(scan: Scan) -> bytes:
@@ -41,10 +64,30 @@ def _escape(text: str) -> bytes:
     return raw.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
 
 
-def _text_stream(paragraphs: list[str]) -> bytes:
+def table_stream(table: Table, y: int) -> tuple[bytes, int]:
+    """The table's lines and text, its first row's text at height `y`, and the height below it."""
+    text = [b"BT /F1 12 Tf 14 TL"]
+    lines = []
+    top = y + 13
+    for row in table.rows:
+        height = 4 + 14 * max(cell.count("\n") + 1 for cell in row)
+        for i, cell in enumerate(row):
+            x = 72 + i * table.width
+            lines.append(b"%d %d %d %d re S" % (x, top - height, table.width, height))
+            text.append(b"1 0 0 1 %d %d Tm" % (x + 4, top - 13))
+            text += [b"(" + _escape(line) + b") Tj T*" for line in cell.split("\n")]
+        top -= height
+    return b"\n".join([*(lines if table.ruled else []), *text, b"ET"]), top - 40
+
+
+def _text_stream(paragraphs: list[str | Table]) -> bytes:
     out = [b"BT /F1 12 Tf 14 TL"]
     y = 760
     for paragraph in paragraphs:
+        if isinstance(paragraph, Table):
+            drawn, y = table_stream(paragraph, y)
+            out += [b"ET", drawn, b"BT /F1 12 Tf 14 TL"]
+            continue
         lines = paragraph.split("\n")
         out.append(b"1 0 0 1 72 %d Tm" % y)
         for i, line in enumerate(lines):
@@ -60,9 +103,10 @@ _IMAGE_PAGE = b"q 200 0 0 200 100 400 cm /Im1 Do Q"
 _SCAN_PAGE = b"q 612 0 0 792 0 0 cm /Im1 Do Q"
 
 
-def make_pdf(pages: list[list[str] | str | Scan]) -> bytes:
-    """pages: per page, a list of paragraphs, [] for a blank page, "image" for a page that
-    shows a picture and has no text, or a `Scan` of paragraphs (a scanned page)."""
+def make_pdf(pages: list[list[str | Table] | str | Scan | Drawing]) -> bytes:
+    """pages: per page, a list of paragraphs and `Table`s, [] for a blank page, "image" for a page
+    that shows a picture and has no text, a `Scan` of paragraphs (a scanned page) or a
+    `Drawing`."""
     objects: list[bytes] = [b"", b""]  # 1: catalog, 2: page tree (filled in at the end)
     objects.append(
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
@@ -79,14 +123,17 @@ def make_pdf(pages: list[list[str] | str | Scan]) -> bytes:
         if isinstance(page, Scan):
             objects.append(_scan_image(page))
             picture, content = len(objects), _SCAN_PAGE
+        elif isinstance(page, Drawing):
+            content = page.content
         else:
             content = _IMAGE_PAGE if page == "image" else _text_stream(list(page))
         objects.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
         stream = len(objects)
+        box, rotate = (page.mediabox, page.rotate) if isinstance(page, Drawing) else (_LETTER, 0)
         objects.append(
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font "
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [%d %d %d %d] /Rotate %d /Resources << /Font "
             b"<< /F1 %d 0 R >> /XObject << /Im1 %d 0 R >> >> /Contents %d 0 R >>"
-            % (font, picture, stream)
+            % (*box, rotate, font, picture, stream)
         )
         kids.append(len(objects))
     objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>"
