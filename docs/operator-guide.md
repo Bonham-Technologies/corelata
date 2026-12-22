@@ -847,7 +847,7 @@ config/packs/icd203-base/
     fix: Remove the words named and say what the evidence shows.   # optional
   ```
 
-  There are five kinds:
+  There are six kinds. Five read the report:
 
   - `forbidden_terms` (`terms`): no sentence in the scope uses any of the terms.
   - `required_terms` (`terms`): each key judgment, each section with the heading, or the report
@@ -858,7 +858,11 @@ config/packs/icd203-base/
   - `section_required`: the analysis has a section with the scope's heading, and it has text.
     Its scope must be a section.
 
-  The `scope` is `key_judgments` (each key judgment), `report` (the title, key judgments, scope
+  The sixth, `processing_statement`, reads the run's sources instead and takes no `scope`: every
+  source read by OCR, transcribed or translated has a processing statement naming the tool. Its
+  rule must be `minor` ("How sources are cited, and how they were processed", above).
+
+  For the other five, the `scope` is `key_judgments` (each key judgment), `report` (the title, key judgments, scope
   note, analysis, alternatives, gaps and indicators, and the source summary, key assumptions and
   indicators when the report has them; not the claims) or `{section: Outlook}` (each analysis
   section with that heading, ignoring case and spacing). Terms match whole words, ignoring case
