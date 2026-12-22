@@ -1,7 +1,7 @@
 """The WeasyPrint side of the PDF render (CRL-172), imported only by `render.pdf` and only when a
 PDF is rendered: importing WeasyPrint loads Pango and HarfBuzz, which a host may lack.
 
-WeasyPrint 70 is pinned (`>=70,<71`) because three things here lean on its internals, each covered
+WeasyPrint 70 is pinned (`>=70,<71`) because four things here lean on its internals, each covered
 by `tests/render/test_pdf.py` and the CI's veraPDF check:
 
 - `Metadata` adds `pdfuaid:part="1"` to the XMP packet WeasyPrint writes for PDF/A-2a, with the
@@ -11,8 +11,13 @@ by `tests/render/test_pdf.py` and the CI's veraPDF check:
   ordinary content but leaves its structure elements out of the tree, since PDF 1.7 cannot hold
   an artifact there; PDF/UA-1 wants running heads and feet marked as artifacts.
 - `Fetcher` hands WeasyPrint the vendored fonts and refuses every other URL, so a render reads
-  nothing from the network or the host."""
+  nothing from the network or the host.
+- `pydyf.md5` is replaced by one marked as not for security (CRL-281): pydyf hashes the file for
+  its `/ID` with a plain `md5()`, which Python refuses when its OpenSSL runs in FIPS mode. The
+  bytes are the same."""
 
+from functools import partial
+from hashlib import md5
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
@@ -40,6 +45,8 @@ __all__ = [
 # Without HarfBuzz's subsetter WeasyPrint subsets fonts with fontTools, which stamps each subset
 # with the current time: the same report would not give the same bytes.
 HAS_HARFBUZZ_SUBSET = harfbuzz_subset is not None
+
+pydyf.md5 = partial(md5, usedforsecurity=False)
 
 _EXT = {
     "pdfaExtension": "http://www.aiim.org/pdfa/ns/extension/",

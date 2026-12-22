@@ -375,6 +375,7 @@ async def run_doctor(
     checks.append(await _aguard("coglossa", lambda: _coglossa(cfg, probe, coglossa_transport)))
     # off the event loop: it starts tesseract, and the API runs doctor for Settings
     checks.append(await asyncio.to_thread(_guard, "ocr", lambda: _ocr(cfg)))
+    checks.append(await asyncio.to_thread(_guard, "fips", _fips))
     checks += _hosted(cfg)
     return DoctorReport.of(checks)
 
@@ -1372,4 +1373,45 @@ def _audit_sink(cfg: CorelataConfig) -> DoctorCheck:
         f"{where}: {problem}",
         "let the API's user (uid 10001 in the image) write the file and its directory, or set "
         "audit.path to a file it can write; the API does not start until it can",
+    )
+
+
+# The kernel's FIPS switch: 1 on a host in FIPS mode. A container reads its host's value.
+FIPS_ENABLED = Path("/proc/sys/crypto/fips_enabled")
+
+
+def _openssl_fips() -> bool | None:
+    """Whether the OpenSSL this Python uses asks for FIPS algorithms; None when it cannot say."""
+    try:
+        from _hashlib import get_fips_mode
+    except ImportError:  # a Python built without OpenSSL
+        return None
+    return bool(get_fips_mode())
+
+
+def _fips() -> DoctorCheck:
+    """FIPS mode (CRL-281): the host's, and whether this process's OpenSSL follows it. Says
+    nothing about validation, and never fails: Corelata runs either way."""
+    try:
+        host = FIPS_ENABLED.read_text().strip() == "1"
+    except OSError:  # no such switch: not Linux, or a kernel without it
+        return _check("fips", CheckStatus.PASS, "this host does not report a FIPS mode")
+    if not host:
+        return _check("fips", CheckStatus.PASS, "the host is not in FIPS mode")
+    follows = _openssl_fips()
+    if follows:
+        return _check(
+            "fips", CheckStatus.PASS, "the host is in FIPS mode and Python's OpenSSL follows it"
+        )
+    return _check(
+        "fips",
+        CheckStatus.WARN,
+        "the host is in FIPS mode, but "
+        + (
+            "this Python cannot say whether its OpenSSL follows it"
+            if follows is None
+            else "Python's OpenSSL does not follow it"
+        ),
+        "nothing to change in Corelata: its image has no FIPS provider. Tell your security "
+        'officer (operator guide, section 13, "Hosts in FIPS mode")',
     )

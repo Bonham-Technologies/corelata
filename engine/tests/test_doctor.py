@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -2463,3 +2464,57 @@ def test_audit_file_sink_without_a_path(make_config):
     assert check.status is CheckStatus.FAIL
     assert check.message == "sink file has no path: S3 storage has no files volume"
     assert check.fix == "set audit.path"
+
+
+# ---------------------------------------------------------------- FIPS mode (CRL-281)
+
+
+@pytest.mark.parametrize(
+    ("host", "openssl", "status", "message"),
+    [
+        (None, True, "pass", "this host does not report a FIPS mode"),
+        ("0\n", False, "pass", "the host is not in FIPS mode"),
+        ("1\n", True, "pass", "the host is in FIPS mode and Python's OpenSSL follows it"),
+        ("1\n", False, "warn", "the host is in FIPS mode, but Python's OpenSSL does not follow it"),
+        (
+            "1\n",
+            None,
+            "warn",
+            "the host is in FIPS mode, but this Python cannot say whether its OpenSSL follows it",
+        ),
+    ],
+)
+async def test_doctor_reports_fips_mode(
+    tmp_path, server, monkeypatch, host, openssl, status, message
+):
+    """AC2: the host's mode, and whether this process's OpenSSL follows it."""
+    import corelata.doctor as doctor
+
+    switch = tmp_path / "fips_enabled"
+    if host is not None:
+        switch.write_text(host)
+    monkeypatch.setattr(doctor, "FIPS_ENABLED", switch)
+    monkeypatch.setattr(doctor, "_openssl_fips", lambda: openssl)
+    report = await run_doctor(_config(tmp_path, server.base_url), probe=False)
+    check = _by_name(report)["fips"]
+    assert (check.status.value, check.message) == (status, message)
+    assert (check.fix == "") is (status == "pass")
+
+
+def test_a_fips_switch_that_cannot_be_read_is_not_reported(tmp_path, monkeypatch):
+    import corelata.doctor as doctor
+
+    monkeypatch.setattr(doctor, "FIPS_ENABLED", tmp_path)  # a directory: an OSError on reading
+    assert doctor._fips().message == "this host does not report a FIPS mode"
+
+
+def test_openssl_fips_asks_the_openssl_python_uses(monkeypatch):
+    import _hashlib
+
+    import corelata.doctor as doctor
+
+    for mode in (0, 1):
+        monkeypatch.setattr(_hashlib, "get_fips_mode", lambda mode=mode: mode)
+        assert doctor._openssl_fips() is bool(mode)
+    monkeypatch.setitem(sys.modules, "_hashlib", None)  # a Python built without OpenSSL
+    assert doctor._openssl_fips() is None

@@ -2627,6 +2627,35 @@ podman image rm corelata/app:<version> postgres:16-alpine
   the web app's sidebar, Settings ▸ Technical details and `corelata --version` all carry the bundle's version. The Python package
   inside has its own version (`corelata --version` prints both when they differ).
 
+### Hosts in FIPS mode
+
+Corelata is not FIPS validated, and nothing here claims that it is. Its image is based on Debian,
+has no FIPS provider, and does not switch to FIPS mode when the host is in it. What can be said:
+
+- **What is tested.** The project's CI runs the engine's tests and one report on the image's own
+  base and Python with OpenSSL's FIPS provider turned on as the system's default, so OpenSSL
+  refuses algorithms such as MD5. The provider is built from OpenSSL's source for the test: it is
+  not a validated module, and it is not in the image or the bundle.
+- **What that covers.** Python's calls to the system's OpenSSL, such as the hashes of files and
+  configurations. HTTPS to a model server uses the same OpenSSL, but the test's model server
+  speaks plain HTTP, so HTTPS is not tested with the provider on.
+- **MD5.** The PDF export still uses it to make each file's identifier, which protects nothing;
+  the call is marked as not for security, which Python allows with the provider on.
+- **What it does not cover.** Code that never asks the system's OpenSSL: Python's built-in digests
+  (the overlap check uses BLAKE2), and the two Python packages that carry an OpenSSL of their own,
+  `psycopg` (the database connection) and `cryptography` (reading encrypted PDFs). Postgres, the
+  model servers and the reverse proxy are separate programs with their own cryptography. Neither
+  a Red Hat host in FIPS mode nor the API's own tests are part of the test.
+- **What fails with it on.** One thing is known: a PDF with the older encryption (RC4 or AES-128)
+  that opens without a password, such as one whose author only turned off printing, needs MD5 to
+  be read, so it is refused as "not a readable PDF file". Save it without encryption and upload it
+  again. The shipped image, whose OpenSSL does not follow the host, still reads it.
+
+`corelata doctor` prints a `fips` line: whether the host is in FIPS mode and, if it is, whether the
+OpenSSL that Python uses follows it. On a host in FIPS mode the shipped image gives a warning, not
+a failure: Corelata runs, with the image's own cryptography, which is not a validated module.
+Whether that is acceptable is your security officer's decision.
+
 ## 14. Common questions
 
 Short answers, each from the section it names.
