@@ -629,7 +629,7 @@ config/packs/icd203-base/
   the pack's. `corelata pack validate` refuses anything else.
 - A **profile** adapts the pack for a team without editing the pack: `extends` names the pack,
   `rules` can `add`, `disable` or `override` (severity, checkability, route_to, text,
-  evidence_required, with_prior_reports) rules by id, `template` tightens the template, `tone` is guidance for the
+  evidence_required, with_prior_reports, engine_check) rules by id, `template` tightens the template, `tone` is guidance for the
   writer, `lexicon` adds handling markings and source descriptors, and `format.docx_reference`
   names a Word file whose styles the DOCX export uses. Put that file next to the profile
   (`profiles/team-east.docx`) and name it relative to the pack directory
@@ -686,12 +686,19 @@ config/packs/icd203-base/
   With `fail` each such figure fails `icd203.tc.8` as an engine check routed to the writer, so
   the draft goes back for a revision as for any engine finding, at most `pipeline.max_iterations`
   times; a check run (CRL-94, CRL-168) has no writer and delivers the report with `icd203.tc.8`
-  open. Two kinds of figure are only ever worded softly and never fail a rule: those of a
-  `judgment` claim (estimates), and a figure the claim works out from two figures of its
-  evidence (a sum, difference, ratio as a percent or percent change, at the precision the claim
-  writes it) when it says so with a word such as "fewer", "rose", "total" or "percent".
-  Assumption claims are checked like facts. A profile that disables `icd203.tc.8` or lowers it
-  below major records the figures without sending the draft back.
+  open. Three kinds of figure are only ever worded softly and never fail a rule: those of a
+  `judgment` claim (estimates), those of an `assumption` claim (its own premise, CRL-221), and a
+  figure the claim works out from two figures of its evidence (a sum, difference, ratio as a
+  percent or percent change, at the precision the claim writes it). The writer marks every
+  claim it writes `derived: true` or `false` (CRL-232): it answers whether the claim states a
+  figure it worked out. A claim marked `true` has its figure
+  taken as worked out only when the arithmetic checks out, and one marked `false` never does, so
+  under `fail` a wrong figure that happens to equal a sum of the evidence still fails. A claim
+  with no marker (a run from before it, a check run's claims, a sentence the analyst edited) is
+  read by its wording instead, as worked out when it says so with a word such as "fewer",
+  "rose", "total" or "percent". An assumption claim's figures are still recorded and shown to the
+  reviewer like any other. A profile that disables `icd203.tc.8` or lowers it below major records
+  the figures without sending the draft back.
 - **The documents' language, author and subject (CRL-172).** Three more `format` settings, left
   out of the pack's hash at their defaults:
 
@@ -821,6 +828,64 @@ config/packs/icd203-base/
   having no discriminating evidence`). The base pack does not list it, and a pack without it
   runs, prompts and renders exactly as before; add it to your own `template.yaml`. A check run is
   not held to it.
+- **Exact checks on a rule (CRL-217).** A `verifiable` rule may carry an `engine_check`: a test
+  the engine runs on every draft, whatever the auditor said. When it finds a problem, the rule
+  fails with its own severity and `route_to`, as an engine finding (`engine check: key judgment
+  2 uses 'clearly' in "..."`), just as the engine's own checks fail theirs. The check is never
+  shown to a model. An `advisory` rule cannot carry one, nor can a rule whose
+  `with_prior_reports` block is advisory, since such a rule is never failed; `corelata pack
+  validate` refuses it. A profile's `override` can give a rule a whole check, or clear the
+  pack's with `engine_check: false`. A check run applies the checks too, and when an analyst
+  edits a delivered report the engine checks the edited text again.
+
+  ```yaml
+  # rules/team.style.1.yaml (the rule's other fields as usual)
+  engine_check:
+    kind: forbidden_terms
+    scope: report
+    terms: [clearly, obviously, "it goes without saying"]
+    fix: Remove the words named and say what the evidence shows.   # optional
+  ```
+
+  There are six kinds. Five read the report:
+
+  - `forbidden_terms` (`terms`): no sentence in the scope uses any of the terms.
+  - `required_terms` (`terms`): each key judgment, each section with the heading, or the report
+    as a whole uses every one of the terms.
+  - `pattern` (`pattern`, and `case_sensitive: true` if case matters): no sentence in the scope
+    matches the pattern.
+  - `max_sentence_words` (`max`): no sentence in the scope has more than `max` words.
+  - `section_required`: the analysis has a section with the scope's heading, and it has text.
+    Its scope must be a section.
+
+  The sixth, `processing_statement`, reads the run's sources instead and takes no `scope`: every
+  source read by OCR, transcribed or translated has a processing statement naming the tool. Its
+  rule must be `minor` ("How sources are cited, and how they were processed", above).
+
+  For the other five, the `scope` is `key_judgments` (each key judgment), `report` (the title, key judgments, scope
+  note, analysis, alternatives, gaps and indicators, and the source summary, key assumptions and
+  indicators when the report has them; not the claims) or `{section: Outlook}` (each analysis
+  section with that heading, ignoring case and spacing). Terms match whole words, ignoring case
+  and treating any run of spaces as one, so "likely" does not match "unlikely" and "clear"
+  does not match "clearly". `fix` is what the finding recommends; each kind has its own wording
+  when it is left out.
+
+  A `pattern` is a regular expression from a limited set, so that no pattern can make a check
+  slow: at most 200 characters long, made of literal characters, `.`, character classes (`[a-z]`,
+  `[^0-9]`), `\d`, `\w`, `\s` and their capitals, `\b`, `^`, `$`, a backslash before
+  punctuation, `(?:...)` groups, `|`, and the repeats `?`, `{m}` and `{m,n}` with `n` at
+  most 50. Anything else is refused, including `*`, `+`, `{m,}`, capturing groups,
+  backreferences, lookarounds and inline flags, and so is a pattern that could match the same
+  text in more than 10,000 ways or would take too many steps; `corelata pack validate` says
+  why. Write `\w{1,50}` where you would write `\w+`. A pattern is matched sentence by sentence
+  and reads at most the first 5,000 characters of each sentence. When a sentence of the
+  delivered report is longer and the pattern found nothing in what it read, the report is delivered
+  `findings_open` with "pattern check cut short", the rule and where the sentence is, under
+  "Stages incomplete at delivery" (`docs/trace-format.md`).
+
+  `docs/examples/phia/README.md`, a worked example of a whole pack written for another
+  standard (the UK PHIA standards), says how a pack's own checks relate to the engine's built-in
+  ones. It is in the source repository, not in the release bundle.
 - `draft: true` marks a profile that is still under review. A run cannot use a draft profile;
   remove the flag when the team has approved it.
 - `standards.default_pack` (default `icd203-base`) and `standards.default_profile` choose what a
@@ -1048,8 +1113,11 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 | `.json` | top-level record or key | `record 3`, `key summary` |
 | `.csv` | row, each value named by its header | `row 42` |
 | `.xlsx` | row of each worksheet, each value named by the sheet's first row | `sheet:Arrivals/row:42` |
-| `.pptx` | text frame or table cell of each slide; the slide's speaker notes | `slide:3`, `slide:3/notes` |
+| `.pptx` | text frame or table cell of each slide; paragraph of text in a picture on the slide (OCR, below); the slide's speaker notes | `slide:3`, `slide:3/image:2`, `slide:3/notes` |
 | `.eml` | the subject; the body's paragraphs; a plain-text alternative's paragraphs the HTML body leaves out, hidden; an inline forwarded message's subject, sender, date and paragraphs; one listing the attachments' names | `subject`, `para:2`, `plain:3`, `forwarded:1/para:2`, `attachments` |
+| `.msg` | as `.eml`: the subject; the body's paragraphs; the plain-text body's paragraphs the HTML body leaves out, hidden; one listing the attachments' names | `subject`, `para:2`, `plain:3`, `attachments` |
+| `.vtt`, `.srt` | caption cue, located by its start and end time | `00:01:12–00:01:15` |
+| `.png`, `.jpg`, `.jpeg` | paragraph of text found in the picture by OCR (needs `ingest.ocr: auto`) | `image` |
 
 - **XLSX**: a formula is read as the value the file last saved for it and never computed (a
   formula the file saved no value for is left out, and the upload says how many were, on which
@@ -1092,8 +1160,16 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   not searched counts as one). Scanned pages' tables are not recognised. No model and no network is
   used. A PDF uploaded before Corelata read tables keeps its passages.
 - **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
-  treated like a hidden sheet's.
-  Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.
+  treated like a hidden sheet's. So is the text of a shape or picture that lies wholly off the
+  slide or has no width or height (where it sits inside a group, the group's place and size
+  count), and text sized zero, which is split from the visible text around it; a shape whose
+  place or size cannot be worked out counts as visible. With `ingest.ocr: auto`, the text in
+  each picture on a slide is read by OCR and kept where the picture is, located
+  `slide:N/image:K` (the slide's K-th picture), within the limits in "Scanned PDFs"; a hidden
+  picture is still read, and its text is hidden too. With OCR off, pictures are not read.
+  Charts, SmartArt, embedded objects, video, audio and comments are not read, nor is a picture
+  OCR did not read; the upload's notices count them. Save `.ppt` and `.pptm` decks as `.pptx`
+  first.
 - **EML**: the HTML body, read as an HTML file is, when it is the only body or an alternative
   version of the plain-text body, since that is what mail clients show; otherwise the plain-text
   body. When the two are versions of one body (`multipart/alternative`), the plain-text paragraphs the HTML does not carry (leaving aside
@@ -1120,6 +1196,18 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   cannot be read is named in the upload's notices, and an encrypted or rights-protected message
   is refused. Attachments, an attached Outlook item among them, are named and never read; a
   file whose directory holds more than 100,000 entries is refused.
+- **VTT and SRT** (WebVTT and SubRip captions, such as a meeting's or a video's transcript): each
+  cue with text is one unit, never merged with the next, located by its start and end time to the
+  second (`00:01:12–00:01:15`). Markup is dropped (tags, timestamps inside a cue, SubRip's `{\an8}`
+  position codes), and a WebVTT speaker tag (`<v Ana Ruiz>`) becomes a prefix (`Ana Ruiz: `). A
+  WebVTT file's header, `NOTE`, `STYLE` and `REGION` blocks are skipped. The file must be UTF-8; a
+  cue with no timing or a bad one, or one that ends before it starts, is refused, naming the line,
+  as are a WebVTT file without its `WEBVTT` first line and a file with no cues. No model listens to
+  audio: bring the transcript, not the recording.
+- **PNG and JPEG** (a photographed page, a screenshot): read by OCR, as a scanned PDF page is, so
+  they need `ingest.ocr: auto` ("Scanned PDFs"). Each paragraph found becomes a unit located
+  `image`. With OCR off, or without Tesseract on the server, the upload is refused with "needs OCR
+  (needs_ocr)"; a picture in which OCR finds no text is refused as containing no usable text.
 - Any other file type is refused. An older Office file is refused with the format to save it as,
   in the upload page and in the API's and CLI's message alike: `.xls` and `.xlsm` as `.xlsx`,
   `.doc` and `.rtf` as `.docx`, and `.ppt` and `.pptm` as `.pptx`.
@@ -1165,6 +1253,28 @@ about three seconds per page per CPU core, and up to six for a page of dense sma
 no time limit on an upload, but a reverse proxy may: raise its read timeout (nginx:
 `proxy_read_timeout 5m;` in `location /`) if large scans fail with 504. A page with some text
 and a picture (a typed header over a scanned body) has a text layer and is not read by OCR.
+
+**Pictures.** The same setting reads the text in pictures: a `.png`, `.jpg` or `.jpeg` source,
+and the pictures on PowerPoint slides (section 5, "Source formats"). A picture is read at its own
+size, turned upright as the camera recorded it, with any transparent area read as white paper.
+Its text is marked as OCR text exactly as a scanned page's is, and the report, the review screen
+and `corelata trace` count the pictures too: "text recovered by OCR (2 pictures)", or "(3 pages,
+1 picture)". Pictures and scanned pages share one limit: one per CPU at a time. The limits:
+
+- A picture larger than 25 MB, or of more than 40,000,000 pixels (a 7,300 × 5,500 photograph),
+  is not read; the pixel count comes from the file's header, before the picture is decoded, so
+  a small file that claims a huge picture is turned away cheaply. A picture source over either
+  limit is refused with a message that says which.
+- On slides, only PNG, JPEG, GIF and BMP pictures are read, and at most the first 100 pictures
+  of a deck. A picture over a limit or past the 100th, one in another format (EMF, WMF, SVG,
+  TIFF) or linked from outside the deck is not read: the deck is read without it, and the
+  upload's notices count it among the objects not read. The same goes for every slide picture
+  when OCR is off or Tesseract is missing. If Tesseract fails on a picture, the deck is refused,
+  as for a scanned page.
+- A picture on a slide that is hidden, off the slide or of no size is still read, and its text
+  is hidden like the rest of the slide's hidden text (section 5, "Instructions in sources").
+- Pictures in DOCX files and emails, and pictures on a PDF page that has a text layer, are not
+  read by OCR; nor are charts or SmartArt anywhere.
 
 `corelata doctor` prints an `ocr` line: whether Tesseract is installed, its version and the
 languages it has. It warns when `ocr: auto` is set and Tesseract or one of `ocr_languages` is
@@ -2576,7 +2686,7 @@ with the state before the upgrade and starts the old version.
 | `restore.sh` stops with "could not list the database's schemas" | Read the lines under `psql said:` (a refused connection, a database that does not accept connections); start the database (`docker compose up -d --wait postgres`) or fix what psql names, then run the restore again. |
 | A report is `findings_open` and lists "Stages incomplete at delivery" (the review's banner says "Delivered without a full check" and names the step) | The auditor or the conveyor could not produce valid output after its repair turn and one retry, so the report was delivered without it. "audit incomplete" means the rules were not checked on the delivered draft (any findings listed are the previous audit's, plus the engine's own unsourced-claim checks on the delivered draft); "conveyance skipped" means the writer's draft was delivered unedited. The writing page shows the failed step and its error. Usually the model is too small for that role: give the role a stronger model, or set `structured_output: json_schema` if the server supports it, then return the report for a rerun. |
 | `doctor` or a run cannot reach a model server on the host (`host.docker.internal`) | The server listens on 127.0.0.1 only (Ollama's default), which a container cannot reach, or the host firewall blocks the Docker subnet. Make the server listen on 0.0.0.0 or on the Docker bridge address (for Ollama, `OLLAMA_HOST=0.0.0.0`), or allow the Docker subnet through the firewall. |
-| An upload is refused with "needs OCR (needs_ocr)" | The PDF has scanned pages (pictures with no text layer). Set `ingest.ocr: auto` (section 5, "Scanned PDFs"). If it already is, the message says Tesseract is missing or names the language it could not load: run `corelata doctor` and follow its `ocr` line. |
+| An upload is refused with "needs OCR (needs_ocr)" | The PDF has scanned pages (pictures with no text layer), or the file is a picture (`.png`, `.jpg`, `.jpeg`). Set `ingest.ocr: auto` (section 5, "Scanned PDFs"). If it already is, the message says Tesseract is missing or names the language it could not load: run `corelata doctor` and follow its `ocr` line. |
 | A profile is refused as a draft | It has `draft: true`. Review it and remove the flag. |
 | `export error: PDF export failed: the PDF's fonts (Latin, Greek, Cyrillic and common symbols) have no glyph for U+…` | The report has characters the PDF's fonts cannot draw (section 7, "The PDF"). Download the Word, HTML or Markdown file instead; nothing else about the run is affected. |
 | `export error: PDF export failed: the PDF export needs WeasyPrint and the Pango libraries …` or `… HarfBuzz's font subsetter …` | The image is not the one the bundle shipped, or was rebuilt without the Pango and HarfBuzz packages `deploy/docker/app.Dockerfile` installs. Load the bundle's image again. |
@@ -2706,9 +2816,10 @@ preferably from a different family. `corelata doctor` warns when they are the sa
 either way ("Models and roles").
 
 **Which files can be sources?** `.docx`, `.pdf`, `.txt`, `.md`, `.html`, `.json`, `.csv`,
-`.xlsx`, `.pptx` and `.eml`, read entirely on the host; any other file type is refused ("Source
-formats"). A scanned PDF needs `ingest.ocr: auto`, which reads it with Tesseract inside the app
-image ("Scanned PDFs").
+`.xlsx`, `.pptx`, `.eml` and `.msg` files, `.vtt` and `.srt` transcripts, and `.png`, `.jpg` and
+`.jpeg` pictures, read entirely on the host; any other file type is refused ("Source formats"). A scanned
+PDF, a picture and the pictures on slides need `ingest.ocr: auto`, which reads them with
+Tesseract inside the app image ("Scanned PDFs").
 
 **Can a source steer the model?** Every prompt tells the model that source text is data, hidden
 text is kept out of the models, and visible text that reads as an instruction to an AI is flagged

@@ -61,7 +61,7 @@
       "label": "Source formats",
       "h1": "Source formats",
       "title": "Supported source formats and OCR | Corelata",
-      "description": "The source files Corelata reads offline (DOCX, PDF, text, HTML, JSON, CSV, XLSX, PPTX, EML), scanned PDFs read by OCR, and how planted instructions are handled.",
+      "description": "The source files Corelata reads offline (Office, PDF, text, HTML, CSV, JSON, email, captions, images), scans and pictures read by OCR, and planted instructions.",
       "sections": ["### Source formats", "### Scanned PDFs", "### Instructions in sources"]
     },
     {
