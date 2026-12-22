@@ -2893,6 +2893,24 @@ versions. Jobs waiting in the queue are kept and run after the upgrade. It needs
 stopped first, as step 4 does: a 0.1.8 worker or API cannot queue jobs once it has run. A restore
 of an older backup runs it too.
 
+**From 0.1.9.** Migrations 0013 and 0014 also run inside `migrate`, before `api` and `worker`
+start. They add two nullable columns: `derived_from_run_id` on the run table (the delivered report
+an edited one was checked against) and `groups` on the project table (who may read it; an existing
+project has none and stays open to every signed-in user). They change no data, and a restore of a
+0.1.9 backup into a newer version runs them too. Check these before you start the new version:
+
+- `install.sh` no longer opens every file in `config/` to the host's other users. If you keep
+  prompts, a second packs directory or other files there on a host with a strict umask, open them
+  with `chmod -R a+rX <directory>`, never a private key (section 11, "Permission errors on
+  `config/`").
+- `POST /api/projects` with `groups` answers 422 when `auth.groups_header` is not set; 0.1.9
+  ignored the field.
+- Access events are logged as JSON lines to stderr unless you set `audit.events: false`, or
+  `audit.sink` to send them to a file.
+- `SSL_CERT_FILE` and `SSL_CERT_DIR` add to the public CAs instead of replacing them.
+- A source that gives more than 50,000 passages is refused; `ingest.max_units_per_source` raises
+  the limit.
+
 **New rules in a newer base pack.** The bundle ships its base pack in `config/packs.example/`,
 which the installer never copies over your own. See what changed, then merge by hand:
 
