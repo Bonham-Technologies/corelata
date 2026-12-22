@@ -17,6 +17,8 @@ migrations (0013 and 0014), which only add to the schema. Check these first:
 - Access events are now logged as JSON lines to stderr. Set `audit.events: false` to turn that off, or `audit.sink` to send them to a file. (CRL-216)
 - `SSL_CERT_FILE` and `SSL_CERT_DIR` now add to the public CAs instead of replacing them. (CRL-276)
 - A source that gives more than 50,000 passages is refused. Raise `ingest.max_units_per_source` if you need more. (CRL-177)
+- A run now requests the digests of long sources together, up to the backend's `max_concurrency` (default 4) at a time; 0.1.9 sent them one after another. Set it to 1 for a model server with one slot (llama.cpp with `--parallel 1`, Ollama with `OLLAMA_NUM_PARALLEL=1`), or requests waiting in its queue can time out and fail the run. (CRL-170)
+- `corelata doctor` now checks that each model server really has the `context_window` you configured, and exits 1 when the server cuts or refuses a prompt that should fit; 0.1.9 did not check. Raise the server's window or lower `context_window`. (CRL-211)
 
 ### Changes
 

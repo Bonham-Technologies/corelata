@@ -125,6 +125,8 @@ gh attestation verify corelata-&lt;version&gt;-linux-amd64.tar --repo Bonham-Tec
 <li>Access events are logged as JSON lines to stderr unless you set <code>audit.events: false</code>, or <code>audit.sink</code> to send them to a file.</li>
 <li><code>SSL_CERT_FILE</code> and <code>SSL_CERT_DIR</code> add to the public CAs instead of replacing them.</li>
 <li>A source that gives more than 50,000 passages is refused; <code>ingest.max_units_per_source</code> raises the limit.</li>
+<li>A run requests the digests of long sources together, up to the backend's <code>max_concurrency</code> (default 4) at a time; 0.1.9 sent them one after another. Set it to 1 for a model server with one slot (section 5, "<a href="/docs/model-servers/#model-servers">Model servers</a>"), or requests waiting in its queue can time out and fail the run.</li>
+<li><code>corelata doctor</code> (step 5) checks that each model server really has the <code>context_window</code> you configured, and exits 1 when the server cuts or refuses a prompt that should fit; 0.1.9 did not check. Raise the server's window or lower <code>context_window</code> (section 5, "<a href="/docs/model-servers/#model-servers">Model servers</a>", context windows).</li>
 </ul>
 <p><strong>New rules in a newer base pack.</strong> The bundle ships its base pack in <code>config/packs.example/</code>, which the installer never copies over your own. See what changed, then merge by hand:</p>
 <div class="code" role="region" aria-label="Shell example 5" tabindex="0"><pre><code>docker compose exec api corelata pack diff /etc/corelata/packs/icd203-base /etc/corelata/packs.example/icd203-base</code></pre></div>

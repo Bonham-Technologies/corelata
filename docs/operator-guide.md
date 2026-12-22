@@ -2910,6 +2910,14 @@ project has none and stays open to every signed-in user). They change no data, a
 - `SSL_CERT_FILE` and `SSL_CERT_DIR` add to the public CAs instead of replacing them.
 - A source that gives more than 50,000 passages is refused; `ingest.max_units_per_source` raises
   the limit.
+- A run requests the digests of long sources together, up to the backend's `max_concurrency`
+  (default 4) at a time; 0.1.9 sent them one after another. Set it to 1 for a model server with
+  one slot (section 5, "Model servers"), or requests waiting in its queue can time out and fail
+  the run.
+- `corelata doctor` (step 5) checks that each model server really has the `context_window` you
+  configured, and exits 1 when the server cuts or refuses a prompt that should fit; 0.1.9 did not
+  check. Raise the server's window or lower `context_window` (section 5, "Model servers", context
+  windows).
 
 **New rules in a newer base pack.** The bundle ships its base pack in `config/packs.example/`,
 which the installer never copies over your own. See what changed, then merge by hand:
