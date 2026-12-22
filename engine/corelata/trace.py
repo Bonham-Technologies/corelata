@@ -10,6 +10,7 @@ from typing import NamedTuple
 from pydantic import BaseModel, Field, ValidationError
 
 from corelata.ingest.units import ocr_note, ocr_page_count, ocr_picture_count
+from corelata.processing import derived_processing
 from corelata.schema import (
     Claim,
     Finding,
@@ -34,8 +35,8 @@ from corelata.schema.ranking import RankingSummary, ranked_refs, ranking_of, wit
 from corelata.stages.audit import open_findings
 
 
-def _empty(items: list) -> bool:
-    return not items
+def _empty(value: list | str) -> bool:
+    return not value
 
 
 class TraceError(ValueError):
@@ -65,6 +66,10 @@ class SourceSummary(BaseModel):
     stated: SourceStatement = Field(
         default_factory=SourceStatement, exclude_if=lambda stated: not stated.values()
     )
+    # CRL-278: how the engine says the source's text was made (`corelata.processing`), beside what
+    # the analyst stated of it above; left out for a source read as it was written (a factory, so
+    # the web client's type says it may be missing)
+    processing: str = Field(default_factory=str, exclude_if=_empty)
     # CRL-277: the sources this one overlaps (`schema.overlap`), copied from the run's `overlap`
     # stage so the Sources tab reads them off the summary; left out when there are none
     overlaps: list[SourceOverlapCount] = Field(default_factory=list, exclude_if=_empty)
@@ -298,6 +303,7 @@ def summarize(
                 hidden_units=units[s.id].hidden,
                 suspect_units=units[s.id].suspect,
                 stated=s.stated,
+                processing=derived_processing(s),
                 overlaps=overlap_counts(overlap, s.id),
             )
             for s in record.sources
@@ -498,6 +504,7 @@ def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
         extra += f", {hidden_note(src.hidden_units)}" if src.hidden_units else ""
         extra += f", {suspect_note(src.suspect_units)}" if src.suspect_units else ""
         out.append(f"  {src.id} {src.name} ({src.format}, {src.units} units{extra})")
+        out += [f"    processing: {src.processing}"] if src.processing else []
         stated = src.stated.values().items()
         out += [f"    {name}: {value} (stated by analyst)" for name, value in stated]
         out += [f"    {overlap_line(c, names)}" for c in src.overlaps]

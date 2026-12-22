@@ -167,3 +167,39 @@ async def test_a_queued_check_of_an_edited_report_reads_the_delivered_runs_overl
     [finding] = [f for f in record.findings if f.rule_id == OVERLAP_RULE]
     assert finding.verdict is Verdict.FAIL and finding.severity == "minor"
     assert "key judgment 1 is at high confidence" in finding.evidence
+
+
+async def test_a_queued_check_of_an_edited_report_keeps_what_was_stated_of_its_sources(services):
+    """CRL-278: the delivered report's source line carries the stated processing, so the check
+    takes the statements the delivered run was queued with, not what the source says now: the
+    line reads as the engine's and the check's exports repeat it. A check of an outside report
+    still states nothing."""
+    run_id = await submit(services)
+    pid = uuid.UUID((await service.run_progress(services.db, run_id)).project_id)
+    [sid] = (await service.run_progress(services.db, run_id)).source_ids
+    stated = {"processing": "transcribed with Whisper"}
+    await service.edit_source(services.db, services.cfg, pid, uuid.UUID(sid), stated)
+    delivered = await service.start_run(
+        services.db,
+        services.storage,
+        services.queue,
+        services.cfg,
+        services.prompts,
+        service.RunRequest(project_id=pid, source_ids=[uuid.UUID(sid)], value_statement="Varna"),
+    )
+    assert await drain(services) == 2
+    await service.edit_source(services.db, services.cfg, pid, uuid.UUID(sid), {"processing": "x"})
+    docx = await service.stored_export(services.db, services.storage, delivered, "report.docx")
+    [rid] = await service.add_source(services.db, services.storage, pid, "report.docx", docx)
+    fields = {"project_id": pid, "report_source_id": rid}
+    check = await _start(services, derived_from_run_id=delivered, **fields)
+    outside = await _start(services, source_ids=[uuid.UUID(sid)], **fields)
+    assert await drain(services) == 2
+    record = await service.get_run_record(services.db, check)
+    assert record.state is RunState.COMPLETED, record.error
+    assert [s.stated.values() for s in record.sources] == [stated]
+    assert record.report.metadata.edits.added == record.report.metadata.edits.edited == 0
+    md = (await service.stored_export(services.db, services.storage, check, "report.md")).decode()
+    assert "; processing: transcribed with Whisper (sha256 " in md
+    record = await service.get_run_record(services.db, outside)
+    assert [s.stated.values() for s in record.sources] == [{}]

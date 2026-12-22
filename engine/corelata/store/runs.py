@@ -540,7 +540,8 @@ async def create_run(
 ) -> Run:
     """A run row plus its ordered sources; every source, and a check run's report (CRL-94),
     must belong to the project. Each source's statement is copied as it stands now (CRL-138),
-    so a later edit does not change the run."""
+    so a later edit does not change the run. A check of an edited report copies those the
+    delivered run was queued with (CRL-278): the report it checks was rendered from them."""
     rows = {r.id: r for r in await list_sources(s, project_id)}
     for sid in [*source_ids, *([report_source_id] if report_source_id else [])]:
         if sid not in rows:
@@ -571,6 +572,12 @@ async def create_run(
     )
     if created_at is not None:
         run.created_at = created_at
+    # any other check run audits a report as its author wrote it: nothing is stated over it
+    stated: dict[uuid.UUID, dict[str, Any] | None] = {}
+    if kind == "report":
+        stated = {sid: rows[sid].stated for sid in source_ids}
+    elif derived_from_run_id is not None:
+        stated = dict(await run_sources(s, derived_from_run_id))
     s.add(run)
     await s.flush()
     s.add_all(
@@ -578,8 +585,7 @@ async def create_run(
             run_id=run.id,
             ordinal=i,
             source_id=sid,
-            # a check run audits a report as its author wrote it: nothing is written over it
-            stated=rows[sid].stated if kind == "report" else None,
+            stated=stated.get(sid),
         )
         for i, sid in enumerate(source_ids, start=1)
     )

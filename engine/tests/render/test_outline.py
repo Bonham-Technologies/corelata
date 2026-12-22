@@ -1,6 +1,7 @@
 import io
 from pathlib import Path
 
+import lxml.html
 from docx import Document
 
 from corelata.render.docx import render_docx
@@ -19,7 +20,14 @@ from corelata.render.outline import (
     finding_line,
     source_line,
 )
-from corelata.schema import Claim, ClaimKind, SourceEntry, SourceSummaryStatement
+from corelata.schema import (
+    Claim,
+    ClaimKind,
+    SourceEntry,
+    SourceStatement,
+    SourceSummaryStatement,
+)
+from corelata.standards.loader import pack_hash
 from tests.render.fixtures import (
     NUMBERED,
     PACK,
@@ -269,3 +277,109 @@ def test_a_scanned_source_says_ocr_recovered_its_text_in_every_render():
     )
     assert note in text
     assert "OCR" not in render_markdown(make_report(), PACK, SOURCES)
+
+
+ICS = PACK.model_copy(
+    update={"format": PACK.format.model_copy(update={"citation_style": "ics206-01"})}
+)
+
+
+def _stated(source, **values):
+    return source.model_copy(update={"stated": SourceStatement(**values)})
+
+
+def test_a_stated_processing_ends_the_details_of_a_default_line():
+    """CRL-278: only what the analyst stated is added; the line of any other source is the one
+    rendered before."""
+    entry = SourceEntry(source_id="src1", descriptor="open-source report", reliability_note="Now.")
+    stated = _stated(SOURCES[0], processing="transcribed\nwith Whisper")
+    assert source_line(entry, stated) == (
+        "a.txt — open-source report; Now.; processing: transcribed with Whisper (sha256 abcdef01)"
+    )
+    call = SOURCES[0].model_copy(update={"format": "vtt"})
+    assert source_line(entry, call) == "a.txt — open-source report; Now. (sha256 abcdef01)"
+
+
+def test_an_ics_line_puts_the_descriptor_last_and_leaves_out_what_is_not_known():
+    entry = make_report().sources[0]
+    scanned = _stated(
+        SOURCES[0].model_copy(
+            update={"provenance": {"ocr_pages": [1], "ocr_engine": "Tesseract 5.3.0"}}
+        ),
+        handling_marking="UNCLASSIFIED",
+        processing="redacted by hand",
+    )
+    assert source_line(entry, scanned, "ics206-01") == (
+        "UNCLASSIFIED | Source Type: TXT | Title: a.txt | Originator: Varna Port Authority | "
+        f"Date of Information: 2025-11-03 | File SHA-256: {SOURCES[0].sha256} | "
+        "Source Descriptor: open-source report; access: direct; Current.; Processing: text "
+        "recovered by OCR (1 page), Tesseract 5.3.0; redacted by hand"
+    )
+    bare = SourceEntry(source_id="src1", descriptor="open-source report")
+    assert source_line(bare, SOURCES[0], "ics206-01") == (
+        f"Source Type: TXT | Title: a.txt | File SHA-256: {SOURCES[0].sha256} | "
+        "Source Descriptor: open-source report"
+    )
+    # a source deleted since: no type, hash or processing is claimed
+    assert source_line(bare.model_copy(update={"source_id": "src9"}), None, "ics206-01") == (
+        "Title: src9 | Source Descriptor: open-source report"
+    )
+    translated = source_line(make_report().sources[1], SOURCES[1], "ics206-01")
+    assert translated.startswith("Source Type: Coglossa translation | Title: b.json | ")
+    guide = SOURCES[1].model_copy(update={"format": "coglossa-guide"})
+    assert source_line(bare, guide, "ics206-01").startswith(
+        "Source Type: Coglossa translation guide | "
+    )
+
+
+def test_a_pipe_or_line_break_in_a_value_cannot_start_another_ics_element():
+    source = _stated(
+        SOURCES[0].model_copy(update={"name": "a|b.txt"}),
+        handling_marking="CUI|X",
+        processing="Whisper | large\nv3",
+    )
+    entry = SourceEntry(
+        source_id="src1",
+        descriptor="open|source",
+        reliability_note="Now.\r\nLater|on.",
+        origin="Varna | Port",
+        date_of_information="2025|11",
+        access="di|rect",
+    )
+    line = source_line(entry, source, "ics206-01")
+    assert line == (
+        "CUI X | Source Type: TXT | Title: a b.txt | Originator: Varna Port | "
+        f"Date of Information: 2025 11 | File SHA-256: {SOURCES[0].sha256} | "
+        "Source Descriptor: open source; access: di rect; Now. Later on.; Processing: Whisper "
+        "large v3"
+    )
+    assert line.count("|") == 6 and "\n" not in line
+
+
+def test_every_text_render_writes_the_ics_line_of_the_packs_format():
+    sources = [SOURCES[0].model_copy(update={"name": "a|b.txt"}), SOURCES[1]]
+    line = source_line(make_report().sources[0], sources[0], "ics206-01")
+    assert "Title: a b.txt | " in line
+    md = render_markdown(make_report(), ICS, sources)
+    page = lxml.html.fromstring(render_html(make_report(), ICS, sources)).text_content()
+    doc = Document(io.BytesIO(render_docx(make_report(), ICS, sources)))
+    assert f"1. {line}\n" in md
+    assert line in page
+    assert line in [p.text.removeprefix("1. ") for p in doc.paragraphs]
+
+
+def test_the_default_style_renders_as_before():
+    default = PACK.model_copy(
+        update={"format": PACK.format.model_copy(update={"citation_style": "default"})}
+    )
+    assert pack_hash(default) == pack_hash(PACK) == "746210afa5d4919a"
+    assert "citation_style" not in PACK.format.model_dump()
+    assert ICS.format.model_dump()["citation_style"] == "ics206-01" and pack_hash(ICS) != (
+        pack_hash(PACK)
+    )
+    md = render_markdown(make_report(), PACK, SOURCES)
+    assert (
+        "1. a.txt — open-source report; originator: Varna Port Authority; date of information: "
+        "2025-11-03; access: direct; Current. (sha256 abcdef01)\n"
+    ) in md
+    assert "2. b.json — translated document; Tier B. (sha256 ffffffff; Coglossa run run-42)" in md

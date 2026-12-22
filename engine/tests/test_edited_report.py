@@ -49,6 +49,7 @@ from corelata.schema import (
     Section,
     SentenceOrigin,
     SourceEntry,
+    SourceStatement,
     SourceUnit,
     Verdict,
 )
@@ -65,10 +66,11 @@ from corelata.stages.edits import (
     new_claim_ids,
 )
 from corelata.stages.structure import REPORT_ID
-from corelata.standards.schema import ResolvedPack
+from corelata.standards.schema import ResolvedPack, Rule
 from corelata.testing.sources import text_source
 from tests.stages.conftest import PORT
 from tests.stages.test_assumptions_indicators import house_pack
+from tests.standards.test_loader import RULE
 from tests.test_check import config_path, fake_server  # noqa: F401 - fixtures
 
 STATEMENT = "Varna port capacity expansion matters to shippers"
@@ -451,16 +453,21 @@ async def test_a_paragraph_added_under_a_generated_section_is_audited(
     assert tc8.verdict is Verdict.FAIL and tc8.claim_ids == ["e1"]
 
 
+@pytest.mark.parametrize("style", ["default", "ics206-01"])  # CRL-278
 @pytest.mark.parametrize("fmt", ["docx", "md", "html"])
 async def test_every_render_of_an_unedited_report_reads_as_delivered(
-    edited_check, make_config, fmt
+    edited_check, make_config, fmt, style
 ):
     """Each render the analyst can download, with every section the renders add (cited passages,
     how the report was produced) and the HTML footer, aligns with no sentence of the analyst's."""
     delivered, _ = await edited_check(cfg=make_config(pipeline={"evidence_quotes": "required"}))
     pack = ResolvedPack.model_validate(delivered.pack_snapshot)
     pack = pack.model_copy(
-        update={"format": pack.format.model_copy(update={"production_statement": True})}
+        update={
+            "format": pack.format.model_copy(
+                update={"production_statement": True, "citation_style": style}
+            )
+        }
     )
     data = render_outputs(delivered, pack, with_claim_ids=False, formats=(fmt,))[f"report.{fmt}"]
     with tempfile.TemporaryDirectory() as tmp:
@@ -587,6 +594,48 @@ async def test_an_engine_problem_the_auditor_also_failed_is_named_once(edited_ch
     assert by_rule["icd203.tc.2"].claim_ids == [claim]
     for rid in rules[1:]:
         assert by_rule[rid].verdict is Verdict.FAIL and by_rule[rid].evidence == f"auditor on {rid}"
+
+
+def _processing_pack(cfg) -> ResolvedPack:
+    """The base pack with the ICS citation style and a minor rule with a processing check."""
+    pack = load_run_pack(cfg, None)
+    rule = Rule.model_validate(
+        {**RULE, "id": "test.c.1", "severity": "minor"}
+        | {"engine_check": {"kind": "processing_statement"}}
+    )
+    fmt = pack.format.model_copy(update={"citation_style": "ics206-01"})
+    rules = sorted([*pack.rules, rule], key=lambda r: r.id)
+    return pack.model_copy(update={"rules": rules, "format": fmt})
+
+
+@pytest.mark.parametrize("stated", ["", "transcribed | with Whisper"])
+@pytest.mark.parametrize("down", [None, "auditor"])
+async def test_an_edited_report_is_held_to_the_processing_check_of_the_delivered_run(
+    edited_check, make_config, stated, down
+):
+    """CRL-278: the check reads the delivered run's sources and what was stated of them, whether
+    or not the audit of the analyst's sentence completes, and the ICS source line, which the
+    engine wrote, is no sentence of the analyst's."""
+    source = text_source("src1", *PORT, name="call.vtt").model_copy(
+        update={"format": "vtt", "stated": SourceStatement(processing=stated)}
+    )
+    delivered, rec = await edited_check(
+        edit("rose 40 percent.", "rose 40 percent. Burgas grew too."),
+        pack=_processing_pack(make_config()),
+        sources=[source],
+        down=down,
+    )
+    assert rec.state is RunState.COMPLETED
+    assert rec.report.metadata.edits.added == 1 and rec.report.metadata.edits.edited == 0
+    for r in (delivered, rec):
+        [found] = [f for f in r.findings if f.rule_id == "test.c.1"]
+        assert (found.verdict is Verdict.FAIL) == (not stated)
+        if not stated:
+            assert found.severity == "minor"
+            assert found.evidence == (
+                f"{ENGINE_CHECK}source src1 (call.vtt) has no processing statement naming the "
+                "tool that transcribed it"
+            )
 
 
 async def test_a_structurer_failure_fails_the_check(edited_check, fake_backend):

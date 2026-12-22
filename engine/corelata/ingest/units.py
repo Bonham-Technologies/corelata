@@ -8,7 +8,7 @@ from typing import Any
 from corelata.ingest.base import MAX_UNITS, plural
 from corelata.ingest.html import html_document
 from corelata.ingest.injection import suspect_meta
-from corelata.ingest.ocr import OcrSettings
+from corelata.ingest.ocr import OcrSettings, ocr_engine
 from corelata.ingest.registry import ingest_file
 from corelata.schema import (
     BlockKind,
@@ -74,8 +74,8 @@ def model_view(sources: list[Source]) -> list[Source]:
 
 def ocr_provenance(doc: SourceDocument, ocr: OcrSettings | None) -> dict[str, Any]:
     """The source's OCR record (CRL-95): the pages whose text OCR recovered (`ocr_pages`), the
-    pictures it read text in (`ocr_pictures`, by locator, CRL-174) and the languages it read them
-    in; empty when no text came from OCR."""
+    pictures it read text in (`ocr_pictures`, by locator, CRL-174), the languages it read them in
+    and the engine (`ocr_engine`, CRL-278); empty when no text came from OCR."""
     read = [b.provenance for b in doc.blocks if b.provenance.ocr]
     pages = sorted({p.page for p in read if p.page is not None})
     pictures = list(dict.fromkeys(p.locator for p in read if p.page is None and p.locator))
@@ -83,7 +83,7 @@ def ocr_provenance(doc: SourceDocument, ocr: OcrSettings | None) -> dict[str, An
         return {}
     found: dict[str, Any] = {"ocr_pages": pages} if pages else {}
     found |= {"ocr_pictures": pictures} if pictures else {}
-    return found | {"ocr_languages": list(ocr.languages)}
+    return found | {"ocr_languages": list(ocr.languages), "ocr_engine": ocr_engine()}
 
 
 def _count(source: Source, key: str) -> int:

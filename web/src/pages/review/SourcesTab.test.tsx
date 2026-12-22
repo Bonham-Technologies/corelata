@@ -172,6 +172,32 @@ it("labels each value of a source's reference as stated by the analyst or inferr
   expectNoEngineWords(table);
 });
 
+it("shows how a source's text was made, by record and by the analyst (CRL-278)", async () => {
+  const [plain, coglossa] = runTrace.summary.sources;
+  const made = "translated by Coglossa 0.6.0, Coglossa run run-42, models not recorded";
+  const trace = {
+    ...runTrace,
+    summary: {
+      ...runTrace.summary,
+      sources: [
+        { ...plain!, processing: "transcript", stated: { processing: "Whisper large-v3" } },
+        { ...coglossa!, processing: made },
+        { ...plain!, id: "src3" },
+      ],
+    },
+  };
+  server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  const table = await screen.findByRole("table", { name: "Sources" });
+  const rows = within(table).getAllByRole("row").slice(1);
+  expect(rows[0]).toHaveTextContent("Processing: transcript recorded by Corelata");
+  expect(rows[0]).toHaveTextContent("Processing: Whisper large-v3 stated by analyst");
+  expect(rows[1]).toHaveTextContent(`Processing: ${made} recorded by Corelata`);
+  expect(rows[1]).not.toHaveTextContent("stated by analyst");
+  expect(rows[2]).not.toHaveTextContent("Processing");
+  expectNoEngineWords(table);
+});
+
 it("shows only the analyst's values for a run without a report", async () => {
   const [plain, coglossa] = runTrace.summary.sources;
   const trace = {

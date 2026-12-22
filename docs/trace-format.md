@@ -55,8 +55,14 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   `prior_reports[]` (CRL-97, below). A unit OCR read from a scanned PDF page or a picture has
   `meta` `{"ocr": true, "ocr_confidence": <0-100>}` (Tesseract's mean word confidence), and its
   source's `provenance` names `ocr_pages` (CRL-95), `ocr_pictures` (the locators of the pictures
-  it read text in: `image`, `slide:N/image:K`, CRL-174) and `ocr_languages`
-  (`ingest.ocr: auto`). A unit whose
+  it read text in: `image`, `slide:N/image:K`, CRL-174), `ocr_languages`
+  (`ingest.ocr: auto`) and `ocr_engine` (`Tesseract 5.3.0`, or `Tesseract` when its version could
+  not be read, CRL-278). A Coglossa export's `provenance` has `coglossa_run_id`,
+  `coglossa_version`, `document` and, when the export names any, `coglossa_models` (CRL-278: the
+  models of its candidates, then of its other roles, each once; past 20 the last entry is
+  "and N more"); its guide's has the run id, version and models, and `part: guide`. No model is
+  sent `ocr_engine`, `coglossa_models` or a guide's version, and sources stored before CRL-278
+  have none of the three. A unit whose
   text the document hides from its reader (HTML `hidden`, `aria-hidden="true"`, an inline
   hiding style such as `display:none`, `visibility:hidden` or `font-size:0`, read as CSS reads
   it, escapes, `calc()` and the last `font-size` declaration included, and listed in the
@@ -195,7 +201,14 @@ label each value "stated by analyst" or "inferred by model". When a reply gave a
 different value, blank included, that stage's `output` has `stated_overrides`: one `{source_id,
 field, model_value, stated_value}` per value the engine wrote over; a drafting or conveying
 output without it changed nothing. A check run states nothing over the report it checks, so its
-sources have no `stated`. Sources with nothing stated, and every older trace, have neither key.
+sources have no `stated`; a check of an edited report (`derived_from_run_id`) records those of
+the run that delivered it (CRL-278). Sources with nothing stated, and every older trace, have
+neither key.
+
+CRL-278: `stated` may also carry `processing`, the tool that transcribed, translated or read the
+source outside Corelata, in the analyst's words (at most 500 characters). It is no field of the
+source's entry, no model is asked for it or sent it, and no reply can change it: the renders write
+it on the source's line.
 
 CRL-169: `stated` may also carry `handling_marking`, the source's handling marking from the pack's
 `handling_markings`. When the run's pack declares its markings ordered
@@ -314,7 +327,10 @@ sources with unit counts, digest flags, the number of pages and pictures OCR rea
 `ocr_pictures`), a Coglossa
 export's `reliability_tier` (CRL-96) and the units marked hidden and suspect (`hidden_units`,
 `suspect_units`, CRL-137), what the analyst stated about each (`stated`, CRL-138, absent when
-nothing; `corelata trace` prints each value with "(stated by analyst)"), the gate verdict, a stage timeline with durations, failed and
+nothing; `corelata trace` prints each value with "(stated by analyst)"), how the engine says its
+text was made (`processing`, CRL-278, from `provenance` and the format alone: OCR, a Coglossa
+translation or its guide, or a transcript; absent for a source read as it was written), the gate
+verdict, a stage timeline with durations, failed and
 open rule ids per iteration, findings open at delivery, usage by role, and the earlier accepted
 reports the run was given (`prior_reports`, absent when none; the review screen's Process tab
 lists them), and the likelihood probe (`likelihood_probe`, CRL-146, absent when the run did not

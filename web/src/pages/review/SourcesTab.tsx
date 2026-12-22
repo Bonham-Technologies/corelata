@@ -207,6 +207,21 @@ export function SourcesTab({ runId }: { runId: string }) {
                     ) : null}
                   </div>
                 ) : null}
+                {/* CRL-278: how the text was made, as ingest recorded it and as the analyst says */}
+                {s.processing ? (
+                  <div className="reference-line">
+                    <span className="muted">Processing:</span>{" "}
+                    <span dir="auto">{s.processing}</span>{" "}
+                    <span className="muted">recorded by Corelata</span>
+                  </div>
+                ) : null}
+                {s.stated?.processing ? (
+                  <div className="reference-line">
+                    <span className="muted">Processing:</span>{" "}
+                    <span dir="auto">{s.stated.processing}</span>{" "}
+                    <span className="badge stated">stated by analyst</span>
+                  </div>
+                ) : null}
               </td>
             </tr>
           ))}

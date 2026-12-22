@@ -4,7 +4,7 @@ import pytest
 
 from corelata.ingest.units import source_from_html
 from corelata.llm.payload import parse_input
-from corelata.schema import ReportStatus, RunState
+from corelata.schema import ReportStatus, RunState, SourceStatement
 from corelata.testing.sources import coglossa_source, text_source
 from corelata.trace import (
     TraceError,
@@ -196,6 +196,24 @@ async def test_summary_counts_the_pages_ocr_read(run):
     s = summarize(await run(source.model_copy(update={"provenance": pictures})))
     assert (s.sources[0].ocr_pages, s.sources[0].ocr_pictures) == (0, 2)
     assert "3 units, text recovered by OCR (2 pictures))" in format_summary(s)
+
+
+async def test_summary_says_how_each_source_was_processed(run):
+    """CRL-278: the engine's part on its own, apart from what the analyst stated; a source read
+    as it was written has none, and its summary reads as before."""
+    call = text_source("src2", *PORT, name="call.vtt").model_copy(
+        update={"format": "vtt", "stated": SourceStatement(processing="Whisper large-v3")}
+    )
+    s = summarize(await run(text_source("src1", *PORT), call, coglossa_source("src3")))
+    assert [x.processing for x in s.sources] == [
+        "",
+        "transcript",
+        "translated by Coglossa (version not recorded), Coglossa run run-42, models not recorded",
+    ]
+    assert "processing" not in s.sources[0].model_dump()
+    text = format_summary(s)
+    assert "    processing: transcript\n" in text
+    assert "    processing: Whisper large-v3 (stated by analyst)\n" in text
 
 
 HIDDEN_PAGE = (
