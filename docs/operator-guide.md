@@ -535,7 +535,9 @@ roles:
   `pipeline.evidence_quotes` says, and a quote that is not there, or that is itself text a
   passage was flagged for as an instruction to an AI system ("Instructions in sources"), goes
   back once for repair. It is read-only and advisory: no finding, no revision, and a call that
-  fails is recorded for its judgment without failing or degrading the run. The review screen's
+  fails is recorded for its judgment without failing or degrading the run. The report is delivered
+  after the challenger ends, so a challenger server that is down delays it by each call's retries.
+  The review screen's
   Process tab shows the result under "Counter-cases to the key judgments" (`corelata trace`
   prints the same), and a profile can add it to the renders (`format.challenge_annex`,
   "Standards packs"). The calls are sent side by side up to the backend's `max_concurrency`. Use a model from a different family

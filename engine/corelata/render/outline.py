@@ -259,10 +259,11 @@ def challenge_items(challenge: Challenge, by_id: dict[str, Source]) -> tuple[Ite
         )
     ]
     for j in challenge.judgments:
-        lead = f"Key judgment {j.key_judgment}"
-        text = j.counter_case or "The model found no counter-case in the passages it read."
+        # named for what it is: a line read or copied alone must not pass for the judgment
+        lead = f"Counter-case to key judgment {j.key_judgment}"
+        text = j.counter_case or "The model found none in the passages it read."
         if j.error is not None:
-            text = "No counter-case: the model's call failed."
+            text = "None: the model's call failed."
         items.append(Item(text, f"{lead}."))
         items += [Item(f"\u201c{q.text}\u201d", passage_lead(lead, q.ref, by_id)) for q in j.quotes]
     return tuple(items)
