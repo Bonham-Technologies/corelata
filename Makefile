@@ -114,6 +114,6 @@ airgap-podman-test:
 	deploy/tests/airgap-podman-test.sh $(if $(BUNDLE),--bundle "$(BUNDLE)")
 
 # CRL-281: the engine's tests and one report with OpenSSL's FIPS provider on, on the app image's
-# base; needs Docker and the network (about 10 minutes).
+# base; needs Docker and the network (about 25 minutes).
 fips-test:
 	deploy/tests/fips-test.sh
