@@ -7,7 +7,7 @@ decode or with no text Tesseract can find."""
 from pathlib import Path
 
 from corelata.ingest import ocr as ocr_module
-from corelata.ingest.base import IngestError, file_sha256, make_blocks
+from corelata.ingest.base import IngestError, clean_text_box, file_sha256, make_blocks
 from corelata.ingest.ocr import (
     MAX_PICTURE_BYTES,
     MAX_PICTURES,
@@ -18,7 +18,6 @@ from corelata.ingest.ocr import (
     ocr_pictures,
     read_picture,
 )
-from corelata.ingest.pdf import clean_text_box
 from corelata.schema import BlockKind, SourceDocument
 
 LOCATOR = "image"

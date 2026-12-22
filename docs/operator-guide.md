@@ -959,9 +959,10 @@ oversized upload before it reaches the API at all.
 An upload's answer, and the project's source list, give each source's `units`, its
 `hidden_units` (kept in the trace, never sent to a model) and its `notices`: what of the file was
 not read, each with a `code` (`formula_without_value`, `attachments_not_read`, `parts_not_read`),
-a `count` and the sentence the web app shows. `notices` is empty when everything was read and
-null for a source uploaded before Corelata recorded them; its counts are exact either way. The
-notices are stored with the source's provenance under a key of their own that no run, trace or
+a `count` and the sentence the web app shows. A PDF's notices also count the tables read row by row
+(`tables_found`) and those left as paragraphs (`tables_not_recognised`). `notices` is empty when
+there is nothing to tell and null for a source uploaded before Corelata recorded them; its counts
+are exact either way. The notices are stored with the source's provenance under a key of their own that no run, trace or
 model sees; rolling back to an older version would let it reach the writer's view of the source.
 `auth` is explained in section 6.
 
@@ -1009,7 +1010,7 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 | Extension | One unit per | Locator |
 | --- | --- | --- |
 | `.docx` | paragraph or table cell | `table 1 row 2 col 3` for cells |
-| `.pdf` | text box, with its page (scanned pages: below) | `page 4` |
+| `.pdf` | text box, with its page (scanned pages: below); row of each table recognised, each value named by its column's header where the table shows one | `page 4`, `page 4 / table 1 / row 2` |
 | `.txt`, `.md`, `.markdown` | paragraph, heading or list item | `para 7` |
 | `.html`, `.htm`, `.xhtml` | block (heading, paragraph, list item, table cell) | `para 7` |
 | `.json` | top-level record or key | `record 3`, `key summary` |
@@ -1040,6 +1041,24 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   currency symbols, thousands separators, fixed decimal places, fractions, scientific notation,
   colours and literal text in the format are not applied, so 1234.5 under `"$"#,##0.00` reads
   `1234.5`.
+- **PDF tables**: on a page with a text layer, a table drawn with ruling lines between its rows and
+  columns, or one whose text is aligned in columns, is read a unit per row, `Port: Varna; Tonnes:
+  1,200`, in the table's place, and its text is in no paragraph. The first row names the columns
+  only when the table shows that it does: it is in a style of its own (bold, or another colour or
+  size), or a column of values stands under a name. A row holding a figure or a date, a merged cell,
+  a header of two levels, and names and values in turn, as in a form, name no column; the columns
+  are then `col1`, `col2` and so on, and the first row is a unit too. Tables are numbered down each
+  page, and rows from the table's first, the header included. An aligned table without ruling lines
+  is recognised only when it has at least three rows, short cells and a column of numbers after the
+  first, so prose, two-column pages and contents lists stay paragraphs, and so does a table that
+  misses one of these. A table also stays paragraphs when a value in it could be misread: one shared
+  by several rows or columns, printed over other text or running past its cell's lines, or a label
+  that goes on in the next line of an aligned table; so does a table on its side or written from
+  right to left, one whose lines split an instruction to an AI system (section 5, "Instructions in
+  sources"), and everything on a page with very many lines or characters. The upload says how many
+  tables were read, and how many ruled ones were not recognised (a page with ruling lines that was
+  not searched counts as one). Scanned pages' tables are not recognised. No model and no network is
+  used. A PDF uploaded before Corelata read tables keeps its passages.
 - **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
   treated like a hidden sheet's.
   Charts, SmartArt and pictures are not read. Save `.ppt` and `.pptm` decks as `.pptx` first.
