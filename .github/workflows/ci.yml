@@ -282,7 +282,7 @@ jobs:
     # CRL-281: the engine's tests and one report with OpenSSL's FIPS provider on. It downloads
     # OpenSSL's source, pinned by sha256; if a download fails, run the job again.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30 # about 10 min; a hung job fails instead of holding the runner
+    timeout-minutes: 45 # about 25 min; a hung job fails instead of holding the runner
     steps:
       - uses: actions/checkout@v7.0.1
         with:

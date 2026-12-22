@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The FIPS test (CRL-281): the engine's tests and one report with OpenSSL's FIPS provider on, in
 # deploy/tests/fips.Dockerfile's image. It proves nothing about validation, only that the engine
-# asks OpenSSL for nothing the provider refuses. Needs Docker and the network; about 10 minutes.
+# asks OpenSSL for nothing the provider refuses. Needs Docker and the network; about 25 minutes.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 die() { echo "fips: error: $*" >&2; exit 1; }

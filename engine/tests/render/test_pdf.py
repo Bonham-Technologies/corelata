@@ -3,6 +3,7 @@ fetching nothing. veraPDF validates `write_fixture_pdf.py`'s file in CI (`make p
 
 import io
 import re
+import subprocess
 import sys
 import time
 
@@ -222,6 +223,28 @@ def test_pdf_is_deterministic_across_time(monkeypatch, short_pdf):
     real = time.time
     monkeypatch.setattr(time, "time", lambda: real() + 7200)
     assert render_pdf(make_report(), PACK, SOURCES, open_findings=[make_finding()]) == short_pdf
+
+
+# As Python does when its OpenSSL runs in FIPS mode (`make fips-test` runs with the real one).
+_RENDER_WITHOUT_MD5 = """
+import hashlib, sys
+real = hashlib.md5
+def md5(data=b"", *, usedforsecurity=True):
+    if usedforsecurity:
+        raise ValueError("[digital envelope routines] unsupported")
+    return real(data, usedforsecurity=False)
+hashlib.md5 = md5
+from corelata.render.pdf import render_pdf
+from tests.render.fixtures import PACK, SOURCES, make_finding, make_report
+data = render_pdf(make_report(), PACK, SOURCES, open_findings=[make_finding()])
+sys.stdout.buffer.write(data)
+"""
+
+
+def test_pdf_renders_to_the_same_bytes_where_md5_is_refused_for_security(short_pdf):
+    run = subprocess.run([sys.executable, "-c", _RENDER_WITHOUT_MD5], capture_output=True)
+    assert run.returncode == 0, run.stderr.decode()
+    assert run.stdout == short_pdf
 
 
 def test_pdf_carries_the_profiles_language_author_and_subject():

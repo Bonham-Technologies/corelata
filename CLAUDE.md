@@ -48,7 +48,7 @@ make site-check            # the public site: links, metadata, CSP, axe (needs w
 cd deploy/hosted/vercel && pnpm install && pnpm typecheck && pnpm test   # hosted-web
 # hosted-modal: the command in deploy/hosted/README.md § Checks and operations
 make airgap-test           # build the image and install the bundle on a sealed network (~15 min)
-make fips-test             # the engine's tests with OpenSSL's FIPS provider on, in Docker (~10 min)
+make fips-test             # the engine's tests with OpenSSL's FIPS provider on, in Docker (~25 min)
 cd engine && uv run corelata --help
 cd engine && uv run corelata fake-openai   # synthetic model on 127.0.0.1:8000 for smoke tests
 ```

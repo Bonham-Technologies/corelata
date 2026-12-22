@@ -2543,6 +2543,8 @@ has no FIPS provider, and does not switch to FIPS mode when the host is in it. W
 - **What that covers.** Python's calls to the system's OpenSSL, such as the hashes of files and
   configurations. HTTPS to a model server uses the same OpenSSL, but the test's model server
   speaks plain HTTP, so HTTPS is not tested with the provider on.
+- **MD5.** The PDF export still uses it to make each file's identifier, which protects nothing;
+  the call is marked as not for security, which Python allows with the provider on.
 - **What it does not cover.** Code that never asks the system's OpenSSL: Python's built-in digests
   (the overlap check uses BLAKE2), and the two Python packages that carry an OpenSSL of their own,
   `psycopg` (the database connection) and `cryptography` (reading encrypted PDFs). Postgres, the
