@@ -247,9 +247,39 @@ if [ ! -f config/corelata.yaml ]; then
 fi
 if [ ! -d config/packs ]; then cp -R config/packs.example config/packs; fi
 # The containers run as uid 10001 and read config/ through a bind mount. A hardened host's
-# umask (027, 077) applies to the extracted bundle and to the copies above, so open them up.
-# They hold no secrets: model-server keys live in .env, which stays mode 600.
-chmod -R a+rX config
+# umask (027, 077) applies to the extracted bundle and to the copies above, so open up what holds
+# no secret: config/ itself, the YAML files in it (model-server keys live in .env, which stays
+# mode 600) and the packs. Anything else in config/ keeps its owner and mode, because it may be a
+# TLS client key (backends.<name>.client_key), which only the containers may read (CRL-300).
+# Only entries that lack the bits are touched, so files another user owns are no error while open.
+open_up() { # open_up MODE FILE...
+  local mode=$1
+  shift
+  chmod "$mode" "$@" || die "cannot make the files above readable for the containers (uid 10001): run \"chmod $mode\" on them as their owner or root, then ./install.sh again"
+}
+if [ -n "$(find config -prune ! -perm -005)" ]; then open_up a+rx config; fi
+while IFS= read -r f; do open_up a+r "$f"; done < <(find config -mindepth 1 -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \) ! -perm -004)
+for packs in config/packs config/packs.example; do
+  if [ ! -d "$packs" ] || [ -L "$packs" ]; then continue; fi
+  if [ -n "$(find "$packs" \( -type d ! -perm -005 \) -o \( -type f ! -perm -004 \))" ]; then chmod -R a+rX "$packs" || die "cannot make $packs readable for the containers (uid 10001): run \"chmod -R a+rX $packs\" as its owner or root, then ./install.sh again"; fi
+done
+# Name the rest: closed files the containers may not reach, and keys that are open (install.sh
+# opened everything in config/ up to 0.1.9).
+closed=$(find config -mindepth 1 -maxdepth 1 ! -type l ! -perm -004 | sort)
+if [ -n "$closed" ]; then
+  echo "Not readable by every user of this host, and left so:"
+  printf '%s\n' "$closed" | sed 's/^/  /'
+  echo "That is right for a TLS client key. The containers (uid 10001) must be able to read each file corelata.yaml names (operator guide, \"TLS: your own CA and client certificates\")."
+fi
+open_keys=""
+while IFS= read -r f; do
+  if grep -q -e '-----BEGIN .*PRIVATE KEY-----' "$f" 2>/dev/null; then open_keys="$open_keys  $f"$'\n'; fi
+done < <(find config \( -path config/packs -o -path config/packs.example \) -prune -o -type f -perm -004 -print 2>/dev/null | sort)
+if [ -n "$open_keys" ]; then
+  echo "warning: every user of this host can read these private keys:" >&2
+  printf '%s' "$open_keys" >&2
+  echo "Give each to the containers' user alone (operator guide, \"TLS: your own CA and client certificates\"), and consider replacing it: an earlier install.sh opened it." >&2
+fi
 if [ ! -f .env ]; then
   password=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
   (

@@ -128,9 +128,11 @@ gh attestation verify corelata-<version>-linux-amd64.tar --repo Bonham-Technolog
    so it is safe to run again; they are not in `SHA256SUMS`, so your edits never fail the check.
    Keep `.env`: the database was created with that password.
 
-   It also makes `config/` world-readable (`chmod -R a+rX config`). The containers run as uid
-   10001 and read `config/` through a read-only mount, and a strict umask (027, 077) would hide
-   the files from them. Nothing in `config/` is secret: model-server keys go in `.env`.
+   It also makes the YAML files in `config/`, and the packs, readable by every user of the host.
+   The containers run as uid 10001 and read `config/` through a read-only mount, and a strict
+   umask (027, 077) would hide the files from them. None of these is secret: model-server keys
+   go in `.env`. It leaves anything else in `config/` as it is, so a TLS client key stays private
+   (section 5, "TLS: your own CA and client certificates"), and names what other users cannot read.
 
 3. Edit `config/corelata.yaml`. Three parts matter to start with (section 5 explains them):
    `backends` (your model servers), `models` (the model ids on them) and `roles` (which model does
@@ -1355,10 +1357,27 @@ Put the files in `config/`, next to `corelata.yaml`. The API, the worker and `mi
 directory read-only at `/etc/corelata` on both engines, so no new mount is needed:
 
 ```sh
-cp /path/to/site-ca.pem config/site-ca.pem
-cp /path/to/corelata.crt /path/to/corelata.key config/      # mutual TLS only
-chmod a+r config/site-ca.pem config/corelata.crt config/corelata.key
+install -m 644 /path/to/site-ca.pem config/site-ca.pem
+install -m 644 /path/to/corelata.crt config/corelata.crt     # mutual TLS only
 ```
+
+The client key is the one secret that lives in `config/`. The containers run as uid 10001, so
+give the key to that uid and to nobody else:
+
+```sh
+# Docker, or Podman as root
+sudo install -o 10001 -g 10001 -m 400 /path/to/corelata.key config/corelata.key
+# rootless Podman, as the service user: uid 10001 is one of its subordinate uids
+install -m 400 /path/to/corelata.key config/corelata.key
+podman unshare chown 10001:10001 config/corelata.key
+```
+
+A `client_cert` file that also holds the key is installed the same way. `install.sh` never
+changes the owner or the mode of these files, at any run: it opens only the YAML files in
+`config/` and the packs. It prints the names of the files other users cannot read, which is
+expected for the key, and warns when it finds a private key that they can. When Docker itself
+runs rootless or with `userns-remap`, uid 10001 is another uid on the host: give the key to that
+one. To replace a key, remove the old file first (`sudo rm`, or `podman unshare rm`).
 
 - Docker Compose: `compose.yaml` mounts `./config:/etc/corelata:ro`. Apply the change with the
   command in "Applying changes".
@@ -1367,13 +1386,6 @@ chmod a+r config/site-ca.pem config/corelata.crt config/corelata.key
   the files, do not link them: a link to a file outside `config/` does not resolve inside the
   containers. Apply the change with `systemctl --user restart corelata-migrate corelata-api
   corelata-worker`.
-
-The containers run as uid 10001, so the files must be readable by it, as the rest of `config/`
-is (`install.sh` runs `chmod -R a+rX config` at every run). A client key is the one secret that
-lives in `config/`: keep other users of the host out of the bundle directory itself
-(`chmod 700 <bundle directory>`, or 750 with a group of administrators), since `install.sh`
-makes the key readable to everyone inside it. The mount needs no access to the directory above
-`config/`.
 
 `corelata doctor` names a failed certificate check instead of a bare connection error:
 `backend <name>` and `coglossa` fail with "certificate not trusted: set tls.ca_file" (and, for a
@@ -2475,7 +2487,9 @@ The files backup streams the volume through a one-shot container, which is slow 
 
 **What a backup does not hold:** `config/corelata.yaml`, `config/packs/` and `.env`. They are
 yours and small; keep a copy beside the backups (`cp -R config .env /srv/backups/corelata/`) and
-update it whenever you change them. Copy the backups off the host as well.
+update it whenever you change them. TLS files you put in `config/` are not in a backup either.
+That `cp` cannot read a client key owned by uid 10001: keep the key where your site keeps its
+keys, and install it again on a new host. Copy the backups off the host as well.
 
 A backup does not hold the bundle tarball either. A restore on a new host needs the bundle of the version that made the backup (or a newer one), and an air-gapped site cannot download it again: keep the `corelata-<version>-linux-amd64.tar` and its `.sha256` with the backups.
 
@@ -2511,7 +2525,8 @@ waiting up to 5 minutes for the API.
 
 1. Unpack the same bundle or a newer one, and run `./install.sh`.
 2. Copy `config/corelata.yaml`, `config/packs/` and `.env` over the freshly created ones (a
-   `.env` with the demo's `COMPOSE_FILE` line, section 4, restores the demo stack).
+   `.env` with the demo's `COMPOSE_FILE` line, section 4, restores the demo stack). Install the
+   TLS files `corelata.yaml` names again (section 5, "TLS: your own CA and client certificates").
 3. `docker compose up -d --wait`
 4. `./restore.sh --yes corelata-db-<stamp>.dump corelata-files-<stamp>.tar.gz`
 5. `docker compose exec api corelata doctor`
@@ -2532,7 +2547,12 @@ your `config/corelata.yaml` you configure again from the example.
    `sudo install -d -o "$(id -un)" -m 700 /srv/backups/corelata`). Keep the old bundle's
    `corelata-<version>-linux-amd64.tar` and `.sha256` too: going back needs both.
 2. Check and unpack the new bundle beside the old one (section 3, step 1).
-3. Copy `config/corelata.yaml`, `config/packs/` and `.env` from the old directory to the new one.
+3. Copy `config/corelata.yaml`, `config/packs/` and `.env` from the old directory to the new one,
+   with any TLS files `corelata.yaml` names. Keep a client key's owner and mode:
+   `sudo cp -p <old directory>/config/corelata.key config/`, or `podman unshare cp -p …` on
+   rootless Podman. Up to 0.1.9, `install.sh` made everything in `config/` readable by every user
+   of the host: if you kept a key there, install it as section 5 says ("TLS: your own CA and
+   client certificates"), and consider replacing it. `install.sh` warns about a key it finds open.
 4. In the old directory: `docker compose down` (the data volumes stay).
 5. In the new directory: `./install.sh`, then `docker compose up -d --wait`, then
    `docker compose exec api corelata doctor`.
@@ -2638,7 +2658,7 @@ with the state before the upgrade and starts the old version.
 | `doctor`'s `model <key> context window` line fails: "did not see the start marker …" | The server's real window is smaller than that model's `context_window`, and it cuts a longer prompt without an error, so runs would read only part of the sources. Raise the server's window to the configured one (Ollama `OLLAMA_CONTEXT_LENGTH` or a Modelfile's `PARAMETER num_ctx`, llama.cpp `-c`, vLLM `--max-model-len`) or lower `context_window` to the server's (section 5, "Model servers", context windows), then run doctor again. "overflowed the server's context" is the same mismatch on a server that refuses instead. A warning "the reply lacks … though the server counted … about all of it" is a model that did not copy the markers back, or a server that counts the prompt before it cuts it: check both. "server reports M" under a larger configured window: lower `context_window` to M or raise the server's. "window not checked" is a warning: follow its fix and run doctor again. |
 | `run ./install.sh first` | `.env` is missing, so there is no database password. Run `./install.sh`, or on an upgrade copy the old `.env`. |
 | Port 8080 is taken | Set `CORELATA_HTTP_PORT=8081` (or another) in `.env` and recreate `api` (on Podman: `./install.sh --units-only`, then restart `corelata-api`). `CORELATA_HTTP_BIND=127.0.0.1` in the same file publishes the port on the loopback address only (behind a reverse proxy or an SSH tunnel). |
-| Permission errors on `config/` | The containers run as uid 10001: `chmod -R a+rX config`. |
+| Permission errors on `config/` | The containers run as uid 10001. Run `./install.sh` again: it makes the YAML files in `config/` and the packs readable, and names what it left closed. Open a file that is not secret with `chmod a+r`. Never open a TLS client key: give it to uid 10001 (section 5, "TLS: your own CA and client certificates"). |
 | `install.sh` says the bundle is damaged | A file differs from `SHA256SUMS`. Copy the bundle again and check it with `sha256sum -c corelata-<version>-linux-amd64.tar.sha256`. |
 | `password authentication failed` in `docker compose logs migrate` | After an upgrade, `.env` was not copied, so `install.sh` wrote a new random password while the existing `corelata_pgdata` volume still holds the old one. Copy the old directory's `.env` into the new one, then run the command from "Applying changes". Do not use `down -v`: it deletes the data. |
 | A run stays `created` | The worker is down: `docker compose ps worker`, then `docker compose logs worker`. |
@@ -2651,7 +2671,7 @@ with the state before the upgrade and starts the old version.
 | A report says "Stopping after the current step…" and does not move | Its worker died while running it, or the step is just long; cancelling again is harmless. A cancel ends the run at once when its worker's heartbeat is older than `worker.stalled_after_s` or its worker row was deleted: the screen then offers **Stop now…**, or run `docker compose exec api corelata cancel <run-id>` again. The run also ends on its own once a running worker requeues its job after `worker.stalled_after_s`; a second `corelata cancel` then answers that the run is already cancelled (section 7). |
 | `migrate` or `doctor` says `base_url: … must not contain a query string` | Write the server's address and path only (`http://models:8000/v1`) and put a key in the variable `api_key_env` names (section 5). An unquoted `?` inside the shipped `{ base_url: …, … }` form is reported as invalid YAML at the `?` instead; the remedy is the same: remove the query. |
 | A run failed with "model server unreachable (…)" | The model server named in the parentheses refused the connection, is not listening, or its name does not resolve from the containers. Check it is up and reachable from a container (`docker compose exec api corelata doctor`: it probes `/models` and prints `backend <name>` as FAIL with `unreachable:` and the error). A certificate Corelata does not trust is not this error: it reads "certificate not trusted" (below). |
-| A run, `doctor` or the API log says "certificate not trusted: set tls.ca_file …" (older versions: `ConnectError` with `CERTIFICATE_VERIFY_FAILED`) | The server's certificate was signed by a CA Corelata does not trust, usually your site's own. Put the CA's PEM file in `config/` and set `tls.ca_file` (every server) or `backends.<name>.ca_file` (that server only), then apply the change (section 5, "TLS: your own CA and client certificates"). "the server's certificate does not match the host" means the certificate names another host: put a name it names in `base_url`. "the server refused the connection for want of a client certificate it accepts" means the server asks for a client certificate (mutual TLS) and got none, or one its CA did not sign: set `client_cert` and `client_key`. A configuration error such as "tls.ca_file: cannot read …" or "holds no PEM certificate" names a file the containers cannot read or use: check that it is in `config/`, readable (`chmod a+r`), and PEM. |
+| A run, `doctor` or the API log says "certificate not trusted: set tls.ca_file …" (older versions: `ConnectError` with `CERTIFICATE_VERIFY_FAILED`) | The server's certificate was signed by a CA Corelata does not trust, usually your site's own. Put the CA's PEM file in `config/` and set `tls.ca_file` (every server) or `backends.<name>.ca_file` (that server only), then apply the change (section 5, "TLS: your own CA and client certificates"). "the server's certificate does not match the host" means the certificate names another host: put a name it names in `base_url`. "the server refused the connection for want of a client certificate it accepts" means the server asks for a client certificate (mutual TLS) and got none, or one its CA did not sign: set `client_cert` and `client_key`. A configuration error such as "tls.ca_file: cannot read …" or "holds no PEM certificate" names a file the containers cannot read or use: check that it is in `config/`, PEM, and readable by uid 10001: `chmod a+r` for a CA or a certificate, the owner for a key (section 5). |
 | `restore.sh` stops with "could not list the database's schemas" | Read the lines under `psql said:` (a refused connection, a database that does not accept connections); start the database (`docker compose up -d --wait postgres`) or fix what psql names, then run the restore again. |
 | A report is `findings_open` and lists "Stages incomplete at delivery" (the review's banner says "Delivered without a full check" and names the step) | The auditor or the conveyor could not produce valid output after its repair turn and one retry, so the report was delivered without it. "audit incomplete" means the rules were not checked on the delivered draft (any findings listed are the previous audit's, plus the engine's own unsourced-claim checks on the delivered draft); "conveyance skipped" means the writer's draft was delivered unedited. The writing page shows the failed step and its error. Usually the model is too small for that role: give the role a stronger model, or set `structured_output: json_schema` if the server supports it, then return the report for a rerun. |
 | `doctor` or a run cannot reach a model server on the host (`host.docker.internal`) | The server listens on 127.0.0.1 only (Ollama's default), which a container cannot reach, or the host firewall blocks the Docker subnet. Make the server listen on 0.0.0.0 or on the Docker bridge address (for Ollama, `OLLAMA_HOST=0.0.0.0`), or allow the Docker subnet through the firewall. |
