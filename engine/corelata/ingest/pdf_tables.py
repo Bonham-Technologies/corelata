@@ -4,6 +4,10 @@ pdfminer has already parsed: a grid drawn with ruling lines, and rows of text al
 An aligned one counts only when it passes strict checks (`_aligned_table`), so prose, two-column
 pages and contents lists stay paragraphs.
 
+A wrong label is worse than none: the first row names the columns only when its style or the
+values below it show that it does (`_names_columns`), and a table where a value could go to the
+wrong column, or a label be cut short, is not read as one.
+
 A PDF is hostile input, so each step is bounded by its input before it starts: a page past
 `MAX_CHARS`, `MAX_LINES`, `MAX_CROSSINGS`, `MAX_POINTS`, `MAX_CORNERS` or `MAX_SCANS` is not
 searched, and once a file's search has taken `SEARCH_S` no other step starts. A page that is not
@@ -16,6 +20,7 @@ import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
@@ -59,12 +64,30 @@ _COLUMN_GAP = 1.0  # of the font size: a wider gap between words starts another 
 _ROW_GAP = 2.0  # of the row's height: a wider gap between lines ends an aligned table
 _MIN_ROWS = 3  # of an aligned table, its header included
 _MAX_ALIGNED_CHARS = 60  # an aligned table's longest cell
+_PROSE_CHARS = 20  # the mean length of a column's cells from which they may be lines of prose
+_SAME_PLACE = 0.1  # of the font size: a character this close to its like is the same, drawn twice
 
 _NUMBER = re.compile(r"[-+−–(]?\s?[$€£¥]?\s?\d[\d.,\s]*(?:%|[kKmMbB]n?|pp)?\s?\)?")
+# A cell that starts with a figure, whatever follows it: "1,200 t", "USD 5m", "12/03/2026".
+_FIGURE = re.compile(r"\W{0,3}(?:(?:US|[A-Z]{3})\W)?\W{0,3}\d")
+_NO_VALUE = re.compile(r"[-–—−.…*\s]+|n\W?a\W?|nil|none|tbc|tbd|unknown", re.IGNORECASE)
 _YEAR = re.compile(r"(?:19|20)\d\d")
+# A year or a span of years, and any words after it: "2025", "2024/25", "2025 est."
+_YEAR_LABEL = re.compile(r"(?:19|20)\d\d(?:[/–-]\d\d(?:\d\d)?)?(?:\s?[^\W\d].*|\s?[(*].*)?")
 _PAGE = re.compile(r"\d{1,4}")
 
 Glyph = dict[str, Any]  # one character, as pdfplumber's functions read it
+
+
+@dataclass
+class _Row:
+    """A table's row: each column's text, None where the row has no cell of its own (part of a
+    merged one, or nothing in an aligned table), and the styles its text is drawn in."""
+
+    cells: list[str | None]
+    styles: list[set[Any]]
+    title: bool = False  # one cell across the whole table
+    merged: bool = False  # a cell of it spans several columns or rows
 
 
 @dataclass
@@ -77,6 +100,10 @@ class PageTable:
 
 class _TooLargeError(Exception):
     """The page holds more than the search is allowed to work through."""
+
+
+class _AmbiguousError(Exception):
+    """A value of the table could be read as another, or as another cell's."""
 
 
 def glyphs(element: LTTextContainer[Any]) -> Iterator[Any]:
@@ -122,6 +149,11 @@ class TableSearch:
             return None
         finally:
             self.spent += time.monotonic() - started
+
+    def put_back(self, count: int) -> None:
+        """`count` tables just found are read as paragraphs after all."""
+        self.read -= count
+        self.missed += count
 
     def notices(self) -> list[SourceNotice]:
         found = []
@@ -191,6 +223,11 @@ def _page_glyphs(elements: list[Any], height: float) -> list[Glyph]:
                     "upright": char.upright,
                     "size": char.size,
                     "fontname": str(char.fontname),
+                    "style": (
+                        str(char.fontname),
+                        round(char.size, 1),
+                        repr(char.graphicstate.ncolor),
+                    ),
                     "id": id(char),
                 }
             )
@@ -206,44 +243,130 @@ def _unreadable(chars: Iterable[Glyph]) -> bool:
     )
 
 
+def _once(chars: list[Glyph]) -> list[Glyph]:
+    """The characters, one drawn twice, as some bold text is, counted once. The distance is in
+    proportion to the text: at a fixed one, small print would lose its double letters."""
+    return dedupe_chars(chars, tolerance=_SAME_PLACE * min(c["size"] for c in chars))
+
+
+def _overprinted(chars: list[Glyph]) -> bool:
+    """Whether letters or figures are drawn over others: read from left to right, two texts in
+    one place would mix into a value neither holds."""
+    solid = [c for c in chars if c["text"].isalnum()]
+    return any(
+        after["x0"] < (before["x0"] + before["x1"]) / 2
+        for line in cluster_objects(solid, "top", _TOLERANCE)
+        for before, after in pairwise(sorted(line, key=lambda c: c["x0"]))
+    )
+
+
 def _raw_text(chars: list[Glyph]) -> str:
-    """The characters' text, its lines kept; one drawn twice, as some bold text is, counts once."""
-    return extract_text(dedupe_chars(chars), x_tolerance_ratio=_WORD_GAP) if chars else ""
+    """The characters' text, its lines kept."""
+    if not chars:
+        return ""
+    chars = _once(chars)
+    if _overprinted(chars):
+        raise _AmbiguousError
+    return extract_text(chars, x_tolerance_ratio=_WORD_GAP)
+
+
+def _styles(chars: list[Glyph]) -> set[Any]:
+    return {c["style"] for c in chars if c["text"].strip()}
 
 
 def _is_number(text: str) -> bool:
     return len(text) <= MAX_LABEL_CHARS and bool(_NUMBER.fullmatch(text))
 
 
-def _is_header(cells: list[str]) -> bool:
-    """Whether the first row names the columns: short labels, none a number other than a year. A
-    table carried over from the page before starts with a row of values, which names nothing."""
-    return all(
-        len(c) <= MAX_LABEL_CHARS and (bool(_YEAR.fullmatch(c)) or not _is_number(c)) for c in cells
+def _is_value(text: str) -> bool:
+    """A figure, a date, or a sign that there is none: no column's name. A year may be one."""
+    if _YEAR_LABEL.fullmatch(text):
+        return False
+    return bool(_FIGURE.match(text) or _NO_VALUE.fullmatch(text))
+
+
+def _may_name(row: _Row) -> bool:
+    return all(cell is not None and len(cell) <= MAX_LABEL_CHARS for cell in row.cells) and not any(
+        _is_value(cell) for cell in row.cells if cell
     )
 
 
-def _row_texts(rows: list[list[str]], titles: set[int]) -> list[tuple[int, str]]:
+def _own_style(row: _Row) -> Any:
+    """The one style all the row's text is drawn in, or None."""
+    styles = set().union(*row.styles)
+    return styles.pop() if len(styles) == 1 else None
+
+
+def _names_columns(row: _Row, below: list[_Row]) -> bool:
+    """Whether the first row names the columns, and is no row of values, as a form's first line
+    and a table carried over from the page before are. None of its cells is a value or merged,
+    and either its style is not that of the rows below, or a column after the first has a name
+    here and only values below. Names and values in turn ("Vessel, Star, Crew, 25") are a form's
+    lines as well as a header's, so there only the style tells."""
+    if row.merged or not _may_name(row):
+        return False
+    columns = range(1, len(row.cells))
+    values = {i: [r.cells[i] or "" for r in below if r.cells[i] and not r.title] for i in columns}
+    if any(
+        _YEAR.fullmatch(row.cells[i] or "") and v and all(map(_YEAR.fullmatch, v))
+        for i, v in values.items()
+    ):
+        return False  # the year each row is about
+    style = _own_style(row)
+    others = [r for r in below if not r.title]
+    plain = [bool(others) and not any(style in r.styles[i] for i in columns) for r in others]
+    if style is not None and plain and plain[0] and 2 * sum(plain) > len(plain):
+        return True
+    figures = {i for i, v in values.items() if row.cells[i] and _all_values(v)}
+    return bool(figures) and figures != set(range(1, len(row.cells) + 1, 2))
+
+
+def _all_values(cells: list[str]) -> bool:
+    """Whether a column holds only values, one at least a figure."""
+    figures = [cell for cell in cells if not _NO_VALUE.fullmatch(cell)]
+    return bool(figures) and all(_is_value(cell) or _is_number(cell) for cell in figures)
+
+
+def _row_texts(rows: list[_Row]) -> list[tuple[int, str]]:
     """Each row's number, counted from 1, and its text, the header row and empty rows left out.
-    `titles`: the numbers of the rows that are one cell across the whole table; one of those, and
-    a lone value above the header, is read as it is."""
-    header: list[str] | None = None
-    found = []
-    for number, cells in enumerate(rows, start=1):
-        values = [cell for cell in cells if cell]
-        if number in titles or (header is None and len(values) < 2):
-            text = "".join(values)
-        elif header is None and _is_header(cells):
-            header = cells
-            continue
+    A row that is one cell across the whole table, and a lone value above the header, is read as
+    it is. A header that names a column no row has a value in is a row too, so none of its text
+    is lost."""
+    header: _Row | None = None
+    at = 0  # the header's number, and where its row would go
+    labels: list[str] | None = None
+    unused: set[int] = set()
+    found: list[tuple[int, str]] = []
+    for number, row in enumerate(rows, start=1):
+        filled = [(i, cell) for i, cell in enumerate(row.cells) if cell]
+        if row.title or (labels is None and len(filled) < 2):
+            text = "".join(cell for _, cell in filled)
         else:
-            header = header or [""] * len(cells)
-            text = "; ".join(
-                f"{header[i] or f'col{i + 1}'}: {cell}" for i, cell in enumerate(cells) if cell
-            )
+            if labels is None and _names_columns(row, rows[number:]):
+                header, at = row, number
+                labels = [cell or "" for cell in row.cells]
+                unused = {i for i, _ in filled}
+                continue
+            if header is not None and _own_style(row) == _own_style(header) is not None:
+                if row.cells == header.cells:
+                    continue  # the header again
+                if len(filled) > 1 and _may_name(_Row([c or "" for c in row.cells], row.styles)):
+                    header, labels = None, None  # another header: the first one's labels end here
+            labels = labels or [""] * len(row.cells)
+            unused -= {i for i, _ in filled} if header else set()
+            text = _labelled(filled, labels)
         if text:
             found.append((number, text))
+    if unused:
+        cells = rows[at - 1].cells
+        named = [(i, cell) for i, cell in enumerate(cells) if cell]
+        found.append((at, _labelled(named, [""] * len(cells))))
+        found.sort()
     return found
+
+
+def _labelled(cells: list[tuple[int, str]], labels: list[str]) -> str:
+    return "; ".join(f"{labels[i] or f'col{i + 1}'}: {cell}" for i, cell in cells)
 
 
 def _corner_pairs(points: Iterable[tuple[float, float]]) -> int:
@@ -294,25 +417,23 @@ def _ruled_tables(
             continue  # no two rows of values: a chart's grid, a form's boxes
         inside = [c for row in rows for cell in row for c in cell]
         ids = {c["id"] for c in inside}
-        texts = None
+        read: list[_Row] | None = None
         if (
             len(ids) == len(inside)
             and ids.isdisjoint(taken)
             and not _unreadable(inside)
             and not words.cut_by(rows)
         ):
-            texts = _cell_texts(rows)
-        if texts is None:
+            try:
+                read = _ruled_rows(grid, rows)
+            except _AmbiguousError:
+                taken |= ids  # nor by their alignment
+        if read is None:
             rejected.append(ids)
             continue
-        left, top, right, _ = grid.bbox
-        titles = {
-            number
-            for number, row in enumerate(grid.rows, start=1)
-            if any(cell and cell[0] == left and cell[2] == right for cell in row.cells)
-        }
+        left, top, _, _ = grid.bbox
         taken |= ids
-        tables.append(PageTable(top, left, _row_texts(texts, titles), ids))
+        tables.append(PageTable(top, left, _row_texts(read), ids))
     return tables, rejected, [c for c in chars if c["id"] not in taken]
 
 
@@ -357,21 +478,43 @@ class _Words:
         )
 
 
-def _cell_texts(rows: list[list[list[Glyph]]]) -> list[list[str]] | None:
-    """Every cell's text, or None when a cell shows the grid is not the table's own rows: one
-    longer than a cell, or a stack of numbers, in a table whose rows have no lines between them."""
-    texts = []
-    for row in rows:
-        texts.append([])
-        for cell in row:
+def _ruled_rows(grid: Table, chars: list[list[list[Glyph]]]) -> list[_Row] | None:
+    """The grid's rows, or None when a cell shows they are not the table's own: one longer than a
+    cell, or a stack of values, in a table whose rows have no lines between them. Overprinted
+    text and, below the first row, a value that several columns or rows share, which is none's
+    alone, make the whole table ambiguous."""
+    left, _, right, _ = grid.bbox
+    lefts = sorted({cell[0] for cell in grid.cells})
+    tops = sorted({cell[1] for cell in grid.cells})
+    rows: list[_Row] = []
+    for boxes, contents in zip((row.cells for row in grid.rows), chars, strict=True):
+        row = _Row([], [_styles(cell) for cell in contents])
+        row.title = any(box and box[0] == left and box[2] == right for box in boxes)
+        for box, cell in zip(boxes, contents, strict=True):
             if len(cell) > MAX_CELL_CHARS:
                 return None
             raw = _raw_text(cell)
-            stack = raw.split("\n")
-            if len(stack) > 1 and all(map(_is_number, stack)):
+            if _is_stack(raw.split("\n")):
                 return None
-            texts[-1].append(clean_text_box(raw))
-    return texts
+            text = clean_text_box(raw)
+            if box and (_spans(lefts, box[0], box[2]) or _spans(tops, box[1], box[3])):
+                row.merged = True
+                if rows and not row.title and _is_value(text):
+                    raise _AmbiguousError
+            row.cells.append(text if box else None)
+        rows.append(row)
+    return rows
+
+
+def _spans(starts: list[float], start: float, end: float) -> bool:
+    """Whether a cell from `start` to `end` holds more than one of the columns or rows that
+    begin at `starts`."""
+    return bisect_left(starts, end) - bisect_left(starts, start) > 1
+
+
+def _is_stack(lines: list[str]) -> bool:
+    values = sum(_is_number(line) or bool(_NO_VALUE.fullmatch(line)) for line in lines)
+    return len(lines) > 1 and 2 * values > len(lines)
 
 
 def _aligned_tables(chars: list[Glyph]) -> list[PageTable]:
@@ -379,25 +522,42 @@ def _aligned_tables(chars: list[Glyph]) -> list[PageTable]:
     text set apart by a wide gap, that `_aligned_table` accepts."""
     printed = [c for c in chars if c["text"].strip() and c["upright"]]
     pieces = extract_words(printed, return_chars=True, x_tolerance_ratio=_COLUMN_GAP)
-    runs: list[list[list[Glyph]]] = [[]]
-    for line in cluster_objects(pieces, "top", _TOLERANCE):
+    lines: list[list[Glyph]] = cluster_objects(pieces, "top", _TOLERANCE)
+    runs: list[list[int]] = [[]]  # the numbers of each run's lines
+    for number, line in enumerate(lines):
         if runs[-1]:
-            above = max(piece["bottom"] for piece in runs[-1][-1])
+            above = max(piece["bottom"] for piece in lines[number - 1])
             if line[0]["top"] - above > _ROW_GAP * line[0]["height"]:
                 runs.append([])
         if len(line) > 1:
-            runs[-1].append(line)
+            runs[-1].append(number)
         else:
             runs.append([])
-    return [table for run in runs if (table := _aligned_table(run)) is not None]
+    tables = []
+    for run in runs:
+        if len(run) < _MIN_ROWS:
+            continue
+        first, last = run[0], run[-1]
+        around = (
+            lines[first - 1] if first else [],
+            lines[last + 1] if last + 1 < len(lines) else [],
+        )
+        with suppress(_AmbiguousError):
+            if table := _aligned_table([lines[number] for number in run], *around):
+                tables.append(table)
+    return tables
 
 
-def _aligned_table(run: list[list[Glyph]]) -> PageTable | None:
-    """The run as a table, or None unless it has at least `_MIN_ROWS` rows, short cells, two
-    thirds of its rows filling every column and none with two pieces in one, and a column after
-    the first that is mostly numbers and is not a contents list's page numbers."""
+def _aligned_table(
+    run: list[list[Glyph]], above: list[Glyph], below: list[Glyph]
+) -> PageTable | None:
+    """The run of `_MIN_ROWS` lines or more as a table. None, or an error, unless it has short
+    cells, two thirds of its rows filling every column and none with two pieces in one, a column
+    after the first that is mostly numbers and is not a contents list's page numbers, no column of
+    prose, no cell that goes on in another line and no value between two columns. `above`,
+    `below`: the lines next to the run."""
     pieces = sorted((piece for line in run for piece in line), key=lambda p: p["x0"])
-    if len(run) < _MIN_ROWS or any(len(p["text"]) > _MAX_ALIGNED_CHARS for p in pieces):
+    if any(len(p["text"]) > _MAX_ALIGNED_CHARS for p in pieces):
         return None
     starts: list[float] = []  # the columns' left edges: where no piece of any row reaches across
     reach = float("-inf")
@@ -411,18 +571,123 @@ def _aligned_table(run: list[list[Glyph]]) -> PageTable | None:
     if 3 * sum(len(row) == len(starts) for row in placed) < 2 * len(run):
         return None
     chars = [c for piece in pieces for c in piece["chars"]]
-    if _unreadable(chars):
+    if _unreadable(chars) or _Wrapping(starts, placed).cuts(above, below):
         return None
-    rows = [
-        [clean_text_box(_raw_text(row[i]["chars"])) if i in row else "" for i in range(len(starts))]
-        for row in placed
-    ]
-    values = list(zip(*rows[1:], strict=True))
+    rows = []
+    for number, line in enumerate(placed):
+        row = _Row([], [])
+        for i in range(len(starts)):
+            cell = line[i]["chars"] if i in line else []
+            text = clean_text_box(_raw_text(cell))
+            if len(line) < len(starts) and _is_value(text) and _is_adrift(i, line[i], placed[1:]):
+                raise _AmbiguousError
+            # the corner above the rows' names is often empty: no part of a wider cell
+            row.cells.append(text if cell or not (number or i) else None)
+            row.styles.append(_styles(cell))
+        rows.append(row)
+    values = list(zip(*([cell or "" for cell in row.cells] for row in rows[1:]), strict=True))
     numeric = [i for i, v in enumerate(values) if 2 * sum(map(_is_number, v)) > len(v)]
     if not any(numeric) or _is_contents(values, numeric):  # any: one past the first, index 0
         return None
+    if any(map(_is_prose, values)):
+        return None
     top = min(piece["top"] for piece in run[0])
-    return PageTable(top, starts[0], _row_texts(rows, set()), {c["id"] for c in chars})
+    return PageTable(top, starts[0], _row_texts(rows), {c["id"] for c in chars})
+
+
+def _is_adrift(column: int, piece: Glyph, rows: list[dict[int, Glyph]]) -> bool:
+    """Whether a piece lines up, at its left, its right or its middle, with no other of its
+    column in `rows`, as a value centred under two columns does."""
+    near = piece["height"] / 2
+    others = [row[column] for row in rows if column in row and row[column] is not piece]
+    return not any(
+        abs(piece["x0"] - o["x0"]) <= near
+        or abs(piece["x1"] - o["x1"]) <= near
+        or abs(piece["x0"] + piece["x1"] - o["x0"] - o["x1"]) <= 2 * near
+        for o in others
+    )
+
+
+class _Wrapping:
+    """Whether a cell of an aligned table goes on in another line, which would cut its text: read
+    alone, "Exports excluding" would name the figure of "Exports excluding oil"."""
+
+    def __init__(self, starts: list[float], rows: list[dict[int, Glyph]]) -> None:
+        self.ends = [*starts[1:], float("inf")]  # where the next column starts
+        self.starts = starts
+        self.rows = rows
+        full = [len(row) == len(starts) for row in rows]
+        steps = [
+            self._step(a, b)
+            for (a, b), whole in zip(pairwise(rows), pairwise(full), strict=True)
+            if all(whole)
+        ]
+        self.step = min(steps, default=0.0)  # from one row to the next
+
+    @staticmethod
+    def _step(upper: dict[int, Glyph], lower: dict[int, Glyph]) -> float:
+        return float(min(p["top"] for p in lower.values()) - min(p["top"] for p in upper.values()))
+
+    def _goes_on(self, upper: dict[int, Glyph], lower: dict[int, Glyph], part: set[int]) -> bool:
+        """Whether every cell of the columns `part` goes on from `upper` in `lower`: it starts at
+        the same place, fits its column and is no value, and the line is closer than a row, begins
+        with a small letter or did not fit on the line above."""
+        if not part or not all(
+            i in upper
+            and i in lower
+            and abs(upper[i]["x0"] - lower[i]["x0"]) <= _TOLERANCE
+            and max(upper[i]["x1"], lower[i]["x1"]) <= self.ends[i]
+            and not _is_value(lower[i]["text"])
+            for i in part
+        ):
+            return False
+        step = self._step(upper, lower)
+        return (
+            step < self.step - 1
+            or (step <= self.step + 1 or not self.step)
+            and (
+                all(lower[i]["text"][0].islower() for i in part)
+                or all(self._full(upper[i], lower[i], self.ends[i]) for i in part)
+            )
+        )
+
+    @staticmethod
+    def _full(upper: Glyph, lower: Glyph, end: float) -> bool:
+        """Whether the first word of `lower` had no room after `upper`."""
+        word = lower["text"].split()[0]
+        width = (lower["x1"] - lower["x0"]) * len(word) / len(lower["text"])
+        return bool(upper["x1"] + width > end)
+
+    def _placed(self, line: list[Glyph]) -> dict[int, Glyph]:
+        return {max(bisect_right(self.starts, p["x0"] + _TOLERANCE) - 1, 0): p for p in line}
+
+    def cuts(self, above: list[Glyph], below: list[Glyph]) -> bool:
+        for upper, lower in pairwise(self.rows):
+            if len(lower) < len(self.starts) and self._goes_on(upper, lower, set(lower)):
+                return True
+        if below:
+            line = self._placed(below)
+            if self._goes_on(self.rows[-1], line, set(line)):
+                return True
+        if not above:
+            return False
+        line = self._placed(above)
+        over = [
+            i
+            for i, piece in line.items()
+            if i and piece["x1"] <= self.ends[i] and piece["x0"] >= self.starts[i] - _TOLERANCE
+        ]
+        if over and self._step(line, self.rows[0]) <= self.step + 1:
+            return True  # the first line of a header's name, or of a value
+        return self._goes_on(line, self.rows[0], set(line))
+
+
+def _is_prose(cells: tuple[str, ...]) -> bool:
+    """Whether a column's cells are the lines of a paragraph beside the table."""
+    texts = [cell for cell in cells if cell]
+    return sum(map(len, texts)) >= _PROSE_CHARS * len(texts) > 0 and 2 * sum(
+        text[0].islower() for text in texts
+    ) >= len(texts)
 
 
 def _is_contents(values: list[tuple[str, ...]], numeric: list[int]) -> bool:

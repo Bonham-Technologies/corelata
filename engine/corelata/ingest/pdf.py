@@ -22,6 +22,7 @@ from corelata.ingest.base import (
     error_reason,
     file_sha256,
 )
+from corelata.ingest.injection import instruction_match
 from corelata.ingest.ocr import OcrError, OcrSettings, OcrUnavailableError, ocr_pages
 from corelata.ingest.pdf_tables import PageTable, TableSearch, glyphs
 from corelata.schema import Block, BlockKind, Provenance, SourceDocument
@@ -71,10 +72,30 @@ def _kept(text: str) -> bool:
 
 
 def _page_content(page: Any, search: TableSearch) -> tuple[list[_Item], bool]:
-    items: list[_Item] = []
-    has_image = False
     elements = list(_walk(page))
-    tables = dict(enumerate(search.tables(elements, page.height), start=1))
+    tables = search.tables(elements, page.height)
+    items = _items(elements, tables)
+    if tables and _hides_an_instruction(elements, items):
+        search.put_back(len(tables))
+        items = _items(elements, [])
+    return items, any(isinstance(element, LTImage) for element in elements)
+
+
+def _hides_an_instruction(elements: list[Any], items: list[_Item]) -> bool:
+    """Whether a text box reads as an instruction to an AI system (CRL-137) and no item with that
+    text does: lines drawn between its words would otherwise keep it from being marked."""
+    marked = [item.text for item in items if instruction_match(item.text)]
+    for element in elements:
+        if isinstance(element, LTTextContainer):
+            found = instruction_match(clean_text_box(element.get_text()))
+            if found and not any(found in text for text in marked):
+                return True
+    return False
+
+
+def _items(elements: list[Any], found: list[PageTable]) -> list[_Item]:
+    items: list[_Item] = []
+    tables = dict(enumerate(found, start=1))
     tabled = {glyph: number for number, table in tables.items() for glyph in table.glyphs}
     for element in elements:
         if isinstance(element, LTTextContainer):
@@ -82,9 +103,7 @@ def _page_content(page: Any, search: TableSearch) -> tuple[list[_Item], bool]:
                 items += _around_tables(element, tabled, tables)
             elif _kept(text := clean_text_box(element.get_text())):
                 items.append(_Item(text))
-        elif isinstance(element, LTImage):
-            has_image = True
-    return items, has_image
+    return items
 
 
 def _around_tables(

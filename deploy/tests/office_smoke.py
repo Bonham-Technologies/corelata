@@ -66,7 +66,7 @@ def messages(folder: Path) -> tuple[Path, Path]:
 
 
 def tables(path: Path) -> Path:
-    rows = (("port", "tonnes"), ("Varna", "1,200"), ("Burgas", "900"))
+    rows = (("port", "tonnes", "ships"), ("Varna", "1,200", "31"), ("Burgas", "900", "24"))
     path.write_bytes(make_pdf([["Arrivals rose.", Table(rows), Table(rows, ruled=False)]]))
     return path
 
@@ -96,7 +96,10 @@ def main() -> None:
         raise SystemExit(f"office smoke: the PPTX was not read as expected: {slides}")
     if html != expected_html or rtf != expected_rtf:
         raise SystemExit(f"office smoke: the MSG files were not read as expected: {html} {rtf}")
-    rows = [("port: Varna; tonnes: 1,200", False), ("port: Burgas; tonnes: 900", False)]
+    rows = [
+        ("port: Varna; tonnes: 1,200; ships: 31", False),
+        ("port: Burgas; tonnes: 900; ships: 24", False),
+    ]
     if pdf != [("Arrivals rose.", False), *rows, *rows]:
         raise SystemExit(f"office smoke: the PDF's tables were not read as expected: {pdf}")
     print(
