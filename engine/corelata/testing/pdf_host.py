@@ -3,8 +3,9 @@
 The PDF export loads WeasyPrint's system libraries (Pango and HarfBuzz's font subsetter) on the
 first render. A test that renders a PDF carries the `pdf` marker. On a contributor's machine
 without the libraries those tests skip, with one reason naming what is missing; under CI the run
-stops before any test with that reason, so the export is never left untested. CONTRIBUTING.md
-lists the packages. Both test suites load this plugin from their conftest.py."""
+stops before any test with that reason (a usage error under pytest-xdist), so the export is never
+left untested. CONTRIBUTING.md lists the packages. Both test suites load this plugin from their
+conftest.py."""
 
 import contextlib
 import io
@@ -56,6 +57,11 @@ def pytest_collection_modifyitems(config: pytest.Config, items: Sequence[pytest.
         return
     reason = f"{problem}; {INSTALL}"
     if in_ci():
-        pytest.exit(f"CI must run the PDF tests: {reason}", returncode=pytest.ExitCode.TESTS_FAILED)
+        message = f"CI must run the PDF tests: {reason}"
+        if hasattr(config, "workerinput"):
+            # A pytest-xdist worker (CRL-238) can't stop the run with pytest.exit: the controller
+            # reports an INTERNALERROR without the reason. A usage error reaches it, message intact.
+            raise pytest.UsageError(message)
+        pytest.exit(message, returncode=pytest.ExitCode.TESTS_FAILED)
     for item in marked:
         item.add_marker(pytest.mark.skip(reason=reason))

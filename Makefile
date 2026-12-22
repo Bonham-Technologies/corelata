@@ -10,7 +10,7 @@ COMPOSE_DEV = docker compose -f deploy/compose.dev.yaml
 test: test-engine test-api test-web
 
 test-engine: db-up
-	cd engine && CORELATA_TEST_DATABASE_URL=$${CORELATA_TEST_DATABASE_URL:-$(DB_URL)} uv run pytest
+	cd engine && CORELATA_TEST_DATABASE_URL=$${CORELATA_TEST_DATABASE_URL:-$(DB_URL)} uv run pytest -n auto --dist loadgroup
 
 test-api: db-up
 	cd api && CORELATA_TEST_DATABASE_URL=$${CORELATA_TEST_DATABASE_URL:-$(DB_URL)} uv run pytest

@@ -14,7 +14,7 @@ permissions:
 jobs:
   engine:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20 # about 6 min; a hung job fails instead of holding the runner
+    timeout-minutes: 20 # about 5 min; a hung job fails instead of holding the runner
     services:
       postgres:
         image: postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857 # deploy/bundle.sh POSTGRES_IMAGE
@@ -48,7 +48,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run pytest
+      # CRL-238: one pytest-xdist worker per core, each with its own throwaway database;
+      # pytest-cov combines the workers, so the 95% gate applies to the whole suite
+      - run: uv run pytest -n auto --dist loadgroup
       # CRL-172: a rendered report passes veraPDF as PDF/A-2a and as PDF/UA-1
       - run: make -C .. pdf-validate
   api:
