@@ -4,7 +4,9 @@ import logging
 import httpx
 
 from corelata.config import WorkerConfig
+from corelata.testing.https_stub import https_stub
 from corelata.testing.queue import RecordingQueue
+from corelata.tls import ssl_context
 from corelata.worker.kick import HttpKicker, KickingQueue, build_kicker
 
 
@@ -195,3 +197,27 @@ async def test_a_discovery_queued_through_the_service_keeps_its_priority(db, tmp
     await kicker.drain()
     assert len(seen) == 1
     await kicker.aclose()
+
+
+async def test_a_kick_over_https_needs_the_site_ca(tmp_path, monkeypatch, caplog):
+    """CRL-276: an untrusted certificate is logged with what to set; the site's CA passes."""
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    with https_stub(tmp_path) as stub:
+        untrusted = HttpKicker(stub.url, None, timeout_s=5)
+        with caplog.at_level(logging.WARNING, logger="corelata.worker"):
+            untrusted.kick()
+            await untrusted.drain()
+            await untrusted.aclose()
+        assert caplog.messages == [
+            f"worker kick failed: certificate not trusted: set tls.ca_file ({stub.url})"
+        ]
+        caplog.clear()
+        cfg = WorkerConfig(kick_url=stub.url)  # type: ignore[call-arg]
+        trusted = build_kicker(cfg, verify=ssl_context(stub.ca_file))
+        assert trusted is not None
+        with caplog.at_level(logging.WARNING, logger="corelata.worker"):
+            trusted.kick()
+            await trusted.drain()
+            await trusted.aclose()
+        assert caplog.messages == []

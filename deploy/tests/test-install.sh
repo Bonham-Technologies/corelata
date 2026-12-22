@@ -6,6 +6,32 @@ deploy=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+# what an operator with mutual TLS adds to the config/ of bundle $1 (CRL-300), and what it must
+# still be after install.sh: a private key, whatever its name, is never opened to other users
+add_tls() {
+  (
+    umask 077
+    mkdir -p "$1/config/tls"
+    for f in corelata.key client.pem tls/other.key; do printf 'not a real key\n' >"$1/config/$f"; done
+    printf 'a CA\n' >"$1/config/site-ca.pem"
+  )
+  chmod 400 "$1/config/corelata.key"
+  chmod 644 "$1/config/site-ca.pem"
+}
+check_tls() {  # $1 the bundle, $2 the case
+  [ "$(mode_of "$1/config/corelata.key")" = 400 ] || fail "$2: corelata.key is $(mode_of "$1/config/corelata.key"), not 400"
+  [ "$(mode_of "$1/config/client.pem")" = 600 ] || fail "$2: client.pem is $(mode_of "$1/config/client.pem"), not 600"
+  [ "$(mode_of "$1/config/tls")" = 700 ] || fail "$2: tls/ is $(mode_of "$1/config/tls"), not 700"
+  [ "$(mode_of "$1/config/tls/other.key")" = 600 ] || fail "$2: tls/other.key is $(mode_of "$1/config/tls/other.key"), not 600"
+  [ "$(mode_of "$1/config/site-ca.pem")" = 644 ] || fail "$2: site-ca.pem is $(mode_of "$1/config/site-ca.pem"), not 644"
+  [ -z "$(find "$1/config/corelata.yaml" "$1/config/packs" ! -perm -o=r)" ] || fail "$2: the config or a pack is not world-readable"
+  [ -z "$(find "$1/config" "$1/config/packs" -type d ! -name tls ! -path '*/tls/*' ! -perm -o=x)" ] || fail "$2: a directory the containers need is not world-searchable"
+  for f in client.pem corelata.key tls; do
+    grep -qx "  config/$f" "$work/out" || fail "$2: config/$f is not listed as left alone: $(cat "$work/out")"
+  done
+  if grep -qx "  config/site-ca.pem" "$work/out"; then fail "$2: a readable CA is listed as left alone"; fi
+}
 # true when the YAML file $1 has a top-level audit block whose sink is file (CRL-291)
 file_sink() {
   awk '/^audit:/ { a = 1; if ($0 ~ /sink:[[:space:]]*file([^A-Za-z0-9_]|$)/) f = 1; next }
@@ -146,6 +172,49 @@ b=$(new_bundle)
 [ "$(stat -c %a "$b/.env" 2>/dev/null || stat -f %Lp "$b/.env")" = 600 ] || fail "umask 077: .env must stay mode 600"
 echo "ok - under umask 077 the config stays readable by the containers"
 
+# a TLS client key in config/ keeps its mode, on a first run and on every later one (CRL-300)
+b=$(new_bundle)
+add_tls "$b"
+(umask 077 && install "$b") || fail "a TLS key, first run: $(cat "$work/out")"
+check_tls "$b" "a TLS key, first run"
+install "$b" || fail "a TLS key, second run: $(cat "$work/out")"
+check_tls "$b" "a TLS key, second run"
+b=$(new_bundle)
+install "$b" || fail "no TLS key: $(cat "$work/out")"
+if grep -q "Not readable by every user" "$work/out"; then fail "no TLS key: something is listed as left alone: $(cat "$work/out")"; fi
+if grep -q "private keys" "$work/out"; then fail "no TLS key: a warning about open keys: $(cat "$work/out")"; fi
+# a key an earlier install.sh opened: named, not changed
+mkdir -p "$b/config/tls" "$b/config/packs/site"
+for f in old.key tls/old.key packs/site/old.key; do
+  printf -- '-----BEGIN %s KEY-----\nnot a real key\n' PRIVATE >"$b/config/$f"
+  chmod 644 "$b/config/$f"
+done
+install "$b" || fail "an open key: $(cat "$work/out")"
+grep -q "^warning: the mode of these private keys lets every user of this host read them:" "$work/out" || fail "an open key: no warning: $(cat "$work/out")"
+for f in old.key tls/old.key packs/site/old.key; do
+  grep -qx "  config/$f" "$work/out" || fail "an open key: config/$f is not named: $(cat "$work/out")"
+  [ "$(mode_of "$b/config/$f")" = 644 ] || fail "an open key: install.sh changed the mode of config/$f"
+done
+# a closed directory inside an open one is named too: the containers may need it
+b=$(new_bundle)
+mkdir -p "$b/config/prompts/writer" && chmod 755 "$b/config/prompts" && chmod 750 "$b/config/prompts/writer"
+install "$b" || fail "a closed prompts directory: $(cat "$work/out")"
+grep -qx "  config/prompts/writer" "$work/out" || fail "a closed prompts directory is not named: $(cat "$work/out")"
+[ "$(mode_of "$b/config/prompts/writer")" = 750 ] || fail "install.sh changed a prompts directory"
+# a config install.sh cannot open stops it, naming the file; one that is already open does not
+b=$(new_bundle)
+printf 'x: 1\n' >"$b/config/corelata.yaml"
+mkdir -p "$work/nochmod"
+# shellcheck disable=SC2016  # $2 is the fake chmod's own argument
+printf '#!/bin/sh\necho "chmod: $2: Operation not permitted" >&2\nexit 1\n' >"$work/nochmod/chmod"
+chmod 755 "$work/nochmod/chmod"
+chmod 600 "$b/config/corelata.yaml"
+if PATH="$work/nochmod:$PATH" install "$b"; then fail "a config it cannot open was accepted"; fi
+grep -q "chmod: config/corelata.yaml: Operation not permitted" "$work/out" || fail "the closed config is not named: $(cat "$work/out")"
+grep -q "^error: cannot make the files above readable for the containers" "$work/out" || fail "a config it cannot open: $(cat "$work/out")"
+[ ! -f "$b/.env" ] || fail "a config it cannot open: .env was created"
+echo "ok - install.sh never opens a TLS client key"
+
 b=$(new_bundle)
 (cd / && "$b/install.sh" --help) >"$work/out" 2>&1 || fail "--help failed: $(cat "$work/out")"
 grep -q "Usage: ./install.sh" "$work/out" || fail "--help text: $(cat "$work/out")"
@@ -216,7 +285,6 @@ pinstall() {  # install.sh in bundle $1, rootless, units under $xdg; like instal
     DOCKER_LOG="$work/log" "$b/install.sh" "$@" >"$work/out" 2>&1
 }
 units_of() { echo "$xdg/containers/systemd"; }
-mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
 quadlet=""
 for q in /usr/libexec/podman/quadlet /usr/lib/systemd/system-generators/podman-system-generator; do
@@ -278,7 +346,9 @@ fi
 # answers); .env changes reach podman.env and the units
 cp "$b/.env" "$work/env.before"
 cp "$b/config/corelata.yaml" "$work/config.before"
+add_tls "$b" # a TLS client key keeps its mode on Podman too (CRL-300)
 pinstall "$b" || fail "podman second run: $(cat "$work/out")"
+check_tls "$b" "podman second run"
 [ "$(cat "$b/.engine")" = podman ] || fail "a second run left Podman"
 cmp -s "$b/.env" "$work/env.before" || fail "podman second run changed .env"
 cmp -s "$b/config/corelata.yaml" "$work/config.before" || fail "podman second run changed the config"

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+import trustme
 import yaml
 from pydantic import ValidationError
 
@@ -743,3 +744,90 @@ def test_deploy_example_loads_with_every_optional_block_uncommented(tmp_path):
     assert cfg.pipeline.ranking.batch_units == 32
     assert cfg.pipeline.prior_judgments.max_reports == 3
     assert cfg.retry.max_attempts == 4 and cfg.audit.store_llm_io is True
+
+
+# --- CRL-276: TLS -------------------------------------------------------------------------------
+
+
+def test_tls_paths_resolve_relative_to_the_config_file(tmp_path):
+    for name in ("site-ca.pem", "own-ca.pem"):
+        trustme.CA().cert_pem.write_to_path(tmp_path / name)
+    leaf = trustme.CA().issue_cert("client")
+    leaf.cert_chain_pems[0].write_to_path(tmp_path / "client.crt")
+    leaf.private_key_pem.write_to_path(tmp_path / "client.key")
+    backend = {
+        "base_url": "https://models:8000/v1",
+        "ca_file": "own-ca.pem",
+        "client_cert": "client.crt",
+        "client_key": "client.key",
+    }
+    data = {**BASE_CONFIG, "backends": {"fake": backend}, "tls": {"ca_file": "site-ca.pem"}}
+    cfg, issues = load_config(_write(tmp_path, data))
+    assert issues == []
+    assert cfg.tls.ca_file == (tmp_path / "site-ca.pem").resolve()
+    fake = cfg.backends["fake"]
+    assert fake.ca_file == (tmp_path / "own-ca.pem").resolve()
+    assert fake.client_cert == (tmp_path / "client.crt").resolve()
+    assert fake.client_key == (tmp_path / "client.key").resolve()
+
+
+def test_an_unreadable_ca_file_fails_the_config_by_name(tmp_path, make_config, monkeypatch):
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    (tmp_path / "junk.pem").write_text("-----BEGIN NOTHING-----\n", encoding="utf-8")
+    data = {
+        **BASE_CONFIG,
+        "backends": {"fake": {"base_url": "https://m/v1", "ca_file": "junk.pem"}},
+        "tls": {"ca_file": "missing.pem"},
+    }
+    with pytest.raises(ConfigError) as e:
+        load_config(_write(tmp_path, data))
+    message = str(e.value)
+    assert "tls.ca_file: cannot read" in message and "missing.pem" in message
+    assert "(and 1 more problem)" in message  # the backend's junk.pem is the second
+    cfg = make_config(
+        backends={"fake": {"base_url": "https://m/v1", "ca_file": str(tmp_path / "junk.pem")}}
+    )
+    [issue] = validate_config(cfg)
+    assert issue.level == "error"
+    assert issue.message == (
+        f"backends.fake.ca_file: {tmp_path / 'junk.pem'} holds no PEM certificate "
+        "(-----BEGIN CERTIFICATE-----)"
+    )
+
+
+def test_a_client_key_needs_a_client_cert(tmp_path):
+    data = {**BASE_CONFIG, "backends": {"fake": {"base_url": "https://m/v1", "client_key": "k"}}}
+    with pytest.raises(ConfigError, match="client_key needs client_cert"):
+        load_config(_write(tmp_path, data))
+
+
+def test_no_setting_turns_verification_off(tmp_path):
+    for section, extra in (
+        ("tls", {"verify": False}),
+        ("tls", {"insecure": True}),
+        ("backends", {"verify": False}),
+        ("backends", {"tls_verify": False}),
+    ):
+        if section == "tls":
+            data = {**BASE_CONFIG, "tls": {"ca_file": None, **extra}}
+        else:
+            backend = {**BASE_CONFIG["backends"]["fake"], **extra}
+            data = {**BASE_CONFIG, "backends": {"fake": backend}}
+        with pytest.raises(ConfigError, match="Extra inputs are not permitted"):
+            load_config(_write(tmp_path, data))
+
+
+def test_tls_settings_leave_the_hash_and_the_snapshot(make_config, tmp_path):
+    plain = make_config()
+    backend = {
+        **BASE_CONFIG["backends"]["fake"],
+        "ca_file": "ca.pem",
+        "client_cert": "c.crt",
+        "client_key": "c.key",
+    }
+    tls = make_config(backends={"fake": backend}, tls={"ca_file": "site.pem"})
+    assert config_hash(tls) == config_hash(plain)
+    snapshot = plain.model_dump(mode="json")
+    assert "tls" not in snapshot and "ca_file" not in snapshot["backends"]["fake"]
+    assert make_config(tls=None).tls.ca_file is None
+    assert validate_config(make_config(tls={"ca_file": None})) == []

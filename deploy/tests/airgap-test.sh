@@ -35,6 +35,9 @@ sql() { compose exec -T postgres psql -X -q -t -A -U corelata -d corelata -c "$1
 smoke() { compose exec -T worker python3 - "http://api:8080" "$@" <"$tests/smoke.py"; }
 # a shell in a one-off worker container on the files volume, the way backup.sh and restore.sh reach it
 files_sh() { compose run --rm --no-deps -T --entrypoint sh worker -c "$1"; }
+# a shell in a one-off container of the bundle's app image as user $1, with this directory's config/
+# at /etc/corelata, writable: how the test makes and reads a key owned by uid 10001 without root
+config_sh() { docker run --rm --network none --user "$1" -v "$PWD/config:/etc/corelata" --entrypoint sh "corelata/app:$version" -c "$2"; }
 
 step "1. build the bundle"
 "$repo/deploy/bundle.sh" --version "$version" --out "$tmp/dist" --allow-dirty
@@ -167,7 +170,15 @@ cp "$site1/config/corelata.yaml" "$site2/config/"
 cp -R "$site1/config/packs" "$site2/config/packs"
 cp "$site1/.env" "$site2/.env"
 cd "$site2"
-./install.sh
+# a TLS client key as the operator guide installs it: owned by the containers' uid, mode 400 (CRL-300)
+config_sh 0:0 "umask 077 && echo 'not a real key' >/etc/corelata/corelata.key && chown 10001:10001 /etc/corelata/corelata.key && chmod 400 /etc/corelata/corelata.key"
+./install.sh | tee "$tmp/install2.log"
+grep -qx "  config/corelata.key" "$tmp/install2.log" || die "install.sh does not list the key among what other users cannot read"
+[ "$(stat -c '%a %u' config/corelata.key)" = "400 10001" ] || die "install.sh changed the key: $(stat -c '%a %u' config/corelata.key)"
+[ "$(config_sh 10001:10001 "cat /etc/corelata/corelata.key")" = "not a real key" ] || die "the containers' user cannot read the key"
+if config_sh 12345:12345 "cat /etc/corelata/corelata.key" >/dev/null 2>&1; then die "another user can read the key"; fi
+config_sh 12345:12345 "cat /etc/corelata/corelata.yaml" >/dev/null || die "the config is not readable: the key's check above proves nothing"
+echo "the key keeps its owner and mode; uid 10001 reads it, uid 12345 does not"
 grep -q 'Sourcing is clear (edited on site)' config/packs/icd203-base/rules/icd203.tc.8.yaml || die "install.sh overwrote the operator's pack"
 for site in "$site1" "$site2"; do
   name=$(shipped_name "$site") || die "docker compose config failed in $site"
@@ -176,6 +187,7 @@ done
 compose up -d --wait --wait-timeout 300
 api_py "import json,urllib.request; r=json.load(urllib.request.urlopen('http://127.0.0.1:8080/api/packs/icd203-base/resolved')); assert any(x['title']=='Sourcing is clear (edited on site)' for x in r['rules']), 'edited rule lost on upgrade'"
 smoke check airgap
+[ "$(compose exec -T api cat /etc/corelata/corelata.key)" = "not a real key" ] || die "the api container cannot read the key"
 
 step "11. restore over a newer schema"
 compose down -v

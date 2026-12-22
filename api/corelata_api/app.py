@@ -20,6 +20,7 @@ from corelata.prompts.library import PromptLibrary
 from corelata.service import JobQueue
 from corelata.storage import build_storage
 from corelata.store.db import Database, database_url
+from corelata.tls import ssl_context
 from corelata.version import build_version
 from corelata.worker.app import ProcrastinateQueue, open_app
 from corelata.worker.kick import KickingQueue, build_kicker
@@ -122,8 +123,15 @@ def create_app(
         listener = asyncio.create_task(RunListener(listener_connect(db.url), feed).run())
         try:
             async with open_queue(db.url) as queue:
+                # CRL-276: the site-wide TLS context (public CAs and tls.ca_file) for Coglossa
+                # and the kick, built once: it reads every CA file
+                site_tls = (
+                    await asyncio.to_thread(ssl_context, cfg.tls.ca_file)
+                    if cfg.worker.kick_url is not None or cfg.integrations.coglossa is not None
+                    else None
+                )
                 # the hosted demo: each queued job also starts an on-demand worker (M19)
-                kicker = build_kicker(cfg.worker)
+                kicker = build_kicker(cfg.worker, verify=site_tls)
                 if kicker is not None:
                     queue = KickingQueue(queue, kicker)
                 try:
@@ -138,6 +146,7 @@ def create_app(
                             CoglossaClient(
                                 cfg.integrations.coglossa,
                                 transport=coglossa_transport,
+                                verify=site_tls,
                                 # an import is an upload by another route (CRL-114)
                                 max_bytes=min(
                                     MAX_EXPORT_BYTES, cfg.api.max_upload_mb * 1024 * 1024

@@ -290,7 +290,16 @@ note "mode: $mode; seal: $seal"
 step "4. install with CORELATA_ENGINE=podman"
 cd "$site"
 cp config/corelata.demo.yaml config/corelata.yaml # the operator's config: the synthetic model
+# a TLS client key as the operator guide installs it (CRL-300): mode 400, owned by the containers'
+# uid 10001, which rootless Podman maps to one of the service user's subordinate uids
+# shellcheck disable=SC2016  # $1 expands in the inner shell
+as_svc sh -c 'umask 077 && echo "not a real key" >"$1"' _ config/corelata.key
+as_svc chmod 400 config/corelata.key
+if [ "$mode" = rootless ]; then podman unshare chown 10001:10001 config/corelata.key; else root chown 10001:10001 config/corelata.key; fi
+key_before=$(stat -c '%a %u:%g' config/corelata.key)
+case $key_before in "400 $(id -u):"*) die "the key still belongs to the service user: $key_before" ;; esac
 as_svc env CORELATA_ENGINE=podman ./install.sh
+[ "$(stat -c '%a %u:%g' config/corelata.key)" = "$key_before" ] || die "install.sh changed the key: $key_before, now $(stat -c '%a %u:%g' config/corelata.key)"
 [ "$(cat .engine)" = podman ] || die ".engine is $(cat .engine)"
 dir=$(unit_dir)
 for f in corelata.network corelata-postgres.container corelata-migrate.container corelata-worker.container corelata-api.container; do
@@ -366,6 +375,12 @@ print(json.load(urllib.request.urlopen('http://127.0.0.1:8080/api/health'))['ver
 [ "$health" = "$version" ] || die "/api/health reports '$health'; the bundle is '$version'"
 smoke() { pm exec -i corelata-worker python3 - "http://api:8080" "$@" <"$tests/smoke.py"; }
 smoke run airgap
+for unit in corelata-api corelata-worker; do
+  [ "$(pm exec "$unit" cat /etc/corelata/corelata.key)" = "not a real key" ] || die "$unit cannot read the TLS key"
+done
+if pm exec --user 12345:12345 corelata-api cat /etc/corelata/corelata.key >/dev/null 2>&1; then die "another user can read the TLS key"; fi
+pm exec --user 12345:12345 corelata-api cat /etc/corelata/corelata.yaml >/dev/null || die "the config is not readable: the key's check above proves nothing"
+note "the TLS key: uid 10001 reads it, uid 12345 does not"
 
 step "8. the worker gets 5 minutes to stop"
 timeout=$(pm inspect --format '{{.Config.StopTimeout}}' corelata-worker)

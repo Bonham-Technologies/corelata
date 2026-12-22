@@ -13,6 +13,11 @@ backends:
     # stream: false                  # true: read replies as they are written (CRL-148); a cancel
     #                                # then closes the connection mid-stage
     # total_timeout_s: 1800          # with stream: true, the longest a whole reply may take (unset: none)
+    # HTTPS with a certificate from your own CA (CRL-276; operator guide, "TLS"): files in config/,
+    # read as /etc/corelata/... in the containers; verification cannot be turned off
+    # ca_file: /etc/corelata/models-ca.pem       # this server's CA, beside tls.ca_file
+    # client_cert: /etc/corelata/corelata.crt    # mutual TLS: the certificate Corelata presents
+    # client_key: /etc/corelata/corelata.key     #   and its unencrypted key
 
 models:
   strong:                          # the key is how roles refer to the model
@@ -84,4 +89,6 @@ auth: { mode: none }               # trusted_header when a reverse proxy signs p
 # auth: { mode: trusted_header, header: X-Remote-User, logout_url: /oauth2/sign_out }
 # integrations:
 #   coglossa: { base_url: http://coglossa-api:8080, api_key_env: CORELATA_COGLOSSA_KEY }
+# tls:                               # your site's own CA, for every https:// call Corelata makes:
+#   ca_file: /etc/corelata/site-ca.pem   # model servers, Coglossa, the worker kick (operator guide, "TLS")
 # The database is set by the containers (CORELATA_DATABASE_URL); do not add a database section.

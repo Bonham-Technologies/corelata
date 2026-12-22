@@ -51,6 +51,7 @@ from corelata.stages.challenge import challenger_payload, counter_case_type
 from corelata.standards.loader import PACK_NAME_MAX_LENGTH, PACK_NAME_PATTERN, load_pack
 from corelata.testing.fake_backend import FakeBackend
 from corelata.testing.fake_openai import FakeOpenAIServer
+from corelata.testing.https_stub import https_stub
 from corelata.testing.postgres import create_test_database, drop_test_database
 from corelata.testing.synthetic import chat_completion, synthetic_response
 
@@ -2324,6 +2325,86 @@ async def test_a_window_probe_that_crashes_fails_only_its_line(tmp_path, monkeyp
     assert check.status is CheckStatus.FAIL
     assert check.message == "internal error: RuntimeError: kaput"
     assert _by_name(report)["model fake-model"].status is CheckStatus.PASS
+
+
+# --- CRL-276: certificates from the site's own CA ----------------------------------------------
+
+
+@pytest.fixture
+def https_server(tmp_path, monkeypatch):
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    with https_stub(tmp_path) as stub:
+        yield stub
+
+
+async def test_an_untrusted_backend_certificate_says_what_to_set(tmp_path, https_server):
+    report = await run_doctor(_config(tmp_path, f"{https_server.url}/v1"), probe=False)
+    check = _by_name(report)["backend local"]
+    assert check.status is CheckStatus.FAIL
+    assert check.message == (
+        "certificate not trusted: set tls.ca_file or backends.local.ca_file "
+        f"({https_server.url}/v1)"
+    )
+    assert "set tls.ca_file or backends.local.ca_file to it" in check.fix
+    path = _config(tmp_path, f"{https_server.url}/v1", tls={"ca_file": str(https_server.ca_file)})
+    report = await run_doctor(path, probe=False)
+    check = _by_name(report)["backend local"]
+    assert check.status is CheckStatus.PASS and "stub-model" not in check.message
+
+
+async def test_an_untrusted_backend_certificate_leaves_base_url_credentials_out(
+    tmp_path, https_server
+):
+    url = https_server.url.replace("https://", "https://ana:s3cret@") + "/v1"
+    check = _by_name(await run_doctor(_config(tmp_path, url), probe=False))["backend local"]
+    assert check.status is CheckStatus.FAIL
+    assert check.message.endswith(f"({https_server.url}/v1)")
+    assert "s3cret" not in check.message and "ana" not in check.message
+
+
+async def test_a_backend_certificate_for_another_host_names_the_url_setting(tmp_path, https_server):
+    path = _config(
+        tmp_path, f"{https_server.ip_url}/v1", tls={"ca_file": str(https_server.ca_file)}
+    )
+    check = _by_name(await run_doctor(path, probe=False))["backend local"]
+    assert check.status is CheckStatus.FAIL and "does not match the host" in check.message
+    assert check.fix == "set backends.local.base_url to a host name the server's certificate names"
+
+
+async def test_an_untrusted_coglossa_certificate_says_what_to_set(tmp_path, server, https_server):
+    coglossa = {"coglossa": {"base_url": https_server.url}}
+    path = _config(tmp_path, server.base_url, integrations=coglossa)
+    check = _by_name(await run_doctor(path, probe=True))["coglossa"]
+    assert check.status is CheckStatus.FAIL
+    assert check.message == f"certificate not trusted: set tls.ca_file ({https_server.url})"
+    path = _config(
+        tmp_path,
+        server.base_url,
+        integrations=coglossa,
+        tls={"ca_file": str(https_server.ca_file)},
+    )
+    assert _by_name(await run_doctor(path, probe=True))["coglossa"].status is CheckStatus.PASS
+    path = _config(
+        tmp_path,
+        server.base_url,
+        integrations={"coglossa": {"base_url": https_server.ip_url}},
+        tls={"ca_file": str(https_server.ca_file)},
+    )
+    check = _by_name(await run_doctor(path, probe=True))["coglossa"]
+    assert check.status is CheckStatus.FAIL and "does not match the host" in check.message
+    assert "integrations.coglossa.base_url" in check.fix
+
+
+async def test_an_unreadable_ca_file_fails_the_config_check_by_name(tmp_path, monkeypatch):
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    path = _config(tmp_path, "http://127.0.0.1:9/v1", tls={"ca_file": "site-ca.pem"})
+    report = await run_doctor(path, probe=False)
+    [check] = report.checks
+    assert check.name == "config" and check.status is CheckStatus.FAIL
+    assert "tls.ca_file: cannot read" in check.message
+    assert str(tmp_path.resolve() / "site-ca.pem") in check.message
 
 
 # CRL-291: the access audit's sink, its path and whether it can be written
