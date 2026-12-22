@@ -18,12 +18,14 @@ from markupsafe import Markup
 
 from corelata.render.outline import (
     APPENDIX_TITLE,
+    CHALLENGE_TITLE,
     DEGRADATION_TITLE,
     PRODUCTION_TITLE,
     QUOTES_TITLE,
     build_outline,
 )
 from corelata.schema import Finding, Report, Source
+from corelata.schema.challenge import Challenge
 from corelata.standards.schema import ResolvedPack
 
 _TEMPLATES = Path(__file__).parent / "templates"
@@ -46,18 +48,30 @@ def render_html(
     with_claim_ids: bool = False,
     open_findings: list[Finding] | None = None,
     production: list[str] | None = None,
+    challenge: Challenge | None = None,
     lang: str = "en",
     for_pdf: bool = False,
 ) -> str:
     blocks = build_outline(
-        report, pack, sources, open_findings=open_findings, production=production
+        report,
+        pack,
+        sources,
+        open_findings=open_findings,
+        production=production,
+        challenge=challenge,
     )
     return _ENV.get_template("report.html.j2").render(
         report=report,
         meta=report.metadata,
         blocks=blocks,
         with_claim_ids=with_claim_ids,
-        appendix_titles=(QUOTES_TITLE, DEGRADATION_TITLE, APPENDIX_TITLE, PRODUCTION_TITLE),
+        appendix_titles=(
+            QUOTES_TITLE,
+            DEGRADATION_TITLE,
+            APPENDIX_TITLE,
+            PRODUCTION_TITLE,
+            CHALLENGE_TITLE,
+        ),
         lang=lang,
         pdf=for_pdf,
         css=Markup(REPORT_CSS),  # our own file: not escaped (its quotes must stay quotes)

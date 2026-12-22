@@ -37,8 +37,8 @@ sources, alternatives and gaps (their claim ids follow the claims), its indicato
 assumptions of the claims it carries over (CRL-147) and the hypotheses matrix for those claims
 (CRL-149), and reads its analysis from the edited report: every paragraph, under its heading.
 The sections the renders add (cited passages, incomplete stages, open findings, how the report
-was produced) are Corelata's own text, written as lists, and their list items are not read; any
-other paragraph under their headings is the analyst's.
+was produced, the counter-cases) are Corelata's own text, written as lists, and their list items
+are not read; any other paragraph under their headings is the analyst's.
 
 Pairing the analyst's sentences with the delivered sentences that are gone compares each with
 each, so it is bounded (CRL-223): pairs are compared nearest first, and only `PAIR_BUDGET` of
@@ -59,6 +59,7 @@ from corelata.ingest.units import model_view
 from corelata.overlap import OVERLAP_RULE
 from corelata.render.outline import (
     APPENDIX_TITLE,
+    CHALLENGE_TITLE,
     DEGRADATION_TITLE,
     PRODUCTION_TITLE,
     QUOTES_TITLE,
@@ -108,7 +109,9 @@ SIMILAR = 0.6
 PAIR_BUDGET = 2_000
 PAIR_CHARS = 150
 # The sections every render adds after the report's own: never the analyst's text to check.
-GENERATED = frozenset({QUOTES_TITLE, DEGRADATION_TITLE, APPENDIX_TITLE, PRODUCTION_TITLE})
+GENERATED = frozenset(
+    {QUOTES_TITLE, DEGRADATION_TITLE, APPENDIX_TITLE, PRODUCTION_TITLE, CHALLENGE_TITLE}
+)
 # The template's own sections in every pack; the analysis is read from every other heading.
 # CRL-147: the optional `assumptions` and `indicators` sections are the template's only in a pack
 # that lists them (`template_headings`), so a writer's own analysis section headed "Indicators"

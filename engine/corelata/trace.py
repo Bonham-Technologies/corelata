@@ -27,6 +27,7 @@ from corelata.schema import (
     Verdict,
     reliability_tier,
 )
+from corelata.schema.challenge import Challenge, challenge_of
 from corelata.schema.coverage import CoverageCounts, coverage_counts
 from corelata.schema.overlap import SourceOverlapCount, overlap_counts, overlap_of
 from corelata.schema.probe import LikelihoodProbe, probe_of
@@ -121,6 +122,9 @@ class TraceSummary(BaseModel):
     # CRL-146: the likelihood probe's terms next to the writer's (the Process tab shows them);
     # left out when the run did not probe
     likelihood_probe: LikelihoodProbe | None = Field(None, exclude_if=lambda p: p is None)
+    # CRL-280: the challenger's counter-case to each key judgment (the Process tab shows them);
+    # left out when the run had no challenger
+    challenge: Challenge | None = Field(None, exclude_if=lambda c: c is None)
     # CRL-171: the ranker's model and the units the gate and the writer read in full by its
     # scores (the Process tab shows them); left out when the run had no ranker
     ranking: RankingSummary | None = Field(None, exclude_if=lambda r: r is None)
@@ -319,6 +323,7 @@ def summarize(
         prompt_versions=record.prompt_versions,
         prior_reports=record.prior_reports,
         likelihood_probe=probe_of(record.stages),
+        challenge=challenge_of(record.stages),
         ranking=with_first_lines(ranking, ranked),
         coverage=coverage if coverage is not None else coverage_counts(record.stages),
     )
@@ -429,6 +434,18 @@ def probe_lines(probe: LikelihoodProbe) -> list[str]:
     return out
 
 
+def challenge_lines(challenge: Challenge) -> list[str]:
+    """CRL-280: each key judgment's counter-case and the words it quotes."""
+    out = [f"counter-cases to the key judgments (advisory, by {challenge.model}):"]
+    for j in challenge.judgments:
+        found = j.counter_case or "no counter-case found"
+        if j.error is not None:
+            found = f"the call failed: {j.error}"
+        out.append(f"  key judgment {j.key_judgment}: {found}")
+        out += [f'    {q.ref}: "{q.text}"' for q in j.quotes]
+    return out
+
+
 def ranking_lines(ranking: RankingSummary) -> list[str]:
     """CRL-171: who chose the passages read in full, and each one's rank and score."""
     if ranking.method == "ranker":
@@ -524,6 +541,8 @@ def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
         out += [coverage_line(c) for c in s.coverage]
     if s.likelihood_probe is not None:
         out += probe_lines(s.likelihood_probe)
+    if s.challenge is not None:
+        out += challenge_lines(s.challenge)
     if s.open_findings:
         out.append("open at delivery:")
         out += [f"  {f.id} ({f.severity}): {f.evidence}" for f in s.open_findings]

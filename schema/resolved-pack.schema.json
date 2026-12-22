@@ -365,6 +365,11 @@
           "title": "Author",
           "type": "string"
         },
+        "challenge_annex": {
+          "default": false,
+          "title": "Challenge Annex",
+          "type": "boolean"
+        },
         "docx_reference": {
           "anyOf": [
             {

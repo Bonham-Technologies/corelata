@@ -32,6 +32,7 @@ from lxml import html as lxml_html
 from corelata.render.docx import RenderError
 from corelata.render.html import render_html
 from corelata.schema import Finding, Report, Source
+from corelata.schema.challenge import Challenge
 from corelata.standards.schema import ResolvedPack
 
 _HERE = Path(__file__).parent
@@ -106,6 +107,7 @@ def render_pdf(
     with_claim_ids: bool = False,
     open_findings: list[Finding] | None = None,
     production: list[str] | None = None,
+    challenge: Challenge | None = None,
 ) -> bytes:
     fmt = pack.format
     page = render_html(
@@ -115,6 +117,7 @@ def render_pdf(
         with_claim_ids=with_claim_ids,
         open_findings=open_findings,
         production=production,
+        challenge=challenge,
         lang=fmt.language,
         for_pdf=True,
     ).translate(_PDF_ONLY)

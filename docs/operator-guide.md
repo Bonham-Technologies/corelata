@@ -155,7 +155,8 @@ gh attestation verify corelata-<version>-linux-amd64.tar --repo Bonham-Technolog
    the same model (the same config key, or two keys that serve the same model id on the same
    backend): a model tends to favour its own drafts when it audits them, so give
    `roles.auditor` a second model, preferably from a different family, when you have one; it is
-   a warning only, and runs work either way. Every check must pass or warn; a failing check says what
+   a warning only, and runs work either way. With `roles.challenger` set, a `challenger role` line
+   warns the same way when the challenger is the writer's model. Every check must pass or warn; a failing check says what
    to fix. A model whose first reply to a probe is not the requested JSON gets one repair turn,
    as every call in a run does: if the repaired reply works, the line is a warning
    ("json_object output works after one repair turn") and the model can be used, at the price of
@@ -382,7 +383,7 @@ backends:
     server can stop generating (vLLM and most servers stop a request whose client hung up).
     That stage is recorded with the error `cancelled while it ran`, and the call it cut is not
     recorded. This holds for every stage of a run once any backend has `stream: true`, the
-    likelihood probe, the ranking and the re-digest after an oversize reply included; with
+    likelihood probe, the challenger, the ranking and the re-digest after an oversize reply included; with
     none, a cancel waits for the current stage to end, as before. A poll that fails while a
     stage runs (the database briefly unreachable) is logged as a warning and the stage goes on.
 
@@ -523,6 +524,26 @@ roles:
   line, "model <key> verifier schema". A dedicated checker model such as Bespoke-MiniCheck is
   your own choice to serve and name here; Corelata ships none (MiniCheck's licence is
   non-commercial), and it is asked through the same chat prompt as any other model.
+- `challenger` (CRL-280, optional, off by default) argues against the report's key judgments, for
+  the person who reviews it. With `roles.challenger: { model: <key> }` every run, after the last
+  audit, makes one call per key judgment with the judgment, the claims it rests on, the passages
+  they cite and further passages of the run's own sources (by the ranker's scores when
+  `roles.ranker` is set, else by the words they share with the judgment), up to
+  `pipeline.gate_unit_budget_tokens` and to what the challenger model's `context_window` leaves.
+  It gets back a counter-case and the words of the passages it rests on, or none when the model
+  found no ground for one. The engine checks every quote against its passage whatever
+  `pipeline.evidence_quotes` says, and a quote that is not there goes back once for repair. It is
+  read-only and advisory: no finding, no revision, and a call that fails is recorded for its
+  judgment without failing or degrading the run. The review screen's Process tab shows the
+  result under "Counter-cases to the key judgments" (`corelata trace` prints the same), and a
+  profile can add it to the renders (`format.challenge_annex`, "Standards packs"). The calls are
+  sent side by side up to the backend's `max_concurrency`. Use a model from a different family
+  from the writer's when you have one. `corelata doctor` probes its schema on its own line,
+  "model <key> challenger schema", and warns on a `challenger role` line when it is the writer's
+  model. A check of a finished report has no challenger. Unset, nothing is sent and runs, prompts
+  and the config hash are exactly as before. A `prompts_dir` override goes in
+  `prompts/challenger/v<N>.j2` and must return `{"counter_case": ..., "quotes": [{"ref": ...,
+  "text": ...}]}`.
 - `ranker` (CRL-171, optional, off by default) chooses which passages the models read in full.
   Without it the gate reads the passages that share the most words with the value statement
   first, up to `pipeline.gate_unit_budget_tokens`, and the writer knows a long (digested) source
@@ -611,7 +632,7 @@ config/packs/icd203-base/
   (`profiles/team-east.docx`) and name it relative to the pack directory
   (`docx_reference: profiles/team-east.docx`); a file that is not a readable .docx is refused when
   the pack loads.
-- **How a report was produced, and what review requires (CRL-139).** Two profile settings, both
+- **How a report was produced, and what review requires (CRL-139).** Profile settings, all
   off by default; a profile without them resolves, hashes and renders exactly as before:
 
   ```yaml
@@ -621,6 +642,7 @@ config/packs/icd203-base/
   format:
     production_statement: true          # end every render with "How this report was produced"
     likelihood_probe: true              # and add the likelihood probe's line to it (CRL-146)
+    challenge_annex: true               # append the challenger's counter-cases (CRL-280)
   review:
     require_key_judgments_checked: true # Accept only once the key judgments' claims are checked
   ```
@@ -632,6 +654,12 @@ config/packs/icd203-base/
   ran the likelihood probe (`pipeline.likelihood_probe`) adds "Likelihood probe (advisory): ...;
   N of M key judgments flagged as unstable." The download is re-rendered once reviewers have
   marked claims, so it counts the marks made since the report was written.
+  `format.challenge_annex: true` appends an annex, "Counter-cases to the key judgments", to the
+  Markdown, HTML, Word and PDF renders of a run that had a challenger (`roles.challenger`). It
+  names the challenger's model, says that it is a model's argument and not part of the
+  assessment, and lists each key judgment's counter-case with the passages it quotes. The report
+  itself (`report.json`) and the "How this report was produced" section do not change; without the
+  setting the renders are the same whether a challenger ran or not.
   `review.require_key_judgments_checked: true` makes **Accept** (and `corelata review --accept`)
   refuse, naming the claims, until every claim a key judgment rests on is marked checked and no
   claim of the report is marked disputed. Without it Accept works as it always has, marks or not.
@@ -2233,7 +2261,10 @@ findings in their place and the engine's own checks run on the whole edited repo
 delivered report's key judgments, scope note, alternatives and gaps are read as delivered; only
 the claims and the analysis follow the edit. With the profile's `format.production_statement`,
 the statement says "N of M sentences edited by the analyst after drafting". `trace.json` records
-who wrote each sentence (`report.metadata.edits`, `docs/trace-format.md`).
+who wrote each sentence (`report.metadata.edits`, `docs/trace-format.md`). An edited report's
+exports have no annex of counter-cases (`format.challenge_annex`): the check runs no challenger,
+and the delivered run's counter-cases argue against that run's wording. The annex in the uploaded
+Word file is not read as part of the report.
 
 Through the API, upload the edited report as a source and `POST /api/runs` with
 `{"project_id", "kind": "check", "report_source_id": <its source id>, "derived_from_run_id":

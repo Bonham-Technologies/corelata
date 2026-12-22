@@ -23,6 +23,7 @@ from corelata.llm.payload import parse_input
 from corelata.llm.types import PermanentBackendError
 from corelata.pipeline import RunOptions, load_run_pack, run_check, run_report
 from corelata.prompts.library import PromptLibrary
+from corelata.render.outline import CHALLENGE_TITLE
 from corelata.render.production import production_lines
 from corelata.scenarios import (
     Scenario,
@@ -52,6 +53,7 @@ from corelata.schema import (
     SourceUnit,
     Verdict,
 )
+from corelata.schema.challenge import challenge_of
 from corelata.schema.overlap import overlap_of
 from corelata.stages import edits as edits_module
 from corelata.stages.audit import ENGINE_CHECK
@@ -67,6 +69,7 @@ from corelata.stages.edits import (
 from corelata.stages.structure import REPORT_ID
 from corelata.standards.schema import ResolvedPack
 from corelata.testing.sources import text_source
+from tests.conftest import BASE_CONFIG
 from tests.stages.conftest import PORT
 from tests.stages.test_assumptions_indicators import house_pack
 from tests.test_check import config_path, fake_server  # noqa: F401 - fixtures
@@ -470,6 +473,36 @@ async def test_every_render_of_an_unedited_report_reads_as_delivered(
     a = align(report, DeliveredRun("d1", delivered.report), pack, delivered.sources)
     assert [a.sentences[i].text for i in a.new] == []
     assert a.removed == [] and a.carried == ["c0", "c1", "c2", "c3"]
+
+
+@pytest.mark.parametrize("fmt", ["docx", "md", "html"])
+async def test_an_edited_report_leaves_the_counter_cases_out(
+    edited_check, make_config, fake_backend, fmt
+):
+    """CRL-280: the delivered export ends with the annex, no sentence of which reads as the
+    analyst's; the edited report's key judgments may no longer be the ones argued against, so
+    its own exports have no annex, whatever the profile and the configuration say."""
+    roles = {**BASE_CONFIG["roles"], "challenger": {"model": "model-b"}}
+    cfg = make_config(roles=roles)
+    base = load_run_pack(cfg, None)
+    pack = base.model_copy(
+        update={"format": base.format.model_copy(update={"challenge_annex": True})}
+    )
+    delivered, rec = await edited_check(edit(C2, REWRITTEN), cfg=cfg, pack=pack)
+    out = render_outputs(delivered, pack, with_claim_ids=False, formats=(fmt,))
+    data = out[f"report.{fmt}"]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / f"report.{fmt}"
+        path.write_bytes(data if isinstance(data, bytes) else data.encode())
+        report = make_source(REPORT_ID, path)
+    assert CHALLENGE_TITLE in [u.text for u in report.units]
+    a = align(report, DeliveredRun("d1", delivered.report), pack, delivered.sources)
+    assert [a.sentences[i].text for i in a.new] == [] and a.removed == []
+    assert _requests(fake_backend, "challenger") == []  # the check asked for none
+    assert challenge_of(rec.stages) is None and "challenger" not in rec.prompt_versions
+    assert rec.report.metadata.edits.edited == 1
+    md = render_outputs(rec, pack, with_claim_ids=False, formats=("md",))["report.md"]
+    assert CHALLENGE_TITLE not in md
 
 
 async def test_a_deleted_claim_is_removed_and_flagged_when_a_key_judgment_rested_on_it(

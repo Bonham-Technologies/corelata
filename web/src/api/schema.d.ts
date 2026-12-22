@@ -625,6 +625,19 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** Challenge */
+        Challenge: {
+            /**
+             * Judgments
+             * @description Every key judgment, in report order
+             */
+            judgments: components["schemas"]["JudgmentChallenge"][];
+            /**
+             * Model
+             * @description The model the calls went to (roles.challenger)
+             */
+            model: string;
+        };
         /**
          * CheckStatus
          * @enum {string}
@@ -1024,6 +1037,31 @@ export interface components {
             /** Passed */
             passed: number;
         };
+        /** JudgmentChallenge */
+        JudgmentChallenge: {
+            /**
+             * Counter Case
+             * @description The argument against it; empty when the model found none or its call failed
+             */
+            counter_case: string;
+            /** Error */
+            error?: string | null;
+            /**
+             * Judgment
+             * @description The key judgment's text
+             */
+            judgment: string;
+            /**
+             * Key Judgment
+             * @description The key judgment's number in the report, from 1
+             */
+            key_judgment: number;
+            /**
+             * Quotes
+             * @description The words it rests on, each found in its unit by the engine's quote check
+             */
+            quotes?: components["schemas"]["Quote"][];
+        };
         /** JudgmentProbe */
         JudgmentProbe: {
             /** Errors */
@@ -1298,6 +1336,11 @@ export interface components {
              * @default
              */
             author: string;
+            /**
+             * Challenge Annex
+             * @default false
+             */
+            challenge_annex: boolean;
             /** Docx Reference */
             docx_reference?: string | null;
             /**
@@ -2162,6 +2205,7 @@ export interface components {
         };
         /** TraceSummary */
         TraceSummary: {
+            challenge?: components["schemas"]["Challenge"] | null;
             /** Coverage */
             coverage?: components["schemas"]["CoverageCounts"][] | null;
             /** Error */

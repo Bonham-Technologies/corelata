@@ -12,7 +12,7 @@ models disagree (`make schema` regenerates it).
 | `trace.json` | always | the `RunRecord`: everything below |
 | `gate.json` | the gate ran | `GateVerdict` |
 | `report.json` | a report was delivered | `Report` (body + `metadata`) |
-| `report.md`, `report.html`, `report.docx`, `report.pdf` | a report was delivered (the DOCX and the PDF each only when its export succeeded, CRL-172) | renders of `report.json`, with numbered source references (CRL-96); the appendix "Cited passages" lists the claims' quotes (when any claim quotes), "Stages incomplete at delivery" lists `metadata.degradations` and "Audit findings open at delivery" lists `delivered_open_findings` (the findings `metadata.open_findings` names); with the profile's `format.production_statement`, "How this report was produced" comes last, except on a check run (CRL-139) |
+| `report.md`, `report.html`, `report.docx`, `report.pdf` | a report was delivered (the DOCX and the PDF each only when its export succeeded, CRL-172) | renders of `report.json`, with numbered source references (CRL-96); the appendix "Cited passages" lists the claims' quotes (when any claim quotes), "Stages incomplete at delivery" lists `metadata.degradations` and "Audit findings open at delivery" lists `delivered_open_findings` (the findings `metadata.open_findings` names); with the profile's `format.production_statement`, "How this report was produced" comes last, except on a check run (CRL-139); with the profile's `format.challenge_annex`, a run that had a challenger ends with the annex "Counter-cases to the key judgments" ("Counter-cases", below) |
 | `findings.csv` | a check run delivered its report (CRL-94) | the findings sheet: one row per rule of the audit, in pack order (`rule_id`, `title`, `verdict`, `severity`, `claim_ids`, `cited_units`, `evidence`, `recommendation`; ids space-separated; a cell starting `=`, `+`, `-` or `@` gets a leading `'`) |
 | `reference.docx` | the run's profile named one (queued runs only) | the profile's DOCX reference as stored when the run was queued; `corelata report DIR --format docx` uses it |
 
@@ -307,6 +307,30 @@ adds no finding, no degradation and no revision, and a failed call leaves the ru
 A cancel that cuts the probe (a streamed backend, CRL-148) records the stage with `ok: false`,
 no `output` and the error `cancelled while it ran`, and the run has no probe result. Without it the stage, the calls and the prompt are absent and the run is the one made before.
 
+## Counter-cases
+
+With `roles.challenger` set (CRL-280; unset by default), a report run has one more stage,
+`challenge` (its `iteration` the last audited one), after the last `auditing` (and the likelihood
+probe) and before `rendering`. Its `output` is `{model, judgments}`: the model the calls went to,
+and one entry per key judgment of the delivered report, in report order:
+
+| Key | Meaning |
+|---|---|
+| `key_judgment` | the key judgment's number, from 1 |
+| `judgment` | its text |
+| `counter_case` | the model's argument against it, on one line; empty when the model found none or the call failed |
+| `quotes` | `[{ref, text}]`: the words the counter-case rests on, each found in its unit by the engine's quote check (`pipeline.quote_match_threshold`), whatever `pipeline.evidence_quotes` says |
+| `error` | why the call failed; absent when it did not |
+
+Each call is an `llm_calls` entry with the role and prompt `challenger`, and `prompt_versions`
+lists that prompt. The counter-cases are advisory: they add no finding, no degradation and no
+revision, `report` is what it would be without them, the units the challenger read do not count
+as `read` in the source coverage, and a failed call leaves the run as it was. A cancel that cuts
+the stage records it with `ok: false`, no `output` and the error `cancelled while it ran`, and the
+run has no counter-cases. A check run, of an edited report included, has no `challenge` stage, so
+its renders have no annex. Without the role the stage, the calls and the prompt are absent and
+the run is the one made before.
+
 ## Derived views
 
 `corelata trace RUN_DIR` prints a `TraceSummary` (`schema/trace-summary.schema.json`):
@@ -319,7 +343,9 @@ open rule ids per iteration, findings open at delivery, usage by role, and the e
 reports the run was given (`prior_reports`, absent when none; the review screen's Process tab
 lists them), and the likelihood probe (`likelihood_probe`, CRL-146, absent when the run did not
 probe; `corelata trace` prints each key judgment's writer term, the terms re-estimated and
-`FLAGGED`, and the review screen's Process tab shows them under "Likelihood stability").
+`FLAGGED`, and the review screen's Process tab shows them under "Likelihood stability"), and the
+counter-cases (`challenge`, CRL-280, absent when the run had no challenger; `corelata trace` prints
+each with its quotes, and the Process tab shows them under "Counter-cases to the key judgments").
 `corelata trace RUN_DIR --claim c1` prints a `ClaimProvenance`
 (`schema/claim-provenance.schema.json`): the claim, its evidence units with source name and
 locator, and where in the report it is cited; the claim carries its `quotes`, which the review
@@ -547,8 +573,9 @@ and no `coverage` in the summary.
 5. Every render is a pure function of `report`, `pack_snapshot`, `sources` and the open
    findings, all of which are in `trace.json`; with `format.production_statement` (CRL-139) also
    of `llm_calls`, `pack_hash`, `iterations` and `review_marks`, which are there too, and with
-   `format.likelihood_probe` (CRL-146) of the `likelihood_probe` stage's output. The probe's
-   own calls are never listed in the section's models line.
+   `format.likelihood_probe` (CRL-146) of the `likelihood_probe` stage's output, and with
+   `format.challenge_annex` (CRL-280) of the `challenge` stage's output. The probe's and the
+   challenger's own calls are never listed in the section's models line.
 
 ## Compatibility
 

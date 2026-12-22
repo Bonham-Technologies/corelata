@@ -231,6 +231,29 @@
         "title": "CandidateStatement",
         "type": "object"
       },
+      "Challenge": {
+        "properties": {
+          "judgments": {
+            "description": "Every key judgment, in report order",
+            "items": {
+              "$ref": "#/components/schemas/JudgmentChallenge"
+            },
+            "title": "Judgments",
+            "type": "array"
+          },
+          "model": {
+            "description": "The model the calls went to (roles.challenger)",
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "judgments"
+        ],
+        "title": "Challenge",
+        "type": "object"
+      },
       "CheckStatus": {
         "enum": [
           "pass",
@@ -1141,6 +1164,51 @@
         "title": "IterationFindings",
         "type": "object"
       },
+      "JudgmentChallenge": {
+        "properties": {
+          "counter_case": {
+            "description": "The argument against it; empty when the model found none or its call failed",
+            "title": "Counter Case",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "judgment": {
+            "description": "The key judgment's text",
+            "title": "Judgment",
+            "type": "string"
+          },
+          "key_judgment": {
+            "description": "The key judgment's number in the report, from 1",
+            "title": "Key Judgment",
+            "type": "integer"
+          },
+          "quotes": {
+            "description": "The words it rests on, each found in its unit by the engine's quote check",
+            "items": {
+              "$ref": "#/components/schemas/Quote"
+            },
+            "title": "Quotes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key_judgment",
+          "judgment",
+          "counter_case"
+        ],
+        "title": "JudgmentChallenge",
+        "type": "object"
+      },
       "JudgmentProbe": {
         "properties": {
           "errors": {
@@ -1764,6 +1832,11 @@
             "maxLength": 200,
             "title": "Author",
             "type": "string"
+          },
+          "challenge_annex": {
+            "default": false,
+            "title": "Challenge Annex",
+            "type": "boolean"
           },
           "docx_reference": {
             "anyOf": [
@@ -3652,6 +3725,16 @@
       },
       "TraceSummary": {
         "properties": {
+          "challenge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Challenge"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "coverage": {
             "anyOf": [
               {

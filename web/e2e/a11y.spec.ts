@@ -238,6 +238,10 @@ for (const theme of ["light", "dark"] as const) {
     await expect(ranked).toBeVisible();
     await expect(ranked.locator(".ranked-line").first()).toBeVisible();
     await expect(ranked).toContainText("port.txt · src1/u");
+    // CRL-280: the dev stack's challenger argues against each key judgment
+    await expect(
+      page.getByRole("heading", { name: "Counter-cases to the key judgments" }),
+    ).toBeVisible();
     await expectAccessible(page, `the Process tab (${theme})`);
     await page.getByRole("tab", { name: "Sources" }).click();
     await expect(page.getByRole("table", { name: "Sources" })).toContainText("port.txt");

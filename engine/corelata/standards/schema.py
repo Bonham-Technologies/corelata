@@ -387,6 +387,10 @@ class ProfileFormat(_Strict):
     # run's likelihood probe flagged (`pipeline.likelihood_probe`). Off by default and left out
     # of every dump while off, so a pack without it hashes and renders as before.
     likelihood_probe: bool = Field(False, exclude_if=_off)
+    # CRL-280: the renders end with "Counter-cases to the key judgments", what the run's challenger
+    # argued (`roles.challenger`). Off by default and left out of every dump while off, so a pack
+    # without it hashes and renders as before.
+    challenge_annex: bool = Field(False, exclude_if=_off)
     # CRL-172: the language the HTML, Word and PDF renders declare, and the author and subject
     # properties of the Word and PDF files. Left out of every dump at their defaults ("en", none),
     # so a pack without them hashes and renders as before.
