@@ -14,7 +14,7 @@ permissions:
 jobs:
   engine:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20 # about 6 min; a hung job fails instead of holding the runner
+    timeout-minutes: 35 # 11 to 20 min; a hung job fails instead of holding the runner
     services:
       postgres:
         image: postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857 # deploy/bundle.sh POSTGRES_IMAGE
@@ -53,7 +53,7 @@ jobs:
       - run: make -C .. pdf-validate
   api:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15 # about 3 min; a hung job fails instead of holding the runner
+    timeout-minutes: 15 # 3 to 6 min; a hung job fails instead of holding the runner
     services:
       postgres:
         image: postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857 # deploy/bundle.sh POSTGRES_IMAGE
@@ -282,7 +282,7 @@ jobs:
     # CRL-281: the engine's tests and one report with OpenSSL's FIPS provider on. It downloads
     # OpenSSL's source, pinned by sha256; if a download fails, run the job again.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45 # about 25 min; a hung job fails instead of holding the runner
+    timeout-minutes: 45 # 14 to 22 min; a hung job fails instead of holding the runner
     steps:
       - uses: actions/checkout@v7.0.1
         with:

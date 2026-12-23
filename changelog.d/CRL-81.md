@@ -1,1 +1,0 @@
-- Site: the corelata.tech walkthrough video, its screenshots and the sample report now come from a real run on language models through OpenRouter (GPT-4.1 mini to gate, draft and edit; Gemini 3.5 Flash-Lite to audit) instead of the synthetic test model, and the page names the models. Ticket: CRL-81
