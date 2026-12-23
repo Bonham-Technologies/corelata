@@ -74,7 +74,9 @@ later. The owner chose option A: PDF/UA-1 and PDF/A-2a from the HTML render, wit
   in the page and the title handed to WeasyPrint only: the record, the trace, quote checks and the
   DOCX, HTML and Markdown exports keep the source's character, so a cited passage in the PDF differs
   from its source by that one code point. Other Symbol and Wingdings private-use code points
-  (U+F0A7, U+F0D8, ...) stay refused: their meaning depends on the font.
+  (U+F0A7, U+F0D8, ...) stay refused: their meaning depends on the font. CRL-283: the variation
+  selectors U+FE0E and U+FE0F, which text from the web or a phone carries after ✔ ⚠ ↔, are left out
+  in the same two places, so the symbol is drawn and an emoji is refused by its own name.
 
 ## Later
 

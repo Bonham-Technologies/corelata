@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 
+import docx
 import pypdfium2 as pdfium
 import pytest
 from fontTools.ttLib import TTFont
@@ -18,8 +19,9 @@ from pdfminer.pdftypes import PDFObjRef, PDFStream, resolve1
 from pdfminer.psparser import PSLiteral
 
 from corelata.render import pdf as pdf_mod
-from corelata.render.docx import RenderError
+from corelata.render.docx import RenderError, render_docx
 from corelata.render.html import render_html
+from corelata.render.markdown import render_markdown
 from corelata.render.outline import SourceRefs, source_line
 from corelata.render.pdf import missing_glyphs, render_pdf
 from corelata.schema import Paragraph, Section
@@ -55,12 +57,15 @@ WORD_BULLET = "\uf0b7"
 
 def symbol_section() -> Section:
     """The listed symbols in a heading (bold: the subsets have one weight, so bold is
-    synthesised) and in body text, with a Word bullet."""
+    synthesised) and in body text, with a Word bullet and a variation selector (CRL-283)."""
     return Section(
         heading=f"Throughput {SYMBOLS}",
         paragraphs=[
             Paragraph(text=f"{WORD_BULLET} Berths 3 → 5; draft ≤ 12 m, ≥ 9 m.", claim_ids=["c1"]),
-            Paragraph(text=f"Checked ✓, refused ✕; bullets ■ ● ◆ ▪ ◦ {SYMBOLS}.", claim_ids=["c1"]),
+            Paragraph(
+                text=f"Checked ✓, ✔\ufe0f, refused ✕; bullets ■ ● ◆ ▪ ◦ {SYMBOLS}.",
+                claim_ids=["c1"],
+            ),
         ],
     )
 
@@ -295,6 +300,54 @@ def test_pdf_refuses_characters_its_fonts_lack():
     many = make_report().model_copy(update={"scope_note": "".join(map(chr, range(0x4E00, 0x4E0C)))})
     with pytest.raises(RenderError, match="and 2 more; export the DOCX or HTML instead"):
         render_pdf(many, PACK, SOURCES)
+
+
+# CRL-283: what the web and phones put after a symbol to ask for its emoji or its text look
+EMOJI_LOOK, TEXT_LOOK = "\ufe0f", "\ufe0e"
+
+
+def _selector_report():
+    text = f"Checked ✔{EMOJI_LOOK}, at risk ⚠{EMOJI_LOOK}, both ways ↔{TEXT_LOOK}."
+    paragraph = Paragraph(text=f"{WORD_BULLET} {text}", claim_ids=["c1"])
+    section = Section(heading=f"Status ✔{EMOJI_LOOK}", paragraphs=[paragraph])
+    return make_report().model_copy(
+        update={"title": f"Varna port ✔{EMOJI_LOOK}", "analysis": [section]}
+    )
+
+
+def test_pdf_draws_a_symbol_followed_by_a_variation_selector_with_its_own_fonts():
+    report = _selector_report()
+    data = render_pdf(report, PACK, SOURCES)
+    drawn = [g for g in _glyphs_drawn(data) if g[1] in "✔⚠↔"]
+    assert {char for _, char, _, _ in drawn} == set("✔⚠↔")
+    assert all(family in VENDORED_FAMILIES and gid and ink for family, _, gid, ink in drawn)
+    text = " ".join("".join(_page_texts(data)).split())
+    assert "Checked ✔, at risk ⚠, both ways ↔." in text
+    assert _doc(data).info[0]["Title"].decode("utf-16") == "Varna port ✔"
+    assert report == _selector_report()  # the record keeps the source's characters
+
+
+def test_pdf_refuses_an_emoji_with_a_variation_selector_naming_the_emoji_alone():
+    report = make_report().model_copy(update={"scope_note": f"Weather 🌧{EMOJI_LOOK} at the port."})
+    with pytest.raises(RenderError) as e:
+        render_pdf(report, PACK, SOURCES)
+    assert "no glyph for U+1F327 '🌧'; export" in str(e.value)
+    assert "FE0F" not in str(e.value)
+
+
+def test_the_other_exports_keep_the_selectors_and_word_bullets_the_pdf_leaves_out():
+    """CRL-209 and CRL-283 change the page and title handed to WeasyPrint, and nothing else."""
+    report = _selector_report()
+    word = docx.Document(io.BytesIO(render_docx(report, PACK, SOURCES)))
+    exports = {
+        "docx": "\n".join(p.text for p in word.paragraphs),
+        "html": render_html(report, PACK, SOURCES),
+        "markdown": render_markdown(report, PACK, SOURCES),
+    }
+    kept = f"{WORD_BULLET} Checked ✔{EMOJI_LOOK}, at risk ⚠{EMOJI_LOOK}, both ways ↔{TEXT_LOOK}."
+    for name, text in exports.items():
+        assert kept in text, name
+        assert f"Varna port ✔{EMOJI_LOOK}" in text, name
 
 
 VENDORED_FAMILIES = {"Noto Serif", "Noto Sans", "Noto Sans Symbols 2", "Noto Sans Math"}
