@@ -29,7 +29,7 @@ class ParsePool:
     come first served, and one that has not started after `wait_s` is refused."""
 
     def __init__(self, slots: int | None, wait_s: float) -> None:
-        self.slots = slots or os.process_cpu_count() or 1
+        self.slots = slots or os.cpu_count() or 1
         self._wait_s = wait_s
         self._threads = ThreadPoolExecutor(self.slots, thread_name_prefix="parse")
 

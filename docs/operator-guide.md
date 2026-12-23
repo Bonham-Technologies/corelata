@@ -1175,7 +1175,7 @@ stored with the source's provenance under a key of their own that no run, trace 
 rolling back to an older version would let it reach the writer's view of the source. `auth` is
 explained in section 6.
 
-`parse_slots` (default: one per CPU the API may use) is how many uploads and Coglossa imports the
+`parse_slots` (default: one per CPU of the host) is how many uploads and Coglossa imports the
 API reads at once, OCR included. They have threads of their own, so reports, the review screen and
 the pack list answer as usual while large scans are read. The next upload waits for a slot for
 `parse_wait_s` seconds (default 30, at most 3600) once its file has arrived. If none comes free it

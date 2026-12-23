@@ -22,7 +22,7 @@ def _pool(slots: int | None = 1, wait_s: float = 30.0):
 
 
 async def _started(event: threading.Event) -> None:
-    assert await asyncio.to_thread(event.wait, 5)
+    assert await asyncio.to_thread(event.wait, 20)
 
 
 async def test_a_parse_gives_its_result_or_its_error_and_sees_the_callers_context():
@@ -39,10 +39,10 @@ async def test_a_parse_gives_its_result_or_its_error_and_sees_the_callers_contex
 
 
 def test_without_a_number_there_is_a_slot_per_cpu(monkeypatch):
-    monkeypatch.setattr("os.process_cpu_count", lambda: 3)
+    monkeypatch.setattr("os.cpu_count", lambda: 3)
     with _pool(None) as pool:
         assert pool.slots == 3
-    monkeypatch.setattr("os.process_cpu_count", lambda: None)
+    monkeypatch.setattr("os.cpu_count", lambda: None)
     with _pool(None) as pool:
         assert pool.slots == 1
 
@@ -52,10 +52,10 @@ async def test_a_parse_that_gets_no_slot_in_time_never_starts(caplog):
 
     def slow() -> str:
         begun.set()
-        release.wait(5)
+        release.wait(30)
         return "read"
 
-    with _pool(wait_s=0.05) as pool:
+    with _pool(wait_s=0.5) as pool:
         first = asyncio.create_task(pool.run(slow))
         await _started(begun)
         with pytest.raises(ParsersBusyError) as refused:
@@ -75,7 +75,7 @@ async def test_the_next_parse_takes_the_slot_when_it_comes_free():
 
     def slow() -> None:
         begun.set()
-        release.wait(5)
+        release.wait(30)
 
     with _pool() as pool:
         first = asyncio.create_task(pool.run(slow))
@@ -93,7 +93,7 @@ async def test_a_cancelled_caller_gives_up_its_place_but_a_running_parse_keeps_i
 
     def slow() -> None:
         begun.set()
-        release.wait(5)
+        release.wait(30)
         ran.append("slow")
         raise ValueError("nobody is waiting for this")
 

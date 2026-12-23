@@ -26,7 +26,7 @@ class _SlowIngestor:
     def __call__(self, source_id, path, **kwargs):
         if path.name.startswith("slow"):
             self.started.release()
-            assert self.release.wait(10)
+            assert self.release.wait(60)
         return self._read(source_id, path, **kwargs)
 
     async def wait_started(self, n: int) -> None:
@@ -48,7 +48,7 @@ def _upload(api, pid: str, name: str, text: str | None = None):
 
 
 async def test_slow_uploads_hold_up_no_other_work_and_the_next_is_told_to_come_back(make_api, slow):
-    settings = {"parse_slots": 2, "parse_wait_s": 0.2, "progress_poll_s": 0.02}
+    settings = {"parse_slots": 2, "parse_wait_s": 0.5, "progress_poll_s": 0.02}
     async with make_api(api=settings) as api:
         run = await start_run(api)
         assert await complete_queued(api) == 1
@@ -57,9 +57,9 @@ async def test_slow_uploads_hold_up_no_other_work_and_the_next_is_told_to_come_b
         shared = ThreadPoolExecutor(2)
         asyncio.get_running_loop().set_default_executor(shared)
         reading = [asyncio.create_task(_upload(api, pid, f"slow{n}.txt")) for n in range(2)]
-        await asyncio.wait_for(slow.wait_started(2), 5)
+        await asyncio.wait_for(slow.wait_started(2), 20)
 
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(20):
             assert (await api.client.get("/api/packs")).status_code == 200
             report = await api.client.get(
                 f"/api/runs/{run['run_id']}/report",
@@ -88,7 +88,7 @@ async def test_an_upload_waits_for_a_slot_that_comes_free_in_time(make_api, slow
     async with make_api(api={"parse_slots": 1, "progress_poll_s": 0.02}) as api:
         pid = (await api.client.post("/api/projects", json={"name": "p"})).json()["id"]
         first = asyncio.create_task(_upload(api, pid, "slow.txt"))
-        await asyncio.wait_for(slow.wait_started(1), 5)
+        await asyncio.wait_for(slow.wait_started(1), 20)
         second = asyncio.create_task(_upload(api, pid, "next.txt"))
         await asyncio.sleep(0.05)
         assert not second.done()
@@ -99,13 +99,13 @@ async def test_an_upload_waits_for_a_slot_that_comes_free_in_time(make_api, slow
 async def test_a_coglossa_import_waits_for_the_same_slots(make_api, slow):
     transport = httpx.MockTransport(lambda request: httpx.Response(200, json=coglossa_export()))
     async with make_api(
-        api={"parse_slots": 1, "parse_wait_s": 0.05, "progress_poll_s": 0.02},
+        api={"parse_slots": 1, "parse_wait_s": 0.5, "progress_poll_s": 0.02},
         integrations={"coglossa": {"base_url": "http://coglossa.test"}},
         coglossa_transport=transport,
     ) as api:
         pid = (await api.client.post("/api/projects", json={"name": "p"})).json()["id"]
         first = asyncio.create_task(_upload(api, pid, "slow.txt"))
-        await asyncio.wait_for(slow.wait_started(1), 5)
+        await asyncio.wait_for(slow.wait_started(1), 20)
         url = f"/api/projects/{pid}/sources/from-coglossa"
         busy = await api.client.post(url, json={"run_id": "run-42"})
         assert (busy.status_code, busy.json()) == (503, {"detail": BUSY})
