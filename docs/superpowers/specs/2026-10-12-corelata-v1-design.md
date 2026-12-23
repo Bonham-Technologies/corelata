@@ -507,6 +507,12 @@ source ids (one `SourceId` enum; a plain string above 200 sources), so a `json_s
 cannot list a source the run does not have. The sources check (`unknown source id '<id>' in
 sources`) still runs on every server.
 
+CRL-310 amendment: the same per-call variant makes `Claim.likelihood_term` null or one of the
+pack lexicon's likelihood terms (one `LikelihoodTerm` enum in lexicon order; no synonyms), so a
+`json_schema` server cannot generate a term the lexicon does not have. A lexicon without likelihood
+terms, or with more than 200, keeps the plain string. The validator still checks the term on every
+server.
+
 CRL-93 amendment (quote-anchored evidence): `Claim.quotes` lists verbatim spans, each
 `Quote{ref, text}` naming one of the claim's evidence units, and `pipeline.evidence_quotes`
 (`required` | `optional` | `off`; unset means `off`, the example config says `required`) decides
