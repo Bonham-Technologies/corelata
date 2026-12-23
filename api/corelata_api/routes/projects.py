@@ -153,8 +153,8 @@ ADDED_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
     503: {
         "model": ErrorBody,
-        "description": "the database is unavailable, or the server is busy reading other files: "
-        "nothing was stored, and Retry-After says when to try again",
+        "description": "the database or job queue is unavailable; or, with a Retry-After header, "
+        "the server is busy reading other files and nothing was stored",
     },
 }
 
