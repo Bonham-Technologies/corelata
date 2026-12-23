@@ -540,15 +540,21 @@ async def test_a_character_an_export_cannot_hold_never_costs_the_report_that_exp
     run, fake_backend
 ):
     """The annex is no part of the report: the Word file has no room for a control character, the
-    PDF's fonts none for a Chinese one, which it shows as a box, saying so."""
+    PDF's fonts none for a Chinese one, which it shows as a box, saying so (one box: a variation
+    selector after it is left out, CRL-283)."""
     pack = _annexed(load_run_pack(build_config(), None))
-    fake_backend.script(ROLE, _reply("Money\x01 \u4e2d.", ("src1/u1", "\u6e2f\u53e3\ufffe berth")))
+    fake_backend.script(
+        ROLE, _reply("Money\x01 \u4e2d\ufe0f.", ("src1/u1", "\u6e2f\u53e3\ufffe berth"))
+    )
     source = text_source("src1", "\u6e2f\u53e3 berth", *PORT)
     source.name = "\u6e2f.txt"
     rec = await run(source, cfg=build_config(**ON))
     [found] = challenge_of(rec.stages).judgments
-    assert (found.counter_case, found.quotes[0].text) == ("Money \u4e2d.", "\u6e2f\u53e3 berth")
-    assert "Money \u4e2d." in _renders(rec, pack, ("docx", "md"))["report.md"]
+    assert (found.counter_case, found.quotes[0].text) == (
+        "Money \u4e2d\ufe0f.",
+        "\u6e2f\u53e3 berth",
+    )
+    assert "Money \u4e2d\ufe0f." in _renders(rec, pack, ("docx", "md"))["report.md"]
     with pytest.raises(RenderError, match="no glyph"):  # the report's own sources section
         _renders(rec, pack, ("pdf",))
     rec.sources[0].name = "port.txt"
