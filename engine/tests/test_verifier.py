@@ -42,12 +42,13 @@ VERIFIER = {"roles": {**BASE_CONFIG["roles"], "verifier": {"model": "model-b"}}}
 # whose conveyor version (5 -> 6) changes the conveyor's requests and nothing else. Re-pinned for
 # CRL-232, whose writer version (10 -> 11) and `derived` marker change the writer's prompt and
 # schema and add `"derived": false` to every claim the synthetic writer sends and the later roles
-# read; config_hash is unchanged.
+# read; config_hash is unchanged. Re-pinned for CRL-310, whose writer and conveyor schemas make a
+# claim's `likelihood_term` null or one of the lexicon's terms; nothing else in a request changes.
 PINNED = {
-    "off": ("b3eb47f1434ecf39", "c2d5a5341373c9da6e426046fb35e7fc5e3a063bc630953068b2e532f33dda02"),
+    "off": ("b3eb47f1434ecf39", "ee57a69e3e62c2fedf0231495be966e410c55df68825b7fe4c15c4af820def73"),
     "required": (
         "9029e38230e1da1b",
-        "98062738544e32282a2fce2b20a0783d859147846ac76eda080d112f54571550",
+        "421200b8d4e75e797cb135fa42f7ec072adfc4254e9d2029efcdc7fb9dc95128",
     ),
 }
 

@@ -2,9 +2,10 @@
 with `Claim.evidence` restricted to the run's unit ids and `SourceEntry.source_id` to its source
 ids, so a server configured `json_schema` cannot let a model cite a source id (`src1`) or an
 invented ref as a unit, or list a source the run does not have. The variant keeps the field
-names, order and descriptions and the schema name (`ReportBody`); only those two fields differ,
-each as one enum in `$defs` (`UnitRef`, `SourceId`; plain strings above
-`audit_schema.ENUM_LIMIT` ids, and an empty evidence list when there are no units). The per-call
+names, order and descriptions and the schema name (`ReportBody`); those two fields are each one
+enum in `$defs` (`UnitRef`, `SourceId`; plain strings above `audit_schema.ENUM_LIMIT` ids, and an
+empty evidence list when there are no units), and so are the others `report_output_type` lists,
+such as the pack's likelihood terms (`LikelihoodTerm`, CRL-310). The per-call
 type is only a schema source: replies are parsed as the canonical `ReportBody`, so `check_refs`
 and the sources check report a bad id in the same repair message as every other validator error
 (R-M12-8); a `json_schema` server still cannot generate one."""
@@ -81,6 +82,7 @@ def report_output_type(
     hypotheses: bool = False,
     claim_ids: Sequence[str] = (),
     derived: bool = False,
+    likelihood_terms: Sequence[str] = (),
 ) -> type[ReportBodyCore]:
     """`unit_refs` are the refs `StageContext.check_refs` accepts: `ctx.index.refs()`, every
     unit of every source, digested or not. `source_ids` are the ids `report_validator` accepts:
@@ -109,7 +111,10 @@ def report_output_type(
     validator checks them (`corelata.hypotheses.reply_errors`). `derived` (the writer's call,
     CRL-232) adds `Claim.derived` after every other field of the claim, a boolean the reply must
     give; without it the claim is built on `QuotedClaim` (quotes) or `ClaimCore`, so the
-    conveyor's and the structurer's schemas are the ones sent before the marker existed."""
+    conveyor's and the structurer's schemas are the ones sent before the marker existed.
+    `likelihood_terms` (the lexicon's, in its order, for the writer and the conveyor, CRL-310)
+    makes `Claim.likelihood_term` null or one of them (`LikelihoodTerm`); without any it stays
+    null or a string, and the validator refuses a term the lexicon does not have."""
     evidence = enum_list(
         "UnitRef", unit_refs, description=Claim.model_fields["evidence"].description
     )
@@ -120,6 +125,10 @@ def report_output_type(
         # strict subset: required and never null, so every claim of a new draft answers it
         description = Claim.model_fields["derived"].description
         text["derived"] = (bool, Field(description=description))
+    if likelihood_terms:
+        description = Claim.model_fields["likelihood_term"].description
+        term = enum_item("LikelihoodTerm", list(dict.fromkeys(likelihood_terms)))
+        text["likelihood_term"] = (term | None, Field(None, description=description))
     if quotes:
         claim = create_model(
             "Claim",

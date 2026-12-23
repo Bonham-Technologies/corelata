@@ -11,6 +11,7 @@ from corelata.stages.audit_schema import ENUM_LIMIT
 from corelata.stages.report_schema import report_output_type
 from corelata.stages.structure import structure_schema
 from corelata.stages.write import report_schema
+from corelata.standards.loader import load_pack
 
 REFS = ["src1/u1", "src1/u2", "src2/u1"]
 SOURCES = ["src1", "src2"]
@@ -320,6 +321,8 @@ def test_a_reply_with_changes_parses_as_the_canonical_body_and_claim_ids_resolve
     assert "changes_from_previous" not in ReportBody.model_validate(_body(["src1/u1"])).model_dump()
 
 
+NO_TERM = {"type": "null"}  # what `Claim.likelihood_term` may be besides a term (CRL-310)
+
 # CRL-232: sha256 of each schema's sorted JSON, taken on main before the writer's `derived`
 # marker existed (the conveyor with two draft claims, the structurer with two sentences)
 BEFORE_DERIVED = {
@@ -343,6 +346,11 @@ def test_the_conveyors_and_structurers_schemas_are_those_sent_before_the_marker(
     ctx = make_ctx(cfg=make_config(pipeline={"evidence_quotes": quotes}))
     conveyor = report_schema(ctx, ["c1", "c2"])
     structurer = structure_schema(ctx, ["One sentence.", "Another sentence."])
+    # CRL-310: the one difference since, the conveyor's likelihood term as an enum
+    del conveyor["$defs"]["LikelihoodTerm"]
+    term = conveyor["$defs"]["Claim"]["properties"]["likelihood_term"]
+    assert term.pop("anyOf")[0] == {"$ref": "#/$defs/LikelihoodTerm"}
+    term.update(anyOf=[{"type": "string"}, NO_TERM], title="Likelihood Term")
     assert "derived" not in json.dumps(conveyor) and "derived" not in json.dumps(structurer)
     assert _digest(conveyor) == BEFORE_DERIVED["conveyor", quotes]
     assert _digest(structurer) == BEFORE_DERIVED["structurer", quotes]
@@ -368,3 +376,106 @@ def test_the_writers_schema_requires_a_boolean_derived_marker(quotes):
     derived = strict["$defs"]["Claim"]["properties"]["derived"]
     assert derived["type"] == "boolean" and "anyOf" not in derived
     assert strict["$defs"]["Claim"]["required"][-1] == "derived"
+
+
+PHIA_PACKS = Path(__file__).parents[3] / "docs" / "examples" / "phia" / "packs"
+
+
+@pytest.mark.parametrize("writer", [True, False], ids=["writer", "conveyor"])
+@pytest.mark.parametrize(
+    ("name", "packs_dir", "terms"),
+    [
+        (
+            "icd203-base",
+            None,
+            [
+                "almost no chance",
+                "very unlikely",
+                "unlikely",
+                "roughly even chance",
+                "likely",
+                "very likely",
+                "almost certain",
+            ],
+        ),
+        (
+            "phia-base",
+            PHIA_PACKS,
+            [
+                "remote chance",
+                "highly unlikely",
+                "unlikely",
+                "realistic possibility",
+                "likely",
+                "highly likely",
+                "almost certain",
+            ],
+        ),
+    ],
+)
+def test_a_claims_likelihood_term_is_null_or_one_of_the_packs(
+    make_ctx, writer, name, packs_dir, terms
+):
+    """CRL-310: a `json_schema` server cannot generate a term outside the lexicon ("high"). The
+    PHIA pack's synonyms ("probable") are not offered: a claim records its band's term."""
+    ctx = make_ctx()
+    ctx.pack = load_pack(name, packs_dir=packs_dir) if packs_dir else load_pack(name)
+    schema = report_schema(ctx, derived=True) if writer else report_schema(ctx, ["c1"])
+    assert schema["$defs"]["LikelihoodTerm"]["enum"] == terms
+    strict = strict_json_schema(schema)
+    claim = strict["$defs"]["Claim"]
+    assert "likelihood_term" in claim["required"]
+    assert claim["properties"]["likelihood_term"] == {
+        "anyOf": [{"$ref": "#/$defs/LikelihoodTerm"}, NO_TERM],
+        "description": ReportBody.model_json_schema()["$defs"]["Claim"]["properties"][
+            "likelihood_term"
+        ]["description"],
+    }
+
+
+def test_without_likelihood_terms_the_schema_is_the_one_sent_before_them(make_ctx):
+    """CRL-310: an empty enum is no schema, so a pack with no likelihood terms keeps the plain
+    string and the validator refuses any term."""
+    ctx = make_ctx()
+    lexicon = ctx.pack.lexicon.model_copy(update={"likelihood": []})
+    ctx.pack = ctx.pack.model_copy(update={"lexicon": lexicon})
+    schema = report_schema(ctx)
+    assert "LikelihoodTerm" not in schema["$defs"]
+    term = schema["$defs"]["Claim"]["properties"]["likelihood_term"]
+    assert term["anyOf"] == [{"type": "string"}, NO_TERM]
+
+
+@pytest.mark.parametrize("quotes", [False, True])
+def test_the_likelihood_enum_changes_nothing_else_in_the_schema(quotes):
+    """CRL-310: the fields, their order and every other definition are as without it."""
+    plain = report_output_type(REFS, SOURCES, quotes=quotes).model_json_schema()
+    got = report_output_type(
+        REFS, SOURCES, quotes=quotes, likelihood_terms=["likely", "unlikely"]
+    ).model_json_schema()
+    assert list(got["$defs"]["Claim"]["properties"]) == list(plain["$defs"]["Claim"]["properties"])
+    assert got["$defs"].pop("LikelihoodTerm")["enum"] == ["likely", "unlikely"]
+    term = got["$defs"]["Claim"]["properties"]["likelihood_term"]
+    term.update(anyOf=[{"type": "string"}, NO_TERM], title="Likelihood Term")
+    assert got == plain
+
+
+def test_a_term_a_lexicon_lists_twice_is_in_the_enum_once():
+    """CRL-310: a lexicon without synonyms may name a term twice (R-CRL173-2), and a strict server
+    may refuse an enum that repeats a value."""
+    schema = report_output_type(
+        REFS, SOURCES, likelihood_terms=["likely", "unlikely", "likely"]
+    ).model_json_schema()
+    assert schema["$defs"]["LikelihoodTerm"]["enum"] == ["likely", "unlikely"]
+
+
+def test_a_wrong_likelihood_term_does_not_fit_the_per_call_type():
+    """CRL-310: "high", the reply that failed three rehearsal runs, is outside the enum; null and
+    a lexicon term are inside it."""
+    model = report_output_type(REFS, SOURCES, likelihood_terms=["likely", "unlikely"])
+    body = _body(["src1/u1"])
+    for term in (None, "likely"):
+        body["claims"][0]["likelihood_term"] = term
+        model.model_validate(body)
+    body["claims"][0]["likelihood_term"] = "high"
+    with pytest.raises(ValidationError, match="likelihood_term"):
+        model.model_validate(body)

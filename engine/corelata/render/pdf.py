@@ -14,8 +14,9 @@ geometric shapes (CRL-209, `scripts/build_symbol_fonts.py`). Pango silently fall
 host's fonts for a character the vendored ones lack, so such a report is refused (`RenderError`)
 instead; the counter-cases annex (CRL-280), which is no part of the report, never is: it shows
 such a character as a box and says so. U+F0B7, the bullet Word's Symbol font leaves in pasted
-lists, is drawn as U+2022: only in the page and title handed to WeasyPrint, so every other export
-keeps the source's character.
+lists, is drawn as U+2022, and the variation selectors U+FE0E and U+FE0F, which only ask for a
+symbol's text or emoji look, are left out (CRL-283): both only in the page and title handed to
+WeasyPrint, so every other export keeps the source's characters.
 
 WeasyPrint is imported on the first render, not with this module: a host without Pango loses the
 PDF (a `RenderError`) and nothing else. Renders run one at a time (`_LOCK`); the callers run them
@@ -49,8 +50,9 @@ FONT_FILES = (
     "NotoSansSymbols2-Subset.ttf",  # CRL-209: geometric shapes, dingbats, misc. symbols
     "NotoSansMath-Subset.ttf",  # CRL-209: arrows and math operators
 )
-# CRL-209: Word's Symbol-font bullet, a private-use character, drawn as the bullet it shows
-_PDF_ONLY = str.maketrans({"\uf0b7": "\u2022"})
+# CRL-209: Word's Symbol-font bullet, a private-use character, drawn as the bullet it shows.
+# CRL-283: the variation selectors, which draw nothing and no vendored font maps, left out.
+_PDF_ONLY = str.maketrans({"\uf0b7": "\u2022", "\ufe0e": None, "\ufe0f": None})
 PRINT_CSS_PATH = _HERE / "templates" / "report-print.css"
 PDF_VARIANT = "pdf/a-2a"  # with pdfuaid:part 1 added to its XMP (render._weasy.Metadata)
 BOX = "\u25a1"  # stands for a character the fonts lack, in the counter-cases annex only
