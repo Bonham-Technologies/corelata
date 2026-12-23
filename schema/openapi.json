@@ -4943,7 +4943,7 @@
                 }
               }
             },
-            "description": "the database or job queue is unavailable"
+            "description": "the database or job queue is unavailable; or, with a Retry-After header, the server is busy reading other files and nothing was stored"
           }
         },
         "summary": "Upload Source",
@@ -5058,7 +5058,7 @@
                 }
               }
             },
-            "description": "the database or job queue is unavailable"
+            "description": "the database or job queue is unavailable; or, with a Retry-After header, the server is busy reading other files and nothing was stored"
           }
         },
         "summary": "Source From Coglossa",

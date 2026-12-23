@@ -25,6 +25,7 @@ from corelata.groups import GroupsError, clean_groups, stored_groups
 from corelata.ingest.base import MAX_UNITS, IngestError
 from corelata.ingest.coglossa import load_coglossa_export
 from corelata.ingest.ocr import OcrSettings
+from corelata.ingest.pool import ParsePool
 from corelata.ingest.registry import check_extension
 from corelata.ingest.units import read_source
 from corelata.pipeline import load_run_pack
@@ -519,6 +520,7 @@ async def store_source(
     ocr: OcrSettings | None = None,
     max_units: int = MAX_UNITS,
     statement: Mapping[str, str] | None = None,
+    parsers: ParsePool | None = None,
 ) -> AddedSources:
     """Store an upload, parse it into units (spec §5) and record it. It gives the new source
     ids: one, or two for a Coglossa export that carries a translation guide. A file that cannot
@@ -526,7 +528,9 @@ async def store_source(
     (the API passes the file Starlette spooled the upload to, so the body is never held in
     memory). `ocr` is `ingest.ocr`'s settings when it is auto: a PDF's scanned pages are read on
     this request, off the event loop (CRL-95). `max_units` is `ingest.max_units_per_source`: a
-    file that gives more units is refused (CRL-177).
+    file that gives more units is refused (CRL-177). `parsers` is the API's bounded pool, whose
+    `ParsersBusyError` keeps nothing of the file (CRL-295); without it the file is parsed in the
+    event loop's default executor.
 
     A file the project has already, by sha256 and kind, whatever its name, is neither stored
     nor parsed again: the answer is that source, `existing` (CRL-126). Two identical uploads at
@@ -563,9 +567,8 @@ async def store_source(
     key = prefix + safe_filename(name)
     try:
         await storage_call(storage.put, key, data)
-        parsed = await asyncio.to_thread(
-            _parse_stored, storage, key, coglossa_export, ocr, max_units
-        )
+        parse = asyncio.to_thread if parsers is None else parsers.run
+        parsed = await parse(_parse_stored, storage, key, coglossa_export, ocr, max_units)
         first, notices = parsed[0]
         parsed[0] = (
             first.model_copy(

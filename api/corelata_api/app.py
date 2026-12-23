@@ -15,6 +15,7 @@ import httpx
 from corelata import service
 from corelata.audit_log import start_audit_log
 from corelata.config import CorelataConfig
+from corelata.ingest.pool import ParsePool
 from corelata.integrations.coglossa import MAX_EXPORT_BYTES, CoglossaClient
 from corelata.prompts.library import PromptLibrary
 from corelata.service import JobQueue
@@ -119,6 +120,7 @@ def create_app(
             lambda run_id: service.run_progress(db, run_id, stalled_after_s=stalled_after_s),
             cfg.api.progress_poll_s,
         )
+        parsers = ParsePool(cfg.api.parse_slots, cfg.api.parse_wait_s)
         # One LISTEN connection for the process; the feed polls until it connects (CRL-22).
         listener = asyncio.create_task(RunListener(listener_connect(db.url), feed).run())
         try:
@@ -159,6 +161,7 @@ def create_app(
                         progress=feed,
                         packs=PackIndex(cfg.standards.packs_dir),
                         doctor=DoctorCache(),
+                        parsers=parsers,
                     )
                 except BaseException:
                     if kicker is not None:  # nothing else would close its HTTP client
@@ -173,6 +176,7 @@ def create_app(
             try:
                 await stop_listener(listener)
             finally:
+                parsers.close()
                 await feed.close()
                 await db.dispose()
 

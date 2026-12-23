@@ -76,6 +76,18 @@ def test_render_cache_mb_defaults_to_64_and_may_be_zero():
         ApiConfig(render_cache_mb=-1)
 
 
+def test_parse_slots_default_to_the_cpus_and_the_wait_to_30_s(make_config):
+    """CRL-295: operational, so neither is part of config_hash."""
+    from corelata.config import ApiConfig, config_hash
+
+    assert (ApiConfig().parse_slots, ApiConfig().parse_wait_s) == (None, 30.0)
+    for wrong in ({"parse_slots": 0}, {"parse_wait_s": 0}, {"parse_wait_s": 3601}):
+        with pytest.raises(ValidationError):
+            ApiConfig.model_validate(wrong)
+    own = make_config(api={"parse_slots": 1, "parse_wait_s": 5})
+    assert config_hash(own) == config_hash(make_config())
+
+
 def test_job_retention_days_defaults_to_30_and_must_be_positive():
     from corelata.config import WorkerConfig
 
