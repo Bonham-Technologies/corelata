@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 
 from corelata.config import ConfigError
 from corelata.ingest.base import IngestError
+from corelata.ingest.pool import ParsersBusyError
 from corelata.integrations.coglossa import CoglossaFetchError
 from corelata.service import ConflictError, InvalidRequestError, QueueUnavailableError
 from corelata.standards.loader import PackError
@@ -90,6 +91,14 @@ async def _queue_down(request: Request, exc: Exception) -> JSONResponse:
     return _response(503, QUEUE_DOWN)
 
 
+async def _parsers_busy(request: Request, exc: Exception) -> JSONResponse:
+    """Every parse slot stayed busy for api.parse_wait_s (CRL-295): the client may retry."""
+    assert isinstance(exc, ParsersBusyError)
+    response = _response(503, str(exc))
+    response.headers["Retry-After"] = str(exc.retry_after_s)
+    return response
+
+
 async def _storage_down(request: Request, exc: Exception) -> JSONResponse:
     log.error("file store unavailable on %s %s: %s", request.method, request.url.path, exc)
     return _response(500, STORAGE_DOWN)
@@ -140,6 +149,7 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, _invalid_request)
     app.add_exception_handler(QueueUnavailableError, _queue_down)
     app.add_exception_handler(StorageError, _storage_down)
+    app.add_exception_handler(ParsersBusyError, _parsers_busy)
     # Mirrors corelata.worker.execute.DB_ERRORS (not imported: the API does not import the worker).
     app.add_exception_handler(OperationalError, _database_down)
     app.add_exception_handler(InterfaceError, _database_down)

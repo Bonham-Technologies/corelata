@@ -1148,7 +1148,7 @@ pipeline:
 ### Uploads and the API
 
 ```yaml
-api: { max_upload_mb: 200, progress_poll_s: 1.0, render_cache_mb: 64 }
+api: { max_upload_mb: 200, progress_poll_s: 1.0, render_cache_mb: 64 }   # also parse_slots, parse_wait_s
 auth: { mode: none }
 ```
 
@@ -1174,6 +1174,18 @@ a source uploaded before Corelata recorded them; its counts are exact either way
 stored with the source's provenance under a key of their own that no run, trace or model sees;
 rolling back to an older version would let it reach the writer's view of the source. `auth` is
 explained in section 6.
+
+`parse_slots` (default: one per CPU the API may use) is how many uploads and Coglossa imports the
+API reads at once, OCR included. They have threads of their own, so reports, the review screen and
+the pack list answer as usual while large scans are read. The next upload waits for a slot for
+`parse_wait_s` seconds (default 30, at most 3600) once its file has arrived. If none comes free it
+is answered 503 with a `Retry-After` header, nothing of it is kept, and the web app shows "the
+server is busy reading other files; try again in a minute" on the file, with **Try again**. The API
+log has a line for each such refusal. Keep `parse_wait_s` below the reverse proxy's read timeout,
+or the proxy answers first with its own error. An upload whose reading has started is never cut
+short by this limit. A higher `parse_slots` lets more people upload scans at the same time, but
+each scan is then read more slowly, because all of them share the same CPUs, and memory use rises
+with each file read at once.
 
 The worker tells the API about every change to a run through the database (Postgres
 `LISTEN`/`NOTIFY`), so the writing page updates as soon as a stage is recorded; the API also reads

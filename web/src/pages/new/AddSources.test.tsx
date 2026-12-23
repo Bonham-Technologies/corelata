@@ -123,6 +123,24 @@ it("keeps a failed file's chip with the reason and Try again while the next one 
   expect(chips().queryAllByRole("listitem")).toHaveLength(0);
 });
 
+it("says on the chip that the server is busy reading other files, and offers Try again (CRL-295)", async () => {
+  const detail = "the server is busy reading other files; try again in a minute";
+  serveUploads({
+    "scan.pdf": HttpResponse.json({ detail }, { status: 503, headers: { "Retry-After": "30" } }),
+  });
+  const added = vi.fn();
+  const { user } = renderWithClient(
+    <AddSources projectId={project.id} maxUploadMb={4} onAdded={added} />,
+  );
+  await user.upload(screen.getByLabelText("Choose files"), [file("scan.pdf")]);
+  await user.click(screen.getByRole("button", { name: "Upload" }));
+  expect(await chips().findByRole("alert")).toHaveTextContent(`scan.pdf: ${detail}`);
+  serveUploads(); // a slot came free
+  await user.click(chips().getByRole("button", { name: "Try again: scan.pdf" }));
+  await waitFor(() => expect(added).toHaveBeenCalledTimes(1));
+  expect(chips().queryAllByRole("listitem")).toHaveLength(0);
+});
+
 it("keeps the chip of a file the project has already, says so, and hands nothing on (CRL-126)", async () => {
   const order: string[] = [];
   server.use(

@@ -3078,7 +3078,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description the database or job queue is unavailable */
+            /** @description the database is unavailable, or the server is busy reading other files: nothing was stored, and Retry-After says when to try again */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -3165,7 +3165,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description the database or job queue is unavailable */
+            /** @description the database is unavailable, or the server is busy reading other files: nothing was stored, and Retry-After says when to try again */
             503: {
                 headers: {
                     [name: string]: unknown;

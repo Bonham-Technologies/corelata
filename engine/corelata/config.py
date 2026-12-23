@@ -530,6 +530,10 @@ class ApiConfig(_Strict):
     progress_poll_s: float = Field(1.0, gt=0, le=60)
     # memory for claim-id re-renders (the review screen's report); 0 stores none (CRL-19)
     render_cache_mb: int = Field(64, ge=0)
+    # CRL-295: how many uploads are parsed at once (None: one per CPU), and how long the next one
+    # waits for a slot before it is answered 503; below nginx's default read timeout of 60 s
+    parse_slots: int | None = Field(None, ge=1)
+    parse_wait_s: float = Field(30.0, gt=0, le=3600)
     web_dir: Path | None = None
 
 

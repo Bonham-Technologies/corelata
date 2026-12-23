@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from corelata_api.access import Caller, ReadableProject, Who, can_read
 from corelata_api.audit import AuditNote
 from corelata_api.context import Ctx
+from corelata_api.errors import ErrorBody
 from corelata_api.uploads import UploadRoute, read_upload
 
 router = APIRouter(tags=["projects"])
@@ -149,6 +150,11 @@ ADDED_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
         "model": list[SourceView],
         "description": "the project had this file already: its source, already_in_project",
+    },
+    503: {
+        "model": ErrorBody,
+        "description": "the database is unavailable, or the server is busy reading other files: "
+        "nothing was stored, and Retry-After says when to try again",
     },
 }
 
@@ -325,6 +331,7 @@ async def upload_source(
         ocr=ctx.cfg.ingest.ocr_settings(),  # scanned PDF pages are read here, off the loop
         max_units=ctx.cfg.ingest.max_units_per_source,
         statement=statement,
+        parsers=ctx.parsers,
     )
     return await added_views(ctx, project_id, added, response, audit)
 

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Annotated
 
 from corelata.config import CorelataConfig
+from corelata.ingest.pool import ParsePool
 from corelata.integrations.coglossa import CoglossaClient
 from corelata.prompts.library import PromptLibrary
 from corelata.service import JobQueue
@@ -31,6 +32,7 @@ class ApiContext:
     progress: ProgressFeed  # one poller per run for the SSE streams, woken by NOTIFY (CRL-22)
     packs: PackIndex  # the pack listing, re-read when a pack file changes (CRL-8)
     doctor: DoctorCache  # one probing doctor run at a time, reused for 30 s (CRL-112)
+    parsers: ParsePool  # uploads are parsed here, api.parse_slots at a time (CRL-295)
 
 
 def get_context(request: Request) -> ApiContext:
