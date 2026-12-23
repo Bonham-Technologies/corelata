@@ -33,7 +33,9 @@ def report_schema(
     (CRL-97), the handling marking unless the lexicon orders its markings (CRL-169), the key
     assumptions and indicators the template asks for (CRL-147), and the hypotheses matrix it asks
     for (CRL-149), its id lists drawn from `claim_ids` (the conveyor's draft) when given.
-    `derived` (the writer's, CRL-232) asks each claim whether it states a derived figure."""
+    `derived` (the writer's, CRL-232) asks each claim whether it states a derived figure. A
+    claim's likelihood term is null or one of the lexicon's (CRL-310); its synonyms are not
+    offered, because the claim records the term of its band."""
     return report_output_type(
         ctx.index.refs(),
         [s.id for s in ctx.sources],
@@ -47,6 +49,7 @@ def report_schema(
         hypotheses=ctx.pack.hypotheses_matrix,
         claim_ids=claim_ids if ctx.pack.hypotheses_matrix else (),
         derived=derived,
+        likelihood_terms=[t.term for t in ctx.pack.lexicon.likelihood],
     ).model_json_schema()
 
 
