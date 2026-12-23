@@ -87,15 +87,17 @@ PIPELINE = {"digest_threshold_tokens": 500, "gate_unit_budget_tokens": 500}
 # for CRL-277: every request is unchanged (the gate 3, writer 12 and auditor 8 prompts read as
 # before when no sources overlap), and the trace differs only in those three prompt versions and
 # the `overlap` stage of a run with two sources; with both set aside it hashes to the pin before.
+# Re-pinned for CRL-310, whose writer and conveyor schemas make a claim's `likelihood_term` null or
+# one of the lexicon's terms; config_hash, the trace and the rest of every request are unchanged.
 PINNED = {
     "off": (
         "ae2aeddabb9d6d24",
-        "7d549976f24c7dd80dea5d5fb7e91431679f5e2e92679c71bfa0b54136b1ddce",
+        "3130d10cd638b2aa4ef5ff8cdbe4e2339b3f8400119f17bf29d049c128a07c0e",
         "00786d3ad76fa17745f3098c8bac154c67f54324b7d0b8cf3c56923b30954189",
     ),
     "required": (
         "2bbc4479e681a7c5",
-        "e7a742253c5cb99874c2011786d7c328cfc177270b6544af792267904e73edbe",
+        "8013f7a71aecff64067a72f1251b7a978783a638eb0b4fceb2e5e913772734e4",
         "45a1f8af64dda8a02cac11d5f5162469341a77919921b1ccf6fe3f62ca3bccac",
     ),
 }
