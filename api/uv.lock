@@ -477,7 +477,7 @@ wheels = [
 
 [[package]]
 name = "corelata"
-version = "0.1.9"
+version = "0.1.10"
 source = { editable = "../engine" }
 dependencies = [
     { name = "alembic" },
@@ -549,7 +549,7 @@ dev = [
 
 [[package]]
 name = "corelata-api"
-version = "0.1.9"
+version = "0.1.10"
 source = { editable = "." }
 dependencies = [
     { name = "bonham-keel", extra = ["api"] },
