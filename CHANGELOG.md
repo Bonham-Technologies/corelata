@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
-## 0.1.10 — 2026-12-22
+## 0.1.10 — 2026-12-23
 
 ### Upgrading from 0.1.9
 
@@ -151,6 +151,7 @@ migrations (0013 and 0014), which only add to the schema. Check these first:
 - Docs: the operator guide's "Source formats" table now lists Outlook `.msg`, `.vtt` and `.srt` transcripts and `.png`, `.jpg` and `.jpeg` pictures with their locators; the PPTX notes say which slide text is read as hidden and that slide pictures are read by OCR; "Scanned PDFs" covers pictures and their limits; "Standards packs" documents a rule's `engine_check` (its six kinds, scopes and pattern limits) and points to the PHIA example; and the figure check describes the writer's `derived` marker. A test keeps the table in step with the formats the engine reads. Ticket: CRL-294
 - `install.sh` no longer opens everything in `config/` to every user of the host: it makes the YAML files there and the packs readable, as the containers need, and leaves the owner and mode of anything else alone, so a TLS client key (`client_key`) stays private at every run. It prints the names of what it left closed, and warns about a private key that an earlier `install.sh` opened: install that key again as the guide says, and consider replacing it. If you keep other files in `config/` (prompts, a second packs directory, the target of a symlink) on a host with a strict umask, open them yourself with `chmod -R a+rX`. The operator guide gives the key's owner and mode for Docker and Podman. Ticket: CRL-300
 - `.claude/rules/autopilot.local.md` now names the files that ship in the release bundle for a customer to run (the compose files, the install, backup and restore scripts, the example config and the bundle and image build), so a reviewed change to them no longer waits as if it changed our own hosting. Hosting and release files still wait. Ticket: CRL-304
+- The `engine` CI job may now run for 35 minutes instead of 20: its longest passing runs took almost 20 minutes, so a slow package mirror cancelled it and the pull request looked failed. Every other job already has at least half its longest run time to spare. Ticket: CRL-309
 
 ## 0.1.9 — 2026-11-27
 
