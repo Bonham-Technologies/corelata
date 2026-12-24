@@ -348,19 +348,44 @@ def test_reading_selects_by_time_user_and_project(tmp_path):
     ]
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")
     everything = read_events(path, Selection())
-    assert len(everything.events) == 4 and everything.unreadable == 2
+    assert len(list(everything)) == 4 and everything.unreadable == 2
+    assert len(list(everything)) == 4 and everything.unreadable == 2  # read again, not added up
     since = datetime(2026, 12, 5, tzinfo=UTC)
-    assert [e["action"] for e in read_events(path, Selection(project=PROJECT)).events] == [
+    assert [e["action"] for e in read_events(path, Selection(project=PROJECT))] == [
         "project.create",
         "report.download",
     ]
-    by_bo = read_events(path, Selection(since=since, user="bo")).events
+    by_bo = list(read_events(path, Selection(since=since, user="bo")))
     assert [e.get("action") for e in by_bo] == ["report.download", None]
-    assert read_events(path, Selection(user="cy")).events == []
+    assert list(read_events(path, Selection(user="cy"))) == []
     assert format_event(by_bo[0]) == (
         f"2026-12-10T00:00:00+00:00  bo  report.download  allowed  project={PROJECT}  "
         f"run={RUN}  format=pdf"
     )
     assert format_event({"user": None}) == "-  -  -  -"
     with pytest.raises(FileNotFoundError):
-        read_events(tmp_path / "none", Selection())
+        list(read_events(tmp_path / "none", Selection()))
+
+
+def test_the_reader_gives_each_event_as_it_reads_it(tmp_path, monkeypatch):
+    """CRL-297: `corelata audit` on a file of gigabytes holds one line at a time, not the file."""
+    path = tmp_path / "events.jsonl"
+    total = 50_000
+    with path.open("w", encoding="utf-8") as f:
+        for i in range(total):
+            f.write(json.dumps({"ts": "2026-12-01T00:00:00+00:00", "user": "ana", "n": i}) + "\n")
+    read: list[int] = []
+    real_lines = audit_log._lines
+
+    def counted(p):
+        for line in real_lines(p):
+            read.append(1)
+            yield line
+
+    monkeypatch.setattr(audit_log, "_lines", counted)
+    reading = read_events(path, Selection(user="ana"))
+    assert read == []  # nothing is read until it is iterated
+    events = iter(reading)
+    assert [next(events)["n"] for _ in range(3)] == [0, 1, 2]
+    assert len(read) == 3
+    assert sum(1 for _ in events) == total - 3 and len(read) == total

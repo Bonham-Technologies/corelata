@@ -352,35 +352,41 @@ class Selection:
         return True
 
 
-@dataclass
-class Reading:
-    events: list[dict[str, Any]]
-    unreadable: int  # lines that are not a JSON object
-
-
 def _lines(path: Path) -> Iterator[str]:
     with path.open(encoding="utf-8", errors="replace") as f:
         yield from f
 
 
+@dataclass
+class Reading:
+    """The file's events that match, in file order, read a line at a time as they are iterated
+    (CRL-297): a file of any size is never held in memory."""
+
+    path: Path
+    selection: Selection
+    unreadable: int = 0  # lines that are not a JSON object, of those the last iteration read
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        self.unreadable = 0
+        for line in _lines(self.path):
+            if not line.strip():
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                self.unreadable += 1
+                continue
+            if not isinstance(event, dict):
+                self.unreadable += 1
+                continue
+            if self.selection.matches(event):
+                yield event
+
+
 def read_events(path: Path, selection: Selection) -> Reading:
-    """The file's events that match, in file order; FileNotFoundError when there is none."""
-    events: list[dict[str, Any]] = []
-    unreadable = 0
-    for line in _lines(path):
-        if not line.strip():
-            continue
-        try:
-            event = json.loads(line)
-        except ValueError:
-            unreadable += 1
-            continue
-        if not isinstance(event, dict):
-            unreadable += 1
-            continue
-        if selection.matches(event):
-            events.append(event)
-    return Reading(events=events, unreadable=unreadable)
+    """The file's events that match, to iterate; iterating raises FileNotFoundError when there is
+    no file."""
+    return Reading(path=path, selection=selection)
 
 
 def format_event(event: dict[str, Any]) -> str:

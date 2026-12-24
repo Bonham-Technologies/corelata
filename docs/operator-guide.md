@@ -2094,7 +2094,8 @@ docker compose exec api corelata audit --project "Port study" --json > port-stud
 `--since` takes a date or time (ISO 8601, UTC unless it names a zone) or a span back from now
 (`30m`, `12h`, `7d`); `--user` takes the user name as the proxy sends it; `--project` takes the
 project's id or name (a deleted project's name no longer resolves: use its id); `--json` prints
-each event as its JSON line. Lines that are not JSON are skipped with a warning. With
+each event as its JSON line. Events are printed as they are read, so a file of any size can be
+read. Lines that are not JSON are skipped with a warning at the end. With
 `sink: stderr` the command stops and points you to `docker compose logs api`.
 
 **When the sink falls behind.** Lines are written by a thread of their own, never by the request
@@ -2133,11 +2134,43 @@ in the crontab of the user that runs Corelata, run from the bundle directory on 
 `%` written as `\%` (cron reads `%` as a new line). Moved
 files stay on the files volume next to the current one; copy one out with
 `docker compose cp api:/data/files/audit/events-2026-12-01-020000.jsonl .` (on Podman,
-`podman cp corelata-api:/data/files/audit/events-2026-12-01-020000.jsonl .`). logrotate's
-`copytruncate` also works, but it can lose the lines written between the copy and the
-truncation; prefer moving the file.
+`podman cp corelata-api:/data/files/audit/events-2026-12-01-020000.jsonl .`).
+
+Where the host already runs logrotate, it can do the same from outside the container. Find where
+the volume is with `docker volume inspect -f '{{ .Mountpoint }}' corelata_files` (on Podman,
+`podman volume inspect` with the same options, as the user who installed), and put its path in
+`/etc/logrotate.d/corelata`, owned by root and mode 0644:
+
+```text
+/var/lib/docker/volumes/corelata_files/_data/audit/events.jsonl {
+    weekly
+    rotate 520
+    dateext
+    dateformat -%Y-%m-%d
+    extension .jsonl
+    missingok
+    notifempty
+    nocreate
+    compress
+    delaycompress
+}
+```
+
+- `rotate` is how many moved files are kept, and logrotate **deletes the older ones**: 520 weeks is
+  about ten years. Set it to what your records policy asks for.
+- `nocreate` leaves the new file to Corelata, which creates it with its own owner and mode at the
+  next event.
+- `delaycompress` compresses each moved file (`events-2026-12-07.jsonl.gz`) at the next rotation, so
+  a line being written as the file moves is never lost.
+- Leave out `copytruncate`: it works, but it can lose the lines written between the copy and the
+  truncation.
+
+Try it with `logrotate --debug /etc/logrotate.d/corelata`, which changes nothing. If logrotate may
+not enter the volume (SELinux in enforcing mode can refuse it), put the `mv` line above in a crontab
+instead.
+
 `corelata audit` reads only the current file, `events.jsonl` (or `audit.path`): a moved file is
-read with any tool that reads JSON lines, such as `grep` or `jq`.
+read with any tool that reads JSON lines, such as `grep` or `jq` (`zcat` first if it is compressed).
 
 The backup (section 8) copies the files volume, `audit/` included, moved files too, and
 `restore.sh` (section 9) leaves `audit/` on the files volume as it was, neither deleting it nor

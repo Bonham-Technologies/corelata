@@ -798,13 +798,13 @@ def _audit(args: argparse.Namespace) -> int:
         name = project
         project = str(_with_db(cfg, lambda db: service.project_id_by_name(db, name)))
     selection = Selection(since=since, user=args.user, project=uuid_or_none(project) or project)
+    reading = read_events(path, selection)
     try:
-        reading = read_events(path, selection)
+        for event in reading:  # printed as it is read (CRL-297)
+            print(json.dumps(event, ensure_ascii=False) if args.json else format_event(event))
     except FileNotFoundError:
         print(f"no audit events yet: {path} does not exist", file=sys.stderr)
         return EXIT_OK
-    for event in reading.events:
-        print(json.dumps(event, ensure_ascii=False) if args.json else format_event(event))
     if reading.unreadable:
         n = reading.unreadable
         print(
