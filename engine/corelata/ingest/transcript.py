@@ -1,22 +1,28 @@
 """Ready-made transcripts (CRL-151): WebVTT (`.vtt`) and SubRip (`.srt`) captions, read offline with
 no model call. Each cue with text is one unit, cues never merged, located by its start and end
-(`00:01:12–00:01:15`). Markup is stripped (tags, VTT timestamps inside a cue, SubRip's `{\\an8}`
-codes, character references); a VTT voice tag `<v Speaker>` becomes a `Speaker: ` prefix. A VTT
-file's header, NOTE, STYLE and REGION blocks are skipped, cue settings after a timing are
-ignored, and a line of only spaces ends a cue only where a new cue follows it. A file with no
+(`00:01:12–00:01:15`), to the millisecond where two units of the file would otherwise share a
+locator (`00:01:12.000–00:01:15.500`, CRL-296). A file is UTF-8, UTF-16 with a byte-order mark, or
+else read as Windows-1252, with a notice (CRL-296). Markup is stripped (tags, VTT timestamps
+inside a cue, SubRip's `{\\an8}` codes, character references); a VTT voice tag `<v Speaker>`
+becomes a `Speaker: ` prefix. A VTT file's header, NOTE, STYLE and REGION blocks are skipped, cue
+settings after a timing are ignored, and a line of only spaces ends a cue only where a new cue
+follows it. A file with no
 WEBVTT line (VTT), a block with no timing or a bad one, a cue that ends before it starts, binary
 data and no cues at all are refused, naming the line."""
 
+import codecs
 import html
 import io
 import re
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 
-from corelata.ingest.base import MAX_UNITS, IngestError, capped, file_sha256, make_blocks, read_utf8
-from corelata.schema import BlockKind, SourceDocument
+from corelata.ingest.base import MAX_UNITS, IngestError, capped, file_sha256, make_blocks, plural
+from corelata.ingest.eml import unreadable_notice
+from corelata.schema import BlockKind, NoticeCode, SourceDocument, SourceNotice
 
-Item = tuple[BlockKind, str, str | None]
+Times = tuple[int, int]  # a cue's start and end, in milliseconds
 
 # Hours are optional (WebVTT) and minutes and seconds below 60; SubRip writes a comma before the
 # milliseconds and WebVTT a dot, and either is read in both. Hours have at most 9 digits, so a run
@@ -40,9 +46,65 @@ def _ms(hours: str | None, minutes: str, seconds: str, millis: str) -> int:
     return ((int(hours or 0) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(millis)
 
 
-def _clock(ms: int) -> str:
+def _clock(ms: int, millis: bool) -> str:
     s = ms // 1000
-    return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}"
+    clock = f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}"
+    return f"{clock}.{ms % 1000:03d}" if millis else clock
+
+
+def _locator(times: Times, millis: bool = False) -> str:
+    return "–".join(_clock(ms, millis) for ms in times)
+
+
+def _locators(cues: list[Times]) -> list[str]:
+    """Each unit's place: its cue's start and end to the second, or to the millisecond for the
+    units of one file that would otherwise share a locator (CRL-296). Cues with exactly the same
+    times share one."""
+    shared = Counter(_locator(times) for times in cues)
+    return [_locator(times, millis=shared[_locator(times)] > 1) for times in cues]
+
+
+def _assumed_notice(count: int) -> SourceNotice:
+    verb, pronoun = ("was", "it looks") if count == 1 else ("were", "they look")
+    return SourceNotice(
+        code=NoticeCode.CHARSET_ASSUMED,
+        count=count,
+        text=f"{plural(count, 'character')} outside plain ASCII {verb} read as Windows-1252, "
+        f"because the file is not UTF-8 (if {pronoun} wrong, re-save the file as UTF-8)",
+    )
+
+
+def _read(path: Path) -> tuple[str, list[SourceNotice]]:
+    """The file's text, and what its reader should know of how it was decoded (CRL-296): UTF-16
+    when it starts with that byte-order mark, else UTF-8. A file that is neither is UTF-8 with bad
+    bytes, shown as replacement marks, when more of its characters are UTF-8 than not (an
+    accidental pair, such as Windows-1252's `É…`, does not make it so), else Windows-1252."""
+    raw = path.read_bytes()
+    if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            return raw.decode("utf-16"), []
+        except UnicodeDecodeError as e:
+            raise IngestError(
+                f"{path.name} is not valid UTF-16 (byte {e.start}); re-save it as UTF-8 and retry"
+            ) from e
+    raw = raw.removeprefix(codecs.BOM_UTF8)
+    try:
+        return raw.decode("utf-8"), []
+    except UnicodeDecodeError:
+        pass
+    text = raw.decode("utf-8", errors="replace")
+    # a replacement mark the file itself holds is a character of it, not a bad byte
+    bad = text.count("\ufffd") - raw.count("\ufffd".encode())
+    if sum(c > "\x7f" for c in text) - bad > bad:
+        return text, [unreadable_notice(bad, "the file is UTF-8 with bytes that are not")]
+    text = raw.decode("cp1252", errors="replace")
+    notices = []
+    if bad := text.count("\ufffd"):  # Windows-1252 leaves five bytes unmapped
+        reason = "the file is not UTF-8, and Windows-1252 has no character for it"
+        notices.append(unreadable_notice(bad, reason))
+    if assumed := sum(c > "\x7f" for c in text) - bad:
+        notices.append(_assumed_notice(assumed))
+    return text, notices
 
 
 def _blocks(text: str) -> Iterator[tuple[int, list[str], bool]]:
@@ -95,7 +157,7 @@ class _TranscriptIngestor:
     def _refuse(self, name: str, reason: str) -> IngestError:
         return IngestError(f"{name} is not a readable {self.kind} file ({reason})")
 
-    def _items(self, text: str, name: str) -> Iterator[Item]:
+    def _cues(self, text: str, name: str) -> Iterator[tuple[Times, str]]:
         blocks = _blocks(text)
         if self.webvtt:
             first = next(blocks, None)
@@ -113,7 +175,7 @@ class _TranscriptIngestor:
         # common too. So a block after whitespace-only lines alone (`soft`) continues the cue
         # before it, unless it starts a cue of its own: a timing on its first line, or on its
         # second after an identifier. Each cue is held until the next block shows where it ends.
-        cue: tuple[str, list[str]] | None = None  # the open cue's locator and text lines
+        cue: tuple[Times, list[str]] | None = None  # the open cue's times and text lines
         cues = 0
         for start, lines, soft in blocks:
             at = 0 if "-->" in lines[0] else 1 if len(lines) > 1 and "-->" in lines[1] else -1
@@ -121,7 +183,7 @@ class _TranscriptIngestor:
                 cue[1].extend(lines)
                 continue
             if cue and (text := _cue_text(cue[1])):
-                yield (BlockKind.PARAGRAPH, text, cue[0])
+                yield cue[0], text
             cue = None
             if self.webvtt and _SKIPPED.fullmatch(lines[0]):
                 continue
@@ -134,22 +196,28 @@ class _TranscriptIngestor:
             if end < begin:
                 raise self._refuse(name, f"line {start + at}: the cue ends before it starts")
             cues += 1
-            cue = (f"{_clock(begin)}–{_clock(end)}", lines[at + 1 :])
+            cue = ((begin, end), lines[at + 1 :])
         if cue and (text := _cue_text(cue[1])):
-            yield (BlockKind.PARAGRAPH, text, cue[0])
+            yield cue[0], text
         if not cues:
             raise self._refuse(name, "it holds no cues")
 
     def ingest(self, path: Path) -> SourceDocument:
-        text = read_utf8(path)
+        text, notices = _read(path)
         if "\x00" in text:
             raise self._refuse(path.name, "it holds binary data")
-        items = capped(self._items(text, path.name), self.max_units, path.name)
+        cues = capped(self._cues(text, path.name), self.max_units, path.name)
+        locators = _locators([times for times, _ in cues])
+        items = [
+            (BlockKind.PARAGRAPH, text, locator)
+            for (_, text), locator in zip(cues, locators, strict=True)
+        ]
         return SourceDocument(
             source_path=str(path),
             format=self.format,
             sha256=file_sha256(path),
             blocks=make_blocks(str(path), items),
+            notices=notices,
         )
 
 
