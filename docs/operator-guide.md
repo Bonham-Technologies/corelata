@@ -1161,9 +1161,9 @@ Nothing past the limit is written to the API's temp disk, and the partly written
 removed. A proxy's body limit is still worth keeping: it refuses an oversized upload before it
 reaches the API at all. An upload's answer, and the project's source list, give each source's
 `units`, its `hidden_units` (kept in the trace, never sent to a model) and its `notices`: what of
-the file was not read, each with a `code` (`formula_without_value`, `attachments_not_read`,
-`parts_not_read`, `unreadable_characters`, `objects_not_read`, `text_parts_not_read`,
-`comments_not_read`), a `count` and the sentence the web app shows. For a DOCX or PPTX file,
+the file was not read, or was read on an assumption, each with a `code` (`formula_without_value`,
+`attachments_not_read`, `parts_not_read`, `unreadable_characters`, `charset_assumed`,
+`objects_not_read`, `text_parts_not_read`, `comments_not_read`), a `count` and the sentence the web app shows. For a DOCX or PPTX file,
 `objects_not_read` counts pictures, charts, SmartArt diagrams, embedded objects, video, audio and
 equations; `text_parts_not_read` (DOCX only) counts headers and footers with text other than page
 numbers, footnotes, endnotes, text boxes, and the body text Word shows that is not read, such as
@@ -1240,7 +1240,7 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
 | `.pptx` | text frame or table cell of each slide; paragraph of text in a picture on the slide (OCR, below); the slide's speaker notes | `slide:3`, `slide:3/image:2`, `slide:3/notes` |
 | `.eml` | the subject; the body's paragraphs; a plain-text alternative's paragraphs the HTML body leaves out, hidden; an inline forwarded message's subject, sender, date and paragraphs; one listing the attachments' names | `subject`, `para:2`, `plain:3`, `forwarded:1/para:2`, `attachments` |
 | `.msg` | as `.eml`: the subject; the body's paragraphs; the plain-text body's paragraphs the HTML body leaves out, hidden; one listing the attachments' names | `subject`, `para:2`, `plain:3`, `attachments` |
-| `.vtt`, `.srt` | caption cue, located by its start and end time | `00:01:12–00:01:15` |
+| `.vtt`, `.srt` | caption cue, located by its start and end time | `00:01:12–00:01:15`, `00:01:12.000–00:01:15.500` |
 | `.png`, `.jpg`, `.jpeg` | paragraph of text found in the picture by OCR (needs `ingest.ocr: auto`) | `image` |
 
 - **DOCX**: the body's paragraphs and table cells, in document order, with the text Word shows
@@ -1342,12 +1342,18 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   file whose directory holds more than 100,000 entries is refused.
 - **VTT and SRT** (WebVTT and SubRip captions, such as a meeting's or a video's transcript): each
   cue with text is one unit, never merged with the next, located by its start and end time to the
-  second (`00:01:12–00:01:15`). Markup is dropped (tags, timestamps inside a cue, SubRip's `{\an8}`
-  position codes), and a WebVTT speaker tag (`<v Ana Ruiz>`) becomes a prefix (`Ana Ruiz: `). A
-  WebVTT file's header, `NOTE`, `STYLE` and `REGION` blocks are skipped. The file must be UTF-8; a
-  cue with no timing or a bad one, or one that ends before it starts, is refused, naming the line,
-  as are a WebVTT file without its `WEBVTT` first line and a file with no cues. No model listens to
-  audio: bring the transcript, not the recording.
+  second (`00:01:12–00:01:15`), or to the millisecond (`00:01:12.000–00:01:15.500`) for cues of one
+  file that would otherwise have the same locator. Markup is dropped (tags, timestamps inside a cue,
+  SubRip's `{\an8}` position codes), and a WebVTT speaker tag (`<v Ana Ruiz>`) becomes a prefix
+  (`Ana Ruiz: `). A WebVTT file's header, `NOTE`, `STYLE` and `REGION` blocks are skipped. The file
+  is read as UTF-8, or as UTF-16 when it starts with a byte-order mark (Windows "Unicode"). Any
+  other file is read as Windows-1252, and the upload says how many characters were read that way
+  (`charset_assumed`): if they look wrong, as a Cyrillic or Polish file's would, re-save the file as
+  UTF-8. A UTF-8 file with a stray byte keeps a replacement character in its place, and the upload
+  says how many (`unreadable_characters`). A cue with no timing or a bad one, or one that ends
+  before it starts, is refused, naming the line, as are a WebVTT file without its `WEBVTT` first
+  line, a file with no cues and a file holding binary data. No model listens to audio: bring the
+  transcript, not the recording.
 - **PNG and JPEG** (a photographed page, a screenshot): read by OCR, as a scanned PDF page is, so
   they need `ingest.ocr: auto` ("Scanned PDFs"). Each paragraph found becomes a unit located
   `image`. With OCR off, or without Tesseract on the server, the upload is refused with "needs OCR
