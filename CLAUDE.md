@@ -97,7 +97,8 @@ the full pytest and Vitest suites concurrently; both are timing-sensitive.
   `uv.lock` files, `engine/corelata/__init__.py`, `schema/openapi.json` and, in
   `site/public/index.html`, the "Run it" release link's text and the structured data's
   `softwareVersion`, which `make site-check` holds to the engine version;
-  bump, then `uv lock`, `uv sync` and `make schema`. A `v<version>` tag on main publishes the
+  bump, then `uv lock`, `uv sync`, `make schema` and `node site/tools/release-formats.mjs`
+  (`site/README.md`, "Source formats and releases"). A `v<version>` tag on main publishes the
   bundle.
 - Commit messages: conventional prefix (`feat:`, `fix:`, `docs:`, `chore:`), the Jira key in the
   subject when there is one, and the attribution trailers the session is given.
