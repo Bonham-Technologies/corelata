@@ -10,7 +10,7 @@ import pytest
 import yaml
 from docx import Document
 
-from corelata import removal, service
+from corelata import audit_log, removal, service
 from corelata.cli import main
 from corelata.cli_ops import _since
 from corelata.exports import FINDINGS_SHEET, OUTPUT_FILES
@@ -734,6 +734,22 @@ def test_a_removal_refused_under_the_lock_names_its_project(
     ]
     with psycopg.connect(pg_url) as conn:
         assert conn.execute("SELECT count(*) FROM source").fetchone() == (1,)
+
+
+def test_audit_prints_each_event_before_it_reads_the_next(setup, capsys, tmp_path, monkeypatch):
+    """CRL-297: the events are streamed, so a log of any size is never held in memory."""
+    config, _ = setup
+    _audit_config(config, tmp_path / "audit.jsonl")
+    printed: list[str] = []
+
+    def lines(path):
+        for user in ("ana", "bo"):
+            yield json.dumps({"ts": "2026-12-01T09:00:00+00:00", "user": user}) + "\n"
+            printed.append(capsys.readouterr().out)
+
+    monkeypatch.setattr(audit_log, "_lines", lines)
+    assert main(["audit", "--config", str(config)]) == 0
+    assert [text.split()[1] for text in printed] == ["ana", "bo"]
 
 
 def test_audit_prints_the_file_sinks_events(setup, capsys, tmp_path, pg_url):
