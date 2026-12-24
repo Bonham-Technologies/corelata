@@ -18,6 +18,7 @@ them in `public/assets/fonts/`.
 | `check.mjs`                    | the site check (below)                                                                                                                     |
 | `tools/record-walkthrough.mjs` | records the walkthrough against a local dev stack                                                                                          |
 | `tools/og.html`                | the Open Graph card that `public/og.png` is rendered from                                                                                  |
+| `release-formats.json`         | the source formats of the release "Run it" links to, written by `tools/release-formats.mjs` (below)                                        |
 | `tools/build-docs.mjs`         | builds `public/docs/` from the operator guide; `tools/build-docs.test.mjs` is its fixture tests                                            |
 | `brand/corelata-mark.svg`      | the mark: the one drawing every icon is generated from (not served)                                                                        |
 | `brand/icons.json`             | what `tools/generate-icons.mjs` wrote: the hash of the mark and of each icon, with its sizes                                               |
@@ -133,7 +134,7 @@ committed, and `check.mjs` builds it again in memory and fails when the committe
 
 Node 22, with Playwright and axe from `web/node_modules` (`cd web && pnpm install` first); no other
 dependency. `make site-check` first runs the docs generator's fixture tests
-(`node --test site/tools/build-docs.test.mjs`). It serves `public/` on a free local port with the headers `vercel.json` sets and fails
+and the release formats' tests (`node --test site/tools/*.test.mjs`). It serves `public/` on a free local port with the headers `vercel.json` sets and fails
 on any of these:
 
 - an internal link, fragment, image, `srcset` candidate, poster, track, video, stylesheet or font
@@ -155,9 +156,9 @@ on any of these:
   HTTP error;
 - an axe violation (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) or sideways scrolling, on every
   page at 1280 px and at 360 px;
-- a home page whose list of source formats ("Sources can be documents (...)") is not the set the
-  engine's ingestors read (`engine/corelata/ingest/registry.py`, each named by its first
-  extension);
+- a home page whose list of source formats ("Sources can be documents (...)") is not the set that
+  `release-formats.json` records for the release "Run it" links to (the message names the format),
+  or a `release-formats.json` that is missing, malformed or for another version than "Run it" names;
 - a home page without exactly one `application/ld+json` block that parses and holds an
   `Organization` (name, `url` https://bonham.tech/, an https `logo`) and a `SoftwareApplication`
   (name, `url` https://corelata.tech/, description, category, operating system, the Apache-2.0
@@ -195,6 +196,21 @@ on any of these:
 It uses `/opt/pw-browsers/chromium` when it exists (cloud sessions), otherwise `CHROMIUM_PATH` or
 Playwright's own browser. CI runs it as the `site` job on every pull request and every push to
 `main`, and `ci-status` requires it.
+
+### Source formats and releases
+
+`main` reads a new format before a release does, so the home page names only what the linked release
+reads (CRL-288). `release-formats.json` records that release's version and accepted extensions, each
+format under the name the page uses: its first extension in capitals, or Markdown.
+
+- A pull request that adds a format to the engine leaves the page and the record alone. The check
+  logs the format as one for the next release.
+- The release pull request, after its version bump, runs `node site/tools/release-formats.mjs` and
+  adds the new names to the page; until it does, the check fails. If a merge from `main` then brings
+  in another format, run it again with `--replace`. The record is right because the release's tag
+  goes on that pull request's merge commit: a format merged between the two needs a new record.
+- `node site/tools/release-formats.mjs v0.1.10` records a published release from its tag (fetch the
+  tag first), which is also how to check the committed file: it should then show no diff.
 
 ## Deploy
 

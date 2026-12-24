@@ -1,0 +1,20 @@
+{
+  "version": "0.1.10",
+  "formats": {
+    "TXT": [".txt"],
+    "Markdown": [".md", ".markdown"],
+    "DOCX": [".docx"],
+    "HTML": [".html", ".htm", ".xhtml"],
+    "PDF": [".pdf"],
+    "JSON": [".json"],
+    "CSV": [".csv"],
+    "XLSX": [".xlsx"],
+    "PPTX": [".pptx"],
+    "EML": [".eml"],
+    "MSG": [".msg"],
+    "PNG": [".png"],
+    "JPG": [".jpg", ".jpeg"],
+    "VTT": [".vtt"],
+    "SRT": [".srt"]
+  }
+}

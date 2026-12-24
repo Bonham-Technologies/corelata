@@ -97,7 +97,7 @@ deploy-check:
 # The public site's check (site/README.md); needs `cd web && pnpm install` for Playwright and axe.
 # The docs generator's own tests run first (node:test, no dependencies).
 site-check:
-	node --test site/tools/build-docs.test.mjs
+	node --test site/tools/build-docs.test.mjs site/tools/release-formats.test.mjs
 	node site/check.mjs
 
 bundle:
