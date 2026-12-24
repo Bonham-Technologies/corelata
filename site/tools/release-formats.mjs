@@ -8,7 +8,8 @@
 //                                                  after the first time
 //   node site/tools/release-formats.mjs v0.1.10    record a published release, from its tag
 //
-// The first form relies on the tag going on the release pull request's own merge commit.
+// The first two rely on the tag going on the release pull request's own merge commit, and refuse a
+// version that is already tagged, here or in the published repository (so they need the network).
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -20,6 +21,7 @@ const ENGINE_INIT = "engine/corelata/__init__.py";
 export const MANIFEST = "release-formats.json";
 const MANIFEST_PATH = join(REPO, "site", MANIFEST);
 const COMMAND = "node site/tools/release-formats.mjs";
+const REPO_URL = "https://github.com/Bonham-Technologies/corelata";
 
 // A format's name on the site: its first extension in capitals, or the name given here.
 const FORMAT_NAMES = { ".md": "Markdown" };
@@ -81,6 +83,17 @@ function taggedRelease(tag) {
   return release;
 }
 
+/** Whether the version is tagged: in this clone or, as a clone can lack the tag, as published. */
+function isTagged(version) {
+  const ref = `refs/tags/v${version}`;
+  if (git("tag", "--list", `v${version}`).trim()) return true;
+  try {
+    return git("ls-remote", "--tags", REPO_URL, ref).trim() !== "";
+  } catch {
+    throw new Error(`could not ask ${REPO_URL} whether v${version} is released; nothing recorded`);
+  }
+}
+
 /** The committed manifest's text, or undefined when there is none. */
 export const committedManifest = () =>
   existsSync(MANIFEST_PATH) ? readFileSync(MANIFEST_PATH, "utf-8") : undefined;
@@ -119,7 +132,8 @@ export function formatProblems({ html, manifest, version }) {
   const release = parseManifest(manifest);
   if (!release)
     return ofManifest(
-      `is not {"version": "…", "formats": {"DOCX": [".docx"], …}}: write it with \`${COMMAND}\``,
+      `is not {"version": "…", "formats": {"DOCX": [".docx"], …}}: ` +
+        `record the release with \`${COMMAND} v${version}\``,
     );
   if (release.version !== version)
     return ofManifest(
@@ -152,11 +166,16 @@ export function formatProblems({ html, manifest, version }) {
 /** Why `next` may not be recorded over the committed manifest, or null. */
 export function recordProblem({ committed, next, replace = false, tagged = false }) {
   const before = committed === undefined ? null : parseManifest(committed);
-  if (before?.version !== next.version) return null;
-  if (JSON.stringify(before.formats) === JSON.stringify(next.formats)) return null;
+  const same = before?.version === next.version;
+  if (same && JSON.stringify(before.formats) === JSON.stringify(next.formats)) return null;
+  // Whatever the record holds, and even when it is missing or malformed: this checkout may read
+  // formats the tagged release does not.
   if (tagged)
-    return `v${next.version} is tagged, and a release's formats never change: bump the version first`;
-  if (replace) return null;
+    return (
+      `v${next.version} is tagged, and a release's formats never change: bump the version first, ` +
+      `or record the release from its tag with \`${COMMAND} v${next.version}\``
+    );
+  if (!same || replace) return null;
   return (
     `${next.version} is already recorded with other formats. A new format is recorded by the ` +
     "release pull request that ships it, after its version bump; in that pull request, " +
@@ -172,7 +191,7 @@ function main(args) {
       committed: committedManifest(),
       next,
       replace: args.includes("--replace"),
-      tagged: git("tag", "--list", `v${next.version}`).trim() !== "",
+      tagged: isTagged(next.version),
     });
     if (problem) throw new Error(problem);
   }

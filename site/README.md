@@ -209,6 +209,8 @@ format under the name the page uses: its first extension in capitals, or Markdow
   adds the new names to the page; until it does, the check fails. If a merge from `main` then brings
   in another format, run it again with `--replace`. The record is right because the release's tag
   goes on that pull request's merge commit: a format merged between the two needs a new record.
+  The tool asks GitHub for the version's tag and refuses to record a checkout as a version that is
+  already released, `--replace` included.
 - `node site/tools/release-formats.mjs v0.1.10` records a published release from its tag (fetch the
   tag first), which is also how to check the committed file: it should then show no diff.
 

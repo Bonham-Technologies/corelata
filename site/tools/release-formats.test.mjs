@@ -126,4 +126,14 @@ describe("the recorder", () => {
       /v0\.1\.10 is tagged/,
     );
   });
+
+  it("never records a checkout as a tagged release, whatever the record holds", () => {
+    const next = { version: "0.1.10", formats: { ...FORMATS, RTF: [".rtf"] } };
+    const older = manifest({ version: "0.1.9", formats: FORMATS });
+    for (const committed of [undefined, "<<<<<<<", older])
+      assert.match(
+        recordProblem({ committed, next, tagged: true }),
+        /v0\.1\.10 is tagged, .*release-formats\.mjs v0\.1\.10/,
+      );
+  });
 });
