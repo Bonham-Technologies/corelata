@@ -36,13 +36,16 @@ class Block(BaseModel):
 
 class NoticeCode(StrEnum):
     """What an upload's file held that was not read (CRL-182), or was read in a way worth telling:
-    a PDF's tables (CRL-279)."""
+    a PDF's tables (CRL-279), a transcript read in an assumed charset (CRL-296)."""
 
     FORMULA_WITHOUT_VALUE = "formula_without_value"  # an XLSX formula cell with no saved value
     ATTACHMENTS_NOT_READ = "attachments_not_read"  # an EML's or MSG's attached files
     # an EML's pictures and other parts with nothing to read; an MSG's inline pictures
     PARTS_NOT_READ = "parts_not_read"
-    UNREADABLE_CHARACTERS = "unreadable_characters"  # an EML text no charset could read (CRL-229)
+    # characters of an EML's, an MSG's or a transcript's text no charset could read (CRL-229)
+    UNREADABLE_CHARACTERS = "unreadable_characters"
+    # CRL-296: a transcript's characters read as Windows-1252, because the file is not UTF-8
+    CHARSET_ASSUMED = "charset_assumed"
     # CRL-208: a DOCX's or PPTX's pictures, charts, SmartArt, embedded objects, video and audio
     OBJECTS_NOT_READ = "objects_not_read"
     # CRL-208: a DOCX's headers, footers, footnotes, text boxes and body text ingest does not read
@@ -54,9 +57,9 @@ class NoticeCode(StrEnum):
 
 
 class SourceNotice(BaseModel):
-    """Something of a file the source was not read from, or a PDF's tables and how they were read
-    (CRL-279), as the upload's answer reports it (CRL-182): its code, how many there were, and
-    the sentence a reader is shown."""
+    """Something of a file the source was not read from, a PDF's tables and how they were read
+    (CRL-279), or the charset a transcript was assumed to be in (CRL-296), as the upload's answer
+    reports it (CRL-182): its code, how many there were, and the sentence a reader is shown."""
 
     code: NoticeCode
     count: int = Field(ge=1)

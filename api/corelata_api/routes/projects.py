@@ -110,7 +110,8 @@ class SourceView(BaseModel):
         description=(
             "What of the file was not read, each with its count and a sentence to show (CRL-182): "
             "formula cells without a saved value, attachments and other parts of a message; and "
-            "how many of a PDF's tables were read, and not recognised (CRL-279). Empty when "
+            "how many of a PDF's tables were read, and not recognised (CRL-279), and of a "
+            "transcript's characters were read in an assumed charset (CRL-296). Empty when "
             "there is nothing to tell; null for a source uploaded before CRL-182, which has "
             "no record of it."
         )

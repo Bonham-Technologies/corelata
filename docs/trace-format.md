@@ -52,8 +52,10 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   `cancelled while it ran`, and the model call it cut is not in `llm_calls`), `status` (`clean` | `findings_open`, completed runs only), `error`.
 - Inputs: `value_statement`, `sources[]` (each with its ordered `units[]`: `id`, `text`,
   `locator`, `kind`, `meta`), `digests[]` for sources over the digest threshold,
-  `prior_reports[]` (CRL-97, below). A unit OCR read from a scanned PDF page or a picture has
-  `meta` `{"ocr": true, "ocr_confidence": <0-100>}` (Tesseract's mean word confidence), and its
+  `prior_reports[]` (CRL-97, below). A caption cue's `locator` is its start and end to the second
+  (`00:01:12–00:01:15`), or to the millisecond (`00:01:12.000–00:01:15.500`) for the units of one
+  source that would otherwise share one; cues with exactly the same times still do (CRL-296). A unit OCR
+  read from a scanned PDF page or a picture has `meta` `{"ocr": true, "ocr_confidence": <0-100>}` (Tesseract's mean word confidence), and its
   source's `provenance` names `ocr_pages` (CRL-95), `ocr_pictures` (the locators of the pictures
   it read text in: `image`, `slide:N/image:K`, CRL-174), `ocr_languages`
   (`ingest.ocr: auto`) and `ocr_engine` (`Tesseract 5.3.0`, or `Tesseract` when its version could

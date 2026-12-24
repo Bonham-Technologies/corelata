@@ -128,10 +128,120 @@ def test_a_malformed_transcript_is_refused(tmp_path, name, text, reason):
     assert str(caught.value) == f"{name} is not a readable {kind} file ({reason})"
 
 
-def test_a_transcript_not_in_utf8_is_refused(tmp_path):
-    path = _write(tmp_path, "latin.srt", "1\n00:00:01,000 --> 00:00:02,000\nCafé\n", "latin-1")
-    with pytest.raises(IngestError, match=r"^latin\.srt is not valid UTF-8 \(byte \d+\)"):
+def _notices(path) -> list[tuple[str, int]]:
+    return [(n.code.value, n.count) for n in ingest_file(path).notices]
+
+
+CAFE = "1\n00:00:01,000 --> 00:00:02,000\nCafé, naïve “quote”\n"
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+def test_a_utf16_transcript_with_a_byte_order_mark_is_read(tmp_path, encoding):
+    """CRL-296: subtitle tools on Windows save as "Unicode", UTF-16 with a mark."""
+    path = _write(tmp_path, "wide.srt", "\ufeff" + CAFE.replace("\n", "\r\n"), encoding)
+    assert _cues(path) == [("00:00:01–00:00:02", "Café, naïve “quote”")]
+    assert _notices(path) == []
+    vtt = _write(tmp_path, "wide.vtt", "\ufeffWEBVTT\n\n00:01.000 --> 00:02.000\nHi\n", encoding)
+    assert _cues(vtt) == [("00:00:01–00:00:02", "Hi")]
+
+
+def test_a_cut_off_utf16_transcript_is_refused(tmp_path):
+    path = tmp_path / "cut.srt"
+    path.write_bytes(("\ufeff" + CAFE).encode("utf-16-le")[:-1])
+    with pytest.raises(IngestError, match=r"^cut\.srt is not valid UTF-16 \(byte \d+\); re-save"):
         ingest_file(path)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        CAFE.encode("utf-16-le"),  # no mark, so nothing says it is UTF-16
+        "1\n00:00:01,000 --> 00:00:02,000\nHi\n".encode("utf-16-le"),  # valid UTF-8, with NULs
+        ("\ufeff" + CAFE).encode("utf-32-le"),  # starts with the UTF-16 mark's two bytes
+        CAFE.encode("cp1252") + b"\x00",
+    ],
+)
+def test_a_transcript_holding_nul_is_refused_in_any_encoding(tmp_path, raw):
+    path = tmp_path / "nul.srt"
+    path.write_bytes(raw)
+    with pytest.raises(IngestError, match=r"SubRip file \(it holds binary data\)$"):
+        ingest_file(path)
+
+
+def test_a_windows_1252_transcript_is_read_and_says_so(tmp_path):
+    """CRL-296: as the EML reader does (CRL-229), and the analyst is told which charset was
+    assumed, because a Cyrillic or Polish file would read as the wrong letters."""
+    path = _write(tmp_path, "cafe.srt", CAFE, "cp1252")
+    assert _cues(path) == [("00:00:01–00:00:02", "Café, naïve “quote”")]
+    [notice] = ingest_file(path).notices
+    assert (notice.code.value, notice.count) == ("charset_assumed", 4)
+    assert notice.text == (
+        "4 characters outside plain ASCII were read as Windows-1252, because the file is not "
+        "UTF-8 (if they look wrong, re-save the file as UTF-8)"
+    )
+    one = _write(tmp_path, "one.srt", CAFE.split("Caf")[0] + "Café\n", "cp1252")
+    assert ingest_file(one).notices[0].text.startswith("1 character outside plain ASCII was read")
+
+
+def test_a_byte_windows_1252_does_not_map_is_counted_as_unreadable(tmp_path):
+    path = tmp_path / "odd.srt"
+    path.write_bytes(b"1\n00:00:01,000 --> 00:00:02,000\nCaf\xe9 \x81 &#0;\n")
+    assert _cues(path) == [("00:00:01–00:00:02", "Café \ufffd \ufffd")]
+    unreadable, assumed = ingest_file(path).notices
+    assert (unreadable.code.value, unreadable.count) == ("unreadable_characters", 1)
+    assert unreadable.text == (
+        "1 character could not be read and shows as a replacement mark (the file is not UTF-8, "
+        "and Windows-1252 has no character for it)"
+    )
+    assert (assumed.code.value, assumed.count) == ("charset_assumed", 1)
+    path.write_bytes(b"1\n00:00:01,000 --> 00:00:02,000\nHi \x81\n")
+    assert _notices(path) == [("unreadable_characters", 1)]  # nothing was read by the guess
+
+
+def test_a_utf8_transcript_with_a_stray_byte_keeps_its_other_characters(tmp_path):
+    """Never re-read whole as Windows-1252, which would turn each `é` into two wrong letters. A
+    mark that was in the file already is not counted."""
+    path = tmp_path / "stray.srt"
+    path.write_bytes((CAFE.rstrip() + " \ufffd ").encode("utf-8-sig") + b"\xe9\n")
+    assert _cues(path) == [("00:00:01–00:00:02", "Café, naïve “quote” \ufffd \ufffd")]
+    [notice] = ingest_file(path).notices
+    assert (notice.code.value, notice.count) == ("unreadable_characters", 1)
+    assert "(the file is UTF-8 with bytes that are not)" in notice.text
+
+
+def test_an_accidental_utf8_pair_does_not_make_a_windows_1252_file_utf8(tmp_path):
+    """`É…` in Windows-1252 is also one UTF-8 character; the other letters show the file is not."""
+    text = "1\n00:00:01,000 --> 00:00:02,000\nÉTÉ… L’ÉCOLE FERMÉE\n"
+    path = _write(tmp_path, "caps.srt", text, "cp1252")
+    assert _cues(path) == [("00:00:01–00:00:02", "ÉTÉ… L’ÉCOLE FERMÉE")]
+    assert _notices(path) == [("charset_assumed", 6)]
+
+
+def test_a_utf8_mark_is_dropped_before_the_fallback(tmp_path):
+    path = tmp_path / "mark.vtt"
+    path.write_bytes(b"\xef\xbb\xbfWEBVTT\n\n00:01.000 --> 00:02.000\nCaf\xe9\n")
+    assert _cues(path) == [("00:00:01–00:00:02", "Café")]
+
+
+def test_cues_that_would_share_a_locator_keep_their_milliseconds(tmp_path):
+    """CRL-296: overlapping cues within the same seconds each have a place of their own; every
+    other locator keeps its form. An empty cue gives no unit, so it takes no locator."""
+    path = _write(
+        tmp_path,
+        "same.vtt",
+        "WEBVTT\n\n00:01.000 --> 00:02.000\nOne.\n\n00:01.100 --> 00:02.900\nTwo.\n\n"
+        "00:01.100 --> 00:01.900\nThree.\n\n00:03.250 --> 00:04.000\nFour.\n\n"
+        "00:03.500 --> 00:04.000\n<i></i>\n\n1:00:05.007 --> 1:00:06.000\nFive.\n\n"
+        "1:00:05.007 --> 1:00:06.000\nSix.\n",
+    )
+    assert _cues(path) == [
+        ("00:00:01.000–00:00:02.000", "One."),
+        ("00:00:01.100–00:00:02.900", "Two."),
+        ("00:00:01–00:00:01", "Three."),
+        ("00:00:03–00:00:04", "Four."),
+        ("01:00:05.007–01:00:06.000", "Five."),
+        ("01:00:05.007–01:00:06.000", "Six."),  # exactly the same times: the same place
+    ]
 
 
 def test_a_transcript_whose_cues_are_all_empty_has_no_usable_text(tmp_path):

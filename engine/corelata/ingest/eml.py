@@ -265,15 +265,18 @@ def _is_armoured(text: str, html: bool) -> bool:
     return blocks > 0 and other < PGP_OTHER_TEXT_MAX_CHARS
 
 
-def unreadable_notice(count: int) -> SourceNotice:
+def unreadable_notice(
+    count: int, reason: str = "the text does not match its declared charset"
+) -> SourceNotice:
     """CRL-229's notice: `count` characters no charset could read, shown as replacement marks.
-    The MSG reader gives it too, for its RTF body's bytes (CRL-293)."""
+    The MSG reader gives it too, for its RTF body's bytes (CRL-293), and the transcripts' reader,
+    whose files declare no charset (CRL-296)."""
     verb = "shows" if count == 1 else "show"
     return SourceNotice(
         code=NoticeCode.UNREADABLE_CHARACTERS,
         count=count,
         text=f"{plural(count, 'character')} could not be read and {verb} as a replacement mark "
-        "(the text does not match its declared charset)",
+        f"({reason})",
     )
 
 
