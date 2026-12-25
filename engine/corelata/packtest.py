@@ -164,6 +164,7 @@ async def run_pack_test(
 ) -> PackTestReport:
     """Raises `ExampleError` when an example cannot be sent or the pack has none, before any
     call, and `BackendError` when the model server fails."""
+    loaded_hash = pack_hash(pack)  # as a run's trace gives it, taken before `for_run`
     pack = pack.for_run(prior_reports=False)  # each rule as a run without earlier reports reads it
     plan, left_out = _plan(pack)
     runner = AgentRunner(cfg, backends, prompts, CallLog(store_io=False))
@@ -218,7 +219,7 @@ async def run_pack_test(
         pack=pack.name,
         version=pack.version,
         profile=pack.profile,
-        pack_hash=pack_hash(pack),
+        pack_hash=loaded_hash,
         model=model,
         repeat=repeat,
         floor=floor,

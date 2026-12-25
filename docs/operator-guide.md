@@ -1031,7 +1031,8 @@ examples whose repeats did not all give one answer; `--concurrency` runs several
 prints the same numbers. A rule meets the floor when at least 80% of its answers match (`--floor`,
 0 to 1). A reply that is still unusable after its repair turn counts as an answer that does not
 match. The command exits 0 when every tested rule meets the floor, 3 when one does not, and 1 when
-it could not run: a wrong configuration, a model server that fails, or a pack with no examples.
+it could not run: a wrong configuration, a model server that fails, a reply cut off at its length
+limit (raise the auditor model's `max_output_tokens`), or a pack with no examples.
 
 Three limits to read the numbers by. They score the auditor's own verdict; in a run the engine's
 checks can also fail a rule the auditor passed. A rule with an `engine_check` is tested with that

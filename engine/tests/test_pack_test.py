@@ -468,7 +468,7 @@ def test_the_base_pack_on_the_synthetic_model(config, server, capsys):
     }
     assert data["floor"] == 0.8 and data["met"] is False
     assert data["calls"] == 25 == len(server.requests)
-    assert data["pack_hash"] == pack_hash(load_pack("icd203-base").for_run(prior_reports=False))
+    assert data["pack_hash"] == pack_hash(load_pack("icd203-base"))  # as in a run's trace
     assert "25 examples, 25 audits to ask of model-b" in captured.err
     misses = [e for r in data["rules"] for e in r["results"] if e["answers"] != [e["expect"]]]
     assert {e["expect"] for e in misses} == {"fail"}
