@@ -1,6 +1,13 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { client, exportUrl, reportUrl, unwrap, unwrapText } from "./client";
-import type { ClaimProvenance, Finding, ReportJson, RunTrace, SourcePassages } from "./types";
+import type {
+  ClaimProvenance,
+  Finding,
+  PassageContext,
+  ReportJson,
+  RunTrace,
+  SourcePassages,
+} from "./types";
 
 export const reportKeys = {
   html: (runId: string) => ["runs", runId, "report", "html"] as const,
@@ -10,6 +17,7 @@ export const reportKeys = {
   claim: (runId: string, claimId: string) => ["runs", runId, "claims", claimId] as const,
   passages: (runId: string, sourceId: string, which: PassageList) =>
     ["runs", runId, "sources", sourceId, "passages", which] as const,
+  context: (runId: string, ref: string) => ["runs", runId, "context", ref] as const,
 };
 
 // Every query passes TanStack Query's `signal`, so leaving the page cancels what it was still
@@ -115,6 +123,42 @@ export function useSourcePassages(
     getNextPageParam: (last: SourcePassages) =>
       last.offset + PASSAGE_PAGE < last.total ? last.offset + PASSAGE_PAGE : undefined,
     enabled,
+    staleTime: Infinity,
+  });
+}
+
+/** CRL-315: the passages shown on each side when a cited passage is opened in its source, and how
+ * many "Earlier" and "Later" add. */
+export const CONTEXT_SIDE = 2;
+export const CONTEXT_PAGE = 10;
+
+/** The passages around the passage `ref` ("src1/u7") of a run's source, in document order. The
+ * first page has the passage itself; a later one starts from the first or last passage shown,
+ * which the server leaves out when only one side is asked for. */
+export function usePassageContext(runId: string, ref: string) {
+  return useInfiniteQuery({
+    queryKey: reportKeys.context(runId, ref),
+    queryFn: ({ pageParam, signal }) => {
+      const [sourceId, unitId] = pageParam.ref.split("/") as [string, string];
+      return unwrap<PassageContext>(
+        client.GET("/api/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context", {
+          params: {
+            path: { run_id: runId, source_id: sourceId, unit_id: unitId },
+            query: { before: pageParam.before, after: pageParam.after },
+          },
+          signal,
+        }),
+      );
+    },
+    initialPageParam: { ref, before: CONTEXT_SIDE, after: CONTEXT_SIDE },
+    getPreviousPageParam: (first: PassageContext) =>
+      first.more_before && first.items.length
+        ? { ref: first.items[0]!.ref, before: CONTEXT_PAGE, after: 0 }
+        : undefined,
+    getNextPageParam: (last: PassageContext) =>
+      last.more_after && last.items.length
+        ? { ref: last.items.at(-1)!.ref, before: 0, after: CONTEXT_PAGE }
+        : undefined,
     staleTime: Infinity,
   });
 }

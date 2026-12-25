@@ -200,6 +200,20 @@ for (const theme of ["light", "dark"] as const) {
         .first(),
     ).toBeVisible();
     await expectAccessible(page, `the Claims tab with a quoted passage (${theme})`);
+    // CRL-315: a cited passage opened in its source, by keyboard
+    await page
+      .getByRole("button", { name: /^Show in context/ })
+      .first()
+      .press("Enter");
+    const around = page.getByRole("list", { name: /^Passages around / });
+    await expect(around.getByText(/^Cited by claim /).first()).toBeVisible();
+    await expect(around.locator("mark").first()).toBeVisible();
+    await expectAccessible(page, `a cited passage in context (${theme})`);
+    await page
+      .getByRole("button", { name: /^Hide context/ })
+      .first()
+      .press("Enter");
+    await expect(around).toBeHidden();
     // CRL-145: the verifier's verdicts, and the list filtered to the claims it doubts
     await expect(page.getByRole("region", { name: /^Evidence for / })).toContainText(
       "by its passages, the verifier says:",

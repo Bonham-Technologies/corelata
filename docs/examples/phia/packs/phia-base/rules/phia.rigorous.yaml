@@ -20,3 +20,65 @@ evidence_required: >
   each differing hypothesis it considered in its alternatives and says how the evidence bears on
   it, unless every key judgement is held with high confidence.
 route_to: writer
+# Invented examples for `corelata pack test`; nothing in them is quoted from PHIA.
+examples:
+  - expect: pass
+    note: The reasoning can be followed and the differing hypothesis is weighed against evidence.
+    passages: &passages
+      - ref: src1/u1
+        text: The brewery, which has two sites, laid off 80 of its 200 staff in April 2026.
+      - ref: src1/u2
+        text: The brewery installed an automated bottling line in March 2026.
+      - ref: src1/u3
+        text: The brewery's sales fell by half in the year to March 2026.
+    report:
+      key_judgments: &judgments
+        - text: The brewery is likely to close one of its two sites in 2026.
+          confidence: moderate
+          claim_ids: [c3]
+      analysis:
+        - heading: Why a closure is likely
+          paragraphs:
+            - text: >
+                Sales fell by half in a year and the brewery laid off 80 of its 200 staff. With
+                half the sales and little more than half the staff, two sites are more than it
+                needs, so it is likely to close one.
+              claim_ids: [c1, c2, c3]
+      alternatives:
+        - hypothesis: The layoffs follow from the new bottling line and both sites stay open.
+          assessment: >
+            Less likely: the line explains some of the layoffs, but not the fall in sales, which
+            leaves both sites underused.
+          claim_ids: [c2, c4]
+      claims: &claims
+        - id: c1
+          text: The brewery, which has two sites, laid off 80 of its 200 staff in April 2026.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: The brewery's sales fell by half in the year to March 2026.
+          kind: fact
+          evidence: [src1/u3]
+        - id: c3
+          text: The brewery is likely to close one of its two sites in 2026.
+          kind: judgment
+          likelihood_term: likely
+          evidence: [src1/u1, src1/u3]
+        - id: c4
+          text: The brewery installed an automated bottling line in March 2026.
+          kind: fact
+          evidence: [src1/u2]
+  - expect: fail
+    note: >
+      The judgement is asserted without reasoning, and the other explanation for the layoffs is
+      never considered although confidence is moderate.
+    passages: *passages
+    report:
+      key_judgments: *judgments
+      analysis:
+        - heading: The brewery
+          paragraphs:
+            - text: The brewery is likely to close one of its two sites in 2026.
+              claim_ids: [c3]
+      alternatives: []
+      claims: *claims

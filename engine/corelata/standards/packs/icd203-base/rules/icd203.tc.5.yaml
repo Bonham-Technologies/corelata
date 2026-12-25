@@ -11,3 +11,46 @@ evidence_required: >
   The key judgments answer the value statement the analyst supplied, name the audience it
   serves, and state what the judgments imply for that audience.
 route_to: conveyor
+examples:
+  - expect: pass
+    note: >
+      The judgment answers the value statement, names the audience and says what follows for it.
+    value_statement: &value >
+      Tells the regional health office whether its clinics will run short of the vaccine before the
+      school year starts.
+    passages: &passages
+      - ref: src1/u1
+        text: The depot held 4,000 doses on 1 July 2026 and issues about 1,000 a week.
+      - ref: src1/u2
+        text: The next delivery of 10,000 doses is due on 20 August 2026.
+    report:
+      key_judgments:
+        - text: >
+            The regional health office's clinics are very likely to run out of the vaccine about
+            three weeks before the 20 August delivery. The office would need another supply, or
+            would have to move its August school clinics to September.
+          confidence: moderate
+          claim_ids: [c1]
+      scope_note: For the regional health office, on vaccine supply from July to August 2026.
+      claims: &claims
+        - id: c1
+          text: The depot is very likely to run out of doses about three weeks before 20 August.
+          kind: judgment
+          likelihood_term: very likely
+          evidence: [src1/u1, src1/u2]
+  - expect: fail
+    note: >
+      The judgment does not answer the question asked, names no audience and draws no implication.
+    value_statement: *value
+    passages: *passages
+    report:
+      key_judgments:
+        - text: Vaccine logistics are very likely to remain a complex subject.
+          confidence: moderate
+          claim_ids: [c1]
+      claims:
+        - id: c1
+          text: Vaccine logistics are very likely to remain a complex subject.
+          kind: judgment
+          likelihood_term: very likely
+          evidence: [src1/u1]

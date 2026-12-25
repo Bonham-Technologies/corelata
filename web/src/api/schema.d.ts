@@ -480,6 +480,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Passage Context
+         * @description The passages before and after one passage of a run's source, in document order (spec §10.3
+         *     Provenance tab, CRL-315). The passage itself comes with them, and is left out when only one
+         *     of `before` and `after` is above 0: the next page of a list that already has it. A hidden
+         *     passage keeps its place without its text or locator. 404 for an unknown run, source or
+         *     passage.
+         */
+        get: operations["get_passage_context_api_runs__run_id__sources__source_id__passages__unit_id__context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}/trace": {
         parameters: {
             query?: never;
@@ -544,6 +568,11 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * BlockKind
+         * @enum {string}
+         */
+        BlockKind: "heading" | "paragraph" | "break" | "list_item" | "table_cell" | "footnote";
         /** Body_upload_source_api_projects__project_id__sources_post */
         Body_upload_source_api_projects__project_id__sources_post: {
             /** Access */
@@ -713,6 +742,48 @@ export interface components {
             level: "error" | "warning";
             /** Message */
             message: string;
+        };
+        /**
+         * ContextPassage
+         * @description A passage as it stands in its source.
+         */
+        ContextPassage: {
+            /**
+             * Headers
+             * @description A Word table cell's column heading: the first row's cell in its column. Empty for a cell in the first row, for one whose heading is missing or hidden, and for every other passage (a spreadsheet or PDF table row carries its headings in its text)
+             */
+            headers: components["schemas"]["PassageHeader"][];
+            /**
+             * Hidden
+             * @description The document hides this passage from its reader (CRL-137): it keeps its place, and neither its text nor its locator is sent
+             */
+            hidden: boolean;
+            kind: components["schemas"]["BlockKind"];
+            /**
+             * Locator
+             * @description Where it is in its source; a transcript cue's is its time. Empty for a hidden passage, whose locator can name a hidden worksheet
+             */
+            locator: string;
+            /**
+             * Ocr
+             * @description OCR read it from an image or a scanned page (CRL-95)
+             */
+            ocr: boolean;
+            /**
+             * Ref
+             * @description The passage, `<source_id>/<unit_id>`
+             */
+            ref: string;
+            /**
+             * Suspect
+             * @description It reads as an instruction to an AI system (CRL-137)
+             */
+            suspect: boolean;
+            /**
+             * Text
+             * @description Its text, as ingested; empty for a hidden passage
+             */
+            text: string;
         };
         /**
          * CoverageCounts
@@ -1253,6 +1324,44 @@ export interface components {
             issues: components["schemas"]["ConfigIssue"][];
             /** Ok */
             ok: boolean;
+        };
+        /**
+         * PassageContext
+         * @description `GET /api/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context`: passages around
+         *     one passage of a source, in document order. The passage itself is among them when both
+         *     `before` and `after` were asked for, and left out when only one was.
+         */
+        PassageContext: {
+            /** Items */
+            items: components["schemas"]["ContextPassage"][];
+            /**
+             * More After
+             * @description The source has passages after these
+             */
+            more_after: boolean;
+            /**
+             * More Before
+             * @description The source has passages before these
+             */
+            more_before: boolean;
+            /** Source Id */
+            source_id: string;
+        };
+        /**
+         * PassageHeader
+         * @description The first row's cell above a table cell.
+         */
+        PassageHeader: {
+            /**
+             * Suspect
+             * @description It reads as an instruction to an AI system (CRL-137)
+             */
+            suspect: boolean;
+            /**
+             * Text
+             * @description The heading's text, as ingested
+             */
+            text: string;
         };
         /**
          * PassageView
@@ -4213,6 +4322,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SourcePassages"];
+                };
+            };
+            /** @description missing trusted header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description conflicts with the current data */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description upload too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the database or job queue is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_passage_context_api_runs__run_id__sources__source_id__passages__unit_id__context_get: {
+        parameters: {
+            query?: {
+                before?: number;
+                after?: number;
+            };
+            header?: never;
+            path: {
+                source_id: string;
+                unit_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassageContext"];
                 };
             };
             /** @description missing trusted header */

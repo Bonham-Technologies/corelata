@@ -2,9 +2,10 @@
 
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic.dataclasses import dataclass
 from pydantic.json_schema import SkipJsonSchema
 
 from corelata.schema.report import Confidence
@@ -148,6 +149,29 @@ EngineCheck = Annotated[
 ]
 
 
+# Dataclasses, not models: FastAPI publishes the schema of every model it finds under a response,
+# also below a field that is left out of the response's own schema, as `Rule.examples` is.
+@dataclass(config=ConfigDict(extra="forbid"), kw_only=True)
+class ExamplePassage:
+    """A source passage an example's claims cite, by the ref they cite it with."""
+
+    ref: str = Field(pattern=r"^[^/\s]+/[^/\s]+$")  # "src1/u1"
+    text: str = Field(min_length=1, pattern=r"\S")
+
+
+@dataclass(config=ConfigDict(extra="forbid"), kw_only=True)
+class RuleExample:
+    """A labelled example of a rule (CRL-316): a report excerpt and the verdict the rule should
+    get on it. `corelata pack test` sends it to the configured auditor. `report` takes any of
+    the report's own fields; `corelata.standards.examples` fills in the rest and checks it."""
+
+    expect: Literal["pass", "fail", "not_applicable"]
+    report: dict[str, Any] = Field(min_length=1)
+    passages: list[ExamplePassage] = Field(default_factory=list)
+    value_statement: str = ""  # what the analyst asked for, for a rule that judges relevance
+    note: str = ""  # why the verdict is the right one; for the pack's readers, never sent
+
+
 class Rule(_Strict):
     id: str = Field(pattern=RULE_ID)
     title: str
@@ -169,6 +193,10 @@ class Rule(_Strict):
     # the auditor said. Left out of every dump when unset, so a pack without it snapshots and
     # hashes as before; never sent to a model (`model_view`).
     engine_check: EngineCheck | None = Field(None, exclude_if=_unset)
+    # CRL-316: only `corelata pack test` reads them. Excluded from every dump, so no snapshot,
+    # hash or model input holds them and labelling a rule changes no run; not in the published
+    # schema.
+    examples: SkipJsonSchema[list[RuleExample]] = Field(default_factory=list, exclude=True)
 
     @model_validator(mode="after")
     def _check_is_verifiable(self) -> "Rule":

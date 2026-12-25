@@ -16,3 +16,70 @@ evidence_required: >
   another (or says that none conflict). A report without a source_summary section may give this
   summary in its scope note or sources section.
 route_to: writer
+examples:
+  - expect: pass
+    note: >
+      Strengths, weaknesses, the most important source, and what corroborates and what conflicts
+      are all stated.
+    passages: &passages
+      - ref: src1/u1
+        text: The customs office recorded 212 timber trucks at the Vell crossing in June 2026.
+      - ref: src2/u1
+        text: A driver at the Vell crossing counted more than 50 timber trucks in one June week.
+      - ref: src3/u1
+        text: The timber association said cross-border shipments stopped in June.
+    report:
+      key_judgments: &judgments
+        - text: Timber traffic at the Vell crossing is likely to have continued through June 2026.
+          confidence: moderate
+          claim_ids: [c4]
+      source_summary:
+        strengths_and_weaknesses: >
+          The customs count is official and covers the whole month. The other two sources are
+          weaker: a single driver's week and a trade body with an interest in the dispute.
+        key_sources: [src1]
+        corroboration: >
+          The driver's count (src2) corroborates the customs record (src1). The timber association
+          (src3) conflicts with both.
+        conflicting_sources: [src3]
+      sources: &sources
+        - source_id: src1
+          descriptor: official government publication
+          reliability_note: Complete for June 2026.
+        - source_id: src2
+          descriptor: open-source media article
+          reliability_note: One driver, one week in June 2026.
+        - source_id: src3
+          descriptor: open-source report
+          reliability_note: Issued June 2026 by a party to the dispute.
+      claims: &claims
+        - id: c1
+          text: Customs recorded 212 timber trucks at the Vell crossing in June 2026.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: A driver counted more than 50 timber trucks there in one June week.
+          kind: fact
+          evidence: [src2/u1]
+        - id: c3
+          text: The timber association said shipments stopped in June.
+          kind: fact
+          evidence: [src3/u1]
+        - id: c4
+          text: Timber traffic at the Vell crossing is likely to have continued through June 2026.
+          kind: judgment
+          likelihood_term: likely
+          evidence: [src1/u1, src2/u1]
+  - expect: fail
+    note: >
+      The summary only counts the sources: no strength or weakness, no most important source, and
+      nothing on the association contradicting customs.
+    passages: *passages
+    report:
+      key_judgments: *judgments
+      scope_note: Covers timber traffic at the Vell crossing in June 2026.
+      source_summary:
+        strengths_and_weaknesses: This report uses three sources.
+        corroboration: The sources were all read.
+      sources: *sources
+      claims: *claims

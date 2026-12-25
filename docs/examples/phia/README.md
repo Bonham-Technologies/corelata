@@ -89,6 +89,10 @@ uv run corelata pack show phia-base --packs-dir ../docs/examples/phia/packs
 uv run corelata pack diff icd203-base ../docs/examples/phia/packs/phia-base
 ```
 
+Four rules (`phia.auditable`, `phia.relevant`, `phia.rigorous` and `phia.yardstick`) carry labelled
+examples. With an auditor model configured, `uv run corelata pack test
+../docs/examples/phia/packs/phia-base` shows whether it gives them the expected verdicts.
+
 `pack diff` exits 3 (the packs differ) and lists every ICD 203 rule removed, every PHIA rule
 added and each lexicon change, band by band. To run reports under the pack, copy
 `packs/phia-base` into your packs directory (`config/packs/` on a deployment) and set

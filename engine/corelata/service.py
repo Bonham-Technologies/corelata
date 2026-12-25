@@ -55,6 +55,7 @@ from corelata.schema import (
     SourceStatement,
     Usage,
 )
+from corelata.schema.context import PassageContext
 from corelata.schema.coverage import PassageView, SourcePassages
 from corelata.schema.progress import ModelWait
 from corelata.schema.ranking import ranked_refs, ranking_of
@@ -1401,6 +1402,22 @@ async def source_passages(
             if p.ref in units
         ],
     )
+
+
+async def passage_context(
+    db: Database, run_id: uuid.UUID, source_id: str, unit_id: str, *, before: int, after: int
+) -> PassageContext:
+    """The passages around one passage of a run's source (CRL-315), from the stored units alone:
+    a check run and a run from before CRL-315 have them too. NotFoundError for an unknown run,
+    source or passage."""
+    async with db.session() as s:
+        await runs.require_run(s, run_id)
+        found = await records.passage_context(
+            s, run_id, source_id, unit_id, before=before, after=after
+        )
+    if found is None:
+        raise runs.NotFoundError(f"run {run_id} has no passage {source_id}/{unit_id}")
+    return found
 
 
 async def get_claim_provenance(db: Database, run_id: uuid.UUID, claim_id: str) -> ClaimProvenance:

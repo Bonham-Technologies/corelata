@@ -168,6 +168,8 @@ async def test_a_report_session_names_who_did_what_and_never_the_text(make_api, 
         report = (await api.client.get(f"{base}/exports/report.json")).json()
         claim = report["claims"][0]["id"]
         assert (await api.client.get(f"{base}/claims/{claim}")).status_code == 200
+        ref = report["claims"][0]["evidence"][0].replace("/", "/passages/")
+        assert (await api.client.get(f"{base}/sources/{ref}/context")).status_code == 200
         marked = await api.client.put(
             f"{base}/marks/{claim}", json={"mark": "disputed", "comment": "Varna is wrong"}
         )
@@ -196,6 +198,7 @@ async def test_a_report_session_names_who_did_what_and_never_the_text(make_api, 
         ("trace.view", None, "allowed"),
         ("export.download", "report.json", "allowed"),
         ("claim.view", None, "allowed"),
+        ("source.context", None, "allowed"),
         ("claim.mark", None, "allowed"),
         ("run.review", None, "allowed"),
         ("run.cancel", None, "allowed"),

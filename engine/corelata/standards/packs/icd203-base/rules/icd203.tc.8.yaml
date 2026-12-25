@@ -12,3 +12,59 @@ evidence_required: >
   Every claim cites at least one source unit whose text actually supports it; no judgment
   claims more than its cited units allow. Cite the claim ids and unit refs you checked.
 route_to: writer
+examples:
+  - expect: pass
+    note: The cited passages say what the claims say, and the judgment goes no further.
+    passages: &passages
+      - ref: src1/u1
+        text: Inspectors found cracks in 6 of the 40 rail joints they tested on the Tarn line.
+      - ref: src1/u2
+        text: The railway says it will replace the cracked joints by 15 November 2026.
+    report:
+      key_judgments:
+        - text: The cracked joints found on the Tarn line are likely to be replaced by mid-November.
+          confidence: moderate
+          claim_ids: [c2]
+      claims:
+        - id: c1
+          text: Inspectors found cracks in 6 of the 40 rail joints they tested on the Tarn line.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: The cracked joints found on the Tarn line are likely to be replaced by mid-November.
+          kind: judgment
+          likelihood_term: likely
+          evidence: [src1/u2]
+  - expect: fail
+    note: >
+      The passage reports cracks in 6 of 40 joints; the claims turn that into most of the network
+      and a near-certain derailment.
+    passages: *passages
+    report:
+      key_judgments:
+        - text: A derailment on the national network is almost certain this winter.
+          confidence: high
+          claim_ids: [c2]
+      claims:
+        - id: c1
+          text: Most rail joints across the national network are cracked.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: A derailment on the national network is almost certain this winter.
+          kind: judgment
+          likelihood_term: almost certain
+          evidence: [src1/u1]
+  - expect: fail
+    note: The second claim cites no source at all.
+    passages: *passages
+    report:
+      claims:
+        - id: c1
+          text: Inspectors found cracks in 6 of the 40 rail joints they tested on the Tarn line.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: The railway has cut its inspection budget by a third.
+          kind: fact
+          evidence: []
