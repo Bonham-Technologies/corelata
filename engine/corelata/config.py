@@ -280,9 +280,16 @@ class RolesConfig(_Strict):
 
 
 class RetryConfig(_Strict):
+    """How a model call is retried when its server is down or busy: a refused or dropped
+    connection, a timeout, HTTP 429 or 5xx. With `outage_wait_s` unset a call is given up after
+    `max_attempts` attempts, about 14 seconds of waiting by default. Set, it goes on until that
+    many seconds have passed since the server's first failure, so a run waits out a restart
+    (CRL-314)."""
+
     max_attempts: int = Field(4, ge=1)
     base_delay_s: float = Field(2.0, ge=0)
     max_delay_s: float = Field(60.0, ge=0)
+    outage_wait_s: float | None = Field(None, gt=0)
 
 
 class StandardsConfig(_Strict):
@@ -877,12 +884,13 @@ _OPERATIONAL_SECTIONS = {
 }
 # What is kept of a model's reasoning is no output setting either (CRL-140), nor is whether a
 # reply arrives streamed (CRL-148), nor which CA or client certificate a backend's TLS uses
-# (CRL-276).
+# (CRL-276), nor how long a run waits for a server that is down (CRL-314).
 _HASH_EXCLUDE: dict[str, Any] = {section: True for section in _OPERATIONAL_SECTIONS} | {
     # the access audit's settings (CRL-216); `store_llm_io` stays, as before
     "audit": {"events", "sink", "path"},
     "models": {"__all__": {"store_reasoning", "reasoning_max_chars"}},
     "backends": {"__all__": {"stream", "total_timeout_s", "ca_file", "client_cert", "client_key"}},
+    "retry": {"outage_wait_s"},
 }
 
 

@@ -171,6 +171,8 @@ class Run(Base):
     prior_reports: Mapped[JsonList | None]
     report: Mapped[Json | None]  # Report, delivered runs only
     token_usage: Mapped[Json | None]  # Usage, updated after every stage
+    # ModelWait (CRL-314, migration 0015): the model server a live run waits for; NULL otherwise
+    model_wait: Mapped[Json | None]
     cancel_requested: Mapped[bool] = mapped_column(default=False)
     attempts: Mapped[int] = mapped_column(default=0)  # executions the worker started
     error: Mapped[str | None]

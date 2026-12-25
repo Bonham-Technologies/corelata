@@ -57,6 +57,7 @@ from corelata.schema import (
 )
 from corelata.schema.context import PassageContext
 from corelata.schema.coverage import PassageView, SourcePassages
+from corelata.schema.progress import ModelWait
 from corelata.schema.ranking import ranked_refs, ranking_of
 from corelata.schema.review import accept_blockers, disputed_findings, marks_view
 from corelata.stages.marking import missing_marking_errors
@@ -1201,6 +1202,11 @@ def _progress(
         usage=Usage.model_validate(run.token_usage) if run.token_usage else None,
         cancel_requested=run.cancel_requested,
         worker_gone=worker_gone,
+        waiting=(
+            ModelWait.model_validate(run.model_wait)
+            if run.model_wait and not worker_gone and RunState(run.state) not in TERMINAL_STATES
+            else None
+        ),
         attempts=run.attempts,
         error=run.error,
         export_error=run.export_error,

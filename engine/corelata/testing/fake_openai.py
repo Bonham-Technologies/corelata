@@ -43,6 +43,13 @@ class _Server(ThreadingHTTPServer):
     cap_prompt_tokens: int | None
     fail_status: int | None
     fail_after: int
+    outage_s: float
+    outage_after: int
+    outage_status: int | None
+    outage_retry_after: str | None
+    outage_from: float | None
+    posts: int
+    refused: int
     chats: int
     requests: list[dict[str, Any]]
     keep_requests: bool
@@ -79,6 +86,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": {"message": f"no route {self.path}"}})
             return
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))))
+        if self._down():
+            self._refuse()
+            return
         if not path.endswith("/chat/completions"):
             with self.server.lock:
                 if self.server.keep_requests:
@@ -97,6 +107,32 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             with self.server.lock:
                 self.server.in_flight -= 1
+
+    def _down(self) -> bool:
+        """CRL-314: whether the rehearsed outage is on. It starts with the first request after
+        `outage_after` answered ones and is over `outage_s` seconds later, for good."""
+        with self.server.lock:
+            self.server.posts += 1
+            if not self.server.outage_s or self.server.posts <= self.server.outage_after:
+                return False
+            now = time.monotonic()
+            if self.server.outage_from is None:
+                self.server.outage_from = now
+            down = now < self.server.outage_from + self.server.outage_s
+            self.server.refused += down
+            return down
+
+    def _refuse(self) -> None:
+        """The outage's answer: `outage_status` with its `Retry-After`, or no answer at all, the
+        connection closed as by a server that is being restarted."""
+        if self.server.outage_status is None:
+            self.close_connection = True
+            return
+        headers = {}
+        if self.server.outage_retry_after is not None:
+            headers["Retry-After"] = self.server.outage_retry_after
+        message = "fake: the model is loading"
+        self._send(self.server.outage_status, {"error": {"message": message}}, headers)
 
     def _reply(self, body: dict[str, Any]) -> None:
         with self.server.lock:
@@ -212,9 +248,13 @@ class _Handler(BaseHTTPRequestHandler):
         reply["usage"] = {"prompt_tokens": 10, "total_tokens": 10}
         self._send(200, reply)
 
-    def _send(self, status: int, obj: dict[str, Any]) -> None:
+    def _send(
+        self, status: int, obj: dict[str, Any], headers: dict[str, str] | None = None
+    ) -> None:
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -239,6 +279,10 @@ class FakeOpenAIServer:
         cap_prompt_tokens: int | None = None,
         fail_status: int | None = None,
         fail_after: int = 0,
+        outage_s: float = 0.0,
+        outage_after: int = 0,
+        outage_status: int | None = None,
+        outage_retry_after: str | None = None,
     ) -> None:
         self._server = _Server((host, port), _Handler)
         self._server.models = list(models)
@@ -254,6 +298,16 @@ class FakeOpenAIServer:
         # (401 a refused key, 402 a spent credit), as a capped bake-off key does
         self._server.fail_status = fail_status
         self._server.fail_after = fail_after
+        # CRL-314: be down for `outage_s` seconds from the first request after `outage_after`
+        # answered ones: drop the connection, or answer `outage_status` (429, 503) with
+        # `outage_retry_after` as its `Retry-After`; then answer again
+        self._server.outage_s = outage_s
+        self._server.outage_after = outage_after
+        self._server.outage_status = outage_status
+        self._server.outage_retry_after = outage_retry_after
+        self._server.outage_from = None
+        self._server.posts = 0
+        self._server.refused = 0
         self._server.chats = 0
         self._server.requests = []
         self._server.keep_requests = keep_requests
@@ -276,6 +330,11 @@ class FakeOpenAIServer:
     @property
     def requests(self) -> list[dict[str, Any]]:
         return self._server.requests
+
+    @property
+    def refused(self) -> int:
+        """How many requests the rehearsed outage turned away (CRL-314)."""
+        return self._server.refused
 
     @property
     def cap_prompt_tokens(self) -> int | None:

@@ -344,6 +344,25 @@ it("leads back to the project, says it can be left, keeps the detail folded, and
   expectNoEngineWords(main);
 });
 
+it("says which model server a report waits for, and since when", async () => {
+  // CRL-314: retry.outage_wait_s is set and the server is down
+  const since = "2026-12-25T11:00:00Z";
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}`, () =>
+      HttpResponse.json(runProgress({ state: "drafting", waiting: { server: "local", since } })),
+    ),
+  );
+  renderApp(`/runs/${RUN_ID}`);
+  const said = await screen.findByText(/^Waiting for the model server/);
+  expect(said).toHaveTextContent(
+    `Waiting for the model server local, which has been down or busy since ` +
+      `${new Date(since).toLocaleString()}. The report goes on by itself when it answers again.`,
+  );
+  expect(said).toHaveAttribute("role", "status");
+  expect(screen.queryByText(/This usually takes a few minutes/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Stop writing…" })).toBeInTheDocument();
+});
+
 it("asks before it stops a report, in the reader's words", async () => {
   server.use(
     http.get(`*/api/runs/${RUN_ID}`, () => HttpResponse.json(runProgress({ state: "drafting" }))),

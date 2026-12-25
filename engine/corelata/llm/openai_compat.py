@@ -4,6 +4,8 @@ import asyncio
 import json
 import ssl
 import time
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -21,6 +23,7 @@ from corelata.llm.types import (
 )
 from corelata.tls import client_cert_refused, trust_failure, trust_hint
 
+_RETRY_AFTER_DIGITS = 9  # about 30 years; a longer number is no wait anyone meant
 _OVERFLOW_MARKERS = (
     "context length",
     "context_length",
@@ -124,7 +127,8 @@ class OpenAICompatBackend:
         except httpx.TimeoutException as e:
             raise TransientBackendError(
                 f"{self.name}: no data for {self.timeout_s:g} s while streaming {path} "
-                "(timeout_s is the longest wait between chunks)"
+                "(timeout_s is the longest wait between chunks)",
+                outage=True,
             ) from e
         except (httpx.TransportError, ssl.SSLError) as e:
             # an alert at the first read reaches us as ssl.SSLError, which httpx does not wrap
@@ -207,15 +211,16 @@ class OpenAICompatBackend:
             )
         if isinstance(e, httpx.ConnectError):
             return TransientBackendError(
-                f"{self.name}: model server unreachable ({url}): {type(e).__name__}: {e}"
+                f"{self.name}: model server unreachable ({url}): {type(e).__name__}: {e}",
+                outage=True,
             )
-        return TransientBackendError(f"{self.name}: {type(e).__name__}: {e}")
+        return TransientBackendError(f"{self.name}: {type(e).__name__}: {e}", outage=True)
 
     async def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
             resp = await self._client.request(method, path, **kwargs)
         except httpx.TimeoutException as e:
-            raise TransientBackendError(f"{self.name}: timeout calling {path}") from e
+            raise TransientBackendError(f"{self.name}: timeout calling {path}", outage=True) from e
         except (httpx.TransportError, ssl.SSLError) as e:
             # an alert at the first read reaches us as ssl.SSLError, which httpx does not wrap
             raise self._transport_error(e) from e
@@ -271,13 +276,29 @@ def _payload(request: ChatRequest, *, stream: bool = False) -> dict[str, Any]:
     return payload
 
 
+def retry_after(value: str | None, now: datetime | None = None) -> float | None:
+    """The seconds a `Retry-After` header asks for (CRL-314): a whole number of seconds or an
+    HTTP date, a past one meaning now. None for no header and for one that is neither."""
+    text = (value or "").strip()
+    if text.isascii() and text.isdigit():
+        return float(text) if len(text) <= _RETRY_AFTER_DIGITS else None
+    try:
+        at = parsedate_to_datetime(text)
+    except ValueError:
+        return None
+    if at.tzinfo is None:  # an HTTP date is always GMT; `-0000` parses as naive
+        at = at.replace(tzinfo=UTC)
+    return max(0.0, (at - (now or datetime.now(UTC))).total_seconds())
+
+
 def _raise_for_status(name: str, resp: httpx.Response) -> None:
     if resp.status_code < 400:
         return
     body = resp.text[:500]
     message = f"{name}: HTTP {resp.status_code}: {body}"
     if resp.status_code == 429 or resp.status_code >= 500:
-        raise TransientBackendError(message)
+        asked = resp.headers.get("retry-after") if resp.status_code in (429, 503) else None
+        raise TransientBackendError(message, outage=True, retry_after_s=retry_after(asked))
     if any(marker in body.lower() for marker in _OVERFLOW_MARKERS):
         raise ContextOverflowError(message)
     raise PermanentBackendError(message)

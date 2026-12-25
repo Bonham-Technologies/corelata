@@ -37,6 +37,13 @@ class ReviewState(BaseModel):
     note: str | None = None  # a return's note for the writer, so it can be offered again
 
 
+class ModelWait(BaseModel):
+    """A model server a run waits for (`retry.outage_wait_s`, CRL-314)."""
+
+    server: str = Field(description="The server's name under `backends` in the configuration.")
+    since: datetime = Field(description="When it first failed to answer.")
+
+
 class RunProgress(BaseModel):
     run_id: str
     project_id: str
@@ -89,6 +96,14 @@ class RunProgress(BaseModel):
             "or its worker row was deleted, so the run is not moving. It starts over when a "
             "running worker re-queues its job; a cancel ends it at once (CRL-49, CRL-69). False "
             "for a run that ended, and for one no worker has taken yet."
+        ),
+    )
+    waiting: ModelWait | None = Field(
+        None,
+        description=(
+            "The model server the run is waiting for, since it is down or busy, and since when "
+            "(CRL-314); null while none is, for a run that ended or whose worker is gone, and "
+            "always with `retry.outage_wait_s` unset."
         ),
     )
     attempts: int = 0  # executions the worker started (2 after a crash and a requeue)
