@@ -18,12 +18,15 @@ class ContextPassage(BaseModel):
     """A passage as it stands in its source."""
 
     ref: str = Field(description="The passage, `<source_id>/<unit_id>`")
-    locator: str = Field(description="Where it is in its source; a transcript cue's is its time")
+    locator: str = Field(
+        description="Where it is in its source; a transcript cue's is its time. Empty for a hidden "
+        "passage, whose locator can name a hidden worksheet"
+    )
     kind: BlockKind
     text: str = Field(description="Its text, as ingested; empty for a hidden passage")
     hidden: bool = Field(
         description="The document hides this passage from its reader (CRL-137): it keeps its "
-        "place, and its text is not sent"
+        "place, and neither its text nor its locator is sent"
     )
     suspect: bool = Field(description="It reads as an instruction to an AI system (CRL-137)")
     ocr: bool = Field(description="OCR read it from an image or a scanned page (CRL-95)")

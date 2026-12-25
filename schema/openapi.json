@@ -446,7 +446,7 @@
             "type": "array"
           },
           "hidden": {
-            "description": "The document hides this passage from its reader (CRL-137): it keeps its place, and its text is not sent",
+            "description": "The document hides this passage from its reader (CRL-137): it keeps its place, and neither its text nor its locator is sent",
             "title": "Hidden",
             "type": "boolean"
           },
@@ -454,7 +454,7 @@
             "$ref": "#/components/schemas/BlockKind"
           },
           "locator": {
-            "description": "Where it is in its source; a transcript cue's is its time",
+            "description": "Where it is in its source; a transcript cue's is its time. Empty for a hidden passage, whose locator can name a hidden worksheet",
             "title": "Locator",
             "type": "string"
           },
@@ -6599,7 +6599,7 @@
     },
     "/api/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context": {
       "get": {
-        "description": "The passages before and after one passage of a run's source, in document order (spec §10.3\nProvenance tab, CRL-315). The passage itself comes with them, and is left out when only one\nof `before` and `after` is above 0: the next page of a list that already has it. A hidden\npassage keeps its place without its text. 404 for an unknown run, source or passage.",
+        "description": "The passages before and after one passage of a run's source, in document order (spec §10.3\nProvenance tab, CRL-315). The passage itself comes with them, and is left out when only one\nof `before` and `after` is above 0: the next page of a list that already has it. A hidden\npassage keeps its place without its text or locator. 404 for an unknown run, source or\npassage.",
         "operationId": "get_passage_context_api_runs__run_id__sources__source_id__passages__unit_id__context_get",
         "parameters": [
           {

@@ -492,7 +492,8 @@ export interface paths {
          * @description The passages before and after one passage of a run's source, in document order (spec §10.3
          *     Provenance tab, CRL-315). The passage itself comes with them, and is left out when only one
          *     of `before` and `after` is above 0: the next page of a list that already has it. A hidden
-         *     passage keeps its place without its text. 404 for an unknown run, source or passage.
+         *     passage keeps its place without its text or locator. 404 for an unknown run, source or
+         *     passage.
          */
         get: operations["get_passage_context_api_runs__run_id__sources__source_id__passages__unit_id__context_get"];
         put?: never;
@@ -754,13 +755,13 @@ export interface components {
             headers: components["schemas"]["PassageHeader"][];
             /**
              * Hidden
-             * @description The document hides this passage from its reader (CRL-137): it keeps its place, and its text is not sent
+             * @description The document hides this passage from its reader (CRL-137): it keeps its place, and neither its text nor its locator is sent
              */
             hidden: boolean;
             kind: components["schemas"]["BlockKind"];
             /**
              * Locator
-             * @description Where it is in its source; a transcript cue's is its time
+             * @description Where it is in its source; a transcript cue's is its time. Empty for a hidden passage, whose locator can name a hidden worksheet
              */
             locator: string;
             /**

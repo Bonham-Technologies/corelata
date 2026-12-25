@@ -256,7 +256,8 @@ async def passage_context(
         items=[
             ContextPassage(
                 ref=f"{source_id}/{r.unit_id}",
-                locator=r.locator,
+                # a hidden worksheet's name is in its rows' locators, so a hidden unit has neither
+                locator="" if r.meta.get("hidden") else r.locator,
                 kind=BlockKind(r.kind),
                 text="" if r.meta.get("hidden") else r.text,
                 hidden=bool(r.meta.get("hidden")),

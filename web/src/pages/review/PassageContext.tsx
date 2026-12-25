@@ -16,15 +16,17 @@ export function quotesFrom(claim: Claim, ref: string): string[] {
 
 /** One passage where it stands in its source: whether this claim cites it, what it is flagged
  * for, and a Word table cell's column heading. A hidden passage keeps its place and says so; the
- * server never sends its text. */
+ * server never sends its text or its locator. */
 function Neighbour({ passage, claim }: { passage: ContextPassage; claim: Claim }) {
   const cited = (claim.evidence ?? []).includes(passage.ref);
   return (
     <li className={cited ? "context-cited" : undefined}>
-      <p className="muted">
-        {passage.locator}
-        {passage.ocr ? " · read by OCR" : ""}
-      </p>
+      {passage.hidden ? null : (
+        <p className="muted">
+          {passage.locator}
+          {passage.ocr ? " · read by OCR" : ""}
+        </p>
+      )}
       {cited || passage.suspect ? (
         <p className="row">
           {cited ? <span className="badge">Cited by claim {claim.id}</span> : null}
@@ -70,6 +72,8 @@ function Neighbours({
     return <ErrorMessage error={pages.error} />;
   }
   const shown = pages.data.pages;
+  const earlier = pages.hasPreviousPage ? "Earlier" : "Start of the source";
+  const later = pages.hasNextPage ? "Later" : "End of the source";
   // The buttons stay where they are, `aria-disabled` while loading and at either end, so the
   // keyboard keeps its place; the status line says what a press added.
   async function more(side: "earlier" | "later") {
@@ -85,10 +89,11 @@ function Neighbours({
     <>
       <button
         type="button"
+        aria-label={`${earlier}: ${reference}`} // a claim can have several contexts open
         aria-disabled={!pages.hasPreviousPage || pages.isFetching}
         onClick={() => void more("earlier")}
       >
-        {pages.hasPreviousPage ? "Earlier" : "Start of the source"}
+        {earlier}
       </button>
       <ol className="context-list" aria-label={`Passages around ${reference}`}>
         {shown
@@ -99,10 +104,11 @@ function Neighbours({
       </ol>
       <button
         type="button"
+        aria-label={`${later}: ${reference}`}
         aria-disabled={!pages.hasNextPage || pages.isFetching}
         onClick={() => void more("later")}
       >
-        {pages.hasNextPage ? "Later" : "End of the source"}
+        {later}
       </button>
       <p role="status" className="visually-hidden">
         {added}

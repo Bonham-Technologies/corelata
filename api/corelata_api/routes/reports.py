@@ -258,7 +258,8 @@ async def get_passage_context(
     """The passages before and after one passage of a run's source, in document order (spec §10.3
     Provenance tab, CRL-315). The passage itself comes with them, and is left out when only one
     of `before` and `after` is above 0: the next page of a list that already has it. A hidden
-    passage keeps its place without its text. 404 for an unknown run, source or passage."""
+    passage keeps its place without its text or locator. 404 for an unknown run, source or
+    passage."""
     return await service.passage_context(
         ctx.db, run_id, source_id, unit_id, before=before, after=after
     )

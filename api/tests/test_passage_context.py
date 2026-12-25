@@ -5,6 +5,7 @@ import re
 import uuid
 
 import docx
+import openpyxl
 import pytest
 
 from tests.conftest import STATEMENT, complete_queued
@@ -27,6 +28,7 @@ CUES = (
     "00:01:16.000 --> 00:01:20.000\nShips wait outside.\n"
 )
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def _word() -> bytes:
@@ -120,6 +122,25 @@ async def test_a_hidden_passage_keeps_its_place_without_its_text(api):
         ("Shippers moved to Burgas.", False, False),
     ]
     assert all(i["headers"] == [] and i["ocr"] is False for i in items)
+
+
+async def test_a_hidden_worksheet_is_not_named(api):
+    wb = openpyxl.Workbook()
+    wb.active.title = "Ports"
+    concealed = wb.create_sheet("Withheld informants")
+    concealed.sheet_state = "hidden"
+    for sheet, value in ((wb.active, "Varna"), (concealed, "Burgas")):
+        sheet.append(["Port"])
+        sheet.append([value])
+    out = io.BytesIO()
+    wb.save(out)
+    run_id = await _queued(api, ("ports.xlsx", out.getvalue(), XLSX))
+    response = await api.client.get(_url(run_id, "src1/u1"))
+    assert [(i["locator"], i["text"], i["hidden"]) for i in response.json()["items"]] == [
+        ("sheet:Ports/row:2", "Port: Varna", False),
+        ("", "", True),
+    ]
+    assert "informants" not in response.text
 
 
 async def test_a_word_table_cell_shows_its_column_heading(api):
