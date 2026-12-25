@@ -11,3 +11,48 @@ evidence_required: >
   Every provided source is either cited by at least one claim or explicitly set aside in the
   scope note with a reason, and the gaps section names the information that is missing.
 route_to: writer
+examples:
+  - expect: pass
+    note: One source is cited, the other is set aside with a reason, and the gap is named.
+    passages: &passages
+      - ref: src1/u1
+        text: The harbor master's log shows 14 container calls in May 2026, down from 31 in April.
+    report:
+      key_judgments:
+        - text: Traffic at the port of Kelmar is likely to stay below its April level in June.
+          confidence: moderate
+          claim_ids: [c2]
+      scope_note: >
+        Covers container traffic at Kelmar, May to June 2026. The 2019 traffic survey (src2) is
+        set aside because it predates the new terminal.
+      sources: &sources
+        - source_id: src1
+          descriptor: official government publication
+          reliability_note: The port's own log, complete for May 2026.
+        - source_id: src2
+          descriptor: open-source report
+          reliability_note: A 2019 survey, out of date since the new terminal opened.
+      gaps_and_indicators:
+        - No reporting says why three carriers left, so it is not known whether they will return.
+      claims: &claims
+        - id: c1
+          text: Container calls at Kelmar fell from 31 in April 2026 to 14 in May.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: Traffic is likely to stay below its April level in June.
+          kind: judgment
+          likelihood_term: likely
+          evidence: [src1/u1]
+  - expect: fail
+    note: The second source is neither cited nor set aside, and no missing information is named.
+    passages: *passages
+    report:
+      key_judgments:
+        - text: Traffic at the port of Kelmar is likely to stay below its April level in June.
+          confidence: moderate
+          claim_ids: [c2]
+      scope_note: Covers container traffic at Kelmar, May to June 2026.
+      sources: *sources
+      gaps_and_indicators: []
+      claims: *claims

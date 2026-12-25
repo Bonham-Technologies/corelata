@@ -10,3 +10,44 @@ applies_to: [writer, auditor]
 evidence_required: >
   Every key judgment lists claim ids, and every one of those claims cites source units.
 route_to: writer
+examples:
+  - expect: pass
+    note: Each key judgment lists its claims, and each of those claims cites a passage.
+    passages: &passages
+      - ref: src1/u1
+        text: The council approved the tram extension on 9 April 2026 with full funding.
+      - ref: src1/u2
+        text: The contractor plans to finish the extension in the autumn of 2027.
+    report:
+      key_judgments:
+        - text: The tram extension is likely to open before the end of 2027.
+          confidence: moderate
+          claim_ids: [c1, c2]
+      claims:
+        - id: c1
+          text: The council approved the tram extension with full funding on 9 April 2026.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: The extension is likely to open before the end of 2027.
+          kind: judgment
+          likelihood_term: likely
+          evidence: [src1/u2]
+  - expect: fail
+    note: The key judgment rests on a claim that cites no passage.
+    passages: *passages
+    report:
+      key_judgments:
+        - text: The tram extension is likely to open before the end of 2027.
+          confidence: moderate
+          claim_ids: [c2]
+      claims:
+        - id: c1
+          text: The council approved the tram extension with full funding on 9 April 2026.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: The extension is likely to open before the end of 2027.
+          kind: judgment
+          likelihood_term: likely
+          evidence: []

@@ -469,7 +469,8 @@ def test_a_snapshot_with_an_unsafe_pattern_does_not_rebuild(snapshot_check):
             rule["engine_check"] = snapshot_check
     with pytest.raises(ValueError, match="repeats without a bound"):
         ResolvedPack.model_validate(dumped)
-    assert ResolvedPack.model_validate(_pack(FORBID).model_dump(mode="json")) == _pack(FORBID)
+    dumped = _pack(FORBID).model_dump(mode="json")  # without the rules' examples (CRL-316)
+    assert ResolvedPack.model_validate(dumped).model_dump(mode="json") == dumped
 
 
 def test_a_problem_found_twice_is_named_once():

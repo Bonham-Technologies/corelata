@@ -443,22 +443,22 @@ def cited_unit_payload(ctx: StageContext, draft: ReportBody) -> list[dict[str, A
     return units
 
 
-async def run_auditor(
+async def ask_auditor(
     ctx: StageContext,
-    *,
-    iteration: int,
     draft: ReportBody,
+    *,
     suspect_claims: list[str] | None = None,
     edited_report: bool = False,
-) -> AuditOutcome:
-    """`suspect_claims` marks a check run (CRL-94, R-CRL94-10): the ids of the claims whose
+) -> AuditOutput:
+    """The auditor's own answer on `draft`, before the engine adds its checks. `run_auditor` and
+    `corelata pack test` (CRL-316) both ask it here, so they send the same request.
+
+    `suspect_claims` marks a check run (CRL-94, R-CRL94-10): the ids of the claims whose
     sentences come from a passage of the checked report that reads as an instruction. Given, the
     prompt says the draft is untrusted text from the party being judged and the payload lists
     them; None (a report run) leaves the request exactly as before. `edited_report` (CRL-168):
     the draft holds only the sentences an analyst edited or added after delivery, and the prompt
-    says so; its key judgments keep only those sentences' claims, so the source overlap check
-    (CRL-277) is not made on it but on the whole edited report, after the merge
-    (`pipeline._execute_edited`)."""
+    says so."""
     check = {} if suspect_claims is None else {"checked_report": True}
     if edited_report:
         check["edited_report"] = True
@@ -489,7 +489,22 @@ async def run_auditor(
         validate=lambda o: backstop(to_audit_output(o, ctx.pack)),
     )
     ctx.read_refs.update(cited)  # CRL-213: only once the auditor answered
-    out = to_audit_output(parsed, ctx.pack)
+    return to_audit_output(parsed, ctx.pack)
+
+
+async def run_auditor(
+    ctx: StageContext,
+    *,
+    iteration: int,
+    draft: ReportBody,
+    suspect_claims: list[str] | None = None,
+    edited_report: bool = False,
+) -> AuditOutcome:
+    """One audit pass: `ask_auditor`'s findings with the engine's checks applied. The key
+    judgments of an `edited_report` keep only the edited sentences' claims, so the source overlap
+    check (CRL-277) is not made on it but on the whole edited report, after the merge
+    (`pipeline._execute_edited`)."""
+    out = await ask_auditor(ctx, draft, suspect_claims=suspect_claims, edited_report=edited_report)
     by_id = {f.rule_id: f for f in out.findings}
     findings = [
         Finding(

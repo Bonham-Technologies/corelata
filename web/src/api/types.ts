@@ -198,3 +198,6 @@ export type ClaimVerification = {
 export type CoverageCounts = S["CoverageCounts"];
 export type SourcePassages = S["SourcePassages"];
 export type PassageView = S["PassageView"];
+/** CRL-315: the passages around a cited one. */
+export type PassageContext = S["PassageContext"];
+export type ContextPassage = S["ContextPassage"];

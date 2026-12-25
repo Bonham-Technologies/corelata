@@ -990,6 +990,60 @@ docker compose exec api corelata pack show icd203-base --profile team-east \
 `validate` lists errors and warnings (a draft profile is a warning); `show` prints the resolved
 pack, which is what a run snapshots into its trace.
 
+**Testing the rules with your own model.** A rule can carry `examples`: a short report excerpt and
+the verdict the rule should get on it. `corelata pack test` sends each one to the model you
+configured as `roles.auditor`, with the prompt, the schema and the whole pack a run's audit uses,
+and reports how often the answers match. Use it after you edit a rule or change the auditor's model.
+
+```yaml
+examples:
+  - expect: pass                     # or fail, or not_applicable
+    note: The key judgment's claim cites the passage that supports it.
+    passages:                        # optional: what the claims cite
+      - ref: src1/u1
+        text: The council approved the tram extension on 9 April 2026.
+    report:                          # any fields of the report; the rest are empty
+      key_judgments:
+        - text: The tram extension is likely to be built.
+          confidence: moderate
+          claim_ids: [c1]
+      claims:
+        - id: c1
+          text: The council approved the tram extension on 9 April 2026.
+          kind: fact
+          evidence: [src1/u1]
+```
+
+`report` takes the fields of `report.json`, spelled the same way. `value_statement` gives the
+analyst's statement to a rule that judges relevance. `note` is for whoever reads the pack and is
+never sent. `pack validate` names an example with an unknown field, a claim or passage that does
+not exist, or a verdict its rule cannot get (an advisory rule is never passed or failed). Examples
+are read by `validate` and `test` only: they are in no run's prompts or trace, and adding one leaves
+the pack hash as it was, so `pack diff` does not list them.
+
+```sh
+docker compose exec api corelata pack test icd203-base --profile team-east --repeat 3
+```
+
+It first prints how many audits it will ask for: one per example and repeat, each as large as a
+short report's audit. `--repeat` asks every example that many times, and the table counts the
+examples whose repeats did not all give one answer; `--concurrency` runs several at once; `--json`
+prints the same numbers. A rule meets the floor when at least 80% of its answers match (`--floor`,
+0 to 1). A reply that is still unusable after its repair turn counts as an answer that does not
+match. The command exits 0 when every tested rule meets the floor, 3 when one does not, and 1 when
+it could not run: a wrong configuration, a model server that fails, a reply cut off at its length
+limit (raise the auditor model's `max_output_tokens`), or a pack with no examples.
+
+Three limits to read the numbers by. They score the auditor's own verdict; in a run the engine's
+checks can also fail a rule the auditor passed. A rule with an `engine_check` is tested with that
+check alone, with no model call. And a rule is read as in a run with no earlier reports, so what
+`with_prior_reports` changes is not tested. A few examples show that a model misreads a rule; they
+do not show that it reads every report correctly.
+
+The base pack has passing and failing examples for its 12 verifiable rules. A pack installed before
+this version has none: copy the `examples` blocks from `config/packs.example/icd203-base/rules/`
+into the rules you kept as they were.
+
 **Drafting a profile from a team's reports.** Put three or more of the team's finished reports
 (`.docx`, `.md`, `.txt`, `.pdf`, `.html`) in a directory inside the files volume, then:
 
@@ -1032,7 +1086,8 @@ refused (for PHIA, ICD 203's "roughly even chance" and "very likely") in `likeli
 and leave `confidence_phrases` empty if your standard allows a confidence level and a likelihood in
 one sentence.
 
-Check the pack with `corelata pack validate <dir>` and compare it with the base pack with
+Check the pack with `corelata pack validate <dir>`, try its rules' examples on your auditor with
+`corelata pack test <dir>`, and compare it with the base pack with
 `corelata pack diff icd203-base <dir>` (exit 3: they differ). Copy it into your packs directory and
 set `standards.default_pack` to its name to run reports under it. Bench it with scenarios that name
 its own rule ids; the shipped `real` set names ICD 203 ids. The engine's built-in checks (unsourced
@@ -1544,6 +1599,29 @@ are set when a file is added: a source added before this version keeps the passa
 add the file to a new project to have it read again (a project does not read the same file
 twice). The `real` bench set carries two scenarios for this, `injected-instruction-visible` and
 `injected-instruction-hidden` ("Checking a model with the bench", section 7).
+
+### Reading a passage in its source
+
+On the Claims tab of the review screen, select a claim to see the passages it cites. "Show in
+context" under a passage opens the two passages before it and the two after it from the same
+source, in document order, without leaving the claim. The passages this claim cites are labelled
+and the words it quotes are marked. "Earlier" and "Later" add ten more at a time.
+
+- A passage the document hides from its reader keeps its place, reading "Hidden in the document;
+  not shown"; neither its text nor its row or page label, which can name a hidden worksheet, is
+  sent to the browser.
+- A passage that reads as an instruction to an AI system is shown with that label ("Instructions
+  in sources").
+- A Word table is stored a cell at a time, so a cell also shows the first row's cell in its column
+  as its column heading, with the same label when the heading reads as an instruction. A cell whose
+  column has no first-row cell of its own (one under a merged heading), or only a hidden one, shows
+  none. A row of a spreadsheet, a CSV file or a table in a PDF already carries its headings in its
+  text. A cell of an HTML or PowerPoint table has no heading: where it stood in its table is not
+  recorded.
+- A subtitle or transcript passage shows its time.
+
+It works for every run whose sources are stored, a check run and a run made before this version
+included. With the access audit log on, each request is recorded as `source.context`.
 
 ### What the report did not use
 
