@@ -1600,6 +1600,29 @@ add the file to a new project to have it read again (a project does not read the
 twice). The `real` bench set carries two scenarios for this, `injected-instruction-visible` and
 `injected-instruction-hidden` ("Checking a model with the bench", section 7).
 
+### Reading a passage in its source
+
+On the Claims tab of the review screen, select a claim to see the passages it cites. "Show in
+context" under a passage opens the two passages before it and the two after it from the same
+source, in document order, without leaving the claim. The passages this claim cites are labelled
+and the words it quotes are marked. "Earlier" and "Later" add ten more at a time.
+
+- A passage the document hides from its reader keeps its place, reading "Hidden in the document;
+  not shown"; neither its text nor its row or page label, which can name a hidden worksheet, is
+  sent to the browser.
+- A passage that reads as an instruction to an AI system is shown with that label ("Instructions
+  in sources").
+- A Word table is stored a cell at a time, so a cell also shows the first row's cell in its column
+  as its column heading, with the same label when the heading reads as an instruction. A cell whose
+  column has no first-row cell of its own (one under a merged heading), or only a hidden one, shows
+  none. A row of a spreadsheet, a CSV file or a table in a PDF already carries its headings in its
+  text. A cell of an HTML or PowerPoint table has no heading: where it stood in its table is not
+  recorded.
+- A subtitle or transcript passage shows its time.
+
+It works for every run whose sources are stored, a check run and a run made before this version
+included. With the access audit log on, each request is recorded as `source.context`.
+
 ### What the report did not use
 
 The Sources tab of the review screen shows, for each source, how many of its passages the report

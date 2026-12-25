@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState } from "react";
 import { useClaim, useReportJson } from "../../api/reports";
 import { useMarkClaim, useReviewMarks } from "../../api/runs";
 import type { ClaimMark, ReviewMark, ReviewMarks } from "../../api/types";
@@ -6,7 +6,6 @@ import { CharCount, nearLimit } from "../../components/CharCount";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
 import { NOTE_MAX_LENGTH } from "../../lib/limits";
-import { quoteSpans } from "../../lib/quotes";
 import {
   CLAIM_KIND,
   CLAIM_MARK,
@@ -17,19 +16,8 @@ import {
 } from "../../lib/words";
 import { figureMeta, FigureNote, figuresByClaim } from "./ClaimFigures";
 import { doubtful, SupportFilter, SupportNote, verdictsByClaim } from "./ClaimSupport";
-
-/** A unit's text with the words the claim quotes from it marked (CRL-93). A quote the browser
- * cannot find marks nothing; with none found the whole unit reads as before quotes existed. */
-function Passage({ text, quotes }: { text: string; quotes: string[] }) {
-  const parts: ReactNode[] = [];
-  let at = 0;
-  for (const [start, end] of quoteSpans(text, quotes)) {
-    parts.push(text.slice(at, start), <mark key={start}>{text.slice(start, end)}</mark>);
-    at = end;
-  }
-  parts.push(text.slice(at));
-  return <blockquote dir="auto">{parts}</blockquote>;
-}
+import { Passage } from "./Passage";
+import { PassageContext, quotesFrom } from "./PassageContext";
 
 /** "Checked by ana", "Disputed": a mark as the claim's review shows it. */
 function markText(mark: ReviewMark): string {
@@ -182,18 +170,15 @@ export function ProvenanceTab({
           <h3 id={evidenceHeadingId}>Evidence for claim {selectedClaim}</h3>
           <SupportNote verification={verdicts.get(claim.data.claim.id)} />
           <FigureNote check={figures.get(claim.data.claim.id)} />
-          <ul aria-label="Passages">
+          {/* keyed on the claim, so another claim's passages start closed */}
+          <ul key={claim.data.claim.id} aria-label="Passages">
             {claim.data.evidence.map((u) => (
               <li key={u.ref}>
                 <p className="muted">
                   <span dir="auto">{u.source_name}</span> · {u.locator}
                 </p>
-                <Passage
-                  text={u.text}
-                  quotes={(claim.data.claim.quotes ?? [])
-                    .filter((q) => q.ref === u.ref)
-                    .map((q) => q.text)}
-                />
+                <Passage text={u.text} quotes={quotesFrom(claim.data.claim, u.ref)} />
+                <PassageContext runId={runId} reference={u.ref} claim={claim.data.claim} />
               </li>
             ))}
           </ul>
