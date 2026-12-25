@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from corelata import service
 from corelata.exports import DOCUMENT_FORMATS, export_failure, format_failure, render_report
 from corelata.schema import Finding, RunRecord, RunState
+from corelata.schema.context import PassageContext
 from corelata.schema.coverage import SourcePassages
 from corelata.service import InvalidRunStateError
 from corelata.standards.schema import ResolvedPack
@@ -239,4 +240,25 @@ async def get_source_passages(
     # that source's coverage entry and the page's units alone (CRL-124)
     return await service.source_passages(
         ctx.db, run_id, source_id, which, offset=offset, limit=limit
+    )
+
+
+CONTEXT_MAX = 20  # passages a side
+
+
+@router.get("/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context")
+async def get_passage_context(
+    run_id: ReadableRun,
+    source_id: Annotated[str, Path(pattern=r"^src[1-9][0-9]{0,5}$")],
+    unit_id: Annotated[str, Path(pattern=r"^u[1-9][0-9]{0,8}$")],
+    ctx: Ctx,
+    before: Annotated[int, Query(ge=0, le=CONTEXT_MAX)] = 2,
+    after: Annotated[int, Query(ge=0, le=CONTEXT_MAX)] = 2,
+) -> PassageContext:
+    """The passages before and after one passage of a run's source, in document order (spec §10.3
+    Provenance tab, CRL-315). The passage itself comes with them, and is left out when only one
+    of `before` and `after` is above 0: the next page of a list that already has it. A hidden
+    passage keeps its place without its text. 404 for an unknown run, source or passage."""
+    return await service.passage_context(
+        ctx.db, run_id, source_id, unit_id, before=before, after=after
     )

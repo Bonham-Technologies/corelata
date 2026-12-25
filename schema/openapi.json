@@ -1,6 +1,18 @@
 {
   "components": {
     "schemas": {
+      "BlockKind": {
+        "enum": [
+          "heading",
+          "paragraph",
+          "break",
+          "list_item",
+          "table_cell",
+          "footnote"
+        ],
+        "title": "BlockKind",
+        "type": "string"
+      },
       "Body_upload_source_api_projects__project_id__sources_post": {
         "properties": {
           "access": {
@@ -420,6 +432,64 @@
           "message"
         ],
         "title": "ConfigIssue",
+        "type": "object"
+      },
+      "ContextPassage": {
+        "description": "A passage as it stands in its source.",
+        "properties": {
+          "headers": {
+            "description": "A Word table cell's column heading: the first row's cell in its column. Empty for a cell in the first row, for one whose heading is missing or hidden, and for every other passage (a spreadsheet or PDF table row carries its headings in its text)",
+            "items": {
+              "$ref": "#/components/schemas/PassageHeader"
+            },
+            "title": "Headers",
+            "type": "array"
+          },
+          "hidden": {
+            "description": "The document hides this passage from its reader (CRL-137): it keeps its place, and its text is not sent",
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BlockKind"
+          },
+          "locator": {
+            "description": "Where it is in its source; a transcript cue's is its time",
+            "title": "Locator",
+            "type": "string"
+          },
+          "ocr": {
+            "description": "OCR read it from an image or a scanned page (CRL-95)",
+            "title": "Ocr",
+            "type": "boolean"
+          },
+          "ref": {
+            "description": "The passage, `<source_id>/<unit_id>`",
+            "title": "Ref",
+            "type": "string"
+          },
+          "suspect": {
+            "description": "It reads as an instruction to an AI system (CRL-137)",
+            "title": "Suspect",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "Its text, as ingested; empty for a hidden passage",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "locator",
+          "kind",
+          "text",
+          "hidden",
+          "suspect",
+          "ocr",
+          "headers"
+        ],
+        "title": "ContextPassage",
         "type": "object"
       },
       "CoverageCounts": {
@@ -1644,6 +1714,61 @@
           "issues"
         ],
         "title": "PackValidation",
+        "type": "object"
+      },
+      "PassageContext": {
+        "description": "`GET /api/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context`: passages around\none passage of a source, in document order. The passage itself is among them when both\n`before` and `after` were asked for, and left out when only one was.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContextPassage"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "more_after": {
+            "description": "The source has passages after these",
+            "title": "More After",
+            "type": "boolean"
+          },
+          "more_before": {
+            "description": "The source has passages before these",
+            "title": "More Before",
+            "type": "boolean"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "items",
+          "more_before",
+          "more_after"
+        ],
+        "title": "PassageContext",
+        "type": "object"
+      },
+      "PassageHeader": {
+        "description": "The first row's cell above a table cell.",
+        "properties": {
+          "suspect": {
+            "description": "It reads as an instruction to an AI system (CRL-137)",
+            "title": "Suspect",
+            "type": "boolean"
+          },
+          "text": {
+            "description": "The heading's text, as ingested",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "suspect"
+        ],
+        "title": "PassageHeader",
         "type": "object"
       },
       "PassageView": {
@@ -6467,6 +6592,137 @@
           }
         },
         "summary": "Get Source Passages",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context": {
+      "get": {
+        "description": "The passages before and after one passage of a run's source, in document order (spec §10.3\nProvenance tab, CRL-315). The passage itself comes with them, and is left out when only one\nof `before` and `after` is above 0: the next page of a list that already has it. A hidden\npassage keeps its place without its text. 404 for an unknown run, source or passage.",
+        "operationId": "get_passage_context_api_runs__run_id__sources__source_id__passages__unit_id__context_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "pattern": "^src[1-9][0-9]{0,5}$",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "unit_id",
+            "required": true,
+            "schema": {
+              "pattern": "^u[1-9][0-9]{0,8}$",
+              "title": "Unit Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 20,
+              "minimum": 0,
+              "title": "Before",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 2,
+              "maximum": 20,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassageContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "missing trusted header"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "conflicts with the current data"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "upload too large"
+          },
+          "422": {
+            "description": "invalid request"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "the database or job queue is unavailable"
+          }
+        },
+        "summary": "Get Passage Context",
         "tags": [
           "reports"
         ]
