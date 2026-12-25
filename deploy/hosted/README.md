@@ -82,8 +82,8 @@ URLs and the region are filled in from the Modal Secret when a container starts.
 `CORELATA_USERS` is one JSON object: `{"name": "pbkdf2_sha256$…", …}` or, as Coglossa writes
 them, `{"name": {"hash": "…", "groups": [...]}}`. Corelata has no roles and ignores the groups.
 
-- `people-first`: the demo team's shared login. Its line is Coglossa's (the same hash), so one
-  password works on both demos.
+- `people-first`: the demo team's login. Each demo sets its own password and hash for it, so a
+  password that gets out opens one demo only.
 - `ci`: the smoke test's login.
 
 To add someone: `node --experimental-strip-types deploy/hosted/add-user.mjs <name>` (Node 22.6 or
