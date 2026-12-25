@@ -286,6 +286,32 @@ def build_parser() -> argparse.ArgumentParser:
         "server that cuts a longer prompt without an error does; a run then says the prompt "
         "was cut (CRL-239)",
     )
+    fake.add_argument(
+        "--outage-s",
+        type=float,
+        default=0.0,
+        metavar="SECONDS",
+        help="rehearse a model server's restart (CRL-314): be down this long, dropping every "
+        "connection, from the first request on; then answer again",
+    )
+    fake.add_argument(
+        "--outage-after",
+        type=int,
+        default=0,
+        metavar="N",
+        help="answer N requests before the outage starts (default 0)",
+    )
+    fake.add_argument(
+        "--outage-status",
+        type=int,
+        choices=(429, 503),
+        help="answer with this HTTP status during the outage instead of dropping the connection",
+    )
+    fake.add_argument(
+        "--outage-retry-after",
+        metavar="VALUE",
+        help="the Retry-After header sent with --outage-status: seconds, or an HTTP date",
+    )
     bench = sub.add_parser(
         "bench", help="play the scenario set against the configured models and report agreement"
     )
@@ -1092,6 +1118,10 @@ def _fake_openai(args: argparse.Namespace) -> int:
         truncate_at=args.truncate_at,
         reported_window=args.max_model_len,
         cap_prompt_tokens=args.cap_prompt_tokens,
+        outage_s=args.outage_s,
+        outage_after=args.outage_after,
+        outage_status=args.outage_status,
+        outage_retry_after=args.outage_retry_after,
     )
     print(f"fake OpenAI-compatible server at {server.base_url} (Ctrl+C to stop)", flush=True)
     try:

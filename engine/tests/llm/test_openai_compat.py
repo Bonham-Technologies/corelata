@@ -1,11 +1,12 @@
 import asyncio
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
 
 from corelata.config import StructuredOutput
-from corelata.llm.openai_compat import OpenAICompatBackend
+from corelata.llm.openai_compat import OpenAICompatBackend, retry_after
 from corelata.llm.types import (
     ChatMessage,
     ChatRequest,
@@ -339,3 +340,64 @@ async def test_a_ranker_error_status_is_classified_like_a_chat_one():
     backend = _backend(lambda r: httpx.Response(503, text="busy"))
     with pytest.raises(TransientBackendError):
         await backend.rerank(_score_request())
+
+
+# --- model-server outages (CRL-314) ----------------------------------------------------------
+
+NOON = datetime(2026, 12, 25, 12, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [
+        ("120", 120.0),
+        (" 0 ", 0.0),
+        ("Fri, 25 Dec 2026 12:01:30 GMT", 90.0),
+        ("Fri, 25 Dec 2026 12:01:30 -0000", 90.0),
+        ("Fri, 25 Dec 2026 11:00:00 GMT", 0.0),  # past: now
+        ("9999999999", None),  # no wait anyone meant
+        ("-5", None),
+        ("1.5", None),
+        ("\u0663", None),  # a digit, but not HTTP's
+        ("soon", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_retry_after_reads_seconds_and_http_dates(value, seconds):
+    assert retry_after(value, NOON) == seconds
+
+
+def test_retry_after_reads_the_clock_by_itself():
+    assert retry_after("Fri, 25 Dec 2020 12:00:00 GMT") == 0.0
+
+
+@pytest.mark.parametrize(
+    ("status", "asked"), [(429, 7.0), (503, 7.0), (500, None), (502, None), (504, None)]
+)
+async def test_only_a_429_and_a_503_say_when_to_come_back(status, asked):
+    headers = {"Retry-After": "7"}
+    backend = _backend(lambda r: httpx.Response(status, text="busy", headers=headers))
+    with pytest.raises(TransientBackendError) as raised:
+        await backend.chat(_req())
+    assert raised.value.outage and raised.value.retry_after_s == asked
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ReadError, httpx.ReadTimeout])
+@pytest.mark.parametrize("stream", [False, True])
+async def test_a_server_that_is_down_is_an_outage(error, stream):
+    def down(request):
+        raise error("down", request=request)
+
+    with pytest.raises(TransientBackendError) as raised:
+        await _backend(down, stream=stream).chat(_req())
+    assert raised.value.outage and raised.value.retry_after_s is None
+
+
+async def test_a_streamed_reply_that_breaks_off_is_no_outage():
+    def cut(request):
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=": hi\n\n")
+
+    with pytest.raises(TransientBackendError, match="ended early") as raised:
+        await _backend(cut, stream=True).chat(_req())
+    assert not raised.value.outage

@@ -1,5 +1,27 @@
 {
   "$defs": {
+    "ModelWait": {
+      "description": "A model server a run waits for (`retry.outage_wait_s`, CRL-314).",
+      "properties": {
+        "server": {
+          "description": "The server's name under `backends` in the configuration.",
+          "title": "Server",
+          "type": "string"
+        },
+        "since": {
+          "description": "When it first failed to answer.",
+          "format": "date-time",
+          "title": "Since",
+          "type": "string"
+        }
+      },
+      "required": [
+        "server",
+        "since"
+      ],
+      "title": "ModelWait",
+      "type": "object"
+    },
     "ReportStatus": {
       "enum": [
         "clean",
@@ -417,6 +439,18 @@
       "description": "The value statement the run was given.",
       "title": "Value Statement",
       "type": "string"
+    },
+    "waiting": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ModelWait"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The model server the run is waiting for, since it is down or busy, and since when (CRL-314); null while none is, for a run that ended or whose worker is gone, and always with `retry.outage_wait_s` unset."
     },
     "worker_gone": {
       "default": false,

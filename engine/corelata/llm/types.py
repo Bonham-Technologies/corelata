@@ -38,7 +38,17 @@ class BackendError(Exception):
 
 
 class TransientBackendError(BackendError):
-    """Worth retrying: timeouts, connection failures, HTTP 429 and 5xx."""
+    """Worth retrying: timeouts, connection failures, HTTP 429 and 5xx, and a reply that broke
+    off. `outage` (CRL-314): the server is down or busy (all but the last), so
+    `retry.outage_wait_s` applies. `retry_after_s`: the seconds a 429 or 503 asked the caller to
+    wait (`Retry-After`), when it did."""
+
+    def __init__(
+        self, message: str, *, outage: bool = False, retry_after_s: float | None = None
+    ) -> None:
+        super().__init__(message)
+        self.outage = outage
+        self.retry_after_s = retry_after_s
 
 
 class PermanentBackendError(BackendError):

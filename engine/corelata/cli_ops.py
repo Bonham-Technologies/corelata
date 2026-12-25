@@ -470,6 +470,11 @@ def _show_run(p: RunProgress) -> str:
         lines.append(f"error: {p.error}")
     if p.export_error:
         lines.append(f"export error: {p.export_error}")
+    if p.waiting:
+        lines.append(
+            f"waiting for the model server {p.waiting.server}, down or busy since "
+            f"{p.waiting.since.astimezone(UTC):%Y-%m-%d %H:%M:%S} UTC"
+        )
     if p.worker_gone and p.cancel_requested:
         lines.append("cancel requested, but its worker is gone; cancel it again to end it now")
     elif p.worker_gone:

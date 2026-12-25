@@ -265,6 +265,12 @@ def test_fake_openai_command_binds_and_stops(monkeypatch):
     assert seen[1]._server.cap_prompt_tokens is None
     assert main(["fake-openai", "--port", "0", "--cap-prompt-tokens", "2048"]) == 0
     assert seen[2]._server.cap_prompt_tokens == 2048  # CRL-239
+    assert seen[2]._server.outage_s == 0
+    argv = ["fake-openai", "--port", "0", "--outage-s", "30", "--outage-after", "2"]
+    assert main([*argv, "--outage-status", "503", "--outage-retry-after", "5"]) == 0
+    server = seen[3]._server  # CRL-314
+    assert (server.outage_s, server.outage_after) == (30, 2)
+    assert (server.outage_status, server.outage_retry_after) == (503, "5")
 
 
 def test_run_out_pointing_at_a_file_is_usage_error_before_any_model_call(

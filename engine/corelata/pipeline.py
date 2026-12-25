@@ -45,6 +45,7 @@ from corelata.schema.challenge import CHALLENGE_STAGE, CHALLENGER_ROLE
 from corelata.schema.coverage import COVERAGE, SourceCoverage
 from corelata.schema.overlap import OVERLAP_STAGE
 from corelata.schema.probe import PROBE_STAGE
+from corelata.schema.progress import ModelWait
 from corelata.schema.ranking import RANKING_STAGE, RankedUnit, ranked_output
 from corelata.stages.audit import (
     AuditOutcome,
@@ -135,6 +136,11 @@ class RunObserver(Protocol):
 
     async def cancel_requested(self) -> bool: ...
 
+    async def waiting(self, wait: ModelWait | None) -> bool:
+        """The model server the run now waits for (CRL-314), None once it waits for none. Called
+        while a stage runs, only with `retry.outage_wait_s` set. False: not shown, ask again."""
+        ...
+
 
 class NullObserver:
     async def state_changed(self, record: RunRecord) -> None:
@@ -145,6 +151,9 @@ class NullObserver:
 
     async def cancel_requested(self) -> bool:
         return False
+
+    async def waiting(self, wait: ModelWait | None) -> bool:
+        return True
 
 
 class RunCancelled(Exception):
@@ -251,6 +260,8 @@ class _Run:
         # CRL-148: with a streamed backend, a cancel cuts the stage it lands in and closes the
         # connections of its model calls; without one it waits for the stage's end, as before
         self.cuts_on_cancel = any(b.stream for b in cfg.backends.values())
+        self.outages = self.ctx.runner.outages  # CRL-314: None with `retry.outage_wait_s` unset
+        self.shown_wait: ModelWait | None = None  # what the observer was last told
 
     def _read_prior_reports(self) -> list[PriorReport] | None:
         """The earlier accepted reports this run is given (CRL-97), newest first, each marked
@@ -364,16 +375,20 @@ class _Run:
     async def _watched[T](self, fn: Callable[[], Awaitable[T]]) -> T:
         """`fn()`, asking the observer every `CANCEL_POLL_S` whether the run was cancelled when
         the run has a streamed backend (CRL-148). A cancel cancels the stage's task, which
-        closes the connection of the model call in flight, and raises `RunCancelled`."""
-        if not self.cuts_on_cancel:
+        closes the connection of the model call in flight, and raises `RunCancelled`. With
+        `retry.outage_wait_s` set (CRL-314) it also tells the observer which model server the
+        stage waits for, and a cancel ends such a wait whether or not a backend streams."""
+        if not self.cuts_on_cancel and self.outages is None:
             return await fn()
         task = asyncio.ensure_future(fn())
         try:
             while True:
                 done, _ = await asyncio.wait({task}, timeout=CANCEL_POLL_S)
+                wait = None if done or self.outages is None else self.outages.current()
+                await self._show_wait(wait)
                 if done:
                     return task.result()
-                if await self._polled_cancel():
+                if (self.cuts_on_cancel or wait is not None) and await self._polled_cancel():
                     task.cancel()
                     await asyncio.wait({task})
                     if not task.cancelled():  # it ended meanwhile: its outcome is dropped
@@ -385,6 +400,11 @@ class _Run:
                 await asyncio.wait({task})
                 if not task.cancelled():
                     task.exception()
+
+    async def _show_wait(self, wait: ModelWait | None) -> None:
+        """Tell the observer when the server the run waits for changed (CRL-314)."""
+        if wait != self.shown_wait and await self.observer.waiting(wait):
+            self.shown_wait = wait
 
     async def _polled_cancel(self) -> bool:
         """The observer's answer to a poll while a stage runs; a poll that fails (the database

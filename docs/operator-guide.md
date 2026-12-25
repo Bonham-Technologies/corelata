@@ -3048,6 +3048,11 @@ project has none and stays open to every signed-in user). They change no data, a
   check. Raise the server's window or lower `context_window` (section 5, "Model servers", context
   windows).
 
+**From 0.1.10.** Migration 0015 also runs inside `migrate`, before `api` and `worker` start. It
+adds one nullable column, `model_wait`, to the run table (the model server a run is waiting for) and
+changes no data. A run retries a model server that is down exactly as before unless you set
+`retry.outage_wait_s` (section 15).
+
 **New rules in a newer base pack.** The bundle ships its base pack in `config/packs.example/`,
 which the installer never copies over your own. See what changed, then merge by hand:
 
@@ -3105,7 +3110,7 @@ with the state before the upgrade and starts the old version.
 | The project page says "Discovery has not finished after 10 minutes" | The server did not end the discovery by its limit. One possible cause is a database clock that differs from the API's (a separate database host); check both hosts' clocks. Reload the page to read it again, or start a new discovery. |
 | A report says "Stopping after the current step…" and does not move | Its worker died while running it, or the step is just long; cancelling again is harmless. A cancel ends the run at once when its worker's heartbeat is older than `worker.stalled_after_s` or its worker row was deleted: the screen then offers **Stop now…**, or run `docker compose exec api corelata cancel <run-id>` again. The run also ends on its own once a running worker requeues its job after `worker.stalled_after_s`; a second `corelata cancel` then answers that the run is already cancelled (section 7). |
 | `migrate` or `doctor` says `base_url: … must not contain a query string` | Write the server's address and path only (`http://models:8000/v1`) and put a key in the variable `api_key_env` names (section 5). An unquoted `?` inside the shipped `{ base_url: …, … }` form is reported as invalid YAML at the `?` instead; the remedy is the same: remove the query. |
-| A run failed with "model server unreachable (…)" | The model server named in the parentheses refused the connection, is not listening, or its name does not resolve from the containers. Check it is up and reachable from a container (`docker compose exec api corelata doctor`: it probes `/models` and prints `backend <name>` as FAIL with `unreachable:` and the error). A certificate Corelata does not trust is not this error: it reads "certificate not trusted" (below). |
+| A run failed with "model server unreachable (…)" | The model server named in the parentheses refused the connection, is not listening, or its name does not resolve from the containers. Check it is up and reachable from a container (`docker compose exec api corelata doctor`: it probes `/models` and prints `backend <name>` as FAIL with `unreachable:` and the error). To have runs wait for a server that is being restarted instead of failing, set `retry.outage_wait_s` (section 15). A certificate Corelata does not trust is not this error: it reads "certificate not trusted" (below). |
 | A run, `doctor` or the API log says "certificate not trusted: set tls.ca_file …" (older versions: `ConnectError` with `CERTIFICATE_VERIFY_FAILED`) | The server's certificate was signed by a CA Corelata does not trust, usually your site's own. Put the CA's PEM file in `config/` and set `tls.ca_file` (every server) or `backends.<name>.ca_file` (that server only), then apply the change (section 5, "TLS: your own CA and client certificates"). "the server's certificate does not match the host" means the certificate names another host: put a name it names in `base_url`. "the server refused the connection for want of a client certificate it accepts" means the server asks for a client certificate (mutual TLS) and got none, or one its CA did not sign: set `client_cert` and `client_key`. A configuration error such as "tls.ca_file: cannot read …" or "holds no PEM certificate" names a file the containers cannot read or use: check that it is in `config/`, PEM, and readable by uid 10001: `chmod a+r` for a CA or a certificate, the owner for a key (section 5). |
 | `restore.sh` stops with "could not list the database's schemas" | Read the lines under `psql said:` (a refused connection, a database that does not accept connections); start the database (`docker compose up -d --wait postgres`) or fix what psql names, then run the restore again. |
 | A report is `findings_open` and lists "Stages incomplete at delivery" (the review's banner says "Delivered without a full check" and names the step) | The auditor or the conveyor could not produce valid output after its repair turn and one retry, so the report was delivered without it. "audit incomplete" means the rules were not checked on the delivered draft (any findings listed are the previous audit's, plus the engine's own unsourced-claim checks on the delivered draft); "conveyance skipped" means the writer's draft was delivered unedited. The writing page shows the failed step and its error. Usually the model is too small for that role: give the role a stronger model, or set `structured_output: json_schema` if the server supports it, then return the report for a rerun. |
@@ -3263,3 +3268,59 @@ backup first: migrations only go forward (section 10).
 **Who can use it?** With `auth: { mode: none }`, the default, anyone who can reach the port. For a
 team, put a reverse proxy in front that signs people in and passes the user name in a header
 (section 6).
+
+## 15. When a model server goes down
+
+A model server that is restarted, reloads a model or is short of memory refuses connections, times
+out, or answers HTTP 429 or 5xx for a while. Corelata tries each request again, as the `retry`
+section of `config/corelata.yaml` says. These are the defaults, used when the section is missing:
+
+```yaml
+retry:
+  max_attempts: 4        # times one request is sent in all
+  base_delay_s: 2        # the wait before the second time; it doubles for each one after
+  max_delay_s: 60        # the longest of those waits
+  # outage_wait_s: 900   # unset: give up after max_attempts
+```
+
+The waits start at `retry.base_delay_s` and double. Each is between half and the whole of its time,
+at random, so parallel requests do not all come back at once.
+
+**Without `retry.outage_wait_s`** a request to a server that refuses connections is given up after
+about 7 to 14 seconds of waiting. A stage of a run tries once more, so a server that is away for
+longer than about half a minute fails the run, and the run has to be started again. (A request
+that times out takes its `timeout_s` each time, on top of the waits.)
+
+**With `retry.outage_wait_s`** a run waits for the server instead. Set it to the longest restart
+you want a run to survive, in seconds: 900 is a quarter of an hour.
+
+- The time counts from when the server first failed the run, and is over when it answers again.
+  While it stays down, a stage's second try, a request sent in parallel or the next stage does not
+  start it over. When the time is up, one last request is sent; then the stage fails with the server's error and tries
+  once more with `retry.max_attempts` requests, as without the setting, before the run fails.
+- Waits go on growing up to `retry.max_delay_s`. A server that sends `Retry-After` with a 429 or
+  503, in seconds or as a date, sets the next wait itself, up to the time that is left.
+- `retry.max_attempts` still holds when the time is shorter than those attempts take, and for a
+  streamed reply that ended before it was complete or took longer than `total_timeout_s`, since
+  that server is there.
+- An error that waiting cannot mend is not waited for, as without the setting: a refused key, an
+  unknown model, a certificate Corelata does not trust.
+- While a run waits, its page says "Waiting for the model server …" with the server's name under
+  `backends` and since when, and `corelata status <run-id>` prints the same. The worker's log says
+  when a wait starts and when the server is back.
+- **Stop writing…** or `corelata cancel <run-id>` ends a wait within about a second, whether or
+  not the backend streams.
+- A waiting run keeps its place among the `worker.concurrency` jobs, so with every place taken by
+  a waiting run, new runs stay queued until the server is back or the time is up.
+- A ranker (`roles.ranker`) is not waited for: the run goes on with its built-in word ranking, as
+  it does without the setting.
+- A discovery waits too, but no longer than `worker.discovery_deadline_s` (default 600) lets it
+  work. The commands that call the models themselves (`corelata run`, `check`, `profile`, `bench`)
+  wait too; Ctrl+C stops them.
+- The trace keeps every attempt with its error; past `retry.max_attempts`, without the request,
+  which the earlier attempts show.
+
+To rehearse it, run the synthetic model server with an outage and point a test configuration at it:
+`corelata fake-openai --outage-s 60 --outage-after 3` answers three requests, drops every
+connection for a minute and then answers again. `--outage-status 503 --outage-retry-after 10`
+answers with that status and header instead of dropping the connection.
