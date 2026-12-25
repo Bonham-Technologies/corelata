@@ -16,3 +16,48 @@ evidence_required: >
   that contradicts a judgement is cited where the draft states it. Cite the claim ids and unit
   refs you checked.
 route_to: writer
+# Invented examples for `corelata pack test`; nothing in them is quoted from PHIA.
+examples:
+  - expect: pass
+    note: Every claim cites a passage that supports it, the contradicting one included.
+    passages: &passages
+      - ref: src1/u1
+        text: The fisheries office counted 60 boats at Hallen harbour on 1 May 2026.
+      - ref: src2/u1
+        text: The harbour café owner says there were no more than 40 boats that day.
+    report:
+      analysis:
+        - heading: Boats at Hallen
+          paragraphs:
+            - text: >
+                The fisheries office counted 60 boats on 1 May. The café owner's lower figure, no
+                more than 40, contradicts it.
+              claim_ids: [c1, c2]
+      claims:
+        - id: c1
+          text: The fisheries office counted 60 boats at Hallen harbour on 1 May 2026.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: The harbour café owner put the number at no more than 40.
+          kind: fact
+          evidence: [src2/u1]
+  - expect: fail
+    note: One claim cites a passage that does not say it, and the contradicting figure cites none.
+    passages: *passages
+    report:
+      analysis:
+        - heading: Boats at Hallen
+          paragraphs:
+            - text: >
+                The fleet at Hallen has doubled since 2025. One local figure for 1 May is lower.
+              claim_ids: [c1, c2]
+      claims:
+        - id: c1
+          text: The fishing fleet at Hallen has doubled since 2025.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: One local figure for 1 May is lower.
+          kind: fact
+          evidence: []

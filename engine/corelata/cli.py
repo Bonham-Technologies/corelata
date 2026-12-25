@@ -36,6 +36,7 @@ from corelata.ingest.ocr import OcrSettings
 from corelata.ingest.units import make_source
 from corelata.llm.agent import AGENT_FAILURES, CallLog
 from corelata.llm.registry import build_backends
+from corelata.packtest import DEFAULT_FLOOR, format_pack_test, run_pack_test
 from corelata.pipeline import (
     RunOptions,
     discover,
@@ -55,6 +56,7 @@ from corelata.service import InvalidRequestError, check_run_text
 from corelata.stages.edits import DeliveredRun
 from corelata.stages.structure import REPORT_ID
 from corelata.standards.diff import diff_packs, format_diff
+from corelata.standards.examples import ExampleError
 from corelata.standards.loader import PackError, chain_profiles, load_pack, validate_pack
 from corelata.standards.schema import ResolvedPack
 from corelata.testing.fake_openai import CHUNK_CHARS, REASONING_MODES, FakeOpenAIServer
@@ -198,6 +200,20 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--packs-dir", type=Path)
     d.add_argument("--config", type=Path)
     d.add_argument("--json", action="store_true", help="print the diff as JSON")
+    t = pack_sub.add_parser("test", help="run the rules' labelled examples past the auditor")
+    t.add_argument("name", help="a pack name or a pack directory")
+    t.add_argument("--profile")
+    t.add_argument("--repeat", type=int, default=1, help="times each example is asked (1-20)")
+    t.add_argument("--concurrency", type=int, default=1, help="audits in flight at once (1-16)")
+    t.add_argument(
+        "--floor",
+        type=float,
+        default=DEFAULT_FLOOR,
+        help="the share of answers that must match, for every rule (0-1, default %(default)s)",
+    )
+    t.add_argument("--packs-dir", type=Path)
+    t.add_argument("--config", type=Path)
+    t.add_argument("--json", action="store_true", help="print the results as JSON")
 
     profile = sub.add_parser("profile", help="team profiles")
     profile_sub = profile.add_subparsers(dest="profile_command", required=True)
@@ -732,6 +748,8 @@ def _packs_dir(args: argparse.Namespace) -> Path | None:
 
 
 def _pack(args: argparse.Namespace) -> int:
+    if args.pack_command == "test":
+        return _pack_test(args)
     try:
         packs_dir = _packs_dir(args)
     except ConfigError as e:
@@ -783,6 +801,57 @@ def _pack_diff(args: argparse.Namespace, packs_dir: Path | None) -> int:
     else:
         print(format_diff(diff, left=left, right=right), end="")
     return EXIT_OK if diff.empty else EXIT_FINDINGS_OPEN
+
+
+def _pack_test(args: argparse.Namespace) -> int:
+    """CRL-316. Exit 0: every tested rule met the floor; 3: one did not; 1: the test could not
+    run."""
+    if not 1 <= args.repeat <= 20:
+        return _usage("--repeat must be between 1 and 20")
+    if not 1 <= args.concurrency <= 16:
+        return _usage("--concurrency must be between 1 and 16")
+    if not 0 <= args.floor <= 1:
+        return _usage("--floor must be between 0 and 1")
+
+    def stderr(line: str) -> None:
+        print(line, file=sys.stderr, flush=True)
+
+    async def go(cfg: CorelataConfig, pack: ResolvedPack, prompts: PromptLibrary):
+        backends = build_backends(cfg)
+        try:
+            return await run_pack_test(
+                cfg,
+                pack,
+                backends=backends,
+                prompts=prompts,
+                repeat=args.repeat,
+                concurrency=args.concurrency,
+                floor=args.floor,
+                progress=stderr,
+            )
+        finally:
+            for backend in backends.values():
+                await backend.aclose()
+
+    try:
+        cfg, issues = load_config(args.config or default_config_path())
+        for issue in issues:
+            stderr(f"{issue.level}: {issue.message}")
+        pack = _pack_side(args.name, args.profile, args.packs_dir or cfg.standards.packs_dir)
+        prompts = PromptLibrary(cfg.prompts_dir)
+        validate_prompts(cfg, prompts)
+        report = asyncio.run(go(cfg, pack, prompts))
+    except (ConfigError, PackError, TraceError, ExampleError, *AGENT_FAILURES) as e:
+        stderr(f"error: {e}")
+        return EXIT_FAILED
+    except KeyboardInterrupt:
+        stderr("interrupted")
+        return EXIT_INTERRUPTED
+    if args.json:
+        print(dump_json(report.model_dump(mode="json")), end="")
+    else:
+        print(format_pack_test(report), end="")
+    return EXIT_OK if report.met else EXIT_FINDINGS_OPEN
 
 
 _PROFILE_NAME = re.compile(r"^[a-z0-9][a-z0-9\-]*$")

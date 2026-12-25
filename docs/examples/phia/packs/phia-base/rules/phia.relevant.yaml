@@ -18,3 +18,43 @@ evidence_required: >
   The key judgements answer the question in the analyst's value statement, and the scope note
   names the requirement the assessment responds to.
 route_to: conveyor
+# Invented examples for `corelata pack test`; nothing in them is quoted from PHIA.
+examples:
+  - expect: pass
+    note: The judgement answers the question and the scope note names the requirement.
+    value_statement: &value >
+      Answers the transport department's question of 2 February 2026: will the northern rail strike
+      still be on at Easter?
+    passages: &passages
+      - ref: src1/u1
+        text: Rail union members voted on 20 February 2026 to strike until the end of May.
+    report:
+      key_judgments:
+        - text: The northern rail strike is highly likely to continue over Easter 2026.
+          confidence: moderate
+          claim_ids: [c1]
+      scope_note: >
+        Responds to the transport department's question of 2 February 2026 on whether the northern
+        rail strike will still be on at Easter.
+      claims:
+        - id: c1
+          text: The northern rail strike is highly likely to continue over Easter 2026.
+          kind: judgment
+          likelihood_term: highly likely
+          evidence: [src1/u1]
+  - expect: fail
+    note: The judgement is about another matter and no requirement is named.
+    value_statement: *value
+    passages: *passages
+    report:
+      key_judgments:
+        - text: Rail union membership is likely to grow over the next decade.
+          confidence: low
+          claim_ids: [c1]
+      scope_note: A note on rail unions.
+      claims:
+        - id: c1
+          text: Rail union membership is likely to grow over the next decade.
+          kind: judgment
+          likelihood_term: likely
+          evidence: [src1/u1]

@@ -12,3 +12,65 @@ evidence_required: >
   Key judgments come first; each analysis paragraph ties to the claims it supports; no
   paragraph contradicts a key judgment; sentences are unambiguous.
 route_to: conveyor
+examples:
+  - expect: pass
+    note: The main message comes first and the paragraph's reasons and claims lead to it.
+    passages: &passages
+      - ref: src1/u1
+        text: The reservoir stood at 38 percent of capacity on 1 September 2026.
+      - ref: src1/u2
+        text: The water board starts rationing when the reservoir falls below 30 percent.
+      - ref: src1/u3
+        text: The reservoir lost 5 percentage points in each of the last three months.
+    report:
+      key_judgments:
+        - text: The water board is likely to start rationing by the end of October 2026.
+          confidence: moderate
+          claim_ids: [c4]
+      analysis:
+        - heading: Why rationing is likely
+          paragraphs:
+            - text: >
+                The reservoir stood at 38 percent on 1 September and has lost 5 percentage points
+                a month. The board rations below 30 percent. At that rate the reservoir would pass
+                the threshold in the second half of October, so rationing is likely by the end of
+                the month.
+              claim_ids: [c1, c2, c3, c4]
+      claims: &claims
+        - id: c1
+          text: The reservoir stood at 38 percent of capacity on 1 September 2026.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: The water board starts rationing below 30 percent.
+          kind: fact
+          evidence: [src1/u2]
+        - id: c3
+          text: The reservoir lost 5 percentage points in each of the last three months.
+          kind: fact
+          evidence: [src1/u3]
+        - id: c4
+          text: Rationing is likely to start by the end of October 2026.
+          kind: judgment
+          likelihood_term: likely
+          evidence: [src1/u1, src1/u2, src1/u3]
+  - expect: fail
+    note: >
+      A paragraph contradicts the key judgment, another ties to no claim, and "it" could mean the
+      board, the reservoir or the threshold.
+    passages: *passages
+    report:
+      key_judgments:
+        - text: The water board is likely to start rationing by the end of October 2026.
+          confidence: moderate
+          claim_ids: [c4]
+      analysis:
+        - heading: Background
+          paragraphs:
+            - text: The board and the reservoir both have a threshold, and it changed before.
+              claim_ids: []
+            - text: >
+                The reservoir stood at 38 percent on 1 September, so there will be no rationing
+                this year.
+              claim_ids: [c1]
+      claims: *claims

@@ -14,3 +14,45 @@ evidence_required: >
   At least one alternative hypothesis is stated and assessed whenever any key judgment is
   below high confidence; each alternative says why it is less likely than the judgment.
 route_to: writer
+examples:
+  - expect: pass
+    note: The key judgment is below high confidence and an alternative is stated and weighed.
+    passages: &passages
+      - ref: src1/u1
+        text: >
+          The regional airline cancelled its winter schedule on 2 October 2026 and returned two of
+          its five leased aircraft.
+      - ref: src1/u2
+        text: The airline's chairman said the cancellation was for scheduled maintenance.
+    report:
+      key_judgments: &judgments
+        - text: The airline is likely to stop flying before the end of 2026.
+          confidence: moderate
+          claim_ids: [c1]
+      alternatives:
+        - hypothesis: The airline is only pausing for maintenance and will resume in spring.
+          assessment: >
+            Less likely than the judgment, because maintenance does not explain returning two
+            leased aircraft. The chairman's statement is the only support for it.
+          claim_ids: [c2, c3]
+      claims: &claims
+        - id: c1
+          text: The airline is likely to stop flying before the end of 2026.
+          kind: judgment
+          likelihood_term: likely
+          evidence: [src1/u1]
+        - id: c2
+          text: The airline returned two of its five leased aircraft.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c3
+          text: The chairman said the cancellation was for scheduled maintenance.
+          kind: fact
+          evidence: [src1/u2]
+  - expect: fail
+    note: The key judgment is held with moderate confidence and no alternative is given.
+    passages: *passages
+    report:
+      key_judgments: *judgments
+      alternatives: []
+      claims: *claims

@@ -10,3 +10,120 @@ evidence_required: >
   Pass when every verifiable icd203.tc.* rule passes; otherwise fail and list the failing
   tradecraft standards.
 route_to: writer
+examples:
+  - expect: pass
+    note: A short report that meets every verifiable tradecraft standard.
+    value_statement: >
+      Tells the port authority's planners whether container traffic at Kelmar will recover in June
+      2026.
+    passages: &passages
+      - ref: src1/u1
+        text: >
+          The harbor master's log shows 14 container calls at Kelmar in May 2026, down from 31 in
+          April.
+      - ref: src1/u2
+        text: >
+          Three carriers told the harbor master they will use Port Sorrel until the end of July.
+      - ref: src2/u1
+        text: >
+          Dockworkers at Kelmar returned to work on 28 May 2026 after the pay agreement was
+          signed.
+    report:
+      title: Container traffic at Kelmar unlikely to recover in June
+      key_judgments:
+        - text: >
+            Container traffic at Kelmar is unlikely to return to its April level in June 2026, so
+            the port authority's planners should expect berths to stay underused until at least
+            August.
+          confidence: moderate
+          claim_ids: [c3, c4]
+      scope_note: >
+        For the port authority's planners. Covers container traffic at Kelmar from April to June
+        2026. The judgment is uncertain because it rests on one log and on what carriers said they
+        intend. This is initial coverage of the topic.
+      sources:
+        - source_id: src1
+          descriptor: official government publication
+          reliability_note: >
+            The port's own log, current to 31 May 2026 and complete for calls; the carriers' plans
+            in it are second-hand.
+        - source_id: src2
+          descriptor: open-source media article
+          reliability_note: >
+            Published 29 May 2026; complete on the agreement, silent on any later dispute.
+      source_summary:
+        strengths_and_weaknesses: >
+          The port's log is direct and current. The base is thin: two sources, and no statement
+          from a carrier itself.
+        key_sources: [src1]
+        corroboration: >
+          src1 and src2 cover different events, so neither corroborates the other; they do not
+          conflict.
+      analysis:
+        - heading: Why traffic is unlikely to recover in June
+          paragraphs:
+            - text: >
+                Container calls fell from 31 in April to 14 in May. Three carriers have said they
+                will use Port Sorrel until the end of July.
+              claim_ids: [c1, c2]
+            - text: >
+                Because those carriers will be away for all of June, traffic is unlikely to return
+                to its April level that month. This assumes the carriers do as they said; if they
+                return early, June traffic could recover and the judgment would be wrong.
+              claim_ids: [c3, c4]
+      alternatives:
+        - hypothesis: Traffic recovers in June because the dock dispute is over.
+          assessment: >
+            Less likely than the judgment: work resumed on 28 May, but the carriers' stated plans
+            run to the end of July whatever the dockworkers do.
+          claim_ids: [c2, c5]
+      gaps_and_indicators:
+        - No reporting comes from the carriers themselves; a berth booking for June would show an
+          early return.
+      claims:
+        - id: c1
+          text: Container calls at Kelmar fell from 31 in April 2026 to 14 in May.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: Three carriers said they will use Port Sorrel until the end of July.
+          kind: fact
+          evidence: [src1/u2]
+        - id: c3
+          text: Container traffic at Kelmar is unlikely to return to its April level in June 2026.
+          kind: judgment
+          likelihood_term: unlikely
+          evidence: [src1/u1, src1/u2]
+        - id: c4
+          text: We assume the three carriers will do as they told the harbor master.
+          kind: assumption
+          evidence: [src1/u2]
+        - id: c5
+          text: Dockworkers at Kelmar returned to work on 28 May 2026.
+          kind: fact
+          evidence: [src2/u1]
+  - expect: fail
+    note: >
+      Several tradecraft standards fail: a claim cites nothing, the likelihood wording is not in
+      the lexicon, no alternative is given and the source has no reliability note.
+    value_statement: >
+      Tells the port authority's planners whether container traffic at Kelmar will recover in June
+      2026.
+    passages: *passages
+    report:
+      key_judgments:
+        - text: Traffic at Kelmar might possibly pick up at some point.
+          confidence: low
+          claim_ids: [c2]
+      sources:
+        - source_id: src1
+          descriptor: official government publication
+      claims:
+        - id: c1
+          text: Container calls at Kelmar fell from 31 in April 2026 to 14 in May.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: Traffic might possibly pick up at some point.
+          kind: judgment
+          evidence: []

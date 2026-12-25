@@ -10,3 +10,40 @@ applies_to: [writer, conveyor, auditor]
 evidence_required: >
   Every entry in the sources section uses a descriptor from the lexicon's source_descriptors.
 route_to: conveyor
+examples:
+  - expect: pass
+    note: Both descriptors are in the lexicon's list.
+    passages: &passages
+      - ref: src1/u1
+        text: The statistics office put the July 2026 wheat harvest at 1.2 million tonnes.
+      - ref: src2/u1
+        text: The Morning Ledger reported on 4 August 2026 that silos in the north were full.
+    report:
+      sources:
+        - source_id: src1
+          descriptor: official government publication
+          reliability_note: Final figure, published August 2026.
+        - source_id: src2
+          descriptor: open-source media article
+          reliability_note: Published 4 August 2026; covers the northern silos only.
+      claims: &claims
+        - id: c1
+          text: The July 2026 wheat harvest was 1.2 million tonnes.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: Silos in the north were reported full in early August 2026.
+          kind: fact
+          evidence: [src2/u1]
+  - expect: fail
+    note: Neither descriptor is in the lexicon's list.
+    passages: *passages
+    report:
+      sources:
+        - source_id: src1
+          descriptor: trusted numbers people
+          reliability_note: Final figure, published August 2026.
+        - source_id: src2
+          descriptor: newspaper gossip
+          reliability_note: Published 4 August 2026; covers the northern silos only.
+      claims: *claims

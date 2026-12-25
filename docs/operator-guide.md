@@ -990,6 +990,59 @@ docker compose exec api corelata pack show icd203-base --profile team-east \
 `validate` lists errors and warnings (a draft profile is a warning); `show` prints the resolved
 pack, which is what a run snapshots into its trace.
 
+**Testing the rules with your own model.** A rule can carry `examples`: a short report excerpt and
+the verdict the rule should get on it. `corelata pack test` sends each one to the model you
+configured as `roles.auditor`, with the prompt, the schema and the whole pack a run's audit uses,
+and reports how often the answers match. Use it after you edit a rule or change the auditor's model.
+
+```yaml
+examples:
+  - expect: pass                     # or fail, or not_applicable
+    note: The key judgment's claim cites the passage that supports it.
+    passages:                        # optional: what the claims cite
+      - ref: src1/u1
+        text: The council approved the tram extension on 9 April 2026.
+    report:                          # any fields of the report; the rest are empty
+      key_judgments:
+        - text: The tram extension is likely to open in 2027.
+          confidence: moderate
+          claim_ids: [c1]
+      claims:
+        - id: c1
+          text: The council approved the tram extension on 9 April 2026.
+          kind: fact
+          evidence: [src1/u1]
+```
+
+`report` takes the fields of `report.json`, spelled the same way. `value_statement` gives the
+analyst's statement to a rule that judges relevance. `note` is for whoever reads the pack and is
+never sent. `pack validate` names an example with an unknown field, a claim or passage that does
+not exist, or a verdict its rule cannot get (an advisory rule is never passed or failed). Examples
+are read by `validate` and `test` only: they are in no run's prompts or trace, and adding one leaves
+the pack hash as it was, so `pack diff` does not list them.
+
+```sh
+docker compose exec api corelata pack test icd203-base --profile team-east --repeat 3
+```
+
+It first prints how many audits it will ask for: one per example and repeat, each as large as a
+short report's audit. `--repeat` asks every example that many times, and the table counts the
+examples whose repeats did not all give one answer; `--concurrency` runs several at once; `--json`
+prints the same numbers. A rule meets the floor when at least 80% of its answers match (`--floor`,
+0 to 1). A reply that is still unusable after its repair turn counts as an answer that does not
+match. The command exits 0 when every tested rule meets the floor, 3 when one does not, and 1 when
+it could not run: a wrong configuration, a model server that fails, or a pack with no examples.
+
+Three limits to read the numbers by. They score the auditor's own verdict; in a run the engine's
+checks can also fail a rule the auditor passed. A rule with an `engine_check` is tested with that
+check alone, with no model call. And a rule is read as in a run with no earlier reports, so what
+`with_prior_reports` changes is not tested. A few examples show that a model misreads a rule; they
+do not show that it reads every report correctly.
+
+The base pack has passing and failing examples for its 12 verifiable rules. A pack installed before
+this version has none: copy the `examples` blocks from `config/packs.example/icd203-base/rules/`
+into the rules you kept as they were.
+
 **Drafting a profile from a team's reports.** Put three or more of the team's finished reports
 (`.docx`, `.md`, `.txt`, `.pdf`, `.html`) in a directory inside the files volume, then:
 
@@ -1032,7 +1085,8 @@ refused (for PHIA, ICD 203's "roughly even chance" and "very likely") in `likeli
 and leave `confidence_phrases` empty if your standard allows a confidence level and a likelihood in
 one sentence.
 
-Check the pack with `corelata pack validate <dir>` and compare it with the base pack with
+Check the pack with `corelata pack validate <dir>`, try its rules' examples on your auditor with
+`corelata pack test <dir>`, and compare it with the base pack with
 `corelata pack diff icd203-base <dir>` (exit 3: they differ). Copy it into your packs directory and
 set `standards.default_pack` to its name to run reports under it. Bench it with scenarios that name
 its own rule ids; the shipped `real` set names ICD 203 ids. The engine's built-in checks (unsourced
