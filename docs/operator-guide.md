@@ -1004,7 +1004,7 @@ examples:
         text: The council approved the tram extension on 9 April 2026.
     report:                          # any fields of the report; the rest are empty
       key_judgments:
-        - text: The tram extension is likely to open in 2027.
+        - text: The tram extension is likely to be built.
           confidence: moderate
           claim_ids: [c1]
       claims:

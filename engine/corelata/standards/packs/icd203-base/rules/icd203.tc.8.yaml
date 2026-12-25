@@ -22,7 +22,7 @@ examples:
         text: The railway says it will replace the cracked joints by 15 November 2026.
     report:
       key_judgments:
-        - text: Repairs on the Tarn line are likely to continue into November 2026.
+        - text: The cracked joints found on the Tarn line are likely to be replaced by mid-November.
           confidence: moderate
           claim_ids: [c2]
       claims:
@@ -31,7 +31,7 @@ examples:
           kind: fact
           evidence: [src1/u1]
         - id: c2
-          text: Repairs on the Tarn line are likely to continue into November 2026.
+          text: The cracked joints found on the Tarn line are likely to be replaced by mid-November.
           kind: judgment
           likelihood_term: likely
           evidence: [src1/u2]

@@ -17,13 +17,16 @@ examples:
     note: Each claim's kind matches its wording, and the assumption is stated with its implication.
     passages: &passages
       - ref: src1/u1
-        text: The mill bought 9,000 tonnes of grain in August 2026 and 3,000 tonnes in September.
+        text: >
+          The mill's usual supplier sold it 9,000 tonnes of grain in August 2026 and 3,000 tonnes
+          in September.
     report:
       analysis:
         - heading: Grain purchases
           paragraphs:
             - text: >
-                The mill bought 9,000 tonnes of grain in August and 3,000 tonnes in September.
+                The mill's usual supplier sold it 9,000 tonnes of grain in August and 3,000 tonnes
+                in September.
               claim_ids: [c1]
             - text: >
                 We assume the mill has no second supplier. If it has one, its purchases may not
@@ -33,7 +36,9 @@ examples:
               claim_ids: [c3]
       claims:
         - id: c1
-          text: The mill bought 9,000 tonnes of grain in August and 3,000 tonnes in September.
+          text: >
+            The mill's usual supplier sold it 9,000 tonnes of grain in August and 3,000 tonnes in
+            September.
           kind: fact
           evidence: [src1/u1]
         - id: c2

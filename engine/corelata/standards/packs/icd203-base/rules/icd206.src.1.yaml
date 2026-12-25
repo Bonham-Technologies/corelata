@@ -29,6 +29,10 @@ examples:
       - ref: src3/u1
         text: The timber association said cross-border shipments stopped in June.
     report:
+      key_judgments: &judgments
+        - text: Timber traffic at the Vell crossing is likely to have continued through June 2026.
+          confidence: moderate
+          claim_ids: [c4]
       source_summary:
         strengths_and_weaknesses: >
           The customs count is official and covers the whole month. The other two sources are
@@ -61,12 +65,18 @@ examples:
           text: The timber association said shipments stopped in June.
           kind: fact
           evidence: [src3/u1]
+        - id: c4
+          text: Timber traffic at the Vell crossing is likely to have continued through June 2026.
+          kind: judgment
+          likelihood_term: likely
+          evidence: [src1/u1, src2/u1]
   - expect: fail
     note: >
       The summary only counts the sources: no strength or weakness, no most important source, and
       nothing on the association contradicting customs.
     passages: *passages
     report:
+      key_judgments: *judgments
       scope_note: Covers timber traffic at the Vell crossing in June 2026.
       source_summary:
         strengths_and_weaknesses: This report uses three sources.

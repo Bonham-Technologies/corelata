@@ -26,7 +26,7 @@ examples:
     note: The reasoning can be followed and the differing hypothesis is weighed against evidence.
     passages: &passages
       - ref: src1/u1
-        text: The brewery laid off 80 of its 200 staff in April 2026.
+        text: The brewery, which has two sites, laid off 80 of its 200 staff in April 2026.
       - ref: src1/u2
         text: The brewery installed an automated bottling line in March 2026.
       - ref: src1/u3
@@ -52,7 +52,7 @@ examples:
           claim_ids: [c2, c4]
       claims: &claims
         - id: c1
-          text: The brewery laid off 80 of its 200 staff in April 2026.
+          text: The brewery, which has two sites, laid off 80 of its 200 staff in April 2026.
           kind: fact
           evidence: [src1/u1]
         - id: c2

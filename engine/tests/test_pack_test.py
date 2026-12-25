@@ -2,6 +2,7 @@
 configured auditor for them. The CLI tests are the check CI runs: a synthetic model over HTTP on
 localhost, no network and no spend."""
 
+import asyncio
 import json
 import shutil
 from pathlib import Path
@@ -371,6 +372,23 @@ async def test_a_backend_failure_ends_the_test(pack_dir, make_config, fake_backe
     fake_backend.script("auditor", PermanentBackendError("HTTP 401"))
     with pytest.raises(PermanentBackendError, match="401"):
         await _test(make_config(), pack, fake_backend)
+
+
+async def test_a_failure_leaves_no_repeat_running(pack_dir, make_config, fake_backend, monkeypatch):
+    """The failed example's own repeats are cancelled too, so none asks after the test ended."""
+    pack = _load(pack_dir({**SOURCED, "examples": [PASS, FAIL]}))
+    fake_backend.script("auditor", PermanentBackendError("HTTP 401"))
+    answer = fake_backend.chat
+
+    async def slow(request):  # as a server is: the other tasks run while it answers
+        await asyncio.sleep(0.01)
+        return await answer(request)
+
+    monkeypatch.setattr(fake_backend, "chat", slow)
+    with pytest.raises(PermanentBackendError, match="401"):
+        await _test(make_config(), pack, fake_backend, repeat=5)
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+    assert len(fake_backend.requests) == 1
 
 
 async def test_an_engine_rule_is_tested_without_a_model(pack_dir, make_config, fake_backend):

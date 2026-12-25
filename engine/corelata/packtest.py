@@ -196,19 +196,22 @@ async def run_pack_test(
         progress(f"{next(done)}/{calls}: {p.rule.id} example {p.number}: {answer}")
         return answer
 
-    async def answers(p: _Plan) -> list[str]:
-        if p.rule.engine_check is None:
-            return list(await asyncio.gather(*(ask(p) for _ in range(repeat))))
+    def check(p: _Plan) -> str:
         found, _ = engine_check_problems(pack, example_report(p.example, pack))[p.rule.id]
-        return [Verdict.FAIL.value if found.problems else Verdict.PASS.value]
+        return Verdict.FAIL.value if found.problems else Verdict.PASS.value
 
-    tasks = [asyncio.ensure_future(answers(p)) for p in plan]
+    # one flat list, every repeat its own task, so the clean-up below reaches all of them
+    tasks = [asyncio.ensure_future(ask(p)) for p in asked for _ in range(repeat)]
     try:
-        given = await asyncio.gather(*tasks)
+        replies = iter(await asyncio.gather(*tasks))
     finally:  # one failed call ends the test: the others are not left running
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+    given = [
+        [check(p)] if p.rule.engine_check is not None else list(itertools.islice(replies, repeat))
+        for p in plan
+    ]
     rules = _score(plan, given, floor)
     tested = {r.rule_id for r in rules}
     return PackTestReport(

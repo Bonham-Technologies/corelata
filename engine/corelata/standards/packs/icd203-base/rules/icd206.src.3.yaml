@@ -17,7 +17,7 @@ examples:
       - ref: src1/u1
         text: The statistics office put the July 2026 wheat harvest at 1.2 million tonnes.
       - ref: src2/u1
-        text: The Morning Ledger reported on 4 August 2026 that silos in the north were full.
+        text: A regional newspaper reported on 4 August 2026 that silos in the north were full.
     report:
       sources:
         - source_id: src1

@@ -33,8 +33,7 @@ examples:
       key_judgments:
         - text: >
             Container traffic at Kelmar is unlikely to return to its April level in June 2026, so
-            the port authority's planners should expect berths to stay underused until at least
-            August.
+            the port authority's planners should not staff the June berths at April's level.
           confidence: moderate
           claim_ids: [c3, c4]
       scope_note: >
