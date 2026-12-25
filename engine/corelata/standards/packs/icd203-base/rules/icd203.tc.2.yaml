@@ -14,3 +14,61 @@ evidence_required: >
   Every key judgment carries a confidence level; every judgment claim uses a likelihood term
   from the lexicon and no other probability wording; the basis for uncertainty is stated.
 route_to: writer
+examples:
+  - expect: pass
+    note: >
+      A confidence level, a likelihood term from the lexicon, no other probability wording, and
+      the basis for the uncertainty.
+    passages: &passages
+      - ref: src1/u1
+        text: The ferry operator has ordered two hulls and expects delivery in March 2027.
+      - ref: src1/u2
+        text: The same yard delivered its last two ferries four and six months late.
+    report:
+      key_judgments:
+        - text: The new ferries are unlikely to enter service by March 2027.
+          confidence: moderate
+          claim_ids: [c1]
+      scope_note: >
+        Confidence is moderate because the yard's record rests on two earlier deliveries and there
+        is no current report of progress on the hulls.
+      analysis:
+        - heading: Delivery
+          paragraphs:
+            - text: >
+                The new ferries are unlikely to enter service by March 2027. The yard's last two
+                deliveries were four and six months late; the uncertainty is whether it has since
+                added capacity, which no source addresses.
+              claim_ids: [c1, c2]
+      claims:
+        - id: c1
+          text: The new ferries are unlikely to enter service by March 2027.
+          kind: judgment
+          likelihood_term: unlikely
+          evidence: [src1/u1, src1/u2]
+        - id: c2
+          text: The yard's last two ferries were four and six months late.
+          kind: fact
+          evidence: [src1/u2]
+  - expect: fail
+    note: >
+      The judgment uses probability wording that is not in the lexicon, puts confidence and
+      likelihood in one sentence, and never explains the uncertainty.
+    passages: *passages
+    report:
+      key_judgments:
+        - text: >
+            We have moderate confidence that there is a decent chance the ferries could perhaps be
+            late.
+          confidence: moderate
+          claim_ids: [c1]
+      analysis:
+        - heading: Delivery
+          paragraphs:
+            - text: There is a decent chance the ferries could perhaps be late.
+              claim_ids: [c1]
+      claims:
+        - id: c1
+          text: There is a decent chance the ferries could perhaps be late.
+          kind: judgment
+          evidence: [src1/u1, src1/u2]

@@ -17,3 +17,35 @@ evidence_required: >
   Each judgement that implies a probability states it with a likelihood term from the lexicon,
   rather than with a conditional or a hedge that leaves the judgement unclear.
 route_to: writer
+# Invented examples for `corelata pack test`; nothing in them is quoted from PHIA.
+examples:
+  - expect: pass
+    note: The judgement states its probability with a Yardstick term.
+    passages: &passages
+      - ref: src1/u1
+        text: >
+          The bridge contractor stopped work on 3 March 2026 and has not been paid since January.
+    report:
+      key_judgments:
+        - text: The bridge is highly unlikely to open in June 2026.
+          confidence: moderate
+          claim_ids: [c1]
+      claims:
+        - id: c1
+          text: The bridge is highly unlikely to open in June 2026.
+          kind: judgment
+          likelihood_term: highly unlikely
+          evidence: [src1/u1]
+  - expect: fail
+    note: A conditional and a hedge stand in for a judgement of probability.
+    passages: *passages
+    report:
+      key_judgments:
+        - text: If the contractor were to be paid, the bridge might open in June 2026.
+          confidence: moderate
+          claim_ids: [c1]
+      claims:
+        - id: c1
+          text: If the contractor were to be paid, the bridge might open in June 2026.
+          kind: judgment
+          evidence: [src1/u1]

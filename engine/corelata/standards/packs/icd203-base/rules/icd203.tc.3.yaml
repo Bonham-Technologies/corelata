@@ -12,3 +12,63 @@ evidence_required: >
   Each claim's kind (fact, judgment, assumption) matches its wording; every assumption is
   stated as such in the analysis and its implication is given.
 route_to: writer
+examples:
+  - expect: pass
+    note: Each claim's kind matches its wording, and the assumption is stated with its implication.
+    passages: &passages
+      - ref: src1/u1
+        text: >
+          The mill's usual supplier sold it 9,000 tonnes of grain in August 2026 and 3,000 tonnes
+          in September.
+    report:
+      analysis:
+        - heading: Grain purchases
+          paragraphs:
+            - text: >
+                The mill's usual supplier sold it 9,000 tonnes of grain in August and 3,000 tonnes
+                in September.
+              claim_ids: [c1]
+            - text: >
+                We assume the mill has no second supplier. If it has one, its purchases may not
+                have fallen at all and the next judgment would not hold.
+              claim_ids: [c2]
+            - text: The mill is likely to cut production in October.
+              claim_ids: [c3]
+      claims:
+        - id: c1
+          text: >
+            The mill's usual supplier sold it 9,000 tonnes of grain in August and 3,000 tonnes in
+            September.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: We assume the mill has no second supplier.
+          kind: assumption
+          evidence: [src1/u1]
+        - id: c3
+          text: The mill is likely to cut production in October.
+          kind: judgment
+          likelihood_term: likely
+          evidence: [src1/u1]
+  - expect: fail
+    note: >
+      An assumption and a forecast are both presented as facts, and nothing says what follows if
+      the assumption is wrong.
+    passages: *passages
+    report:
+      analysis:
+        - heading: Grain purchases
+          paragraphs:
+            - text: >
+                The mill has no second supplier. It will cut production in October because it
+                bought only 3,000 tonnes of grain in September.
+              claim_ids: [c1, c2]
+      claims:
+        - id: c1
+          text: The mill has no second supplier.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: The mill will cut production in October.
+          kind: fact
+          evidence: [src1/u1]

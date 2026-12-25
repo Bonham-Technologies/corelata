@@ -13,3 +13,41 @@ evidence_required: >
   The sources section has one entry per source with a descriptor from the lexicon and a
   reliability note that addresses at least currency and completeness.
 route_to: writer
+examples:
+  - expect: pass
+    note: Each source has a lexicon descriptor and a note on its currency and completeness.
+    passages: &passages
+      - ref: src1/u1
+        text: The ministry's bulletin of 3 June 2026 lists four bridges closed to heavy vehicles.
+      - ref: src2/u1
+        text: Drivers posting on 5 June 2026 say trucks still cross the Orden bridge at night.
+    report:
+      sources:
+        - source_id: src1
+          descriptor: official government publication
+          reliability_note: >
+            Issued 3 June 2026, so current for this report. It covers national roads only and is
+            incomplete for municipal bridges.
+        - source_id: src2
+          descriptor: social media post
+          reliability_note: >
+            Posted 5 June 2026. The accounts are anonymous and unverified, and the posts cover one
+            bridge for two nights, so they are far from complete.
+      claims: &claims
+        - id: c1
+          text: Four bridges were closed to heavy vehicles on 3 June 2026.
+          kind: fact
+          evidence: [src1/u1]
+        - id: c2
+          text: Drivers report that trucks still cross the Orden bridge at night.
+          kind: fact
+          evidence: [src2/u1]
+  - expect: fail
+    note: One source has no entry, and the other's note says nothing of currency or completeness.
+    passages: *passages
+    report:
+      sources:
+        - source_id: src1
+          descriptor: official government publication
+          reliability_note: A good source.
+      claims: *claims

@@ -15,6 +15,7 @@ from lxml import etree
 from pydantic import BaseModel, ValidationError
 
 from corelata.config import ConfigIssue
+from corelata.standards.examples import example_problems
 from corelata.standards.schema import (
     SOURCE_SUMMARY,
     FigureCheckMode,
@@ -431,17 +432,31 @@ def validate_pack(name_or_path: str, packs_dir: Path | None = None) -> list[Conf
             packs_dir = path.parent
         else:
             raw = read_pack_dir(find_pack_dir(name_or_path, packs_dir))
-        load_pack(raw.meta.name, packs_dir=packs_dir)
+        resolved = load_pack(raw.meta.name, packs_dir=packs_dir)
     except PackError as e:
         return [ConfigIssue(level="error", message=str(e))]
+    known = example_problems(resolved)
+    issues += [ConfigIssue(level="error", message=m) for m in known]
     for pname, profile in raw.profiles.items():
         if profile.draft:
             issues.append(ConfigIssue(level="warning", message=f"profile '{pname}' is a draft"))
         try:
-            load_pack(raw.meta.name, packs_dir=packs_dir, profile=pname, allow_draft=True)
+            tuned = load_pack(raw.meta.name, packs_dir=packs_dir, profile=pname, allow_draft=True)
         except PackError as e:
             message = str(e)
             if not message.startswith(f"profile '{pname}'"):  # most profile errors name it
                 message = f"profile '{pname}': {message}"
             issues.append(ConfigIssue(level="error", message=message))
+            continue
+        # CRL-316: an example the pack's own rule allows and the profile's override does not is
+        # left out of a `pack test` with that profile; a rule the profile adds is its own to fix
+        for problem in example_problems(tuned):
+            if problem not in known:
+                added = problem.split("'")[1] not in resolved.rule_ids()
+                issues.append(
+                    ConfigIssue(
+                        level="error" if added else "warning",
+                        message=f"profile '{pname}': {problem}",
+                    )
+                )
     return issues
