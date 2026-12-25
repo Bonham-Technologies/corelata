@@ -3217,8 +3217,8 @@ that times out takes its `timeout_s` each time, on top of the waits.)
 you want a run to survive, in seconds: 900 is a quarter of an hour.
 
 - The time counts from when the server first failed the run, and is over when it answers again.
-  A stage's second try, a request sent in parallel or the next stage does not start it over. When
-  the time is up, one last request is sent; then the stage fails with the server's error and tries
+  While it stays down, a stage's second try, a request sent in parallel or the next stage does not
+  start it over. When the time is up, one last request is sent; then the stage fails with the server's error and tries
   once more with `retry.max_attempts` requests, as without the setting, before the run fails.
 - Waits go on growing up to `retry.max_delay_s`. A server that sends `Retry-After` with a 429 or
   503, in seconds or as a date, sets the next wait itself, up to the time that is left.
