@@ -1097,8 +1097,8 @@ $25 credit limit, is used; there is no new key. On the controller's machine it i
 
 Replaces §14's "Logins" bullet, §16 step 11 and the `demo` login in §16 step 14 and §19.
 
-- `people-first`: the demo team's shared login. It carries the same pbkdf2 hash as on Coglossa's
-  preview, so one password works on both demos.
+- `people-first`: the demo team's login. Each demo is to set its own password and hash for it
+  (CRL-303; this section first gave both demos one hash).
 - `ci`: the smoke test's login.
 - There is no `demo` login and no owner login. The §19 end-to-end check signs in as
   `people-first`.
