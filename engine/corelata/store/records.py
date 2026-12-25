@@ -2,6 +2,7 @@
 from stored rows). `load_record` rebuilds the `RunRecord` that `corelata run` would have
 written; `save_outcome` stores what a finished (or cancelled, or failed) run produced."""
 
+import re
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from corelata.schema import (
     Source,
     SourceKind,
 )
+from corelata.schema.context import ContextPassage, PassageContext, PassageHeader
 from corelata.schema.coverage import (
     COVERAGE,
     CoverageCounts,
@@ -32,6 +34,7 @@ from corelata.schema.coverage import (
     Ordering,
     UnreadPassage,
 )
+from corelata.schema.document import BlockKind
 from corelata.schema.source import lowest_tier
 from corelata.stages.structure import REPORT_ID
 from corelata.store import runs
@@ -164,6 +167,109 @@ async def coverage_page(
     ordered_by, total, page = row
     adapter = _UNREAD if which == "not_read" else _COVERED
     return CoveragePage(ordered_by=ordered_by, total=total, items=adapter.validate_json(page))
+
+
+# CRL-315: a Word table cell's locator (`ingest.docx`)
+_CELL = re.compile(r"(table \d+) row (\d+) (col \d+)")
+
+
+def _heading_locator(kind: str, locator: str) -> str | None:
+    """The locator of the first row's cell above a Word table cell; None for any other passage
+    and for a cell of the first row."""
+    place = _CELL.fullmatch(locator) if kind == BlockKind.TABLE_CELL else None
+    return f"{place[1]} row 1 {place[3]}" if place is not None and place[2] != "1" else None
+
+
+async def _headings(
+    s: AsyncSession, source: uuid.UUID, locators: set[str]
+) -> dict[str, PassageHeader]:
+    """The table cells at `locators`, by locator: one query, and none when there are none. A
+    cell's hidden text is a unit of its own with the same locator, so a hidden unit is never a
+    heading."""
+    if not locators:
+        return {}
+    rows = await s.execute(
+        select(SourceUnitRow.locator, SourceUnitRow.text, SourceUnitRow.meta).where(
+            SourceUnitRow.source_id == source,
+            SourceUnitRow.kind == BlockKind.TABLE_CELL.value,
+            SourceUnitRow.locator.in_(sorted(locators)),
+        )
+    )
+    return {
+        locator: PassageHeader(text=body, suspect=bool(meta.get("suspect")))
+        for locator, body, meta in rows
+        if not meta.get("hidden")
+    }
+
+
+async def passage_context(
+    s: AsyncSession, run_id: uuid.UUID, source_id: str, unit_id: str, *, before: int, after: int
+) -> PassageContext | None:
+    """Up to `before` passages before unit `unit_id` of the run's source `source_id` and `after`
+    after it, in document order (CRL-315): with the unit itself, or without it when only one side
+    is asked for (the next page of a list that has it). None when the run has no such source or
+    the source no such unit. The unit's position is read alone, then a range of the units'
+    primary key, so no call reads the whole source's text."""
+    sources = await runs.run_source_ids(s, run_id)
+    index = int(source_id.removeprefix("src")) - 1
+    if index >= len(sources):
+        return None
+    source = sources[index]
+    anchor = await s.scalar(
+        select(SourceUnitRow.ordinal).where(
+            SourceUnitRow.source_id == source, SourceUnitRow.unit_id == unit_id
+        )
+    )
+    if anchor is None:
+        return None
+    # a source's units are stored once, numbered without a gap (`runs.add_source`)
+    first = anchor - before if before or not after else anchor + 1
+    last = anchor + after if after or not before else anchor - 1
+    rows = (
+        await s.execute(
+            select(
+                SourceUnitRow.ordinal,
+                SourceUnitRow.unit_id,
+                SourceUnitRow.text,
+                SourceUnitRow.locator,
+                SourceUnitRow.kind,
+                SourceUnitRow.meta,
+            )
+            .where(
+                SourceUnitRow.source_id == source,
+                # one more on each side says whether the source goes on there
+                SourceUnitRow.ordinal.between(first - 1, last + 1),
+            )
+            .order_by(SourceUnitRow.ordinal)
+        )
+    ).all()
+    shown = [r for r in rows if first <= r.ordinal <= last]
+    # a hidden unit is not shown, so it asks for no heading
+    above = {
+        r.unit_id: heading
+        for r in shown
+        if not r.meta.get("hidden") and (heading := _heading_locator(r.kind, r.locator))
+    }
+    headings = await _headings(s, source, set(above.values()))
+    return PassageContext(
+        source_id=source_id,
+        items=[
+            ContextPassage(
+                ref=f"{source_id}/{r.unit_id}",
+                # a hidden worksheet's name is in its rows' locators, so a hidden unit has neither
+                locator="" if r.meta.get("hidden") else r.locator,
+                kind=BlockKind(r.kind),
+                text="" if r.meta.get("hidden") else r.text,
+                hidden=bool(r.meta.get("hidden")),
+                suspect=bool(r.meta.get("suspect")),
+                ocr=bool(r.meta.get("ocr")),
+                headers=[headings[above[r.unit_id]]] if above.get(r.unit_id) in headings else [],
+            )
+            for r in shown
+        ],
+        more_before=any(r.ordinal < first for r in rows),
+        more_after=any(r.ordinal > last for r in rows),
+    )
 
 
 # CRL-219: the trace summary's coverage counts, taken from the latest `rendering` stage output

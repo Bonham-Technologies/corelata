@@ -130,6 +130,9 @@ ROUTE_CASES: dict[tuple[str, str], Case] = {
     ("GET", "/api/runs/{run_id}/sources/{source_id}/passages"): Case(
         "GET", PASSAGES, params={"which": "read"}, bad={"params": {"limit": "0"}}
     ),
+    ("GET", "/api/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context"): Case(
+        "GET", f"{PASSAGES}/u1/context", bad={"params": {"before": "21"}}
+    ),
     ("GET", "/api/runs/{run_id}/marks"): Case("GET", "/api/runs/{run}/marks"),
     ("PUT", "/api/runs/{run_id}/marks/{claim_id}"): Case(
         "PUT",

@@ -47,6 +47,7 @@ SCREEN_ROUTES = [
     "/api/runs/{run_id}/findings",
     "/api/runs/{run_id}/claims/{claim_id}",
     "/api/runs/{run_id}/sources/{source_id}/passages",
+    "/api/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context",
     "/api/runs/{run_id}/marks",
     "/api/runs/{run_id}/marks/{claim_id}",
     "/api/packs",
