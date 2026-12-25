@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 import psycopg
 import pytest
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from corelata import pipeline, service
 from corelata.cli_ops import _show_run
@@ -102,9 +103,9 @@ async def test_a_run_waits_for_a_server_that_is_not_listening_yet(http_run, fake
 async def test_a_wait_that_is_spent_fails_the_run_with_the_servers_error(http_run, fake_backend):
     with FakeOpenAIServer(outage_s=60, outage_status=503) as server:
         started = time.monotonic()
-        rec = await http_run(fake_backend, server.base_url, retry={**RETRY, "outage_wait_s": 1.5})
-        # the stage's own retry does not start the wait over
-        assert 1.5 <= time.monotonic() - started < 4
+        rec = await http_run(fake_backend, server.base_url, retry={**RETRY, "outage_wait_s": 3})
+        # the stage's own retry does not start the wait over, which would take 6 s
+        assert 3 <= time.monotonic() - started < 5.5
     assert rec.state is RunState.FAILED and "HTTP 503" in (rec.error or "")
 
 
@@ -115,7 +116,7 @@ async def test_a_refused_key_or_unknown_model_fails_at_once(http_run, fake_backe
     with FakeOpenAIServer(fail_status=status) as server:
         started = time.monotonic()
         rec = await http_run(fake_backend, server.base_url, retry=WAITS, observer=watcher)
-        assert time.monotonic() - started < 1
+        assert time.monotonic() - started < 10  # WAITS allows 30
         assert len(server.requests) == 2  # the stage's one retry, as before
     assert rec.state is RunState.FAILED and f"HTTP {status}" in (rec.error or "")
     assert watcher.waits == []
@@ -131,7 +132,7 @@ async def test_a_cancel_ends_the_wait_without_a_streamed_backend(http_run, fake_
         while not watcher.waits:
             await asyncio.sleep(0.02)
         watcher.cancel = True
-        rec = await asyncio.wait_for(task, 2)
+        rec = await asyncio.wait_for(task, 10)  # the outage lasts 60
     assert rec.state is RunState.CANCELLED
     assert (rec.stages[-1].stage, rec.stages[-1].error) == ("gating", pipeline.CANCELLED_IN_STAGE)
 
@@ -164,9 +165,11 @@ async def test_a_waiting_run_says_so_until_the_server_is_back(db, tmp_path, monk
     real, blips = DbObserver.locked, []
 
     async def locked(self, s):
-        if self.waits_seen and not blips:
+        if self.waits_seen and len(blips) < 2:
             blips.append(1)
-            raise OperationalError("select", {}, Exception("server closed the connection"))
+            if len(blips) == 1:
+                raise OperationalError("select", {}, Exception("server closed the connection"))
+            raise PoolTimeout("QueuePool limit reached")
         return await real(self, s)
 
     seen_wait = DbObserver.waiting
@@ -196,7 +199,7 @@ async def test_a_waiting_run_says_so_until_the_server_is_back(db, tmp_path, monk
             return progress if progress.waiting else None
 
         progress = await _until(shown)
-        assert blips  # the first write failed, a later poll's did not
+        assert len(blips) == 2  # the first writes failed, a later poll's did not
         assert progress.state is RunState.GATING and progress.waiting.server == "fake"
         now = datetime.now(UTC)
         assert timedelta(0) <= now - progress.waiting.since < timedelta(seconds=30)

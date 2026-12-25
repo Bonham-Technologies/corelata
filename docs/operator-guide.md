@@ -3205,8 +3205,8 @@ retry:
   # outage_wait_s: 900   # unset: give up after max_attempts
 ```
 
-Each wait is between half and the whole of that time, at random, so parallel requests do not all
-come back at once.
+The waits start at `retry.base_delay_s` and double. Each is between half and the whole of its time,
+at random, so parallel requests do not all come back at once.
 
 **Without `retry.outage_wait_s`** a request to a server that refuses connections is given up after
 about 7 to 14 seconds of waiting. A stage of a run tries once more, so a server that is away for
@@ -3218,12 +3218,14 @@ you want a run to survive, in seconds: 900 is a quarter of an hour.
 
 - The time counts from when the server first failed the run, and is over when it answers again.
   A stage's second try, a request sent in parallel or the next stage does not start it over. When
-  the time is up, one last request is sent; then the run fails with the server's error, as before.
+  the time is up, one last request is sent; then the stage fails with the server's error and tries
+  once more with `retry.max_attempts` requests, as without the setting, before the run fails.
 - Waits go on growing up to `retry.max_delay_s`. A server that sends `Retry-After` with a 429 or
   503, in seconds or as a date, sets the next wait itself, up to the time that is left.
 - `retry.max_attempts` still holds when the time is shorter than those attempts take, and for a
-  reply that broke off half way, since that server is there.
-- An error that waiting cannot mend ends the run at once, as without the setting: a refused key, an
+  streamed reply that ended before it was complete or took longer than `total_timeout_s`, since
+  that server is there.
+- An error that waiting cannot mend is not waited for, as without the setting: a refused key, an
   unknown model, a certificate Corelata does not trust.
 - While a run waits, its page says "Waiting for the model server …" with the server's name under
   `backends` and since when, and `corelata status <run-id>` prints the same. The worker's log says
@@ -3235,7 +3237,8 @@ you want a run to survive, in seconds: 900 is a quarter of an hour.
 - A ranker (`roles.ranker`) is not waited for: the run goes on with its built-in word ranking, as
   it does without the setting.
 - A discovery waits too, but no longer than `worker.discovery_deadline_s` (default 600) lets it
-  work. So does `corelata profile`, until you stop it.
+  work. The commands that call the models themselves (`corelata run`, `check`, `profile`, `bench`)
+  wait too; Ctrl+C stops them.
 - The trace keeps every attempt with its error; past `retry.max_attempts`, without the request,
   which the earlier attempts show.
 

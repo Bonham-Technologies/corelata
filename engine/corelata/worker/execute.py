@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from corelata.config import CorelataConfig, config_hash
@@ -145,8 +145,8 @@ class DbObserver:
 
     async def waiting(self, wait: ModelWait | None) -> bool:
         """Put the wait on the run (CRL-314), its start on the database's clock like every time
-        written there. A database that is briefly unreachable never cuts the stage: the pipeline
-        asks again at its next poll."""
+        written there. A database that is briefly unreachable, or has no connection free, never
+        cuts the stage: the pipeline asks again at its next poll."""
         try:
             async with self.db.session() as s, s.begin():
                 run = await self.locked(s)
@@ -158,7 +158,7 @@ class DbObserver:
                         mode="json"
                     )
                 await runs.notify_run(s, self.run_id)
-        except DB_ERRORS as e:
+        except SQLAlchemyError as e:
             log.warning(
                 "run %s: the wait for a model server is not shown yet: %s",
                 self.run_id,

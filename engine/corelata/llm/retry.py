@@ -38,11 +38,10 @@ class RetryPolicy:
         return min(self.max_delay_s, self.base_delay_s * 2**doublings) * rng.uniform(0.5, 1.0)
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Outage:
     since: datetime
     started: float  # `OutageBoard.clock` when the server first failed
-    waiting: int = 0  # calls that failed and have neither succeeded nor given up yet
 
 
 class OutageBoard:
@@ -62,6 +61,7 @@ class OutageBoard:
         self.clock = clock
         self._now = now
         self._down: dict[str, _Outage] = {}
+        self._waits: list[_Wait] = []  # calls that failed and neither succeeded nor gave up yet
 
     @classmethod
     def from_config(cls, cfg: RetryConfig) -> "OutageBoard | None":
@@ -88,12 +88,20 @@ class OutageBoard:
             )
 
     def current(self) -> ModelWait | None:
-        """The server the run waits for now, the longest down when there are several."""
-        waits = [(o.started, name, o) for name, o in self._down.items() if o.waiting]
+        """The server the run waits for now, the longest down when there are several. A call that
+        still sleeps counts although the server answered another one since: a busy server's
+        `Retry-After` can hold it for minutes, and a cancel must end that too."""
+        waits = [(w.outage.started, w.server, w.outage.since) for w in self._waits if w.outage]
         if not waits:
             return None
-        _, name, outage = min(waits, key=lambda w: w[:2])
-        return ModelWait(server=name, since=outage.since)
+        _, server, since = min(waits)
+        return ModelWait(server=server, since=since)
+
+    def begin(self, wait: "_Wait") -> None:
+        self._waits.append(wait)
+
+    def end(self, wait: "_Wait") -> None:
+        self._waits.remove(wait)
 
 
 class _Wait:
@@ -107,18 +115,16 @@ class _Wait:
 
     def failed(self) -> float:
         """Record a failure; the seconds this call may still wait, 0 or less when none."""
-        outage = self.board.failed(self.server)
-        if outage is not self.outage:  # the first failure, or the server was back in between
-            self.end()
-            self.outage = outage
-            outage.waiting += 1
+        if self.outage is None:
+            self.board.begin(self)
+        self.outage = self.board.failed(self.server)  # a new one if it was back in between
         if self.deadline is None:
-            self.deadline = outage.started + self.board.wait_s
+            self.deadline = self.outage.started + self.board.wait_s
         return self.deadline - self.board.clock()
 
     def end(self) -> None:
         if self.outage is not None:
-            self.outage.waiting -= 1
+            self.board.end(self)
             self.outage = None
 
 
@@ -169,6 +175,7 @@ async def call_with_retry[T](
                     pause = _pause(policy, tried, rng, e.retry_after_s, left)
                 else:
                     outages.answered(server)
+                    wait.end()
                     broken += 1
                     if broken >= policy.max_attempts:
                         raise

@@ -282,6 +282,32 @@ async def test_a_reply_to_another_call_does_not_stretch_this_ones_wait():
     assert board.current() is None
 
 
+async def test_a_call_still_waiting_is_shown_after_another_one_was_answered():
+    """A busy server's Retry-After can hold one call for minutes while it answers the others: the
+    run still waits for it, and only a wait that is shown is ended by a cancel."""
+    clock = _Clock()
+    board = _board(clock, 900)
+    calls, seen = [], []
+
+    async def fine():
+        return "ok"
+
+    async def sleep(seconds: float) -> None:
+        await _retry(fine, clock, board)
+        seen.append(board.current())
+        await clock.sleep(seconds)
+
+    async def fn():
+        calls.append(1)
+        if len(calls) == 1:
+            raise _down("HTTP 429", retry_after_s=600)
+        return "ok"
+
+    await call_with_retry(fn, RetryPolicy(), sleep=sleep, server="local", outages=board)
+    assert seen == [ModelWait(server="local", since=START)]
+    assert clock.slept == [600] and board.current() is None
+
+
 async def test_the_longest_outage_is_the_one_shown():
     clock = _Clock()
     board = _board(clock, 900)

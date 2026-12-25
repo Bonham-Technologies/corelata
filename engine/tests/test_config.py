@@ -702,7 +702,7 @@ _EXAMPLE_BLOCKS = {
     "pipeline.prior_judgments": "  # prior_judgments: {",
     "pipeline.likelihood_probe": "  # likelihood_probe: { samples: 3 }",
     "pipeline.ranking": "  # ranking: { writer_budget_tokens: 4000, batch_units: 32 }",
-    "retry": "# retry: {",
+    "retry": "# retry:  ",
     "audit.store_llm_io": "  # store_llm_io: true",  # inside the active audit block (CRL-291)
 }
 
@@ -763,7 +763,8 @@ def test_deploy_example_loads_with_every_optional_block_uncommented(tmp_path):
     assert cfg.pipeline.ranking.writer_budget_tokens == 4000
     assert cfg.pipeline.ranking.batch_units == 32
     assert cfg.pipeline.prior_judgments.max_reports == 3
-    assert cfg.retry.max_attempts == 4 and cfg.audit.store_llm_io is True
+    assert (cfg.retry.max_attempts, cfg.retry.outage_wait_s) == (4, 900)
+    assert cfg.audit.store_llm_io is True
 
 
 # --- CRL-276: TLS -------------------------------------------------------------------------------
