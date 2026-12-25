@@ -1,3 +1,4 @@
+import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 
@@ -13,6 +14,7 @@ from corelata.llm.types import (
     ContextOverflowError,
     OutputTruncatedError,
     PermanentBackendError,
+    TransientBackendError,
 )
 from corelata.testing.fake_openai import FakeOpenAIServer
 from corelata.testing.synthetic import synthetic_prompt_tokens
@@ -176,3 +178,29 @@ async def test_the_fake_server_counts_prompts_realistically_and_can_cap_them():
         assert (await whole.chat(_req(_window(200)))).tokens_in == len(_window(200).split())
         await whole.aclose()
         await streamed.aclose()
+
+
+async def test_a_rehearsed_outage_drops_connections_then_ends():
+    """CRL-314: N requests answered, then down for a while, then up for good."""
+    with FakeOpenAIServer(outage_s=0.3, outage_after=1) as server:
+        backend = OpenAICompatBackend("fake", server.base_url)
+        ping = _req(render_input(PING))
+        await backend.chat(ping)
+        for _ in range(2):
+            with pytest.raises(TransientBackendError) as raised:
+                await backend.chat(ping)
+            assert raised.value.outage
+        await asyncio.sleep(0.35)
+        assert json.loads((await backend.chat(ping)).content) == {"ok": True}
+        assert server.refused == 2 and len(server.requests) == 2
+        await backend.aclose()
+
+
+@pytest.mark.parametrize(("retry_after", "asked"), [("3", 3.0), (None, None)])
+async def test_a_rehearsed_outage_can_answer_a_status(retry_after, asked):
+    with FakeOpenAIServer(outage_s=60, outage_status=503, outage_retry_after=retry_after) as server:
+        backend = OpenAICompatBackend("fake", server.base_url)
+        with pytest.raises(TransientBackendError, match="HTTP 503.*loading") as raised:
+            await backend.chat(_req(render_input(PING)))
+        assert raised.value.retry_after_s == asked
+        await backend.aclose()

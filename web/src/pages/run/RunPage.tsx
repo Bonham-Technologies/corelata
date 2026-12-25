@@ -12,7 +12,7 @@ import { Loading } from "../../components/Loading";
 import { ReportNotFound } from "../../components/NotFound";
 import { RevisionOf } from "../../components/RevisionOf";
 import { StatementShown } from "../../components/StatementShown";
-import { isTerminal } from "../../lib/format";
+import { formatDateTime, isTerminal } from "../../lib/format";
 import { fromProgress, runStatus } from "../../lib/status";
 import { CancelRun } from "./CancelRun";
 import { outcomeHeading, RunOutcome } from "./RunOutcome";
@@ -95,7 +95,12 @@ export function RunPage() {
           {progress.worker_gone
             ? "The process writing this report stopped responding. The report starts over when " +
               "it is running again, or you can end it with Stop now…."
-            : "This usually takes a few minutes. You can leave this page; it keeps going."}
+            : progress.waiting
+              ? // CRL-314: retry.outage_wait_s is set and the server is down or busy
+                `Waiting for the model server ${progress.waiting.server}, which has been down or busy ` +
+                `since ${formatDateTime(progress.waiting.since)}. The report goes on by itself when ` +
+                "it answers again."
+              : "This usually takes a few minutes. You can leave this page; it keeps going."}
         </p>
       )}
       {!live && !done ? (

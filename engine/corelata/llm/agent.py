@@ -18,7 +18,7 @@ from pydantic import BaseModel, ValidationError
 
 from corelata.config import CorelataConfig, ModelConfig, StructuredOutput
 from corelata.llm.payload import render_input, render_schema
-from corelata.llm.retry import RetryPolicy, call_with_retry
+from corelata.llm.retry import OutageBoard, RetryPolicy, call_with_retry
 from corelata.llm.types import Backend, BackendError, ChatMessage, ChatRequest, ChatResponse
 from corelata.prompts.library import PromptLibrary, RenderedPrompt
 from corelata.schema import LLMCallRecord, Usage
@@ -204,6 +204,9 @@ class AgentRunner:
         self.prompts = prompts
         self._backends = backends
         self._policy = RetryPolicy.from_config(cfg.retry)
+        # CRL-314: the model servers this run waits for; `with_log` copies share it. None with
+        # `retry.outage_wait_s` unset.
+        self.outages = OutageBoard.from_config(cfg.retry)
         self._sleep = sleep
         self._rng = rng or random.Random()
 
@@ -263,14 +266,21 @@ class AgentRunner:
         attempts: Iterator[int],
     ) -> tuple[str, LLMCallRecord]:
         last: LLMCallRecord
+        tries = itertools.count(1)  # of this request; `attempts` goes on over a repair turn
 
         async def once() -> str:
             nonlocal last
-            attempt = next(attempts)
+            attempt, tried = next(attempts), next(tries)
             try:
                 resp = await backend.chat(request)
             except BackendError as e:
-                self._record(role, backend, request, prompt, attempt, ok=False, error=str(e))
+                failed = self._record(
+                    role, backend, request, prompt, attempt, ok=False, error=str(e)
+                )
+                if tried > self._policy.max_attempts:
+                    # CRL-314: an hour's outage is dozens of attempts at one request; those past
+                    # `max_attempts` are recorded without repeating it
+                    failed.request = None
                 raise
             last = self._record(
                 role,
@@ -293,7 +303,14 @@ class AgentRunner:
             )
             return resp.content
 
-        content = await call_with_retry(once, self._policy, sleep=self._sleep, rng=self._rng)
+        content = await call_with_retry(
+            once,
+            self._policy,
+            sleep=self._sleep,
+            rng=self._rng,
+            server=backend.name,
+            outages=self.outages,
+        )
         return content, last
 
     def _record(

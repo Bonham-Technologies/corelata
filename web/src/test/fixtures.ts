@@ -75,6 +75,7 @@ export function runProgress(overrides: Partial<RunProgress> = {}): RunProgress {
     usage: null,
     cancel_requested: false,
     worker_gone: false,
+    waiting: null,
     attempts: 0,
     error: null,
     export_error: null,

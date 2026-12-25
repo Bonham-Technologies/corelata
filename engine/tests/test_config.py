@@ -183,6 +183,14 @@ def test_load_non_mapping(tmp_path):
         load_config(path)
 
 
+def test_how_long_a_run_waits_for_a_server_leaves_the_config_hash(make_config):
+    """CRL-314: the wait shapes no output, and a configuration without it keeps its hash."""
+    retry = BASE_CONFIG["retry"]
+    waits = make_config(retry={**retry, "outage_wait_s": 900})
+    assert config_hash(waits) == config_hash(make_config())
+    assert config_hash(make_config(retry={**retry, "max_attempts": 9})) != config_hash(waits)
+
+
 def test_config_hash_ignores_operational_sections(make_config):
     a = make_config()
     b = make_config(

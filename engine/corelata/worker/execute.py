@@ -11,7 +11,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy.exc import InterfaceError, OperationalError
@@ -35,6 +35,7 @@ from corelata.schema import (
     StageResult,
 )
 from corelata.schema.overlap import OVERLAP_STAGE, SourceOverlap
+from corelata.schema.progress import ModelWait
 from corelata.service import (
     TASK_DISCOVER,
     TASK_RUN,
@@ -122,14 +123,14 @@ class DbObserver:
     async def state_changed(self, record: RunRecord) -> None:
         async with self.db.session() as s, s.begin():
             run = await self.locked(s)
-            run.state = record.state.value
+            run.state, run.model_wait = record.state.value, None
             await runs.notify_run(s, self.run_id)
 
     async def stage_recorded(self, record: RunRecord, result: StageResult) -> None:
         new = self.calls.records[self.calls_saved :]
         async with self.db.session() as s, s.begin():
             run = await self.locked(s)
-            run.state = record.state.value
+            run.state, run.model_wait = record.state.value, None  # nothing waits between stages
             run.iteration = result.iteration
             run.token_usage = self.calls.usage().model_dump()
             await runs.add_stage(s, self.run_id, self.stages_saved, result)
@@ -141,6 +142,31 @@ class DbObserver:
     async def cancel_requested(self) -> bool:
         async with self.db.session() as s:
             return await runs.cancel_flag(s, self.run_id)
+
+    async def waiting(self, wait: ModelWait | None) -> bool:
+        """Put the wait on the run (CRL-314), its start on the database's clock like every time
+        written there. A database that is briefly unreachable never cuts the stage: the pipeline
+        asks again at its next poll."""
+        try:
+            async with self.db.session() as s, s.begin():
+                run = await self.locked(s)
+                if wait is None:
+                    run.model_wait = None
+                else:
+                    since = await runs.db_now(s) - (datetime.now(UTC) - wait.since)
+                    run.model_wait = wait.model_copy(update={"since": since}).model_dump(
+                        mode="json"
+                    )
+                await runs.notify_run(s, self.run_id)
+        except DB_ERRORS as e:
+            log.warning(
+                "run %s: the wait for a model server is not shown yet: %s",
+                self.run_id,
+                e,
+                extra={"run_id": str(self.run_id)},
+            )
+            return False
+        return True
 
 
 @dataclass
@@ -190,7 +216,7 @@ async def _begin(svc: WorkerServices, run_id: uuid.UUID) -> _Inputs | None:
         run.started_at, run.finished_at = await runs.db_now(s), None
         run.error = run.export_error = run.status = run.report = run.gate = None
         run.digests, run.token_usage, run.iteration = [], None, 0
-        run.prior_reports = None
+        run.prior_reports = run.model_wait = None
         live = config_hash(svc.cfg)
         if live != run.config_hash:
             log.warning(

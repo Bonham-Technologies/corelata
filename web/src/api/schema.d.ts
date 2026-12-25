@@ -1192,6 +1192,23 @@ export interface components {
             scope: ("key_judgments" | "report") | components["schemas"]["SectionScope"];
         };
         /**
+         * ModelWait
+         * @description A model server a run waits for (`retry.outage_wait_s`, CRL-314).
+         */
+        ModelWait: {
+            /**
+             * Server
+             * @description The server's name under `backends` in the configuration.
+             */
+            server: string;
+            /**
+             * Since
+             * Format: date-time
+             * @description When it first failed to answer.
+             */
+            since: string;
+        };
+        /**
          * NoticeCode
          * @description What an upload's file held that was not read (CRL-182), or was read in a way worth telling:
          *     a PDF's tables (CRL-279), a transcript read in an assumed charset (CRL-296).
@@ -1832,6 +1849,8 @@ export interface components {
              * @description The value statement the run was given.
              */
             value_statement: string;
+            /** @description The model server the run is waiting for, since it is down or busy, and since when (CRL-314); null while none is, for a run that ended or whose worker is gone, and always with `retry.outage_wait_s` unset. */
+            waiting?: components["schemas"]["ModelWait"] | null;
             /**
              * Worker Gone
              * @description The worker that took the run is gone: its heartbeat is `worker.stalled_after_s` old or its worker row was deleted, so the run is not moving. It starts over when a running worker re-queues its job; a cancel ends it at once (CRL-49, CRL-69). False for a run that ended, and for one no worker has taken yet.

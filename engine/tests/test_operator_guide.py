@@ -6,7 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from corelata.audit_log import QUEUE_SIZE, Outcome
-from corelata.config import AuditConfig, AuthConfig
+from corelata.config import AuditConfig, AuthConfig, RetryConfig
 from corelata.groups import MAX_GROUP_LENGTH, MAX_GROUPS
 
 GUIDE = (Path(__file__).resolve().parents[2] / "docs" / "operator-guide.md").read_text(
@@ -14,7 +14,9 @@ GUIDE = (Path(__file__).resolve().parents[2] / "docs" / "operator-guide.md").rea
 )
 
 
-@pytest.mark.parametrize(("section", "model"), [("auth", AuthConfig), ("audit", AuditConfig)])
+@pytest.mark.parametrize(
+    ("section", "model"), [("auth", AuthConfig), ("audit", AuditConfig), ("retry", RetryConfig)]
+)
 def test_the_guide_names_every_key_of_the_section(section: str, model: type[BaseModel]):
     # read from the model, so a key added later fails here until the guide names it
     missing = [

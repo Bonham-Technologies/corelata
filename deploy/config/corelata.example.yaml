@@ -72,7 +72,12 @@ ingest:                            # reading uploads (operator guide, "Scanned P
   ocr_languages: [eng]             # Tesseract codes; each needs its language pack in the image
   max_units_per_source: 50000      # a file that gives more units (paragraphs, rows, records) is refused
 
-# retry: { max_attempts: 4, base_delay_s: 2, max_delay_s: 60 }
+# retry:                           # a model server that is down or busy (operator guide, section 15); these are the defaults
+#   max_attempts: 4                # times one request is sent in all: about 14 s of waiting at most
+#   base_delay_s: 2                # the wait before the second time; it doubles for each one after
+#   max_delay_s: 60                # the longest of those waits
+#   outage_wait_s: 900             # wait this long for a server to come back before the run fails (unset: give up after max_attempts)
+
 audit:                             # the access audit log (operator guide, "The access audit log")
   sink: file                       # append to audit/events.jsonl on the files volume (stderr: the API's log)
   # store_llm_io: true             # keep every prompt and reply in the trace

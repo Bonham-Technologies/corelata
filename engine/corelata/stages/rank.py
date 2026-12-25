@@ -142,7 +142,9 @@ async def rank_units(
     """Every unit of `sources` (the text the models may read: hidden units are not among them)
     scored by `roles.ranker`, in batches of `pipeline.ranking.batch_units` sent concurrently up to
     the backend's `max_concurrency`. Any batch that still fails after the retry policy, or a
-    backend that cannot score, leaves every unit on `lexical_scores` with the error recorded."""
+    backend that cannot score, leaves every unit on `lexical_scores` with the error recorded.
+    `retry.outage_wait_s` does not hold here (CRL-314): the lexical order stands in, so a run
+    never waits for an optional ranker."""
     assert cfg.roles.ranker is not None
     key = cfg.roles.ranker.model
     model = cfg.models[key]
