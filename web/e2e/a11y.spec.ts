@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { startRun } from "./support";
+import { PORT_TEXT, startRun } from "./support";
 
 // CRL-50: every screen the journeys visit passes axe's WCAG 2.0/2.1 A and AA rules and its
 // best-practice rules (among them `region`: all content sits in a landmark), in both themes.
@@ -323,6 +323,62 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByRole("link", { name: "+ New report" })).toBeFocused();
     await expect(projectLink(page, stopped.projectId)).toBeVisible();
     await expectAccessible(page, `the sidebar overlay at 600 px (${theme})`);
+  });
+}
+
+// CRL-324: six sources, two sharing passages and one a transcript, so the Sources tab has its
+// overlap notes and processing line. The table scrolls inside its pane, never the page, and a
+// source's reference has room to read as text.
+const MANY_SOURCES = [
+  { name: "port.txt", mimeType: "text/plain", text: PORT_TEXT },
+  {
+    name: "varna-harbour-master-quarterly-bulletin.txt",
+    mimeType: "text/plain",
+    text: `${PORT_TEXT}\n\nThe harbour master publishes these figures every quarter.`,
+  },
+  {
+    name: "briefing.vtt",
+    mimeType: "text/vtt",
+    text: "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nThe new terminal at Varna opens in 2027.\n",
+  },
+  ...["rail", "road", "weather"].map((name) => ({
+    name: `${name}.txt`,
+    mimeType: "text/plain",
+    text: `The ${name} report covers the routes that serve the port of Varna in 2026.`,
+  })),
+];
+
+for (const theme of ["light", "dark"] as const) {
+  test(`the Sources tab of a run with many sources fits its pane in the ${theme} theme`, async ({
+    page,
+    request,
+  }) => {
+    await chooseTheme(page, theme);
+    const { runId } = await startRun(request, {
+      label: `Many sources ${theme}`,
+      maxIterations: 0,
+      uploads: MANY_SOURCES,
+    });
+    expect((await settled(request, runId)).state).toBe("completed");
+    for (const width of [1440, 1280, 375]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/runs/${runId}/review?tab=sources`);
+      await page.getByRole("tab", { name: "Sources" }).click();
+      const table = page.getByRole("table", { name: "Sources" });
+      await expect(table).toContainText("inferred by model"); // the report's references are in
+      await expect(table).toContainText(/shares \d+ passages? with/);
+      await expect(table).toContainText("recorded by Corelata");
+      const sideways = await page.evaluate(() => {
+        const root = document.documentElement;
+        return root.scrollWidth - root.clientWidth;
+      });
+      expect(sideways, `the page does not scroll sideways at ${width} px`).toBeLessThanOrEqual(0);
+      const line = (await table.locator(".reference-line").first().boundingBox())!;
+      expect(line.width, `the width of a reference line at ${width} px`).toBeGreaterThan(240);
+      await expectAccessible(page, `the Sources tab with many sources at ${width} px (${theme})`, {
+        sidebarShut: width < 900,
+      });
+    }
   });
 }
 

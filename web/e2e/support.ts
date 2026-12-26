@@ -9,25 +9,36 @@ export const PORT_TEXT = [
 
 export const STATEMENT = "Varna port capacity expansion matters to shippers";
 
-/** Creates a project, uploads PORT_TEXT and starts a run of it through the API. */
+type Upload = { name: string; mimeType: string; text: string };
+
+const PORT_SOURCE: Upload = { name: "port.txt", mimeType: "text/plain", text: PORT_TEXT };
+
+/** Creates a project, uploads its sources (PORT_TEXT unless given) and starts a run of them
+ * through the API. */
 export async function startRun(
   request: APIRequestContext,
-  { label, maxIterations }: { label: string; maxIterations: number },
+  {
+    label,
+    maxIterations,
+    uploads = [PORT_SOURCE],
+  }: { label: string; maxIterations: number; uploads?: Upload[] },
 ) {
   const project = await request.post("/api/projects", { data: { name: `${label} ${Date.now()}` } });
   expect(project.status()).toBe(201);
   const projectId: string = (await project.json()).id;
-  const upload = await request.post(`/api/projects/${projectId}/sources`, {
-    multipart: {
-      file: { name: "port.txt", mimeType: "text/plain", buffer: Buffer.from(PORT_TEXT, "utf-8") },
-    },
-  });
-  expect(upload.status()).toBe(201);
-  const [source] = await upload.json();
+  const sourceIds: string[] = [];
+  for (const { name, mimeType, text } of uploads) {
+    const upload = await request.post(`/api/projects/${projectId}/sources`, {
+      multipart: { file: { name, mimeType, buffer: Buffer.from(text, "utf-8") } },
+    });
+    expect(upload.status(), `${name}: the upload's answer`).toBe(201);
+    const [source] = await upload.json();
+    sourceIds.push(source.id);
+  }
   const run = await request.post("/api/runs", {
     data: {
       project_id: projectId,
-      source_ids: [source.id],
+      source_ids: sourceIds,
       value_statement: STATEMENT,
       max_iterations: maxIterations,
     },

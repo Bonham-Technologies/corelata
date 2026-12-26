@@ -207,9 +207,11 @@
   font-size: var(--text-sm);
 }
 
-/* CRL-149: the hypotheses matrix scrolls sideways inside its pane, never the page; each cell
-   says its bearing in words, and the colour only repeats it */
-.matrix-scroll {
+/* CRL-149, CRL-324: the hypotheses matrix and the sources table scroll sideways inside their pane,
+   never the page. Each cell of the matrix says its bearing in words, and the colour only repeats
+   it */
+.matrix-scroll,
+.sources-scroll {
   overflow-x: auto;
 }
 
@@ -243,6 +245,16 @@
 .source-flag {
   margin-block-start: var(--space-1);
   margin-inline-start: var(--space-1);
+}
+
+/* CRL-324: a source's reference is a row under it, and the two read as one */
+.sources-tab tr:has(+ .reference-row) > td {
+  border-bottom: 0;
+}
+
+.reference-row > th {
+  color: var(--text-muted);
+  font-weight: normal;
 }
 
 /* CRL-138: one line per value of a source's reference, labelled by who gave it */
