@@ -95,9 +95,17 @@ it("says how many passages each source has cited, in a column of its own", async
   renderWithClient(<SourcesTab runId={RUN_ID} />);
   const table = await screen.findByRole("table", { name: "Sources" });
   expect(within(table).getByRole("columnheader", { name: "Cited" })).toBeInTheDocument();
-  const rows = within(table).getAllByRole("row").slice(1);
-  expect(rows[0]).toHaveTextContent("1 of 3 passages cited");
-  expect(rows[1]).toHaveTextContent("0 of 2 passages cited");
+  // CRL-324: a source is a rowgroup, whose reference row arrives with the report
+  const sources = within(table).getAllByRole("rowgroup").slice(1);
+  expect(sources[0]).toHaveTextContent("1 of 3 passages cited");
+  expect(sources[1]).toHaveTextContent("0 of 2 passages cited");
+  const heading = await within(sources[0]!).findByRole("rowheader", { name: "Source reference" });
+  const width = within(table).getAllByRole("columnheader").length;
+  expect(width).toBe(6);
+  expect(within(heading.closest("tr")!).getByRole("cell")).toHaveAttribute(
+    "colspan",
+    String(width - 1),
+  );
   expect(coverageText({ ...COUNTS[0]!, passages: 1 })).toBe("1 of 1 passage cited");
   expectNoEngineWords(table);
   expectNoEngineWords(screen.getByRole("note", { name: "Sources not cited" }));
