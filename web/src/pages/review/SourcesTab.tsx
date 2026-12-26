@@ -2,6 +2,7 @@ import { useReportJson, useTrace } from "../../api/reports";
 import type {
   MarkingBasis,
   PriorReport,
+  ReportJson,
   ReportSourceEntry,
   SourceStatement,
   SourceSummary,
@@ -106,6 +107,78 @@ function MarkingNote({
   );
 }
 
+/** Under each source, what its reference says and how its text was made: in a row of its own,
+ * because beside six other columns it had room for one word a line (CRL-324). Nothing when there is
+ * nothing to say. */
+function ReferenceRow({
+  source: s,
+  report,
+  columns,
+}: {
+  source: SourceSummary;
+  report: ReportJson | undefined;
+  columns: number;
+}) {
+  const lines = referenceLines(
+    report?.sources?.find((e) => e.source_id === s.id),
+    s.stated,
+  );
+  const basis = report?.metadata.marking;
+  if (!lines.length && !s.stated?.handling_marking && !s.processing && !s.stated?.processing) {
+    return null;
+  }
+  return (
+    <tr className="reference-row">
+      <th scope="row">Source reference</th>
+      <td colSpan={columns - 1}>
+        {lines.map((line) => (
+          <div key={line.label} className="reference-line">
+            <span className="muted">{line.label}:</span> <span dir="auto">{line.value}</span>{" "}
+            <span className={line.byAnalyst ? "badge stated" : "muted"}>
+              {line.byAnalyst ? "stated by analyst" : "inferred by model"}
+            </span>
+          </div>
+        ))}
+        {s.stated?.handling_marking ? (
+          <div className="reference-line">
+            <span className="muted">Handling marking:</span>{" "}
+            <span dir="auto">{s.stated.handling_marking}</span>{" "}
+            <span className="badge stated">stated by analyst</span>
+            {basis?.source_id === s.id ? (
+              <>
+                {" "}
+                <span className="badge">sets the report&apos;s marking</span>
+              </>
+            ) : null}
+            {report && !basis && !report.metadata.edits ? (
+              <>
+                {" "}
+                {/* the model chose the marking: the pack does not order its markings. A check of
+                    an edited report (CRL-278) carries the delivered report's marking, and the
+                    run that delivered it says what set that */}
+                <span className="muted">not used for the report&apos;s marking</span>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+        {/* CRL-278: how the text was made, as ingest recorded it and as the analyst says */}
+        {s.processing ? (
+          <div className="reference-line">
+            <span className="muted">Processing:</span> <span dir="auto">{s.processing}</span>{" "}
+            <span className="muted">recorded by Corelata</span>
+          </div>
+        ) : null}
+        {s.stated?.processing ? (
+          <div className="reference-line">
+            <span className="muted">Processing:</span> <span dir="auto">{s.stated.processing}</span>{" "}
+            <span className="badge stated">stated by analyst</span>
+          </div>
+        ) : null}
+      </td>
+    </tr>
+  );
+}
+
 export function SourcesTab({ runId }: { runId: string }) {
   const trace = useTrace(runId);
   const completed = trace.data?.summary.state === "completed";
@@ -113,7 +186,6 @@ export function SourcesTab({ runId }: { runId: string }) {
   if (trace.isPending) return <Loading what="Loading sources" />;
   if (trace.error) return <ErrorMessage error={trace.error} />;
   const summary = trace.data!.summary;
-  const entries = new Map((report.data?.sources ?? []).map((e) => [e.source_id, e]));
   const names = new Map(summary.sources.map((s) => [s.id, s.name]));
   const basis = report.data?.metadata.marking;
   // CRL-213: absent for a check, a run that delivered no report, and runs before it
@@ -137,98 +209,52 @@ export function SourcesTab({ runId }: { runId: string }) {
           earlier={summary.prior_reports ?? []}
         />
       ) : null}
-      <table aria-label="Sources">
-        <thead>
-          <tr>
-            <th>Source</th>
-            <th>Kind</th>
-            <th>SHA-256</th>
-            <th>Units</th>
-            {coverage.size ? <th>Cited</th> : null}
-            <th>Notes</th>
-            <th>Source reference</th>
-          </tr>
-        </thead>
-        <tbody>
-          {summary.sources.map((s) => (
-            <tr key={s.id}>
-              <td dir="auto">
-                {s.name} <span className="muted">({s.id})</span>
-              </td>
-              <td>
-                {s.kind === "coglossa_export"
-                  ? `Coglossa run ${s.coglossa_run_id ?? "?"}`
-                  : s.format.toUpperCase()}
-              </td>
-              <td>
-                <code title={s.sha256}>{s.sha256.slice(0, 12)}</code>
-              </td>
-              <td>
-                {s.units} unit{s.units === 1 ? "" : "s"}
-              </td>
-              {coverage.size ? (
-                <td>{coverage.has(s.id) ? coverageText(coverage.get(s.id)!) : ""}</td>
-              ) : null}
-              <td>
-                {notes(s, names)}
-                {flags(s).map((flag) => (
-                  <span key={flag} className="badge source-flag">
-                    {flag}
-                  </span>
-                ))}
-              </td>
-              <td>
-                {referenceLines(entries.get(s.id), s.stated).map((line) => (
-                  <div key={line.label} className="reference-line">
-                    <span className="muted">{line.label}:</span>{" "}
-                    <span dir="auto">{line.value}</span>{" "}
-                    <span className={line.byAnalyst ? "badge stated" : "muted"}>
-                      {line.byAnalyst ? "stated by analyst" : "inferred by model"}
-                    </span>
-                  </div>
-                ))}
-                {s.stated?.handling_marking ? (
-                  <div className="reference-line">
-                    <span className="muted">Handling marking:</span>{" "}
-                    <span dir="auto">{s.stated.handling_marking}</span>{" "}
-                    <span className="badge stated">stated by analyst</span>
-                    {basis?.source_id === s.id ? (
-                      <>
-                        {" "}
-                        <span className="badge">sets the report&apos;s marking</span>
-                      </>
-                    ) : null}
-                    {report.data && !basis && !report.data.metadata.edits ? (
-                      <>
-                        {" "}
-                        {/* the model chose the marking: the pack does not order its markings. A
-                            check of an edited report (CRL-278) carries the delivered report's
-                            marking, and the run that delivered it says what set that */}
-                        <span className="muted">not used for the report&apos;s marking</span>
-                      </>
-                    ) : null}
-                  </div>
-                ) : null}
-                {/* CRL-278: how the text was made, as ingest recorded it and as the analyst says */}
-                {s.processing ? (
-                  <div className="reference-line">
-                    <span className="muted">Processing:</span>{" "}
-                    <span dir="auto">{s.processing}</span>{" "}
-                    <span className="muted">recorded by Corelata</span>
-                  </div>
-                ) : null}
-                {s.stated?.processing ? (
-                  <div className="reference-line">
-                    <span className="muted">Processing:</span>{" "}
-                    <span dir="auto">{s.stated.processing}</span>{" "}
-                    <span className="badge stated">stated by analyst</span>
-                  </div>
-                ) : null}
-              </td>
+      <div className="sources-scroll" role="region" aria-label="Sources, scrollable" tabIndex={0}>
+        <table aria-label="Sources">
+          <thead>
+            <tr>
+              <th>Source</th>
+              <th>Kind</th>
+              <th>SHA-256</th>
+              <th>Units</th>
+              {coverage.size ? <th>Cited</th> : null}
+              <th>Notes</th>
             </tr>
+          </thead>
+          {summary.sources.map((s) => (
+            <tbody key={s.id}>
+              <tr>
+                <td dir="auto">
+                  {s.name} <span className="muted">({s.id})</span>
+                </td>
+                <td>
+                  {s.kind === "coglossa_export"
+                    ? `Coglossa run ${s.coglossa_run_id ?? "?"}`
+                    : s.format.toUpperCase()}
+                </td>
+                <td>
+                  <code title={s.sha256}>{s.sha256.slice(0, 12)}</code>
+                </td>
+                <td>
+                  {s.units} unit{s.units === 1 ? "" : "s"}
+                </td>
+                {coverage.size ? (
+                  <td>{coverage.has(s.id) ? coverageText(coverage.get(s.id)!) : ""}</td>
+                ) : null}
+                <td>
+                  {notes(s, names)}
+                  {flags(s).map((flag) => (
+                    <span key={flag} className="badge source-flag">
+                      {flag}
+                    </span>
+                  ))}
+                </td>
+              </tr>
+              <ReferenceRow source={s} report={report.data} columns={coverage.size ? 6 : 5} />
+            </tbody>
           ))}
-        </tbody>
-      </table>
+        </table>
+      </div>
       {uncited ? (
         <section aria-label="Passages not cited" className="coverage-sources">
           <h3>Passages the report does not cite</h3>

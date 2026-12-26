@@ -6,11 +6,16 @@ import { server } from "../../test/server";
 import { expectNoEngineWords } from "../../test/engine-words";
 import { referenceLines, SourcesTab } from "./SourcesTab";
 
+/** Each source's part of the table: its own row and, under it, its reference's. */
+function sourceRows(table: HTMLElement) {
+  return within(table).getAllByRole("rowgroup").slice(1);
+}
+
 it("lists the run's sources with kind, units, digest flag and Coglossa run id", async () => {
   server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(runTrace)));
   renderWithClient(<SourcesTab runId={RUN_ID} />);
   const table = await screen.findByRole("table", { name: "Sources" });
-  const rows = within(table).getAllByRole("row").slice(1);
+  const rows = sourceRows(table);
   expect(rows).toHaveLength(2);
   expect(rows[0]).toHaveTextContent("port.txt");
   expect(rows[0]).toHaveTextContent("3 units");
@@ -47,7 +52,7 @@ it("shows the profile, a missing Coglossa run id and singular units", async () =
   server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
   renderWithClient(<SourcesTab runId={RUN_ID} />);
   const table = await screen.findByRole("table", { name: "Sources" });
-  const row = within(table).getAllByRole("row")[1]!;
+  const row = sourceRows(table)[0]!;
   expect(row).toHaveTextContent("Coglossa run ?");
   expect(row).toHaveTextContent("Coglossa reliability tier B");
   expect(row).not.toHaveTextContent(";");
@@ -72,7 +77,7 @@ it("says when a source's text was recovered by OCR, alongside the summary note",
   server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
   renderWithClient(<SourcesTab runId={RUN_ID} />);
   const table = await screen.findByRole("table", { name: "Sources" });
-  const rows = within(table).getAllByRole("row").slice(1);
+  const rows = sourceRows(table);
   expect(rows[0]).toHaveTextContent("text recovered by OCR (1 page)");
   expect(rows[0]).not.toHaveTextContent("summarised");
   expect(rows[1]).toHaveTextContent(
@@ -97,7 +102,7 @@ it("flags passages that read as instructions to an AI and hidden passages (CRL-1
   server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
   renderWithClient(<SourcesTab runId={RUN_ID} />);
   const table = await screen.findByRole("table", { name: "Sources" });
-  const rows = within(table).getAllByRole("row").slice(1);
+  const rows = sourceRows(table);
   expect(within(rows[0]!).getByText("1 passage read as instructions to an AI")).toHaveClass(
     "badge",
   );
@@ -127,7 +132,7 @@ it("says which sources repeat each other's passages (CRL-277)", async () => {
   server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
   renderWithClient(<SourcesTab runId={RUN_ID} />);
   const table = await screen.findByRole("table", { name: "Sources" });
-  const rows = within(table).getAllByRole("row").slice(1);
+  const rows = sourceRows(table);
   expect(rows[0]).toHaveTextContent(`shares 3 passages with ${coglossa!.name} (${coglossa!.id})`);
   expect(rows[1]).toHaveTextContent(
     "Coglossa reliability tier B; summarised before drafting; " +
@@ -156,8 +161,7 @@ it("labels each value of a source's reference as stated by the analyst or inferr
   server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
   renderWithClient(<SourcesTab runId={RUN_ID} />);
   const table = await screen.findByRole("table", { name: "Sources" });
-  expect(within(table).getByRole("columnheader", { name: "Source reference" })).toBeVisible();
-  const rows = within(table).getAllByRole("row").slice(1);
+  const rows = sourceRows(table);
   await within(rows[0]!).findByText("Varna Port Authority");
   const lines = [...rows[0]!.querySelectorAll(".reference-line")].map((l) => l.textContent);
   expect(lines).toEqual([
@@ -170,6 +174,32 @@ it("labels each value of a source's reference as stated by the analyst or inferr
   expect(rows[1]).toHaveTextContent("Descriptor: translated document inferred by model");
   expect(rows[1]).not.toHaveTextContent("Reliability");
   expectNoEngineWords(table);
+});
+
+it("gives a source's reference a row of its own, in a region that scrolls (CRL-324)", async () => {
+  const [plain, coglossa] = runTrace.summary.sources;
+  const bare = { ...plain!, id: "src3", name: "bare.txt" };
+  const trace = {
+    ...runTrace,
+    summary: { ...runTrace.summary, sources: [plain!, coglossa!, bare] },
+  };
+  server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  const region = await screen.findByRole("region", { name: "Sources, scrollable" });
+  expect(region).toHaveAttribute("tabindex", "0"); // a keyboard can scroll it
+  const table = within(region).getByRole("table", { name: "Sources" });
+  expect(within(table).queryByRole("columnheader", { name: "Source reference" })).toBeNull();
+  await within(table).findByText("official government publication");
+  const [first, , last] = sourceRows(table);
+  const [own, reference] = within(first!).getAllByRole("row");
+  expect(own).toHaveTextContent("port.txt");
+  expect(own).not.toHaveTextContent("Descriptor");
+  expect(within(reference!).getByRole("rowheader", { name: "Source reference" })).toBeVisible();
+  expect(reference).toHaveTextContent("Descriptor: official government publication");
+  // the reference spans every column its heading does not
+  const width = within(table).getAllByRole("columnheader").length;
+  expect(within(reference!).getByRole("cell")).toHaveAttribute("colspan", String(width - 1));
+  expect(within(last!).getAllByRole("row")).toHaveLength(1); // nothing to say, no empty row
 });
 
 it("shows how a source's text was made, by record and by the analyst (CRL-278)", async () => {
@@ -189,7 +219,7 @@ it("shows how a source's text was made, by record and by the analyst (CRL-278)",
   server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
   renderWithClient(<SourcesTab runId={RUN_ID} />);
   const table = await screen.findByRole("table", { name: "Sources" });
-  const rows = within(table).getAllByRole("row").slice(1);
+  const rows = sourceRows(table);
   expect(rows[0]).toHaveTextContent("Processing: transcript recorded by Corelata");
   expect(rows[0]).toHaveTextContent("Processing: Whisper large-v3 stated by analyst");
   expect(rows[1]).toHaveTextContent(`Processing: ${made} recorded by Corelata`);
@@ -212,7 +242,7 @@ it("shows only the analyst's values for a run without a report", async () => {
   server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
   renderWithClient(<SourcesTab runId={RUN_ID} />);
   const table = await screen.findByRole("table", { name: "Sources" });
-  const rows = within(table).getAllByRole("row").slice(1);
+  const rows = sourceRows(table);
   expect(rows[0]).toHaveTextContent("Access: indirect stated by analyst");
   expect(rows[1]!.querySelector(".reference-line")).toBeNull();
 });
@@ -258,7 +288,7 @@ it("shows each source's stated marking and which source set the report's (CRL-16
       "marking among all the run's sources.",
   );
   const table = screen.getByRole("table", { name: "Sources" });
-  const rows = within(table).getAllByRole("row").slice(1);
+  const rows = sourceRows(table);
   expect(rows[0]).toHaveTextContent(
     "Handling marking: SECRET stated by analyst sets the report's marking",
   );
@@ -347,7 +377,7 @@ it("says a stated marking did not set the report's when the marking was not deri
   );
   renderWithClient(<SourcesTab runId={RUN_ID} />);
   const table = await screen.findByRole("table", { name: "Sources" });
-  const row = within(table).getAllByRole("row")[1]!;
+  const row = sourceRows(table)[0]!;
   expect(await within(row).findByText("not used for the report's marking")).toBeInTheDocument();
   expect(row).toHaveTextContent(
     "Handling marking: UNCLASSIFIED stated by analyst not used for the report's marking",
