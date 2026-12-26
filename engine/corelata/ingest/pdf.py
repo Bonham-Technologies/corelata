@@ -10,8 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from pdfminer.high_level import extract_pages
-from pdfminer.layout import LAParams, LTFigure, LTImage, LTTextContainer
+from pdfminer.layout import LTFigure, LTImage, LTTextContainer
 from pdfminer.pdfdocument import PDFPasswordIncorrect
 
 from corelata.ingest.base import (
@@ -24,6 +23,7 @@ from corelata.ingest.base import (
 )
 from corelata.ingest.injection import instruction_match
 from corelata.ingest.ocr import OcrError, OcrSettings, OcrUnavailableError, ocr_pages
+from corelata.ingest.pdf_layout import extract_pages
 from corelata.ingest.pdf_tables import PageTable, TableSearch, glyphs
 from corelata.schema import Block, BlockKind, Provenance, SourceDocument
 
@@ -141,9 +141,7 @@ class PdfIngestor:
         units = UnitCount(path.name, self.max_units)
         search = TableSearch()
         try:
-            for number, page in enumerate(
-                extract_pages(path, laparams=LAParams(all_texts=True)), start=1
-            ):
+            for number, page in enumerate(extract_pages(path), start=1):
                 items, has_image = _page_content(page, search)
                 if not items and has_image:
                     scanned.append(number)

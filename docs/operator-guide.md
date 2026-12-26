@@ -1347,6 +1347,10 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   tables were read, and how many ruled ones were not recognised (a page with ruling lines that was
   not searched counts as one). Scanned pages' tables are not recognised. No model and no network is
   used. A PDF uploaded before Corelata read tables keeps its passages.
+- **Crowded PDF pages**: a page's text boxes are read in reading order, one column after the other.
+  A page with more than 500 of them, such as a large drawing or a very dense grid, is read from the
+  top, left to right, so columns side by side on it come out mixed, line by line. Only the order
+  changes. The text inside a page's figures has a limit of 500 boxes of its own.
 - **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
   treated like a hidden sheet's. So is the text of a shape or picture that lies wholly off the
   slide or has no width or height (where it sits inside a group, the group's place and size

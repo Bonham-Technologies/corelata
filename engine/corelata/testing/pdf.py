@@ -33,11 +33,13 @@ class Table:
 
 @dataclass(frozen=True)
 class Drawing:
-    """A page drawn by `content`, a content stream (font /F1, picture /Im1)."""
+    """A page drawn by `content`, a content stream (font /F1, picture /Im1). `forms`: content
+    streams of its own form XObjects, which it draws as /Fm1, /Fm2 and so on."""
 
     content: bytes
     mediabox: tuple[int, int, int, int] = _LETTER
     rotate: int = 0
+    forms: tuple[bytes, ...] = ()
 
 
 def _scan_image(scan: Scan) -> bytes:
@@ -119,12 +121,21 @@ def make_pdf(pages: list[list[str | Table] | str | Scan | Drawing]) -> bytes:
     image = len(objects)
     kids = []
     for page in pages:
-        picture = image
+        picture, forms = image, b""
         if isinstance(page, Scan):
             objects.append(_scan_image(page))
             picture, content = len(objects), _SCAN_PAGE
         elif isinstance(page, Drawing):
             content = page.content
+            for number, form in enumerate(page.forms, start=1):
+                objects.append(
+                    b"<< /Type /XObject /Subtype /Form /BBox [%d %d %d %d] /Resources << /Font "
+                    b"<< /F1 %d 0 R >> >> /Length %d >>\nstream\n"
+                    % (*page.mediabox, font, len(form))
+                    + form
+                    + b"\nendstream"
+                )
+                forms += b" /Fm%d %d 0 R" % (number, len(objects))
         else:
             content = _IMAGE_PAGE if page == "image" else _text_stream(list(page))
         objects.append(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
@@ -132,8 +143,8 @@ def make_pdf(pages: list[list[str | Table] | str | Scan | Drawing]) -> bytes:
         box, rotate = (page.mediabox, page.rotate) if isinstance(page, Drawing) else (_LETTER, 0)
         objects.append(
             b"<< /Type /Page /Parent 2 0 R /MediaBox [%d %d %d %d] /Rotate %d /Resources << /Font "
-            b"<< /F1 %d 0 R >> /XObject << /Im1 %d 0 R >> >> /Contents %d 0 R >>"
-            % (*box, rotate, font, picture, stream)
+            b"<< /F1 %d 0 R >> /XObject << /Im1 %d 0 R%s >> >> /Contents %d 0 R >>"
+            % (*box, rotate, font, picture, forms, stream)
         )
         kids.append(len(objects))
     objects[0] = b"<< /Type /Catalog /Pages 2 0 R >>"
