@@ -5,62 +5,62 @@ What we're working on, what's next, and what shipped recently. Plans change; the
 
 ## Now
 
-- A figure check: every number and date in a claim is compared with the passages it
-  cites, and a claim whose figures the evidence doesn't contain is flagged for review.
-- The review screen shows which source passages the report did not use, so a reviewer
-  can see what the writer left out.
-- Catching model servers that silently cut a long prompt to a smaller context window,
-  instead of letting the run go on with part of its sources missing.
+- Waiting out a model-server outage: a run pauses and carries on when the server comes
+  back, instead of failing the report after a few seconds.
+- Exports that don't stop on one odd character: a control character in a report's text no
+  longer makes the Word and PDF files fail.
+- PDF sources: a short figure standing alone on a line is kept, not taken for a page
+  number.
+- Review screen: the Sources tab fits its pane, and shows what was not read in each source.
 
 ## Next
 
-- Release 0.1.10, with everything under "Recently shipped".
-- Access per project, using the groups your sign-in proxy already sends.
-- An audit log of who opened, downloaded and decided on each report, for a site's
-  security officer.
-- Exact checks a standards owner can add to a pack: word lists, required text and
-  patterns.
-- Installing on Red Hat hosts with Podman, without Docker.
-- Re-checking a heavily edited report quickly, and cancelling the check if it runs long.
-- Spreadsheet numbers reach the model as the sheet shows them, without scientific
-  notation or float noise.
-- Model calls: a streamed reply that ends before its first chunk is retried, and the
-  verifier and likelihood probe make their calls in parallel.
-- Emails whose bytes don't match their declared character set are read correctly or
-  flagged.
-- Review screen: the ranked passages table shows each passage's text, the PDF download
-  is offered only when the PDF export succeeded, and table headers are announced
-  correctly by screen readers.
-- A prompt order that lets model servers reuse their cache across a run's calls.
-- PDF export renders arrows, comparison signs and check marks.
-- Later: audio and image sources described by your own models, and a second standards
-  pack for UK-style assessments.
-- Docs: what Corelata reads and writes in the README, how changelog fragments work in
-  CONTRIBUTING, and the system libraries the test suite needs.
-- corelata.tech: a link to the public release, an up-to-date list of source formats, and
-  install and how-to pages.
+- Checking a new source against a project's accepted judgments, and saying which of them
+  may need an update.
+- Qualifying your own models role by role, with a dated record and a warning when a role's
+  model has changed.
+- Recording who started each report and who uploaded each source, in the trace and in the
+  lists.
+- Reading text in pictures inside Word documents by OCR, each repeated picture once.
+- HTML and PowerPoint tables: a cited cell shows its column heading.
+- Check runs mark arithmetic the analyst derived, instead of inferring it from cue words.
+- A standards pack can name which of its rules carries each built-in engine check.
+- Source readers: more WebVTT and SubRip edge cases, and signed Outlook messages named as
+  signed, with how to save them so they can be read.
+- The figure check says when a figure is in the cited passage but outside the quoted words.
+- Every step of a run has a plain name, and the writing page names the one that is running.
+- Review screen: a clear message when your groups can't be loaded, and a PDF passage's page
+  shown once.
+- Operator guide: how changes to a project's groups appear in the access audit log.
 
 ## Recently shipped
 
-These are on `main` and go out in the next release.
+On `main`, for the next release:
 
-- PDF export that is both accessible (PDF/UA-1) and archival (PDF/A-2a), with the
-  handling marking on every page.
-- An optional verifier that checks, claim by claim, whether the cited passages support
-  each claim, shown on the review screen.
-- An optional ranker on your own embeddings or rerank server, so the gate finds the
-  passage that matters even when it uses other words.
-- Streaming replies from model servers, so a long reasoning reply no longer times out.
-- Re-checking a report the analyst edited outside Corelata against the run it came from.
-- Handling markings taken from the sources and checked against the pack.
-- Long sources are digested in parallel.
-- Optional template sections: key assumptions and indicators, and a
-  hypotheses-by-evidence matrix.
-- An optional likelihood probe that re-estimates each key judgment's likelihood term.
-- Excel, PowerPoint and saved-email sources, with limits on file size and passage count,
-  hidden text kept from the models, and older Office formats refused with the format to
-  save as.
-- Uploads say how many passages a file gave, how many are hidden and what was not read.
-- Outlook `.msg` sources, read like saved emails.
-- Faster report re-render after each review mark.
-- The operator guide covers every release file and how to verify its attestation.
+- "Show in context" opens the passages before and after a cited one, in its source.
+- `corelata pack test` checks a standards pack's rules on labelled examples, with your own
+  auditor model.
+- Uploads are read in threads of their own, so large scans no longer hold up the review
+  screen.
+- Subtitle files saved as UTF-16 or Windows-1252 are read.
+- `corelata audit` reads an access audit log of any size, and the operator guide shows how
+  to rotate the log.
+- Symbols followed by an invisible variation selector are drawn in the PDF.
+- The writer can only use likelihood terms that are in the standards pack.
+
+In release 0.1.10:
+
+- PDF export that is both accessible (PDF/UA-1) and archival (PDF/A-2a).
+- An optional verifier, ranker and challenger, each on your own model servers.
+- A figure check that compares the numbers and dates in a claim with the passages it
+  cites.
+- Sources that repeat each other's passages are flagged, so an echo isn't counted as
+  corroboration.
+- Handling markings taken from the sources, and an ICS 206-01 citation layout.
+- Excel, PowerPoint, email, Outlook, subtitle and picture sources, and PDF tables read row
+  by row.
+- Projects limited to groups your sign-in proxy sends, and an access audit log.
+- Support for your site's own certificate authority and mutual TLS, for Red Hat hosts with
+  Podman, and for OpenSSL's FIPS provider.
+- Re-checking a report edited outside Corelata against the run it came from.
+- A model bake-off: `corelata bench` scores models on the same reports.
