@@ -34,19 +34,31 @@ def writer_overflow(ctx: StageContext) -> list[str]:
     rest fit pipeline.writer_unit_budget_tokens. The largest goes first (document order breaks
     a tie), until the remaining non-digested sources fit or none remain. A source with a unit no
     digest request can hold is never forced: the writer's safety cut handles it (R-M8-4)."""
-    per_token = ctx.bytes_per_token("writer")
-    budget = ctx.cfg.pipeline.writer_unit_budget_tokens
+    return _overflow(ctx, ctx.cfg.pipeline.writer_unit_budget_tokens, "writer")[0]
+
+
+def gate_overflow(ctx: StageContext) -> list[str]:
+    """The same for pipeline.gate_unit_budget_tokens, for a check of new sources (CRL-317), which
+    says that nothing was found and so must leave no passage unread. When what cannot be digested
+    is over the budget by itself it is named too, and `run_digests` refuses it."""
+    forced, rest = _overflow(ctx, ctx.cfg.pipeline.gate_unit_budget_tokens, "gate")
+    return forced + rest
+
+
+def _overflow(ctx: StageContext, budget: int, role: str) -> tuple[list[str], list[str]]:
+    """The sources to digest so that the rest fit `budget` tokens of `role`'s model, and the
+    rest when it is over the budget even so (none of it can be digested)."""
     chunk = ctx.cfg.pipeline.digest_chunk_tokens
+    per_token = ctx.bytes_per_token(role)
     full = {s.id: source_tokens(s, per_token) for s in ctx.sources if not needs_digest(ctx, s)}
-    candidates = {
-        sid: n for sid, n in full.items() if _digestible(ctx.source(sid), chunk, per_token)
-    }
+    writer = ctx.bytes_per_token("writer")  # digests are the writer's requests
+    candidates = {sid: n for sid, n in full.items() if _digestible(ctx.source(sid), chunk, writer)}
     forced: list[str] = []
     while candidates and sum(full.values()) > budget:
         largest = max(candidates, key=candidates.__getitem__)
         forced.append(largest)
         del candidates[largest], full[largest]
-    return forced
+    return forced, list(full) if sum(full.values()) > budget else []
 
 
 def chunk_units(source: Source, budget_tokens: int, bytes_per_token: float) -> list[list[int]]:

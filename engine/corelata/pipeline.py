@@ -62,7 +62,7 @@ from corelata.stages.challenge import run_challenger
 from corelata.stages.changes import run_changes
 from corelata.stages.context import ReturnedReport, StageContext, StageError
 from corelata.stages.convey import run_conveyor
-from corelata.stages.digest import run_digests, writer_overflow
+from corelata.stages.digest import gate_overflow, run_digests, writer_overflow
 from corelata.stages.edits import (
     Alignment,
     DeliveredRun,
@@ -1182,7 +1182,8 @@ async def discover(
 ) -> DiscoveryResult:
     if not sources:
         raise ValueError("discovery needs at least one source")
-    ctx = await _discovery_context(cfg, sources, backends, prompts, log, pack)
+    ctx = _discovery_context(cfg, sources, backends, prompts, log, pack)
+    ctx.digests = await run_digests(ctx)
     return await run_discovery(ctx, audience_hint)
 
 
@@ -1202,11 +1203,13 @@ async def discover_changes(
         raise ValueError("a check for changes needs at least one source")
     if not reports:
         raise ValueError("the project has no accepted report to check against")
-    ctx = await _discovery_context(cfg, sources, backends, prompts, log, pack)
+    ctx = _discovery_context(cfg, sources, backends, prompts, log, pack)
+    # not in `ctx.forced_digests`: what is digested here is read as its digest alone
+    ctx.digests = await run_digests(ctx, force=gate_overflow(ctx))
     return await run_changes(ctx, reports)
 
 
-async def _discovery_context(
+def _discovery_context(
     cfg: CorelataConfig,
     sources: list[Source],
     backends: dict[str, Backend],
@@ -1214,10 +1217,10 @@ async def _discovery_context(
     log: CallLog,
     pack: ResolvedPack | None,
 ) -> StageContext:
-    """What both kinds of discovery read: the sources, the long ones digested."""
+    """What both kinds of discovery read: the sources as the models see them."""
     pack = pack or load_run_pack(cfg, None)
     visible = model_view(sources)  # CRL-137: no model reads hidden text
-    ctx = StageContext(
+    return StageContext(
         cfg=cfg,
         runner=AgentRunner(cfg, backends, prompts, log),
         pack=pack,
@@ -1225,5 +1228,3 @@ async def _discovery_context(
         index=UnitIndex.from_sources(visible),
         value_statement="",
     )
-    ctx.digests = await run_digests(ctx)
-    return ctx

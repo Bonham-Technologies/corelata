@@ -182,6 +182,26 @@ async def test_hidden_passages_are_not_sent_and_suspect_ones_are_flagged(service
     assert view.changes[0].passages[0].suspect is True
 
 
+async def test_no_passage_of_the_new_sources_goes_unread(services, fake_backend):
+    """Sources that together are over the gate's unit budget are digested, the largest first,
+    until the rest fit: "no change found" is never said of a passage no model read."""
+    services.cfg.pipeline.gate_unit_budget_tokens = 500
+    await _accepted(services)
+    pid, small = await _new_source(services, "Weather was mild.", "small.txt")
+    filler = "\n\n".join(f"Varna capacity port remark {i} {'x' * 200}." for i in range(8))
+    _, large = await _new_source(services, f"{filler}\n\nCONTRADICTS at the end.", "large.txt")
+    fake_backend.requests = []
+    check = await _start(services, pid, small, large)
+    await drain(services)
+    *digested, payload = _payloads(fake_backend)
+    assert digested and {p["task"] for p in digested} == {"digest"}
+    read = {u["ref"] for u in payload["units"]}
+    read |= {r for d in payload["digests"] for s in d["sections"] for r in s["unit_refs"]}
+    assert read == {"src1/u1", *(f"src2/u{n}" for n in range(1, 10))}
+    view = await service.get_discovery(services.db, check)
+    assert view.state is DiscoveryState.COMPLETED
+
+
 async def test_a_check_is_refused_when_there_is_nothing_to_check_against(services):
     pid, sid = await _new_source(services)
     for opts, error in (
