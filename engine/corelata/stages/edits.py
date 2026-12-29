@@ -55,6 +55,7 @@ from dataclasses import dataclass, field
 
 from corelata.assumptions import Problems
 from corelata.checks import engine_check_problems
+from corelata.ingest.base import printable
 from corelata.ingest.units import model_view
 from corelata.overlap import OVERLAP_RULE
 from corelata.render.outline import (
@@ -468,13 +469,18 @@ def align(
     `sources` as the analyst received it. Pure: no model is called. Comparing sentences is bounded
     by `PAIR_BUDGET`; once `stop` is set, the next comparison raises `AlignmentCancelled`."""
     [report] = model_view([report])
+    # The render leaves control characters out (`printable`, CRL-307) and the delivered claims keep
+    # them, as does an HTML or Markdown file exported before that: compared as the render writes.
+    report = report.model_copy(
+        update={"units": [u.model_copy(update={"text": printable(u.text)}) for u in report.units]}
+    )
     headings = template_headings(pack)
     shown = _delivered(delivered.report, pack, sources, headings)
     budget = _Budget(PAIR_BUDGET, stop)
     sentences = _read(report, pack.lexicon.handling_markings, shown, budget)
     keys = [s.text for s in sentences]
     pool = {s for b in shown.blocks for s in b.sentences} | shown.other
-    claims = delivered.report.claims
+    claims = [c.model_copy(update={"text": printable(c.text)}) for c in delivered.report.claims]
     paragraphs = [b for b in shown.blocks if b.role == "para"]
     listing = {c.id: [b for b in paragraphs if c.id in b.claim_ids] for c in claims}
     block_of, missing = _place(shown.blocks, sentences, headings)
