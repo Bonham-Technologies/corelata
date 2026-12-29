@@ -19,7 +19,7 @@ from pdfminer.layout import (
 )
 from pdfminer.pdfinterp import PDFPageInterpreter, PDFResourceManager
 from pdfminer.pdfpage import PDFPage
-from pdfminer.utils import mult_matrix
+from pdfminer.utils import apply_matrix_rect, mult_matrix
 
 # The most text boxes put in reading order: the page's own, and those of its figures together. A box
 # is about a paragraph or a table's cell, so a page of print is far below it.
@@ -31,8 +31,10 @@ def _from_the_top(boxes: Sequence[LTTextBox]) -> list[LTTextGroup]:
     return [LTTextGroupLRTB([box]) for box in ordered]
 
 
-class _Page(LTPage):
+class Page(LTPage):
     in_figures = 0  # the boxes its figures have held so far
+    # the bottom and top of the part a reader sees, its crop box (CRL-308)
+    shown: tuple[float, float]
 
     def group_textboxes(self, laparams: LAParams, boxes: Sequence[LTTextBox]) -> list[LTTextGroup]:
         if len(boxes) > MAX_BOXES:
@@ -41,7 +43,7 @@ class _Page(LTPage):
 
 
 class _Figure(LTFigure):
-    def __init__(self, page: _Page, name: str, bbox: Any, matrix: Any) -> None:
+    def __init__(self, page: Page, name: str, bbox: Any, matrix: Any) -> None:
         super().__init__(name, bbox, matrix)
         self.page = page
 
@@ -57,7 +59,11 @@ class _Layout(PDFPageAggregator):
 
     def begin_page(self, page: PDFPage, ctm: Any) -> None:
         super().begin_page(page, ctm)
-        self.page = _Page(self.pageno, self.cur_item.bbox)
+        self.page = Page(self.pageno, self.cur_item.bbox)
+        _, bottom, _, top = apply_matrix_rect(ctm, page.cropbox)
+        bottom, top = max(bottom, 0.0), min(top, self.page.height)
+        # a crop box that shows nothing of the page is ignored
+        self.page.shown = (bottom, top) if bottom < top else (0.0, self.page.height)
         self.cur_item = self.page
 
     def begin_figure(self, name: str, bbox: Any, matrix: Any) -> None:
@@ -65,7 +71,7 @@ class _Layout(PDFPageAggregator):
         self.cur_item = _Figure(self.page, name, bbox, mult_matrix(matrix, self.ctm))
 
 
-def extract_pages(path: Path) -> Iterator[LTPage]:
+def extract_pages(path: Path) -> Iterator[Page]:
     """Each page's layout, as `pdfminer.high_level.extract_pages` gives it, the text inside figures
     included."""
     with path.open("rb") as file:
@@ -74,4 +80,4 @@ def extract_pages(path: Path) -> Iterator[LTPage]:
         interpreter = PDFPageInterpreter(resources, device)
         for page in PDFPage.get_pages(file):
             interpreter.process_page(page)
-            yield device.get_result()
+            yield device.page

@@ -1352,12 +1352,12 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   top, left to right, so columns side by side on it come out mixed, line by line. Only the order
   changes. The text inside a page's figures has a limit of 500 boxes of its own.
 - **Page numbers in PDFs**: a page number that stands by itself is dropped. That is a number of up
-  to four digits, the only such number in the top or in the bottom eighth of its page, that counts
-  on from, or back to, the number in a margin of a page at most two away. When no page that near has
-  one, a number is dropped only if it is the page's place in the file and nothing stands beside it,
-  as the 1 at the foot of a one-page letter. Every other bare number stays as text with its page: a
-  figure in a chart or a table, a year from 1900 to 2099 at the head of a page, a page number that
-  no page near confirms. Scanned pages follow the same rule.
+  to four digits, the only such number in the top or in the bottom eighth of its page (as cropped,
+  when it is), that counts on from, or back to, the number in a margin of a page at most two away.
+  When no page that near has one, a number is dropped only if it is the page's place in the
+  file and nothing stands beside it, as the 1 at the foot of a one-page letter. Every other bare
+  number stays as text with its page: a figure in a chart or a table, a year from 1900 to 2099 at
+  the head of a page, a page number that no page near confirms. Scanned pages follow the same rule.
 - **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
   treated like a hidden sheet's. So is the text of a shape or picture that lies wholly off the
   slide or has no width or height (where it sits inside a group, the group's place and size

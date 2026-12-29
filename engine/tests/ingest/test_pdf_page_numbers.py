@@ -64,6 +64,39 @@ def test_page_numbers_in_headers_and_footers_are_dropped(tmp_path, y, beside):
     assert _numbers(tmp_path, *pages) == []
 
 
+@pytest.mark.parametrize(
+    ("crop", "read"),
+    [
+        (b"100 150 512 642", ["900", "75"]),  # the number stands at the foot of what is shown
+        (b"100 60 512 642", ["900", "75", "n"]),  # and here well above it
+        (b"100 200 512 642", ["900", "75", "n"]),  # here it is cropped away
+        (b"900 900 999 999", ["900", "75", "n"]),  # a crop box beside the page is ignored
+    ],
+)
+def test_the_margins_are_those_of_the_page_as_cropped(tmp_path, crop, read):
+    pages = [
+        _page((200, 400, "Prose."), (300, 300, "900"), (300, 250, "75"), (300, 170, str(n)))
+        for n in (5, 6, 7)
+    ]
+    path = tmp_path / "cropped.pdf"
+    path.write_bytes(make_pdf(pages).replace(b"/Rotate 0", b"/CropBox [%s] /Rotate 0" % crop))
+    found = [b.text for b in PdfIngestor().ingest(path).blocks if b.provenance.page == 2]
+    assert found == ["Prose.", *(text.replace("n", "6") for text in read)]
+
+
+@pytest.mark.parametrize(
+    ("rotate", "turn", "foot"),
+    [(90, b"0 1 -1 0", (580, 400)), (180, b"-1 0 0 -1", (300, 752)), (270, b"0 -1 1 0", (30, 400))],
+)
+def test_the_foot_of_a_turned_page_is_where_a_reader_sees_it(tmp_path, rotate, turn, foot):
+    def page(n):
+        shown = ((300, 300, "Prose."), (300, 500, "900"), (*foot, str(n)))
+        text = b"\n".join(b"%s %d %d Tm (%s) Tj" % (turn, x, y, t.encode()) for x, y, t in shown)
+        return Drawing(b"BT /F1 12 Tf\n" + text + b"\nET", rotate=rotate)
+
+    assert _numbers(tmp_path, page(5), page(6)) == [(1, "900"), (2, "900")]
+
+
 def test_page_numbers_that_skip_a_page_or_change_margin_are_dropped(tmp_path):
     """A chapter's first page has its number at the foot, and a page of its own has none."""
     first, bare = _page(BODY, (300, FOOT, "12")), _page(BODY)

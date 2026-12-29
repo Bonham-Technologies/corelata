@@ -66,7 +66,7 @@ class _Item(NamedTuple):
     text: str
     confidence: float | None = None  # OCR's; None for the text layer's own text
     row: str | None = None  # a table row's place on its page
-    # a text box's top and bottom, as shares of the page's height from the top
+    # a text box's top and bottom, as shares of the height of the page as shown, from the top
     span: tuple[float, float] | None = None
     in_margin: bool = False  # the one bare number in the top or bottom margin of its page
     alone: bool = False  # and nothing else is beside it
@@ -86,7 +86,7 @@ def _with_margin_numbers(items: list[_Item]) -> list[_Item]:
     for i, item in enumerate(items):
         if item.span and _BARE_NUMBER.match(item.text):
             middle = sum(item.span) / 2
-            if not _MARGIN < middle < 1 - _MARGIN:
+            if 0 <= middle <= _MARGIN or 1 - _MARGIN <= middle <= 1:  # not cropped away
                 margins[middle < 0.5].append(i)
     items = list(items)
     for found in margins.values():
@@ -133,10 +133,10 @@ def _without_page_numbers(pages: dict[int, list[_Item]]) -> dict[int, list[_Item
 def _page_content(page: Any, search: TableSearch) -> tuple[list[_Item], bool]:
     elements = list(_walk(page))
     tables = search.tables(elements, page.height)
-    items = _items(elements, tables, page.height)
+    items = _items(elements, tables, page.shown)
     if tables and _hides_an_instruction(elements, items):
         search.put_back(len(tables))
-        items = _items(elements, [], page.height)
+        items = _items(elements, [], page.shown)
     has_image = any(isinstance(element, LTImage) for element in elements)
     return _with_margin_numbers(items), has_image
 
@@ -153,9 +153,10 @@ def _hides_an_instruction(elements: list[Any], items: list[_Item]) -> bool:
     return False
 
 
-def _items(elements: list[Any], found: list[PageTable], height: float) -> list[_Item]:
+def _items(elements: list[Any], found: list[PageTable], shown: tuple[float, float]) -> list[_Item]:
     items: list[_Item] = []
-    height = height or 1.0  # a page of no height has no margins either
+    bottom, top = shown
+    height = top - bottom or 1.0  # a page of no height has no margins either
     tables = dict(enumerate(found, start=1))
     tabled = {glyph: number for number, table in tables.items() for glyph in table.glyphs}
     for element in elements:
@@ -163,7 +164,7 @@ def _items(elements: list[Any], found: list[PageTable], height: float) -> list[_
             if tabled and any(id(g) in tabled for g in glyphs(element)):
                 items += _around_tables(element, tabled, tables)
             elif text := clean_text_box(element.get_text()):
-                span = (1 - element.y1 / height, 1 - element.y0 / height)
+                span = ((top - element.y1) / height, (top - element.y0) / height)
                 items.append(_Item(text, span=span))
     return items
 
