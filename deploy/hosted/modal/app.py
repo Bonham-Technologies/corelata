@@ -18,7 +18,7 @@ from settings import (
     run_cli,
     seed_command,
 )
-from ticks import Tick, quiet_libraries, run_tick
+from ticks import Tick, quiet_logs, run_tick
 
 # A Modal container imports this file as /root/app.py, which has no repository around it.
 REPO = repo_root(__file__, modal.is_local())
@@ -143,7 +143,7 @@ def cron():
             cfg = _config()
         return asyncio.run(cron_pass(cfg, phase))
 
-    quiet_libraries()
+    quiet_logs()
     run_tick(Tick(APP_NAME), check, worker.spawn)
 
 

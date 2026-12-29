@@ -207,8 +207,13 @@ def _is_failure(e: BaseException) -> bool:
     return isinstance(e, (Exception, SystemExit))
 
 
-def quiet_libraries() -> None:
-    """Keep the libraries' own logs out of the cron's: psycopg's pool logs each failed connection
-    with the host and the user, and SQLAlchemy and asyncio log a driver's whole traceback."""
-    for name in ("psycopg", "sqlalchemy", "procrastinate", "asyncio"):
+# Loggers that can quote a driver's message: psycopg's pool logs each failed connection with the
+# host and the user, SQLAlchemy and asyncio a driver's whole traceback, and two of the engine's
+# warnings (a notification not sent, a rerun's end not recorded) the database's first line.
+QUIET = ("psycopg", "sqlalchemy", "procrastinate", "asyncio", "corelata.store", "corelata.service")
+
+
+def quiet_logs() -> None:
+    """Keep driver messages out of the cron's log. The sweep's own warnings still show."""
+    for name in QUIET:
         logging.getLogger(name).setLevel(logging.CRITICAL)

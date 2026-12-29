@@ -197,7 +197,8 @@ a 401, so the smoke test fails.
 Every run of `cron` prints JSON lines to its log (`deploy/hosted/modal/ticks.py`): one for each
 attempt at a step (`"kind": "phase"`), then exactly one for the run (`"kind": "tick"`). Coglossa's
 cron is to print the same lines under its own name, so one rule can read both. Only these lines
-are telemetry: the sweep's own warnings about a run it failed are separate, and name that run.
+are telemetry. The sweep's own warnings about a run or discovery it failed are separate, on stderr,
+and name it. Logs that can quote the database's message are silenced in this function.
 
 | Field | Values |
 |---|---|
@@ -231,8 +232,8 @@ what is wrong as JSON, and sends nothing. For each app it is given:
 - **Backlog**, apart from the level: three runs in a row that found work due or stalled. A long
   report on a busy worker can cause it, so it is a prompt to look, not a failure.
 - Incidents on the same dependency that overlap, or start within 10 minutes of each other, are one,
-  which stays open until every app in it has recovered. An app that has only gone silent is under
-  `modal`.
+  which stays open, at the worst level it reached, until every app in it has recovered. An app that
+  has only gone silent is under `modal`.
 
 To read the last two hours (the Modal log keeps one day), from the repository root, with
 `--app` naming when the window starts:

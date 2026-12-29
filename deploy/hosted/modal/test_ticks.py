@@ -20,7 +20,7 @@ import ticks
 from corelata.worker.app import QueueStatus
 from settings import HERE, HOSTED_TEMPLATE
 from test_settings import ENV, SECRETS, URL
-from ticks import CronFailed, Tick, quiet_libraries, run_tick, safe_error
+from ticks import QUIET, CronFailed, Tick, run_tick, safe_error
 
 MARKER = "s3cr3t-marker"
 IDLE = QueueStatus(due=False, stalled=False, live_worker=False)
@@ -82,7 +82,7 @@ def fake_modal():
 @pytest.fixture
 def hosted(tmp_path, monkeypatch):
     """app.py with its real guard and config, on an idle queue; `calls` lists the steps run."""
-    loggers = [logging.getLogger(n) for n in ("psycopg", "sqlalchemy", "procrastinate", "asyncio")]
+    loggers = [logging.getLogger(name) for name in QUIET]
     levels = [logger.level for logger in loggers]
     app = types.ModuleType("hosted_app")
     app.__file__ = str(HERE / "app.py")
@@ -237,10 +237,12 @@ def test_a_cancel_stays_a_cancel(hosted, capsys, stop):
     assert MARKER not in "".join(traceback.format_exception(caught.value))
 
 
-def test_the_libraries_own_logs_stay_out(hosted, capsys, caplog):
+def test_logs_that_can_quote_a_driver_stay_out(hosted, capsys, caplog):
     def queue_status(*_):
         logging.getLogger("psycopg.pool").warning("error connecting in 'pool-1': %s", MARKER)
         logging.getLogger("sqlalchemy.pool.impl.QueuePool").error("%s", MARKER)
+        logging.getLogger("corelata.store").warning("notification not sent: %s", MARKER)
+        logging.getLogger("corelata.service").warning("not recorded: %s", MARKER)
         logging.getLogger("corelata.worker").warning("ours")
         return IDLE
 
@@ -314,15 +316,3 @@ def _loop():
 def test_the_named_class_is_the_most_telling_safe_one(error, name):
     assert safe_error(error) == name
     assert name in (*ticks.SAFE_ERRORS, "other")
-
-
-def test_quiet_libraries_leaves_our_own_logs():
-    names = ("psycopg", "sqlalchemy", "procrastinate", "asyncio")
-    levels = {n: logging.getLogger(n).level for n in names}
-    try:
-        quiet_libraries()
-        assert not logging.getLogger("psycopg.pool").isEnabledFor(logging.ERROR)
-        assert logging.getLogger("corelata.worker").isEnabledFor(logging.WARNING)
-    finally:
-        for n, level in levels.items():
-            logging.getLogger(n).setLevel(level)

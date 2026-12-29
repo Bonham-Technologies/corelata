@@ -209,6 +209,17 @@ def test_an_incident_stays_open_until_every_app_has_recovered():
     assert result["level"] == "clear" and incident["cleared"] == "2026-12-22T22:58:50Z"
 
 
+def test_the_level_is_the_open_incidents_even_after_its_worst_app_recovered():
+    events = [tick(2), tick(12), tick(18, "failed"), tick(22)]
+    events += [tick(m, app="coglossa") for m in (2, 17, 22)]
+    events += [tick(m, "failed", app="coglossa") for m in (7, 12)]
+    result = evaluate(events, at(23), BOTH)
+    [incident] = result["incidents"]
+    assert [a["state"] for a in incident["apps"]] == ["clear", "recovering"]
+    assert incident["cleared"] is None
+    assert result["level"] == incident["level"] == "critical"
+
+
 def test_failures_on_different_dependencies_are_two_incidents():
     events = [
         tick(7, "failed", app="coglossa", dependency="coglossa-config"),

@@ -68,14 +68,16 @@ def evaluate(
         _follow(app, [t for t in ticks if t["app"] == app and start <= t["at"] <= now], start, now)
         for app, start in sorted(monitored.items())
     ]
-    groups = _grouped([i for a in apps for i in a.incidents])
-    levels = {i.level for a in apps if (i := a.open)}
     states = {a.app: a for a in apps}
+    groups = _grouped([i for a in apps for i in a.incidents])
+    incidents = [_incident(group, states) for group in groups]
+    # an open incident keeps its worst level, even if the app that reached it has recovered
+    levels = {i["level"] for i in incidents if i["cleared"] is None}
     return {
         "now": _text(now),
         "level": next((x for x in ("critical", "warning") if x in levels), "clear"),
         "apps": {a.app: {"state": a.state, "last_success": _text(a.last_success)} for a in apps},
-        "incidents": [_incident(group, states) for group in groups],
+        "incidents": incidents,
         "backlog": [
             {
                 "app": a.app,
