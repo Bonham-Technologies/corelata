@@ -9,7 +9,7 @@
     "test": "vitest run --coverage",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": { "@vercel/functions": "4.0.4" },
+  "dependencies": { "@vercel/functions": "4.0.8" },
   "devDependencies": {
     "@types/jsdom": "30.0.0",
     "@types/node": "22.20.8",
