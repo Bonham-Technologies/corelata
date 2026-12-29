@@ -133,6 +133,7 @@ ROUTE_CASES: dict[tuple[str, str], Case] = {
     ("GET", "/api/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context"): Case(
         "GET", f"{PASSAGES}/u1/context", bad={"params": {"before": "21"}}
     ),
+    ("GET", "/api/runs/{run_id}/changes"): Case("GET", "/api/runs/{run}/changes"),
     ("GET", "/api/runs/{run_id}/marks"): Case("GET", "/api/runs/{run}/marks"),
     ("PUT", "/api/runs/{run_id}/marks/{claim_id}"): Case(
         "PUT",
@@ -436,6 +437,11 @@ async def test_body_ids_of_a_hidden_project_answer_as_unknown_ones_in_a_readable
             "/api/runs",
             {**check, "report_source_id": source, "derived_from_run_id": "{run}"},
         ),
+        (
+            "POST",
+            "/api/runs",
+            {**report, "source_ids": [source], "change_check_id": "{discovery}"},
+        ),
         ("POST", "/api/discoveries", {"project_id": project, "source_ids": ["{sid}"]}),
         ("PATCH", f"/api/projects/{project}/sources/{{sid}}", {"origin": "Varna Daily"}),
     ]
@@ -452,6 +458,9 @@ async def test_body_ids_of_a_hidden_project_answer_as_unknown_ones_in_a_readable
             assert blank(hidden, ids) == blank(other, unknown), (url, body)
     parent = {**report, "source_ids": [source], "parent_run_id": ids["run"]}
     refused = await client.post("/api/runs", json=parent, headers=OPS)
+    assert refused.status_code == 422 and "belongs to another project" in refused.text
+    update = {**report, "source_ids": [source], "change_check_id": ids["discovery"]}
+    refused = await client.post("/api/runs", json=update, headers=OPS)
     assert refused.status_code == 422 and "belongs to another project" in refused.text
     edited = {**check, "report_source_id": source, "derived_from_run_id": ids["run"]}
     refused = await client.post("/api/runs", json=edited, headers=OPS)

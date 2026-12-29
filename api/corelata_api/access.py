@@ -5,8 +5,8 @@ a header or the database, and every route answers exactly as before.
 
 Every route that names a project, run or discovery takes its id through `ReadableProject`,
 `ReadableRun` or `ReadableDiscovery`, which run before the route's own code; a body id goes through
-`require_project` or `require_run` first thing in the route. A project the caller cannot read
-answers 404 with the text an unknown id gets, raised from the same line, so an answer never says
+`require_project`, `require_run` or `require_discovery` first thing in the route. A project the
+caller cannot read answers 404 with the text an unknown id gets, raised from the same line, so an answer never says
 that a hidden project, run or discovery exists. `api/tests/test_project_access.py` walks every
 route."""
 
@@ -95,6 +95,14 @@ async def require_run(ctx: ApiContext, who: Caller, run_id: uuid.UUID) -> None:
     await _require(who, lambda: service.access_of(ctx.db, run_id=run_id), f"run {run_id} not found")
 
 
+async def require_discovery(ctx: ApiContext, who: Caller, discovery_id: uuid.UUID) -> None:
+    await _require(
+        who,
+        lambda: service.access_of(ctx.db, discovery_id=discovery_id),
+        f"discovery {discovery_id} not found",
+    )
+
+
 async def readable_project(project_id: uuid.UUID, ctx: Ctx, who: Who) -> uuid.UUID:
     await require_project(ctx, who, project_id)
     return project_id
@@ -106,11 +114,7 @@ async def readable_run(run_id: uuid.UUID, ctx: Ctx, who: Who) -> uuid.UUID:
 
 
 async def readable_discovery(discovery_id: uuid.UUID, ctx: Ctx, who: Who) -> uuid.UUID:
-    await _require(
-        who,
-        lambda: service.access_of(ctx.db, discovery_id=discovery_id),
-        f"discovery {discovery_id} not found",
-    )
+    await require_discovery(ctx, who, discovery_id)
     return discovery_id
 
 

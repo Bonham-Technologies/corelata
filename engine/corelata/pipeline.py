@@ -23,10 +23,12 @@ from corelata.overlap import cut_line, find_overlap
 from corelata.prompts.check import check_prompt_ids, probe_prompt_ids, run_prompt_ids
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
+    CheckedReport,
     ClaimVerification,
     DiscoveryResult,
     DraftRecord,
     Finding,
+    JudgmentChangeFound,
     PriorReport,
     PriorReportRef,
     Report,
@@ -57,6 +59,7 @@ from corelata.stages.audit import (
     run_auditor,
 )
 from corelata.stages.challenge import run_challenger
+from corelata.stages.changes import run_changes
 from corelata.stages.context import ReturnedReport, StageContext, StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.digest import run_digests, writer_overflow
@@ -1179,6 +1182,39 @@ async def discover(
 ) -> DiscoveryResult:
     if not sources:
         raise ValueError("discovery needs at least one source")
+    ctx = await _discovery_context(cfg, sources, backends, prompts, log, pack)
+    return await run_discovery(ctx, audience_hint)
+
+
+async def discover_changes(
+    cfg: CorelataConfig,
+    sources: list[Source],
+    reports: list[CheckedReport],
+    *,
+    backends: dict[str, Backend],
+    prompts: PromptLibrary,
+    log: CallLog,
+    pack: ResolvedPack | None = None,
+) -> tuple[list[CheckedReport], list[JudgmentChangeFound]]:
+    """What `sources` change of `reports`, the project's accepted reports, newest accepted first
+    (CRL-317): the reports as the check was given them, and what it found (`run_changes`)."""
+    if not sources:
+        raise ValueError("a check for changes needs at least one source")
+    if not reports:
+        raise ValueError("the project has no accepted report to check against")
+    ctx = await _discovery_context(cfg, sources, backends, prompts, log, pack)
+    return await run_changes(ctx, reports)
+
+
+async def _discovery_context(
+    cfg: CorelataConfig,
+    sources: list[Source],
+    backends: dict[str, Backend],
+    prompts: PromptLibrary,
+    log: CallLog,
+    pack: ResolvedPack | None,
+) -> StageContext:
+    """What both kinds of discovery read: the sources, the long ones digested."""
     pack = pack or load_run_pack(cfg, None)
     visible = model_view(sources)  # CRL-137: no model reads hidden text
     ctx = StageContext(
@@ -1190,4 +1226,4 @@ async def discover(
         value_statement="",
     )
     ctx.digests = await run_digests(ctx)
-    return await run_discovery(ctx, audience_hint)
+    return ctx

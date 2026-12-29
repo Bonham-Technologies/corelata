@@ -182,6 +182,9 @@ class Run(Base):
     # list[Finding] (CRL-139, migration 0012): the disputed claims of the returned report this
     # rerun's writer is given; NULL for every other run, read as none
     reviewer_findings: Mapped[JsonList | None]
+    # ChangeCheck (CRL-317, migration 0016): the check of new sources an update run came from,
+    # copied when it was queued; NULL for every other run
+    change_check: Mapped[Json | None]
     # the database's clock, which the orphan sweep's grace is measured by (CRL-87); a SQL
     # expression rendered into the INSERT, not a server default, so the schema is unchanged
     created_at: Mapped[datetime] = mapped_column(default=func.now())
@@ -344,11 +347,17 @@ class Discovery(Base):
     __tablename__ = "discovery"
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     project_id: Mapped[uuid.UUID] = _cascade("project.id", index=True)
+    # DiscoveryKind (CRL-317, migration 0016): every discovery made before it proposes statements
+    kind: Mapped[str] = mapped_column(default="statements", server_default="statements")
     audience_hint: Mapped[str] = mapped_column(default="")
     state: Mapped[str] = mapped_column(default="created", index=True)  # DiscoveryState
     error: Mapped[str | None]
     llm_calls: Mapped[JsonList] = mapped_column(default=list)  # list[LLMCallRecord]
     token_usage: Mapped[Json | None]  # Usage
+    # a completed check for changes (CRL-317, migration 0016): list[CheckedReport], the accepted
+    # reports it was given, and list[JudgmentChangeFound]; NULL otherwise
+    reports: Mapped[JsonList | None]
+    changes: Mapped[JsonList | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]

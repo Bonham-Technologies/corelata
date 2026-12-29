@@ -36,8 +36,14 @@ from sqlalchemy.orm import defer
 from corelata.schema import (
     TERMINAL_STATES,
     BlockKind,
+    ChangeCheck,
+    CheckedAssumption,
+    CheckedIndicator,
+    CheckedReport,
+    ClaimKind,
     DraftRecord,
     Finding,
+    IndicatorMoves,
     LatestRun,
     LLMCallRecord,
     PriorJudgment,
@@ -234,6 +240,7 @@ async def project_summaries(
         Run.project_id,
         func.count().filter(Run.state.not_in(_TERMINAL)).label("writing"),
         func.count().filter(_to_review()).label("to_review"),
+        func.count().filter(_accepted()).label("accepted"),
         func.max(Run.created_at).label("created"),
         func.max(Run.finished_at).label("finished"),
     ).group_by(Run.project_id)
@@ -260,6 +267,7 @@ async def project_summaries(
                     last_activity_at=max(t for t in stamps if t is not None),
                     reports_writing=count.writing if count else 0,
                     reports_to_review=count.to_review if count else 0,
+                    reports_accepted=count.accepted if count else 0,
                     latest_run=LatestRun(
                         run_id=str(run.id),
                         state=RunState(run.state),
@@ -537,6 +545,7 @@ async def create_run(
     report_source_id: uuid.UUID | None = None,
     reviewer_findings: list[Finding] | None = None,
     derived_from_run_id: uuid.UUID | None = None,
+    change_check: ChangeCheck | None = None,
 ) -> Run:
     """A run row plus its ordered sources; every source, and a check run's report (CRL-94),
     must belong to the project. Each source's statement is copied as it stands now (CRL-138),
@@ -569,6 +578,7 @@ async def create_run(
         reviewer_findings=(
             [f.model_dump(mode="json") for f in reviewer_findings] if reviewer_findings else None
         ),
+        change_check=change_check.model_dump(mode="json") if change_check else None,
     )
     if created_at is not None:
         run.created_at = created_at
@@ -611,6 +621,7 @@ HEAVY_RUN_COLUMNS = (
     Run.gate,
     Run.prior_reports,
     Run.reviewer_findings,
+    Run.change_check,
 )
 
 
@@ -645,45 +656,121 @@ async def list_runs(
     return list(await s.scalars(query.order_by(Run.created_at.desc(), Run.id.desc()).limit(limit)))
 
 
-async def accepted_reports(
-    s: AsyncSession, project_id: uuid.UUID, *, limit: int, exclude: uuid.UUID | None = None
-) -> list[PriorReport]:
-    """The project's newest accepted reports (CRL-97): its completed runs whose stored review
-    decision is an accept (`ReviewState`; a live return wins over an accept, R-M9-1), newest
-    accept first (ties by id), at most `limit`, never `exclude` (the run that reads them). Only
-    each report's title, key judgments and handling marking (CRL-169) are read, not the
-    report."""
+def _accepted() -> Any:
+    """A run whose delivered report is accepted: completed, its stored review decision an accept
+    (`ReviewState`; a live return wins over an accept, R-M9-1)."""
+    return and_(
+        Run.state == RunState.COMPLETED.value,
+        _review_field("decision") == ReviewDecision.ACCEPTED.value,
+    )
+
+
+def _accepted_query(
+    *columns: Any, project_id: uuid.UUID, limit: int, exclude: uuid.UUID | None = None
+) -> Any:
+    """`columns` of the project's newest accepted reports, with each one's `id`, `title` and
+    accept time `at`: newest accept first (ties by id), at most `limit`, never `exclude`. The one
+    order and filter of everything that reads accepted reports (CRL-97, CRL-317)."""
     at = _review_field("at")
     query = (
         select(
             Run.id,
             func.jsonb_extract_path_text(Run.report, "title").label("title"),
-            func.jsonb_extract_path(Run.report, "key_judgments", type_=JSONB).label("judgments"),
-            func.jsonb_extract_path_text(Run.report, "handling_marking").label("marking"),
             at.label("at"),
+            *columns,
         )
-        .where(
-            Run.project_id == project_id,
-            Run.state == RunState.COMPLETED.value,
-            _review_field("decision") == ReviewDecision.ACCEPTED.value,
-        )
+        .where(Run.project_id == project_id, _accepted())
         .order_by(cast(at, TIMESTAMP(timezone=True)).desc(), Run.id.desc())
         .limit(limit)
     )
-    if exclude is not None:
-        query = query.where(Run.id != exclude)
+    return query if exclude is None else query.where(Run.id != exclude)
+
+
+def _report_part(name: str) -> Any:
+    """A part of the delivered report as JSON; NULL when the report has none."""
+    return func.jsonb_extract_path(Run.report, name, type_=JSONB).label(name)
+
+
+def _judgments(found: list[dict[str, Any]] | None) -> list[PriorJudgment]:
+    return [PriorJudgment(text=kj["text"], confidence=kj["confidence"]) for kj in found or []]
+
+
+async def accepted_reports(
+    s: AsyncSession, project_id: uuid.UUID, *, limit: int, exclude: uuid.UUID | None = None
+) -> list[PriorReport]:
+    """The project's newest accepted reports (CRL-97, `_accepted_query`), never `exclude` (the
+    run that reads them). Only each report's title, key judgments and handling marking (CRL-169)
+    are read, not the report."""
+    query = _accepted_query(
+        _report_part("key_judgments"),
+        func.jsonb_extract_path_text(Run.report, "handling_marking").label("marking"),
+        project_id=project_id,
+        limit=limit,
+        exclude=exclude,
+    )
     return [
         PriorReport(
             run_id=str(row.id),
             title=row.title or "",
             accepted_at=row.at,
-            key_judgments=[
-                PriorJudgment(text=kj["text"], confidence=kj["confidence"])
-                for kj in row.judgments or []
-            ],
+            key_judgments=_judgments(row.key_judgments),
             handling_marking=row.marking,
         )
         for row in await s.execute(query)
+    ]
+
+
+async def checked_reports(
+    s: AsyncSession, project_id: uuid.UUID, *, limit: int
+) -> list[CheckedReport]:
+    """The same reports in the same order as a check of new sources reads them (CRL-317): their
+    key judgments, stated assumptions and indicators."""
+    parts = ("key_judgments", "claims", "assumptions", "indicators", "gaps_and_indicators")
+    query = _accepted_query(*map(_report_part, parts), project_id=project_id, limit=limit)
+    return [
+        CheckedReport(
+            run_id=str(row.id),
+            title=row.title or "",
+            accepted_at=row.at,
+            key_judgments=_judgments(row.key_judgments),
+            assumptions=_checked_assumptions(row.claims, row.assumptions),
+            indicators=_checked_indicators(
+                row.indicators, row.gaps_and_indicators, len(row.key_judgments or [])
+            ),
+        )
+        for row in await s.execute(query)
+    ]
+
+
+def _checked_assumptions(
+    claims: list[dict[str, Any]] | None, entries: list[dict[str, Any]] | None
+) -> list[CheckedAssumption]:
+    """The report's assumption claims, each with what its `assumptions` entry (CRL-147, only
+    with that section in the template) says changes if it is wrong."""
+    if_wrong = {e["claim_id"]: e["if_wrong"] for e in entries or []}
+    return [
+        CheckedAssumption(text=c["text"], if_wrong=if_wrong.get(c["id"]) or None)
+        for c in claims or []
+        if c["kind"] == ClaimKind.ASSUMPTION.value
+    ]
+
+
+def _checked_indicators(
+    entries: list[dict[str, Any]] | None, lines: list[str] | None, judgments: int
+) -> list[CheckedIndicator]:
+    """The report's `indicators` (CRL-147, only with that section in the template), each with
+    the key judgment it would move, else its gaps and indicators lines, which name none. An old
+    record's number that is no key judgment is left out."""
+    if not entries:
+        return [CheckedIndicator(text=line) for line in lines or [] if line.strip()]
+    return [
+        CheckedIndicator(
+            text=e["text"],
+            judgment=e["ref"]
+            if e["moves"] == IndicatorMoves.JUDGMENT.value and 1 <= e["ref"] <= judgments
+            else None,
+        )
+        for e in entries
     ]
 
 

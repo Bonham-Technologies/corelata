@@ -29,6 +29,13 @@ from corelata.schema import (
     reliability_tier,
 )
 from corelata.schema.challenge import Challenge, challenge_of
+from corelata.schema.changes import (
+    ChangeCheck,
+    ChangeCheckResult,
+    ChangeEffect,
+    CheckedReport,
+    JudgmentChangeFound,
+)
 from corelata.schema.coverage import CoverageCounts, coverage_counts
 from corelata.schema.overlap import SourceOverlapCount, overlap_counts, overlap_of
 from corelata.schema.probe import LikelihoodProbe, probe_of
@@ -124,6 +131,9 @@ class TraceSummary(BaseModel):
     # CRL-97: the earlier accepted reports the run was given (the Process tab lists them); left
     # out when there are none
     prior_reports: list[PriorReport] = Field(default_factory=list, exclude_if=_empty)
+    # CRL-317: the check of new sources this update came from, without its model calls (the
+    # Process tab shows it); left out when there is none
+    change_check: ChangeCheckResult | None = Field(None, exclude_if=lambda c: c is None)
     # CRL-146: the likelihood probe's terms next to the writer's (the Process tab shows them);
     # left out when the run did not probe
     likelihood_probe: LikelihoodProbe | None = Field(None, exclude_if=lambda p: p is None)
@@ -328,6 +338,7 @@ def summarize(
         usage=record.usage,
         prompt_versions=record.prompt_versions,
         prior_reports=record.prior_reports,
+        change_check=change_check_result(record.change_check),
         likelihood_probe=probe_of(record.stages),
         challenge=challenge_of(record.stages),
         ranking=with_first_lines(ranking, ranked),
@@ -452,6 +463,41 @@ def challenge_lines(challenge: Challenge) -> list[str]:
     return out
 
 
+def change_check_result(check: ChangeCheck | None) -> ChangeCheckResult | None:
+    """The check without its model calls (CRL-317): what the review screens show of it."""
+    if check is None:
+        return None
+    return ChangeCheckResult(**{name: getattr(check, name) for name in _CHECK_FIELDS})
+
+
+_CHECK_FIELDS = tuple(ChangeCheckResult.model_fields)
+_EFFECTS = {
+    ChangeEffect.SUPPORTS: "supports",
+    ChangeEffect.CONTRADICTS: "contradicts",
+    ChangeEffect.INDICATOR_OBSERVED: "indicator observed for",
+}
+
+
+def change_lines(
+    reports: Sequence[CheckedReport], findings: Sequence[JudgmentChangeFound]
+) -> list[str]:
+    """CRL-317: for each accepted report, what the new sources change of it."""
+    out: list[str] = []
+    for r in reports:
+        out.append(f"  {r.run_id} {r.accepted_at:%Y-%m-%d} {r.title}")
+        found = [f for f in findings if f.run_id == r.run_id]
+        if r.cut:
+            out.append("    not checked: over the token budget")
+        elif not found:
+            out.append("    no change found")
+        for f in found:
+            out.append(f"    {_EFFECTS[f.effect]} key judgment {f.judgment}: {f.judgment_text}")
+            if f.indicator is not None:
+                out.append(f"      indicator: {f.indicator}")
+            out.append(f"      why: {f.reason} ({', '.join(p.ref for p in f.passages)})")
+    return out
+
+
 def ranking_lines(ranking: RankingSummary) -> list[str]:
     """CRL-171: who chose the passages read in full, and each one's rank and score."""
     if ranking.method == "ranker":
@@ -510,6 +556,10 @@ def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
             + (" (cut: over the token budget)" if p.cut else "")
             for p in s.prior_reports
         ]
+    if s.change_check is not None:
+        new = ", ".join(c.name for c in s.change_check.sources)
+        out.append(f"update from a check of new sources ({new}):")
+        out += change_lines(s.change_check.reports, s.change_check.findings)
     out.append("sources:")
     names = {src.id: src.name for src in s.sources}
     for src in s.sources:

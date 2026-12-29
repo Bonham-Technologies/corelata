@@ -10,6 +10,8 @@ _CHECKS: list[tuple[str, dict[str, object]]] = [
     ("gate", {"mode": "discover", "tone": "x"}),
     ("gate", {"mode": "verify", "tone": "", "source_overlap": True}),  # CRL-277
     ("discover", {"audience_hint": "", "tone": ""}),
+    ("changes", {"tone": ""}),  # CRL-317
+    ("changes", {"tone": "x"}),
     ("digest", {}),
     ("writer", {"tone": "", "section_order": ["title"], "iteration": 0, "extra_guidance": ""}),
     ("writer", {"tone": "x", "section_order": ["title"], "iteration": 1, "extra_guidance": "g"}),

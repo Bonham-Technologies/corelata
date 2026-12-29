@@ -33,7 +33,10 @@ from corelata.prompts.check import check_prompt_ids, run_prompt_ids
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
     TERMINAL_STATES,
+    ChangeCheck,
+    ChangeCheckResult,
     ClaimMark,
+    DiscoveryKind,
     DiscoveryState,
     DiscoveryView,
     Finding,
@@ -242,6 +245,8 @@ class RunRequest:
     # CRL-168: a check of `report_source_id`, the report this run delivered as an analyst
     # edited it; its sources, statement, profile and pack snapshot are that run's.
     derived_from_run_id: uuid.UUID | None = None
+    # CRL-317: the completed check of new sources this update comes from; its trace keeps a copy
+    change_check_id: uuid.UUID | None = None
 
 
 # ---------------------------------------------------------------- projects and sources
@@ -678,6 +683,7 @@ async def _create_run(
                 )
         if req.kind is RunKind.REPORT:
             await _check_statements(s, req, Lexicon.model_validate(pack_snapshot["lexicon"]))
+        change_check = await _change_check(s, req)
         await runs.create_run(
             s,
             project_id=req.project_id,
@@ -708,6 +714,7 @@ async def _create_run(
             report_source_id=req.report_source_id,
             reviewer_findings=req.reviewer_findings,
             derived_from_run_id=req.derived_from_run_id,
+            change_check=change_check,
         )
 
     try:
@@ -724,6 +731,26 @@ async def _create_run(
                 await storage_call(storage.delete_prefix, f"runs/{run_id}/")
         raise
     return run_id
+
+
+async def _change_check(s: AsyncSession, req: RunRequest) -> ChangeCheck | None:
+    """The check of new sources an update run names (CRL-317), copied for its trace: a completed
+    one of the same project, whose sources the run reads, so every passage the check cites is a
+    passage of the run's own sources."""
+    if req.change_check_id is None:
+        return None
+    row = await discoveries.get(s, req.change_check_id)
+    if row.project_id != req.project_id:
+        raise InvalidRequestError(f"change check {row.id} belongs to another project")
+    check = await discoveries.change_check(s, row.id)
+    if check is None:
+        raise InvalidRequestError(f"{row.id} is not a completed check of new sources")
+    given = {str(i) for i in req.source_ids}
+    if missing := [c.name for c in check.sources if c.source_id not in given]:
+        raise InvalidRequestError(
+            f"the run must read every source of the change check; missing: {', '.join(missing)}"
+        )
+    return check
 
 
 async def _check_statements(s: AsyncSession, req: RunRequest, lexicon: Lexicon) -> None:
@@ -751,6 +778,8 @@ def _validate(req: RunRequest) -> None:
             raise InvalidRequestError("the report to check cannot also be one of its sources")
         if req.parent_run_id is not None:
             raise InvalidRequestError("a check has no parent run")
+        if req.change_check_id is not None:
+            raise InvalidRequestError("change_check_id is for a report run (kind: report)")
     elif req.report_source_id is not None:
         raise InvalidRequestError("report_source_id is for a check (kind: check)")
     elif req.derived_from_run_id is not None:
@@ -1452,15 +1481,36 @@ async def start_discovery(
     project_id: uuid.UUID,
     source_ids: list[uuid.UUID],
     audience_hint: str = "",
+    *,
+    kind: DiscoveryKind = DiscoveryKind.STATEMENTS,
+    max_reports: int = 0,
 ) -> uuid.UUID:
-    """Queue a discovery over the chosen sources. It never starts a run by itself."""
+    """Queue a discovery over the chosen sources. It never starts a run by itself. With kind
+    `changes` (CRL-317) it checks them against the project's accepted reports: refused when the
+    project has none, or when `max_reports` (`pipeline.prior_judgments.max_reports`) is 0."""
+    if kind is DiscoveryKind.CHANGES:
+        if audience_hint.strip():
+            raise InvalidRequestError("audience_hint is for a discovery of kind `statements`")
+        if max_reports == 0:
+            raise InvalidRequestError(
+                "accepted reports are not read on this deployment: "
+                "pipeline.prior_judgments.max_reports is 0"
+            )
     if not source_ids:
         raise InvalidRequestError("a discovery needs at least one source")
     if len(set(source_ids)) != len(source_ids):
         raise InvalidRequestError("a source may be listed only once")
     async with db.session() as s, s.begin():
+        if kind is DiscoveryKind.CHANGES and not await runs.accepted_reports(
+            s, project_id, limit=1
+        ):
+            raise InvalidRequestError("the project has no accepted report to check against")
         row = await discoveries.create(
-            s, project_id=project_id, source_ids=source_ids, audience_hint=audience_hint.strip()
+            s,
+            project_id=project_id,
+            source_ids=source_ids,
+            audience_hint=audience_hint.strip(),
+            kind=kind,
         )
     await _defer_discovery(db, queue, row.id)
     return row.id
@@ -1508,6 +1558,14 @@ async def expire_discoveries(
         error=discovery_deadline_error(deadline_s),
         discovery_id=discovery_id,
     )
+
+
+async def run_changes(db: Database, run_id: uuid.UUID) -> ChangeCheckResult | None:
+    """What the newest completed check of new sources found for this run's accepted report
+    (CRL-317, `discoveries.latest_changes`)."""
+    async with db.session() as s:
+        run = await runs.get_run_brief(s, run_id)
+        return await discoveries.latest_changes(s, run.project_id, run_id)
 
 
 async def get_discovery(

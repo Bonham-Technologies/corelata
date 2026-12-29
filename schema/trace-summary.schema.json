@@ -23,6 +23,228 @@
       "title": "Challenge",
       "type": "object"
     },
+    "ChangeCheckResult": {
+      "description": "A completed check of new sources against the project's accepted reports (CRL-317).",
+      "properties": {
+        "check_id": {
+          "description": "The discovery that made the check.",
+          "title": "Check Id",
+          "type": "string"
+        },
+        "checked_at": {
+          "format": "date-time",
+          "title": "Checked At",
+          "type": "string"
+        },
+        "findings": {
+          "items": {
+            "$ref": "#/$defs/JudgmentChangeFound"
+          },
+          "title": "Findings",
+          "type": "array"
+        },
+        "reports": {
+          "items": {
+            "$ref": "#/$defs/CheckedReport"
+          },
+          "title": "Reports",
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/ChangeCheckSource"
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "check_id",
+        "checked_at",
+        "sources",
+        "reports",
+        "findings"
+      ],
+      "title": "ChangeCheckResult",
+      "type": "object"
+    },
+    "ChangeCheckSource": {
+      "properties": {
+        "id": {
+          "description": "`src<n>`, as the findings' refs name it.",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source_id": {
+          "description": "The project source.",
+          "title": "Source Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "source_id",
+        "name"
+      ],
+      "title": "ChangeCheckSource",
+      "type": "object"
+    },
+    "ChangeEffect": {
+      "enum": [
+        "supports",
+        "contradicts",
+        "indicator_observed"
+      ],
+      "title": "ChangeEffect",
+      "type": "string"
+    },
+    "ChangePassage": {
+      "description": "A passage of a new source, copied so a reader needs nothing else to check a finding.",
+      "properties": {
+        "locator": {
+          "title": "Locator",
+          "type": "string"
+        },
+        "ref": {
+          "description": "`src<n>/<unit>`: the check's n-th source and the passage's id.",
+          "title": "Ref",
+          "type": "string"
+        },
+        "source_name": {
+          "title": "Source Name",
+          "type": "string"
+        },
+        "suspect": {
+          "default": false,
+          "description": "The passage reads as an instruction to an AI system (CRL-137).",
+          "title": "Suspect",
+          "type": "boolean"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "source_name",
+        "locator",
+        "text"
+      ],
+      "title": "ChangePassage",
+      "type": "object"
+    },
+    "CheckedAssumption": {
+      "properties": {
+        "if_wrong": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What the report says changes if it is wrong, when it says.",
+          "title": "If Wrong"
+        },
+        "text": {
+          "description": "The assumption, as the report states it.",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "CheckedAssumption",
+      "type": "object"
+    },
+    "CheckedIndicator": {
+      "properties": {
+        "judgment": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The key judgment it would move, by number from 1, when the report ties it to one.",
+          "title": "Judgment"
+        },
+        "text": {
+          "description": "The development to watch for, as the report states it.",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "CheckedIndicator",
+      "type": "object"
+    },
+    "CheckedReport": {
+      "description": "An accepted report as a check of new sources was given it, or was not (`cut`).",
+      "properties": {
+        "accepted_at": {
+          "format": "date-time",
+          "title": "Accepted At",
+          "type": "string"
+        },
+        "assumptions": {
+          "items": {
+            "$ref": "#/$defs/CheckedAssumption"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        },
+        "cut": {
+          "default": false,
+          "description": "Left out of the check for `pipeline.prior_judgments.budget_tokens`, so nothing is known of its judgments.",
+          "title": "Cut",
+          "type": "boolean"
+        },
+        "indicators": {
+          "items": {
+            "$ref": "#/$defs/CheckedIndicator"
+          },
+          "title": "Indicators",
+          "type": "array"
+        },
+        "key_judgments": {
+          "items": {
+            "$ref": "#/$defs/PriorJudgment"
+          },
+          "title": "Key Judgments",
+          "type": "array"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "title",
+        "accepted_at",
+        "key_judgments"
+      ],
+      "title": "CheckedReport",
+      "type": "object"
+    },
     "Confidence": {
       "enum": [
         "high",
@@ -286,6 +508,69 @@
         "counter_case"
       ],
       "title": "JudgmentChallenge",
+      "type": "object"
+    },
+    "JudgmentChangeFound": {
+      "description": "One finding, with the words it is about, so it reads without the report beside it.",
+      "properties": {
+        "confidence": {
+          "$ref": "#/$defs/Confidence",
+          "description": "The confidence the report gives the judgment."
+        },
+        "effect": {
+          "$ref": "#/$defs/ChangeEffect",
+          "description": "`supports`, `contradicts`, or `indicator_observed`: a development the report said to watch for."
+        },
+        "indicator": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The indicator observed, as the report states it; null otherwise.",
+          "title": "Indicator"
+        },
+        "judgment": {
+          "description": "The key judgment, by number from 1.",
+          "title": "Judgment",
+          "type": "integer"
+        },
+        "judgment_text": {
+          "title": "Judgment Text",
+          "type": "string"
+        },
+        "passages": {
+          "items": {
+            "$ref": "#/$defs/ChangePassage"
+          },
+          "title": "Passages",
+          "type": "array"
+        },
+        "reason": {
+          "description": "One line: why, in the model's words.",
+          "title": "Reason",
+          "type": "string"
+        },
+        "run_id": {
+          "description": "The accepted report's run.",
+          "title": "Run Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "judgment",
+        "judgment_text",
+        "confidence",
+        "effect",
+        "passages",
+        "reason"
+      ],
+      "title": "JudgmentChangeFound",
       "type": "object"
     },
     "JudgmentProbe": {
@@ -875,6 +1160,17 @@
       "anyOf": [
         {
           "$ref": "#/$defs/Challenge"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "change_check": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChangeCheckResult"
         },
         {
           "type": "null"

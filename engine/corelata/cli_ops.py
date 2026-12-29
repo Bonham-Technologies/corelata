@@ -51,6 +51,7 @@ from corelata.store.migrate import (
     upgrade,
 )
 from corelata.store.runs import NotFoundError
+from corelata.trace import change_lines
 from corelata.worker.app import ProcrastinateQueue, open_app, run_worker
 from corelata.worker.execute import DB_ERRORS
 
@@ -496,6 +497,9 @@ def _show_discovery(d: DiscoveryView) -> str:
         lines.append(f"     audience: {c.audience}; evidence: {', '.join(c.evidence) or 'none'}")
         if c.confidence_note:
             lines.append(f"     note: {c.confidence_note}")
+    if d.reports is not None and d.changes is not None:
+        lines.append("accepted reports checked against:")
+        lines += change_lines(d.reports, d.changes)
     if d.error:
         lines.append(f"error: {d.error}")
     return "\n".join(lines) + "\n"
