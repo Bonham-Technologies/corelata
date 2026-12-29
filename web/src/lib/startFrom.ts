@@ -8,6 +8,19 @@ export function startFromLink(projectId: string, runId: string): string {
   return `/new?project=${projectId}&${FROM_PARAM}=${runId}`;
 }
 
+/** On the project page, the check of new sources whose result it shows (CRL-317). */
+export const CHECK_PARAM = "check";
+
+/** The completed check of new sources the new report is an update from (CRL-317). It stays in the
+ * URL until the report starts, and goes with it. */
+export const CHANGES_PARAM = "changes";
+
+/** The new-report page, filled from the accepted report's run `runId` and the sources of the
+ * check `checkId`. */
+export function updateLink(projectId: string, runId: string, checkId: string): string {
+  return `${startFromLink(projectId, runId)}&${CHANGES_PARAM}=${checkId}`;
+}
+
 /** What a link to a new report can carry besides `from`, in the history entry rather than the
  * URL, so the text never reaches a server's logs: a statement to use in place of the run's own
  * (the value check's suggested scope). */

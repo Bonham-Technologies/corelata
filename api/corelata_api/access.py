@@ -6,9 +6,9 @@ a header or the database, and every route answers exactly as before.
 Every route that names a project, run or discovery takes its id through `ReadableProject`,
 `ReadableRun` or `ReadableDiscovery`, which run before the route's own code; a body id goes through
 `require_project`, `require_run` or `require_discovery` first thing in the route. A project the
-caller cannot read answers 404 with the text an unknown id gets, raised from the same line, so an answer never says
-that a hidden project, run or discovery exists. `api/tests/test_project_access.py` walks every
-route."""
+caller cannot read answers 404 with the text an unknown id gets, raised from the same line, so an
+answer never says that a hidden project, run or discovery exists.
+`api/tests/test_project_access.py` walks every route."""
 
 import uuid
 from collections.abc import Awaitable, Callable

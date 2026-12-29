@@ -187,3 +187,15 @@
   max-height: 12rem;
   overflow-y: auto;
 }
+
+/* What new sources change (CRL-317), on the project page and beside an accepted report. */
+.source-changes figure {
+  margin: 0 0 var(--space-2);
+}
+
+.source-changes blockquote {
+  margin: 0 0 var(--space-1);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 0.1875rem solid var(--border);
+  white-space: pre-wrap;
+}

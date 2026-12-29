@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { isNotFound } from "../../api/client";
+import { useDiscovery } from "../../api/discoveries";
 import { useProjects, useSources } from "../../api/projects";
 import { useEarlierRun, useStartRun } from "../../api/runs";
 import { useInfo } from "../../api/system";
@@ -12,7 +13,8 @@ import { clearDraft, useDraft } from "../../lib/draft";
 import { GUIDANCE_MAX_LENGTH, VALUE_STATEMENT_MAX_LENGTH } from "../../lib/limits";
 import { SearchParamsWriterProvider, useSearchParamsWriter } from "../../lib/searchParams";
 import { decodeSelection, encodeSelection, SELECTION_PARAM, withAdded } from "../../lib/selection";
-import { FROM_PARAM, offeredStatement } from "../../lib/startFrom";
+import { CHANGES_PARAM, FROM_PARAM, offeredStatement } from "../../lib/startFrom";
+import { ChangeCheck } from "./ChangeCheck";
 import { ProjectPicker } from "./ProjectPicker";
 import { RunList } from "./RunList";
 import { RunOptions } from "./RunOptions";
@@ -53,6 +55,11 @@ export function NewRunPage() {
   // the refetch reads the URL with them, so it keeps them chosen (CRL-62).
   const pending = useRef(new Set<string>());
   useEffect(() => pending.current.clear(), [projectId]);
+  // A link that fills the form chooses the sources; uploads from before it are the list's own.
+  const arriving = params.get(FROM_PARAM) !== null;
+  useEffect(() => {
+    if (arriving) pending.current.clear();
+  }, [arriving]);
   const toggle = useCallback(
     (sourceId: string, on: boolean) => {
       const known = [...allIds, ...[...pending.current].filter((id) => !allIds.includes(id))];
@@ -139,6 +146,19 @@ export function NewRunPage() {
       { replace: true },
     );
   }, [fromId, dropFrom, update]);
+  // CRL-317: a report that updates an accepted one names the check of new sources it came from
+  // (`changes`) until it starts, and takes it along while every source of the check is selected.
+  // The form waits for the check, whose sources it selects beside the earlier run's.
+  const changesId = params.get(CHANGES_PARAM);
+  const changes = useDiscovery(changesId);
+  const checkRead = changesId === null || changes.data !== undefined || changes.error !== null;
+  const check =
+    changes.data?.kind === "changes" &&
+    changes.data.state === "completed" &&
+    changes.data.project_id === projectId
+      ? changes.data
+      : null;
+  const checkKept = check !== null && check.source_ids.every((id) => selected.has(id));
   const offered = offeredStatement(useLocation().state);
   // The draft as the link found it. What the analyst writes while the run still loads is kept:
   // the run then fills only the sources.
@@ -147,7 +167,7 @@ export function NewRunPage() {
   const untouched = linked.draft;
   useEffect(() => {
     const run = earlier.data;
-    if (fromId === null || run?.run_id !== fromId || !sources.data) return;
+    if (fromId === null || run?.run_id !== fromId || !sources.data || !checkRead) return;
     if (run.project_id !== projectId) return; // ignored; the effect above drops `from`
     const filled = {
       statement: offered ?? run.value_statement,
@@ -163,7 +183,8 @@ export function NewRunPage() {
         // a source uploaded here while the run loaded stays chosen, as for a tick (CRL-62)
         const uploaded = [...pending.current];
         const known = [...allIds, ...uploaded.filter((id) => !allIds.includes(id))];
-        now.set(SELECTION_PARAM, encodeSelection(known, new Set([...run.source_ids, ...uploaded])));
+        const chosen = [...run.source_ids, ...(check?.source_ids ?? []), ...uploaded];
+        now.set(SELECTION_PARAM, encodeSelection(known, new Set(chosen)));
         return now;
       },
       { replace: true },
@@ -174,6 +195,8 @@ export function NewRunPage() {
     projectId,
     sources.data,
     allIds,
+    check,
+    checkRead,
     offered,
     untouched,
     changeDraft,
@@ -196,6 +219,7 @@ export function NewRunPage() {
     statement.length <= VALUE_STATEMENT_MAX_LENGTH &&
     guidance.length <= GUIDANCE_MAX_LENGTH && // an earlier revision's can be longer (CRL-132)
     sourceIds.length > 0 &&
+    checkRead &&
     !start.isPending;
 
   function startRun() {
@@ -209,6 +233,7 @@ export function NewRunPage() {
         max_iterations: sentIterations,
         extra_guidance: guidance,
         kind: "report",
+        ...(checkKept ? { change_check_id: check.discovery_id } : {}),
       },
       {
         onSuccess: (run) => {
@@ -285,6 +310,9 @@ export function NewRunPage() {
         </h1>
         {current && info.data?.project_groups ? <ProjectAccess groups={current.groups} /> : null}
         <SourcesPanel projectId={projectId} selected={selected} onToggle={toggle} onAdded={added} />
+        {current?.change_check ? (
+          <ChangeCheck key={`check:${projectId}`} projectId={projectId} sourceIds={sourceIds} />
+        ) : null}
         <ValueStatement
           ref={statementBox}
           key={projectId}
@@ -304,6 +332,14 @@ export function NewRunPage() {
           maxIterations={maxIterations}
           onMaxIterations={setMaxIterations}
         />
+        {changes.error ? <ErrorMessage error={changes.error} /> : null}
+        {check !== null && fromId === null ? (
+          <p role="status" aria-label="Update" className="muted">
+            {checkKept
+              ? "This report updates an accepted one. Its record will keep what the check of the new sources found."
+              : "The check of the new sources will not be kept with this report: not every source it read is selected."}
+          </p>
+        ) : null}
         <div className="row write">
           <button type="button" className="primary" onClick={startRun} disabled={!canStart}>
             {start.isPending ? "Starting…" : "Write the report"}
