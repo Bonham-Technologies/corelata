@@ -15,8 +15,8 @@ HEADER = (
 )
 
 
-def _word(block, par, line, word, conf, text):
-    return f"5\t1\t{block}\t{par}\t{line}\t{word}\t0\t0\t1\t1\t{conf}\t{text}"
+def _word(block, par, line, word, conf, text, top=0):
+    return f"5\t1\t{block}\t{par}\t{line}\t{word}\t0\t{top}\t1\t1\t{conf}\t{text}"
 
 
 def tsv(*rows):
@@ -47,11 +47,18 @@ def test_parse_tsv_groups_words_into_paragraphs_with_their_mean_confidence():
             "",
         )
     )
-    assert out == [
-        OcrParagraph("Une conti-\nnue", 80.0),
-        OcrParagraph("seule", 0.0),
-        OcrParagraph("12", 95.5),
+    assert [(p.text, p.confidence) for p in out] == [
+        ("Une conti-\nnue", 80.0),
+        ("seule", 0.0),
+        ("12", 95.5),
     ]
+    page = "1\t1\t0\t0\t0\t0\t0\t0\t50\t100\t-1\t"  # with the page's size, the paragraphs' places
+    [placed] = ocr.parse_tsv(
+        tsv(page, _word(1, 1, 1, 1, "90", "a", top=20), _word(1, 1, 2, 1, "90", "b", top=9))
+    )
+    assert placed.span == (0.09, 0.21)
+    [unplaced] = ocr.parse_tsv(tsv(_word(1, 1, 1, 1, "90", "a")))
+    assert unplaced.span is None
     assert ocr.parse_tsv(HEADER) == [] and ocr.parse_tsv("") == []
 
 
