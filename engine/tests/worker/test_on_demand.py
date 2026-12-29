@@ -196,6 +196,12 @@ async def test_cron_pass_runs_each_step_once_inside_its_phase(db, pg_url, monkey
     assert len(reads) == 1
 
 
+async def _discovery(db, discovery_id):
+    async with db.engine.connect() as conn:
+        row = await conn.execute(text("SELECT * FROM discovery WHERE id = :i"), {"i": discovery_id})
+        return dict(row.mappings().one())
+
+
 @pytest.mark.parametrize(
     ("phase", "step"),
     [
@@ -210,13 +216,16 @@ async def test_a_step_that_loses_the_database_ends_the_pass(
     """CRL-312: a wrapped timeout right after a step's own work, as on 2026-12-22. The error
     passes through, the database is closed, no later step runs, and the next pass changes and
     notifies nothing a second time."""
-    cfg = _cfg(monkeypatch, pg_url)
+    cfg = _cfg(monkeypatch, pg_url, discovery_start_deadline_s=600)
     orphan = await submit(make_services(db, fake_backend, tmp_path))
+    pid = (await service.run_progress(db, orphan)).project_id
+    sources = [s.id for s in await service.list_sources(db, pid)]
+    async with open_app(pg_url) as opened:
+        waiting = await service.start_discovery(db, ProcrastinateQueue(opened), pid, sources)
+    long_ago = {"t": utcnow() - timedelta(seconds=max(ORPHAN_GRACE_S, 600) + 60)}
     async with db.engine.begin() as conn:
-        await conn.execute(
-            text("UPDATE run SET created_at = :t"),
-            {"t": utcnow() - timedelta(seconds=ORPHAN_GRACE_S + 60)},
-        )
+        await conn.execute(text("UPDATE run SET created_at = :t"), long_ago)
+        await conn.execute(text("UPDATE discovery SET created_at = :t"), long_ago)
     disposed, notified = [], []
     real_step, dispose = getattr(worker_app, step), Database.dispose
     notify = runs.notify_run
@@ -247,8 +256,17 @@ async def test_a_step_that_loses_the_database_ends_the_pass(
     assert disposed == [pg_url]
     failed = await service.run_progress(db, orphan)
     assert failed.state is RunState.FAILED
+    expired = await _discovery(db, waiting)
+    # the sweep that failed came before the expiry, so the next pass is the first to expire it
+    assert (expired["state"] == "failed") == (phase != "orphan_sweep")
 
-    assert not (await cron_pass(cfg)).needs_worker
+    await cron_pass(cfg)
+    first = await _discovery(db, waiting)
+    assert first["state"] == "failed" and first["finished_at"] is not None
+    if phase != "orphan_sweep":
+        assert first == expired
+    assert (await cron_pass(cfg)).due  # the discovery's job still waits
+    assert await _discovery(db, waiting) == first
     assert await service.run_progress(db, orphan) == failed
     assert notified == [orphan]
 
