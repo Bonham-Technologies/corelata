@@ -3,7 +3,8 @@ number, and each row of a table a unit of its own, in the table's place, whose t
 paragraph (`corelata.ingest.pdf_tables`, CRL-279). A page that shows an image but has no text is a
 scanned page: with `ingest.ocr: auto` Tesseract reads it (`corelata.ingest.ocr`, CRL-95) and each
 paragraph it finds becomes a block marked as OCR text with its mean confidence; with OCR off,
-ingest stops with needs_ocr. Bare page numbers are dropped; blank pages are skipped."""
+ingest stops with needs_ocr. A page number is dropped, told from any other bare number by its
+place and by the pages around it (`_is_page_number`, CRL-308); blank pages are skipped."""
 
 import re
 from collections.abc import Iterator
@@ -27,7 +28,14 @@ from corelata.ingest.pdf_layout import extract_pages
 from corelata.ingest.pdf_tables import PageTable, TableSearch, glyphs
 from corelata.schema import Block, BlockKind, Provenance, SourceDocument
 
-_PAGE_NUMBER = re.compile(r"^\d{1,4}$")
+_BARE_NUMBER = re.compile(r"^\d{1,4}$")
+# A page number's middle is in the top or bottom eighth of its page: 35 mm on A4, which takes in
+# LaTeX's deep footers, about a ninth of the way up.
+_MARGIN = 1 / 8
+# How many pages before and after are asked for their numbers: two, since a page may show none
+# (a chapter's first page, a full-page picture, every other page of some layouts).
+_AROUND = 2
+_YEARS = range(1900, 2100)
 
 
 class NeedsOCRError(IngestError):
@@ -58,6 +66,10 @@ class _Item(NamedTuple):
     text: str
     confidence: float | None = None  # OCR's; None for the text layer's own text
     row: str | None = None  # a table row's place on its page
+    # a text box's top and bottom, as shares of the page's height from the top
+    span: tuple[float, float] | None = None
+    in_margin: bool = False  # the one bare number in the top or bottom margin of its page
+    alone: bool = False  # and nothing else is beside it
 
 
 def _walk(elements: Any) -> Iterator[Any]:
@@ -67,18 +79,66 @@ def _walk(elements: Any) -> Iterator[Any]:
             yield from _walk(element)
 
 
-def _kept(text: str) -> bool:
-    return bool(text) and not _PAGE_NUMBER.match(text)
+def _with_margin_numbers(items: list[_Item]) -> list[_Item]:
+    """The page's items, a bare number marked when it is the only one in the top or in the bottom
+    margin. A page has one number there; several are a table's or a chart's."""
+    margins: dict[bool, list[int]] = {True: [], False: []}
+    for i, item in enumerate(items):
+        if item.span and _BARE_NUMBER.match(item.text):
+            middle = sum(item.span) / 2
+            if not _MARGIN < middle < 1 - _MARGIN:
+                margins[middle < 0.5].append(i)
+    items = list(items)
+    for found in margins.values():
+        if len(found) == 1:
+            i = found[0]
+            beside = (o.span for n, o in enumerate(items) if n != i and o.span)
+            top, bottom = items[i].span or (0.0, 0.0)
+            alone = not any(above < bottom and below > top for above, below in beside)
+            items[i] = items[i]._replace(in_margin=True, alone=alone)
+    return items
+
+
+def _is_page_number(item: _Item, page: int, numbers: dict[int, list[int]]) -> bool:
+    """Whether a bare number in a margin (`_with_margin_numbers`) is its page's number: a page at
+    most `_AROUND` away counts on or back to it (`numbers`: each page's bare numbers in its
+    margins). Where no page near has one, only a number that is the page's own place in the file
+    and stands alone on its line. Four digits that read as a year are one, unless they are the
+    page's place."""
+    if not item.in_margin:
+        return False
+    number = int(item.text)
+    around = [
+        (other, shown)
+        for other in range(page - _AROUND, page + _AROUND + 1)
+        if other != page
+        for shown in numbers.get(other, [])
+    ]
+    if not around:
+        return number == page and item.alone
+    follows = any(shown - number == other - page for other, shown in around)
+    return follows and (number not in _YEARS or number == page)
+
+
+def _without_page_numbers(pages: dict[int, list[_Item]]) -> dict[int, list[_Item]]:
+    numbers = {
+        page: [int(item.text) for item in items if item.in_margin] for page, items in pages.items()
+    }
+    return {
+        page: [item for item in items if not _is_page_number(item, page, numbers)]
+        for page, items in pages.items()
+    }
 
 
 def _page_content(page: Any, search: TableSearch) -> tuple[list[_Item], bool]:
     elements = list(_walk(page))
     tables = search.tables(elements, page.height)
-    items = _items(elements, tables)
+    items = _items(elements, tables, page.height)
     if tables and _hides_an_instruction(elements, items):
         search.put_back(len(tables))
-        items = _items(elements, [])
-    return items, any(isinstance(element, LTImage) for element in elements)
+        items = _items(elements, [], page.height)
+    has_image = any(isinstance(element, LTImage) for element in elements)
+    return _with_margin_numbers(items), has_image
 
 
 def _hides_an_instruction(elements: list[Any], items: list[_Item]) -> bool:
@@ -93,16 +153,18 @@ def _hides_an_instruction(elements: list[Any], items: list[_Item]) -> bool:
     return False
 
 
-def _items(elements: list[Any], found: list[PageTable]) -> list[_Item]:
+def _items(elements: list[Any], found: list[PageTable], height: float) -> list[_Item]:
     items: list[_Item] = []
+    height = height or 1.0  # a page of no height has no margins either
     tables = dict(enumerate(found, start=1))
     tabled = {glyph: number for number, table in tables.items() for glyph in table.glyphs}
     for element in elements:
         if isinstance(element, LTTextContainer):
             if tabled and any(id(g) in tabled for g in glyphs(element)):
                 items += _around_tables(element, tabled, tables)
-            elif _kept(text := clean_text_box(element.get_text())):
-                items.append(_Item(text))
+            elif text := clean_text_box(element.get_text()):
+                span = (1 - element.y1 / height, 1 - element.y0 / height)
+                items.append(_Item(text, span=span))
     return items
 
 
@@ -143,10 +205,12 @@ class PdfIngestor:
         try:
             for number, page in enumerate(extract_pages(path), start=1):
                 items, has_image = _page_content(page, search)
-                if not items and has_image:
+                # a number stamped on a scan is no text layer
+                if has_image and all(i.span and _BARE_NUMBER.match(i.text) for i in items):
                     scanned.append(number)
-                for _ in items:
-                    units.add(BlockKind.PARAGRAPH)
+                for item in items:
+                    if not item.in_margin:  # no unit; `ingest_file` counts one that stays
+                        units.add(BlockKind.PARAGRAPH)
                 pages[number] = items
         except PDFPasswordIncorrect as e:
             raise IngestError(
@@ -162,6 +226,7 @@ class PdfIngestor:
             raise IngestError(f"{path.name} is not a readable PDF file (it has no pages)")
         if scanned:
             pages.update(self._recognise(path, scanned))
+        pages = _without_page_numbers(pages)
         blocks: list[Block] = []
         for number, items in pages.items():
             for item in items:
@@ -199,10 +264,12 @@ class PdfIngestor:
         except OcrError as e:
             raise IngestError(f"{path.name}: text recognition failed on {e}") from e
         return {
-            number: [
-                _Item(text, p.confidence)
-                for p in paragraphs
-                if _kept(text := clean_text_box(p.text))
-            ]
+            number: _with_margin_numbers(
+                [
+                    _Item(text, p.confidence, span=p.span)
+                    for p in paragraphs
+                    if (text := clean_text_box(p.text))
+                ]
+            )
             for number, paragraphs in found.items()
         }

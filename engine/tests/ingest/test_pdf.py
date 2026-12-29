@@ -27,7 +27,7 @@ def test_text_boxes_become_paragraphs_with_pages(tmp_path):
         [
             ["Premier paragraphe.", "Une ligne qui conti-\nnue ici et\nse termine.", "Été (oui)."],
             [],
-            ["12", "Page trois, bien-\nEntendu."],
+            ["3", "Page trois, bien-\nEntendu."],
         ],
     )
     doc = PdfIngestor().ingest(path)
@@ -101,14 +101,16 @@ def test_registry_reads_pdf_and_lists_every_format(tmp_path):
 # ---------------------------------------------------------------- OCR (CRL-95)
 
 SCANNED_AND_TEXT = [
-    Scan(("The port of Varna handled more containers in 2026.", "A second paragraph.", "7")),
-    ["Page two has a text layer."],
+    Scan(("7", "The port of Varna handled more containers in 2026.", "A second paragraph.")),
+    ["8", "Page two has a text layer."],
 ]
 SCANNED_TSV = tsv(
+    "1\t1\t0\t0\t0\t0\t0\t0\t1700\t2200\t-1\t",
     _word(1, 1, 1, 1, "90", "The"),
     _word(1, 1, 1, 2, "80", "conti-"),
     _word(1, 1, 2, 1, "70", "nue"),
-    _word(2, 1, 1, 1, "99", "7"),  # a bare page number is dropped, as on a text page
+    _word(2, 1, 1, 1, "99", "7", top=2100),  # a page number is dropped, as on a text page
+    _word(3, 1, 1, 1, "80", "900", top=1100),  # a figure in the page's body is kept
 )
 
 
@@ -132,11 +134,12 @@ def test_scanned_pages_are_read_by_ocr_and_marked_in_provenance(tmp_path, monkey
     doc = PdfIngestor(OcrSettings(languages=("eng", "fra"))).ingest(path)
     assert [(b.text, b.provenance.page, b.provenance.ocr) for b in doc.blocks] == [
         ("The continue", 1, True),
+        ("900", 1, True),
         ("Page two has a text layer.", 2, False),
     ]
     assert doc.blocks[0].provenance.ocr_confidence == 80.0
-    assert doc.blocks[1].provenance.ocr_confidence is None
-    assert [b.provenance.index for b in doc.blocks] == [0, 1]
+    assert doc.blocks[2].provenance.ocr_confidence is None
+    assert [b.provenance.index for b in doc.blocks] == [0, 1, 2]
     assert doc.blocks[0].provenance.locator == "page 1"
     assert calls == [("eng", "fra")]  # only the scanned page
 
@@ -183,7 +186,7 @@ def test_an_ocr_failure_is_an_ingest_error_naming_the_page(tmp_path, monkeypatch
 
 def test_a_scan_ocr_finds_nothing_in_is_skipped_like_a_blank_page(tmp_path, monkeypatch):
     _ocr_stub(monkeypatch, tsv())
-    path = _write(tmp_path, SCANNED_AND_TEXT)
+    path = _write(tmp_path, [SCANNED_AND_TEXT[0], ["Page two has a text layer."]])
     doc = PdfIngestor(OcrSettings()).ingest(path)
     assert [b.text for b in doc.blocks] == ["Page two has a text layer."]
     only_scan = _write(tmp_path, [SCANNED_AND_TEXT[0]], name="blank-scan.pdf")
