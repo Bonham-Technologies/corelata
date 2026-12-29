@@ -310,12 +310,13 @@ class _Connects:
         monkeypatch.setattr(psycopg.AsyncConnection, "connect", classmethod(connect))
 
 
-def _pools_wait(monkeypatch, seconds):
-    """A pool gives up filling after `seconds` instead of 30."""
-    real = psycopg_pool.AsyncConnectionPool.open
+def _first_pool_waits(monkeypatch, seconds):
+    """The first pool opened gives up filling after `seconds`; later ones keep the usual 30, so
+    a slow host can't fail the second try."""
+    real, waits = psycopg_pool.AsyncConnectionPool.open, [seconds]
 
     async def opens(self, wait=False, timeout=30.0):
-        await real(self, wait, seconds)
+        await real(self, wait, waits.pop() if waits else timeout)
 
     monkeypatch.setattr(psycopg_pool.AsyncConnectionPool, "open", opens)
 
@@ -348,7 +349,7 @@ async def test_a_connection_that_timed_out_is_made_again(
     orphan, waiting = await _overdue(db, pg_url, make_services(db, fake_backend, tmp_path))
     connects = _Connects(monkeypatch, {number: ConnectionTimeout("timed out")})
     # the pool would connect again by itself a second later, so it is made to give up sooner
-    _pools_wait(monkeypatch, 0.4)
+    _first_pool_waits(monkeypatch, 0.4)
     before, phases = _tasks(), _Phases()
     status = await cron_pass(cfg, phases, _at_once())
     order = ["orphan_sweep", "discovery_expiry", "queue_check"]
@@ -408,7 +409,7 @@ async def test_a_connection_that_hangs_ends_at_the_deadline(db, pg_url, monkeypa
 async def test_a_queue_that_cannot_be_reached_for_good_says_why(db, pg_url, monkeypatch):
     """The pool says only that it did not fill in time. The reason that lasts is named instead,
     even when a later try of the pool timed out, and nothing is tried again."""
-    _pools_wait(monkeypatch, 0.4)
+    _first_pool_waits(monkeypatch, 0.4)
     refused = psycopg.OperationalError("connection refused")
     late = {n: ConnectionTimeout("timed out") for n in range(3, 9)}
     connects = _Connects(monkeypatch, {1: late[3], 2: refused, **late})
