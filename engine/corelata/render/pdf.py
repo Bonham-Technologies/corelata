@@ -33,6 +33,7 @@ from pathlib import Path
 from fontTools.ttLib import TTFont
 from lxml import html as lxml_html
 
+from corelata.ingest.base import printable
 from corelata.render.docx import RenderError
 from corelata.render.html import render_html
 from corelata.render.outline import Item
@@ -166,7 +167,7 @@ def render_pdf(
                 stylesheets=[css], font_config=fonts, pdf_variant=PDF_VARIANT
             )
             doc.metadata = wp.Metadata(
-                title=report.title.translate(_PDF_ONLY),
+                title=printable(report.title).translate(_PDF_ONLY),
                 lang=fmt.language,
                 authors=[fmt.author] if fmt.author else None,
                 description=fmt.subject or None,

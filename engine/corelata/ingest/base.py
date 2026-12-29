@@ -224,6 +224,15 @@ HINT_MAX_CHARS = 200
 # feed, vertical tab, form feed, carriage return, the four separators and NEL): they carry no
 # text, and python-docx refuses them, so one in a hint would cost the run its DOCX export.
 _CONTROL = re.compile(r"[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f]")
+# The control characters `str.split` reads as whitespace that no Word or PDF file can hold, with
+# NEL: not the tab, line feed and carriage return, which every export takes.
+_CONTROL_SPACE = re.compile(r"[\x0b\x0c\x1c-\x1f\x85]")
+
+
+def printable(text: str) -> str:
+    """`text` without control characters (CRL-307): one that stands for white space is a space,
+    any other is dropped, and the rest of the text is as it was."""
+    return _CONTROL_SPACE.sub(" ", _CONTROL.sub("", text))
 
 
 def _hint(value: str | None) -> str:

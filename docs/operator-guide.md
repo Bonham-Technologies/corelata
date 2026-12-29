@@ -1351,6 +1351,13 @@ Corelata reads sources in these formats, by file extension (uploads, `corelata i
   A page with more than 500 of them, such as a large drawing or a very dense grid, is read from the
   top, left to right, so columns side by side on it come out mixed, line by line. Only the order
   changes. The text inside a page's figures has a limit of 500 boxes of its own.
+- **Page numbers in PDFs**: a page number that stands by itself is dropped. That is a number of up
+  to four digits, the only such number in the top or in the bottom eighth of its page (as cropped,
+  when it is), that counts on from, or back to, the number in a margin of a page at most two away.
+  When no page that near has one, a number is dropped only if it is the page's place in the
+  file and nothing stands beside it, as the 1 at the foot of a one-page letter. Every other bare
+  number stays as text with its page: a figure in a chart or a table, a year from 1900 to 2099 at
+  the head of a page, a page number that no page near confirms. Scanned pages follow the same rule.
 - **PPTX**: the text of a slide hidden from the slide show, or of a shape hidden on its slide, is
   treated like a hidden sheet's. So is the text of a shape or picture that lies wholly off the
   slide or has no width or height (where it sits inside a group, the group's place and size
@@ -2390,6 +2397,11 @@ and the command keeps its usual exit code (0, 3 with findings open, 4 gate rejec
 failure, which comes from the profile's reference document, makes it exit 1 naming the failed
 export, as before. A run made before this version has no stored PDF: its first PDF download
 renders it from the stored run.
+
+**Control characters (CRL-307).** Text copied from a PDF or a terminal can carry control
+characters, which Word and PDF files cannot hold. The Word, PDF, HTML and Markdown files leave
+them out, or show a space for one that stands for white space (a vertical tab, a form feed); tabs
+and line breaks stay. The run's record, its trace and `report.json` keep the text as it was.
 
 An accept is final: `review --return` (or **Return with note…**) on an accepted run is refused
 with "run … was accepted; start a new run to change it". Start a new run on the same sources

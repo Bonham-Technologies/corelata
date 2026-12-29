@@ -1,15 +1,17 @@
 """A renderer-neutral outline of a report (spec §9): the one place that knows section order,
 heading numbering, how a source line reads, how sources are numbered and cited, and how the
 open-findings appendix is laid out. Markdown, HTML and DOCX walk this outline, so the three
-outputs cannot drift apart.
+outputs cannot drift apart. It leaves control characters out of every text (`printable`, CRL-307),
+since Word and PDF files cannot hold them; the report and its trace keep what the model wrote.
 
 Source reference citations (CRL-96, ICD 206 D.3.a): the sources section is a numbered list in
 the report's source order, and every paragraph or item whose claims cite units carries the
 numbers of those units' sources (`refs`), which each renderer shows as a superscript."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import ClassVar
 
+from corelata.ingest.base import printable
 from corelata.ingest.units import ocr_note, ocr_page_count, ocr_picture_count
 from corelata.processing import GUIDE_FORMAT, processing_statement
 from corelata.schema import (
@@ -105,6 +107,14 @@ class Bullets:
 
 
 Block = Marking | Title | Heading | Para | Bullets
+
+
+def _printable(block: Block) -> Block:
+    """The block with its text as every format can hold it; claim ids are links, not text."""
+    if isinstance(block, Bullets):
+        items = (replace(i, text=printable(i.text), lead=printable(i.lead)) for i in block.items)
+        return replace(block, items=tuple(items))
+    return replace(block, text=printable(block.text))
 
 
 def _element(value: str) -> str:
@@ -422,4 +432,4 @@ def build_outline(
         out.append(Heading(CHALLENGE_TITLE))
         out.append(Bullets(challenge_items(challenge, by_id), "challenge"))
     out.append(Marking(report.handling_marking))
-    return out
+    return [_printable(b) for b in out]

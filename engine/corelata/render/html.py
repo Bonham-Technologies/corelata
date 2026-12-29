@@ -18,6 +18,7 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup
 
+from corelata.ingest.base import printable
 from corelata.render.outline import (
     APPENDIX_TITLE,
     CHALLENGE_TITLE,
@@ -75,7 +76,7 @@ def render_html(
             for b in blocks
         ]
     return _ENV.get_template("report.html.j2").render(
-        report=report,
+        title=printable(report.title),
         meta=report.metadata,
         blocks=blocks,
         with_claim_ids=with_claim_ids,

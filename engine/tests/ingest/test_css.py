@@ -1,12 +1,11 @@
 """CRL-210: the inline-style reader behind the hidden-text screen, against CSS Syntax Level 3
 and the computed values the screen needs."""
 
-import time
-
 import pytest
 
 from corelata.ingest import css
 from corelata.ingest.css import Block, Token, cascade, font_sizes, hides, read_style, tokenize
+from tests.timing import GROWTH, grows_linearly
 
 
 @pytest.mark.parametrize(
@@ -530,72 +529,80 @@ def test_crl_248_lookalikes_stay_visible(style):
 
 
 @pytest.mark.parametrize(
-    "text",
+    "text",  # the style, its runs `k` times shorter
     [
-        "(" * 40_000,
-        "font-size:" + "calc(" * 10_000,
-        "font-size:calc(" + "(" * 20_000 + "1px" + ")" * 20_000 + ")",
-        "font-size:calc(" + "1px + " * 5_000 + "1px)",
-        "font-size:calc(" + "1px * " * 5_000 + "1)",
-        "font-size:max(" + "1px, " * 7_000 + "1px)",
-        "font:" + "normal " * 10_000,
-        "font:13px " + "a," * 10_000 + "a",
-        "font:13px " + "a " * 10_000,
-        "\\" * 40_000,
-        "\\" + "a" * 200_000,
-        "\\" + "1" * 200_000,
-        "'" + "\\" * 40_001,
-        "url(" + "\\)" * 20_000,
-        "url(" + "a " * 20_000,
-        "-" * 40_000,
-        "1" * 100_000 + "e" * 100_000,
-        "#" * 40_000,
-        "@" * 40_000,
-        "/*" * 100_000,
-        "<!--" * 20_000,
-        "x{}" * 10_000,
-        "}" * 40_000,
-        "a:" + "!" * 40_000 + "important",
-        "a:" + " " * 200_000 + "!important",
-        "height:0;" * 5_000 + "overflow:hidden",
-        "width:0;" * 5_000 + "overflow:hidden",
-        "transform:" + "scale(1) " * 10_000,
-        "transform:matrix3d(" + "1," * 20_000 + "1)",
-        "transform:scale(calc(" + "1 * " * 20_000 + "1))",
-        "scale:" + "1 " * 20_000,
-        "rotate:" + "1 " * 20_000,
-        "transform:" + "rotate3d(1, 0, 0, 45deg) " * 3_000,
-        "clip-path:polygon(" + "0 0, " * 5_000 + "0 1px)",
-        "clip-path:polygon(" + "1px 1px, " * 4_000 + "0 0)",
-        "clip-path:polygon(" + "calc(1px + 1px) 0, " * 2_000 + "0 1px)",
-        "clip-path:inset(" + "1px " * 20_000 + ")",
-        "clip-path:circle(" + "1px " * 20_000 + ")",
-        "clip-path:" + "inset(50%) " * 10_000,
-        "clip-path:rect(" + "1px " * 20_000 + ")",
-        "clip-path:circle(at " + "0 " * 10_000 + ")",
-        "clip-path:ellipse(" + "closest-side " * 8_000 + "at 0 0)",
-        "clip-path:xywh(" + "calc(1px + 1px) " * 3 + "calc(" + "1px + " * 10_000 + "1px))",
-        "clip-path:" + "bogus(1px) " * 5_000 + "rect(0 0 0 0)",
-        "font-size-adjust:" + "0 " * 20_000,
-        "--a:" + "var(" * 10_000,
-        "a:" + "[" * 40_000,
-        "a:" + " /**/" * 60_000 + "x",
-        "a:x" + " /**/" * 60_000,
-        "a:x" + " /**/" * 60_000 + " ! /**/ important" + " /**/" * 60_000,
+        lambda k: "(" * (40_000 // k),
+        lambda k: "font-size:" + "calc(" * (10_000 // k),
+        lambda k: "font-size:calc(" + "(" * (20_000 // k) + "1px" + ")" * (20_000 // k) + ")",
+        lambda k: "font-size:calc(" + "1px + " * (5_000 // k) + "1px)",
+        lambda k: "font-size:calc(" + "1px * " * (5_000 // k) + "1)",
+        lambda k: "font-size:max(" + "1px, " * (7_000 // k) + "1px)",
+        lambda k: "font:" + "normal " * (10_000 // k),
+        lambda k: "font:13px " + "a," * (10_000 // k) + "a",
+        lambda k: "font:13px " + "a " * (10_000 // k),
+        lambda k: "\\" * (40_000 // k),
+        lambda k: "\\" + "a" * (200_000 // k),
+        lambda k: "\\" + "1" * (200_000 // k),
+        lambda k: "'" + "\\" * (40_000 // k + 1),
+        lambda k: "url(" + "\\)" * (20_000 // k),
+        lambda k: "url(" + "a " * (20_000 // k),
+        lambda k: "-" * (40_000 // k),
+        lambda k: "1" * (100_000 // k) + "e" * (100_000 // k),
+        lambda k: "#" * (40_000 // k),
+        lambda k: "@" * (40_000 // k),
+        lambda k: "/*" * (100_000 // k),
+        lambda k: "<!--" * (20_000 // k),
+        lambda k: "x{}" * (10_000 // k),
+        lambda k: "}" * (40_000 // k),
+        lambda k: "a:" + "!" * (40_000 // k) + "important",
+        lambda k: "a:" + " " * (200_000 // k) + "!important",
+        lambda k: "height:0;" * (5_000 // k) + "overflow:hidden",
+        lambda k: "width:0;" * (5_000 // k) + "overflow:hidden",
+        lambda k: "transform:" + "scale(1) " * (10_000 // k),
+        lambda k: "transform:matrix3d(" + "1," * (20_000 // k) + "1)",
+        lambda k: "transform:scale(calc(" + "1 * " * (20_000 // k) + "1))",
+        lambda k: "scale:" + "1 " * (20_000 // k),
+        lambda k: "rotate:" + "1 " * (20_000 // k),
+        lambda k: "transform:" + "rotate3d(1, 0, 0, 45deg) " * (3_000 // k),
+        lambda k: "clip-path:polygon(" + "0 0, " * (5_000 // k) + "0 1px)",
+        lambda k: "clip-path:polygon(" + "1px 1px, " * (4_000 // k) + "0 0)",
+        lambda k: "clip-path:polygon(" + "calc(1px + 1px) 0, " * (2_000 // k) + "0 1px)",
+        lambda k: "clip-path:inset(" + "1px " * (20_000 // k) + ")",
+        lambda k: "clip-path:circle(" + "1px " * (20_000 // k) + ")",
+        lambda k: "clip-path:" + "inset(50%) " * (10_000 // k),
+        lambda k: "clip-path:rect(" + "1px " * (20_000 // k) + ")",
+        lambda k: "clip-path:circle(at " + "0 " * (10_000 // k) + ")",
+        lambda k: "clip-path:ellipse(" + "closest-side " * (8_000 // k) + "at 0 0)",
+        lambda k: (
+            "clip-path:xywh("
+            + "calc(1px + 1px) " * 3
+            + "calc("
+            + "1px + " * (10_000 // k)
+            + "1px))"
+        ),
+        lambda k: "clip-path:" + "bogus(1px) " * (5_000 // k) + "rect(0 0 0 0)",
+        lambda k: "font-size-adjust:" + "0 " * (20_000 // k),
+        lambda k: "--a:" + "var(" * (10_000 // k),
+        lambda k: "a:" + "[" * (40_000 // k),
+        lambda k: "a:" + " /**/" * (60_000 // k) + "x",
+        lambda k: "a:x" + " /**/" * (60_000 // k),
+        lambda k: "a:x" + " /**/" * (60_000 // k) + " ! /**/ important" + " /**/" * (60_000 // k),
     ],
 )
 def test_a_hostile_style_is_read_in_linear_time(text):
     """CRL-210: the hand-written reader has no backtracking and no recursion over brackets. The
     runs are shorter than `test_no_pattern_backtracks_on_long_runs` uses, since the reader is
-    Python, not a regex engine; a quadratic reader would still take minutes on them. Most are
-    longer than `MAX_STYLE`, which `read_style` does not read, so the reader is called directly."""
-    css._read_cached.cache_clear()
-    started = time.perf_counter()
-    style = css._read(text)
-    font_sizes(style, 0.0, 16.0)
-    font_sizes(style, 16.0, 16.0)
-    hides(style, 16.0, 16.0)
-    assert time.perf_counter() - started < 2
+    Python, not a regex engine. Most are longer than `MAX_STYLE`, which `read_style` does not
+    read, so the reader is called directly."""
+
+    def read(k: int) -> None:
+        css._read_cached.cache_clear()
+        style = css._read(text(k))
+        font_sizes(style, 0.0, 16.0)
+        font_sizes(style, 16.0, 16.0)
+        hides(style, 16.0, 16.0)
+
+    assert grows_linearly(lambda: read(GROWTH), lambda: read(1))
 
 
 def test_a_style_too_long_to_read_hides_its_element():

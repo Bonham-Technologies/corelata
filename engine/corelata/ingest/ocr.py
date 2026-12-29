@@ -37,6 +37,7 @@ MAX_PICTURES = 100
 # The picture formats Pillow decodes here; any other (EMF, WMF, SVG, TIFF) is reported unread.
 PICTURE_FORMATS = ("PNG", "JPEG", "GIF", "BMP")
 _WORD = "5"  # TSV level of a word
+_PAGE = "1"  # the row of the page itself, which has its size
 # Tesseract skips a language it has no pack for and still exits 0 when another loaded; the
 # page would then be read without it, so a missing pack is an error on every call.
 _FAILED_LANGUAGE = re.compile(r"Failed loading language '([^']*)'")
@@ -58,6 +59,8 @@ class OcrSettings:
 class OcrParagraph:
     text: str  # the paragraph's lines joined by "\n", its words by " "
     confidence: float  # mean Tesseract word confidence, 0 to 100
+    # its top and bottom, as shares of the page's height from the top (CRL-308); None: not known
+    span: tuple[float, float] | None = None
 
 
 class OcrError(Exception):
@@ -201,17 +204,26 @@ def parse_tsv(tsv: str) -> list[OcrParagraph]:
     """The page's paragraphs in reading order: words grouped by (block, paragraph) and by line."""
     paragraphs: dict[tuple[str, str], dict[str, list[str]]] = {}
     confidences: dict[tuple[str, str], list[float]] = {}
+    spans: dict[tuple[str, str], tuple[float, float]] = {}
+    page_height = 0.0
     for row in tsv.splitlines()[1:]:
         cols = row.split("\t")
+        if len(cols) >= 12 and cols[0] == _PAGE:
+            page_height = float(cols[9])
         if len(cols) < 12 or cols[0] != _WORD or not cols[11].strip():
             continue
         key = (cols[2], cols[3])
         paragraphs.setdefault(key, {}).setdefault(cols[4], []).append(cols[11].strip())
         confidences.setdefault(key, []).append(max(float(cols[10]), 0.0))
+        if page_height:
+            top, bottom = float(cols[7]), float(cols[7]) + float(cols[9])
+            above, below = spans.get(key, (1.0, 0.0))
+            spans[key] = min(above, top / page_height), max(below, bottom / page_height)
     return [
         OcrParagraph(
             text="\n".join(" ".join(words) for words in lines.values()),
             confidence=round(sum(confidences[key]) / len(confidences[key]), 1),
+            span=spans.get(key),
         )
         for key, lines in paragraphs.items()
     ]

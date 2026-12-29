@@ -221,11 +221,11 @@ async def test_verdicts_trace_and_usage_match_the_sequential_run_whatever_order_
 
 async def test_a_failed_claim_keeps_the_answered_verdicts_in_claim_order_for_the_retry():
     """c4 fails while c5 to c7 are still waiting: they are cancelled, and what c1 to c3 answered
-    (c2 first) is kept, in claim order, so the stage's retry asks only about the rest."""
-    delay = {("c1", 0): 0.03, ("c3", 1): 0.02, ("c4", 0): 0.04}
+    (c2 first) is kept, in claim order, so the stage's retry asks only about the rest. Each waits
+    for the claims before it to end, not for a time (CRL-311)."""
     ctx, backend = _verifier(
         max_concurrency=8,
-        delay=lambda call: delay.get(call, 0.0),
+        after={("c3", 1): ["c2"], ("c1", 0): ["c2", "c3"], ("c4", 0): ["c1", "c2", "c3"]},
         fail={("c4", 0)},
         hang={("c5", 0), ("c6", 0), ("c7", 0)},
     )
