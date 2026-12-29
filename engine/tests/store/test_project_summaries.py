@@ -66,6 +66,7 @@ async def test_the_summary_counts_writing_and_to_review_and_finds_the_newest_run
         [(found, summary)] = await runs.project_summaries(s)
     assert found.id == project.id
     assert (summary.reports_writing, summary.reports_to_review) == (2, 4)
+    assert summary.reports_accepted == 1
     assert summary.latest_run is not None
     assert (summary.latest_run.run_id, summary.latest_run.state) == (str(ids[-1]), "created")
     # the newest stamp: the newest run's created_at (+10 min), after every finished_at
@@ -93,6 +94,7 @@ async def test_an_empty_project_and_a_project_with_sources_only(db):
         "last_activity_at": empty.created_at,
         "reports_writing": 0,
         "reports_to_review": 0,
+        "reports_accepted": 0,
         "latest_run": None,
     }
     assert summaries["sources only"].last_activity_at == source.created_at
