@@ -15,6 +15,7 @@ from docx.section import _Footer, _Header
 from docx.text.paragraph import Paragraph
 from lxml import etree
 
+from corelata.ingest.base import printable
 from corelata.render.outline import Bullets, Heading, Marking, Para, Title, build_outline
 from corelata.schema import Finding, Report, Source
 from corelata.schema.challenge import Challenge
@@ -58,7 +59,7 @@ def _heading(doc: DocxDocument, text: str, level: int) -> None:
 
 def _ids(p: Paragraph, claim_ids: tuple[str, ...], on: bool) -> None:
     if on and claim_ids:
-        p.add_run(" " + ", ".join(claim_ids)).font.superscript = True
+        p.add_run(" " + printable(", ".join(claim_ids))).font.superscript = True
 
 
 def _refs(p: Paragraph, refs: tuple[int, ...]) -> None:
@@ -188,7 +189,7 @@ def render_docx(
     reference: Path | None = None,
 ) -> bytes:
     doc = _open(reference)
-    _properties(doc, report.title, pack.format)
+    _properties(doc, printable(report.title), pack.format)
     marked = False
     for block in build_outline(
         report,

@@ -2391,6 +2391,11 @@ failure, which comes from the profile's reference document, makes it exit 1 nami
 export, as before. A run made before this version has no stored PDF: its first PDF download
 renders it from the stored run.
 
+**Control characters (CRL-307).** Text copied from a PDF or a terminal can carry control
+characters, which Word and PDF files cannot hold. The Word, PDF, HTML and Markdown files leave
+them out, or show a space for one that stands for white space (a vertical tab, a form feed); tabs
+and line breaks stay. The run's record, its trace and `report.json` keep the text as it was.
+
 An accept is final: `review --return` (or **Return with note…**) on an accepted run is refused
 with "run … was accepted; start a new run to change it". Start a new run on the same sources
 instead.
