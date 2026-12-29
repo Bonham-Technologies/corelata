@@ -306,6 +306,27 @@ whose project had none recorded the rule `not_applicable` with the evidence `ini
 this project has no earlier accepted report whose judgments this report could be consistent with
 or change`, whatever the auditor answered.
 
+## Check of new sources
+
+A run started with **Start an update** after a check of new sources ("What does this change?",
+CRL-317) keeps that check in `change_check`, so the reason for the update can be read from its
+trace alone. No stage of the run reads it, and its model calls are not in the run's `llm_calls` or
+`usage`. The key is absent in every other run and every older trace.
+
+- `check_id`, `checked_at`, and `sources`: the new sources, `{id, source_id, name}`. `id` is the
+  check's own `src<n>`, which can differ from the run's number for the same source.
+- `reports`: the accepted reports it was given, newest accept first: `{run_id, title, accepted_at,
+  key_judgments, assumptions, indicators, cut}`, `cut: true` for one `budget_tokens` left out,
+  which was not checked.
+- `findings`: one `{run_id, judgment, judgment_text, confidence, effect, indicator, passages,
+  reason}` per key judgment (by number from 1) and effect: `supports`, `contradicts` or
+  `indicator_observed`. Each passage is copied, `{ref, source_name, locator, text, suspect}`, with
+  `ref` in the check's own numbering. An empty list means that nothing was found.
+- `llm_calls`: the check's model calls, in the form of the run's `llm_calls`.
+
+The trace view's summary carries the same without `llm_calls`, the Process tab shows it under "New
+sources checked before this update", and `corelata trace` prints it.
+
 ## Likelihood probe
 
 With `pipeline.likelihood_probe.samples` above 0 (CRL-146; default 0, off), a report run ends
@@ -362,7 +383,8 @@ translation or its guide, or a transcript; absent for a source read as it was wr
 verdict, a stage timeline with durations, failed and
 open rule ids per iteration, findings open at delivery, usage by role, and the earlier accepted
 reports the run was given (`prior_reports`, absent when none; the review screen's Process tab
-lists them), and the likelihood probe (`likelihood_probe`, CRL-146, absent when the run did not
+lists them), the check of new sources the run came from (`change_check`, CRL-317, absent when none),
+and the likelihood probe (`likelihood_probe`, CRL-146, absent when the run did not
 probe; `corelata trace` prints each key judgment's writer term, the terms re-estimated and
 `FLAGGED`, and the review screen's Process tab shows them under "Likelihood stability"), and the
 counter-cases (`challenge`, CRL-280, absent when the run had no challenger; `corelata trace` prints

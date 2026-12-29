@@ -2,10 +2,12 @@
 the update run it leads to."""
 
 import uuid
+from functools import partial
 
 import pytest
+from sqlalchemy import delete
 
-from corelata import service
+from corelata import removal, service
 from corelata.cli_ops import _show_discovery
 from corelata.llm.payload import parse_input
 from corelata.schema import (
@@ -17,6 +19,7 @@ from corelata.schema import (
     RunState,
 )
 from corelata.store import discoveries, runs
+from corelata.store.models import Run
 from corelata.trace import format_summary, run_trace
 from tests.worker.conftest import STATEMENT, drain, make_services, state, submit, tasks_sent
 
@@ -192,10 +195,6 @@ async def test_a_check_is_refused_when_there_is_nothing_to_check_against(service
 
 
 async def test_a_report_deleted_before_the_check_ran_fails_it(services):
-    from sqlalchemy import delete
-
-    from corelata.store.models import Run
-
     run_id = await _accepted(services)
     pid, sid = await _new_source(services)
     check = await _start(services, pid, sid)
@@ -264,6 +263,23 @@ async def test_the_checks_model_calls_lose_their_text_when_the_runs_do(services)
     assert given.request is not None and given.response is not None
     assert stripped.request is None and stripped.response is None
     assert stripped.tokens_in == given.tokens_in
+
+
+async def test_a_deleted_report_leaves_the_checks_copies_and_a_deleted_source_takes_them(services):
+    """As the operator guide says (Removing a source or a project)."""
+    run_id, pid, sid, check = await _checked(services)
+    [old] = (await service.run_progress(services.db, run_id)).source_ids
+    update = await _update(services, pid, [sid], check)
+    await drain(services)
+    before = (await service.get_run_record(services.db, update)).change_check
+    delete_source = partial(removal.delete_source, services.db, services.storage, with_runs=True)
+    done = await delete_source(uuid.UUID(old))
+    assert [r.id for r in done.runs] == [run_id] and done.discoveries == ()
+    view = await service.get_discovery(services.db, check)
+    assert [r.run_id for r in view.reports] == [str(run_id)] and view.changes
+    assert (await service.get_run_record(services.db, update)).change_check == before
+    done = await delete_source(sid)
+    assert [r.id for r in done.runs] == [update] and [d.id for d in done.discoveries] == [check]
 
 
 async def test_an_update_must_name_a_completed_check_whose_sources_it_reads(services):

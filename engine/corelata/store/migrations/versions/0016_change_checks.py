@@ -27,13 +27,14 @@ def upgrade() -> None:
     op.add_column(
         "discovery", sa.Column("kind", sa.Text(), server_default="statements", nullable=False)
     )
-    for table, column in (("discovery", "reports"), ("discovery", "changes"), _RUN):
+    for table, column in (
+        ("discovery", "reports"),
+        ("discovery", "changes"),
+        ("run", "change_check"),
+    ):
         op.add_column(
             table, sa.Column(column, postgresql.JSONB(astext_type=sa.Text()), nullable=True)
         )
-
-
-_RUN = ("run", "change_check")
 
 
 def downgrade() -> None:

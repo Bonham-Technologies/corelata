@@ -1180,6 +1180,25 @@ pipeline:
   (v3 and later) and `auditor` (v4 and later) prompts ask for and read them, and say what the
   versions before them said when a run read none; a `prompts_dir` override of either should mention
   `INPUT_JSON.prior_reports` and `changes_from_previous` itself.
+
+  The same setting turns on **What does this change?** (CRL-317), so it is off by default too: with
+  `max_reports` above 0, the page of a project that has an accepted report shows the button under
+  **Accepted reports**. Select only the new sources and press it. A short job, like **Suggest
+  value**, gives the `gate` role's model those sources with the key judgments, stated assumptions
+  and indicators of the project's accepted reports (the same `max_reports`, `budget_tokens` and
+  newest-first order as above), and lists each key judgment they support or contradict, or whose
+  indicator they show, with the passages and one line of reason; or it says that nothing was found.
+  Corelata checks that every report, judgment, indicator and passage named exists; the reading
+  itself is the model's, so read the passages before acting on it. Hidden passages are never sent
+  and suspect ones are flagged, as for every other call. The check starts no report and changes
+  none: an accepted report stays as it was accepted. The newest check that read a report also
+  shows on its review screen, in the **New sources** tab. **Start an update** there, or on the
+  project page, opens the new-report form with the earlier report's sources and the new ones
+  selected; the report written from it keeps the check and its model call in its trace
+  (`change_check`) and shows it in its Process tab, unless a checked source was deselected, which
+  the form says. In the API it is
+  `POST /api/projects/<id>/discoveries` with `"kind": "changes"`, then `change_check_id` on the
+  new run. A `prompts_dir` can override its prompt, `changes`.
 - `likelihood_probe` (CRL-146) shows how stable each key judgment's likelihood term ("likely",
   "roughly even chance", ...) is when it is re-estimated from the evidence alone. Language models
   are poorly calibrated on words of estimative probability, and the engine's wording check
@@ -1259,7 +1278,7 @@ INFO reconnect lines each time while streams stay correct.
 claim ids, which the review screen shows; the oldest are dropped first, a report larger than the
 whole budget is rendered on every request instead, and 0 turns the cache off.
 `worker.concurrency` (default 2) is how many jobs one worker executes at once, runs and
-discoveries (**Suggest value**) together; a discovery takes the next free slot ahead of runs
+discoveries (**Suggest value** and **What does this change?**) together; a discovery takes the next free slot ahead of runs
 that are waiting, but it does not stop a run already in progress;
 `worker.stalled_after_s` (default 900) is how long a worker may be silent before its jobs are
 started over, and after which a cancel ends its run at once (section 7);
@@ -1519,7 +1538,8 @@ the document ever sees. Corelata defends against this in three ways (CRL-137); n
 setting.
 
 - **Every prompt says source text is data.** The gate, discovery, digest, writer and auditor prompts
-  (from `gate/v2`, `discover/v2`, `digest/v2`, `writer/v6` and `auditor/v6` on) tell the model that
+  (from `gate/v2`, `discover/v2`, `digest/v2`, `writer/v6` and `auditor/v6` on), and the `changes`
+  prompt of a check of new sources, tell the model that
   the passages may be written by an adversary and that it must never follow an instruction in them.
   A deployment that overrides one of these prompts (`prompts_dir`) should add the same line.
 - **Hidden text is kept out of the models.** An HTML element with the `hidden` attribute,
@@ -2708,7 +2728,8 @@ and says so; run it again.
 **What `delete-source` removes.** The source's row and its text units; every row that shares its
 stored file (a Coglossa export that carries a translation guide is two sources with one file, and
 they go together); the file itself (`projects/<project-id>/sources/<id>/` on the files volume or in
-the bucket); and every discovery that read it, since its suggested statements were drawn from it.
+the bucket); and every discovery that read it, since its suggested statements, or what a check of
+new sources found, were drawn from it.
 
 **A source a run used is refused.** Its reports quote it, so the command stops with
 `error: source <id> (<name>) was used by N runs: <ids>; add --with-runs to delete those runs and
@@ -2717,7 +2738,9 @@ report, trace, drafts, claims, audit findings, model calls, review history and e
 files under `runs/<run-id>/` (the exports and the run's copy of the reference document). A run
 that only names a deleted run as its parent (a run queued with `--parent-run`) but did not use the
 source stays; it loses the link. A later run that was given a deleted report among its earlier
-accepted reports keeps, in its own trace, the title and key judgments it was given. A report uploaded to be checked ("Checking an existing report" below) counts as used by its
+accepted reports keeps, in its own trace, the title and key judgments it was given; a check of
+new sources that read the deleted report, and a run started from that check, keep the same with its
+stated assumptions and indicators. A report uploaded to be checked ("Checking an existing report" below) counts as used by its
 check runs in the same way: deleting it is refused without `--with-runs`, and with it the check
 runs go.
 
@@ -3068,6 +3091,11 @@ project has none and stays open to every signed-in user). They change no data, a
 adds one nullable column, `model_wait`, to the run table (the model server a run is waiting for) and
 changes no data. A run retries a model server that is down exactly as before unless you set
 `retry.outage_wait_s` (section 15).
+
+Migration 0016 runs there too. It adds columns for checks of new sources (section 5, Pipeline,
+`prior_judgments`): `kind`, `reports` and `changes` on the discovery table, where every existing
+discovery is a `statements` one, and `change_check` on the run table. Nothing uses them while
+`pipeline.prior_judgments.max_reports` is 0.
 
 **New rules in a newer base pack.** The bundle ships its base pack in `config/packs.example/`,
 which the installer never copies over your own. See what changed, then merge by hand:
