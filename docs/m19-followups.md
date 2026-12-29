@@ -118,7 +118,9 @@ From the plan; rulings made during execution go in the next section.
   `worker.kick_url` is set and closes the kicker before the queue; a kick never holds up a
   request or raises.
 - **R-M19-9 (the cron and the purge).** `cron_pass(cfg)` runs `sweep_orphans` and
-  `expire_discoveries`, then answers `needs_worker`; `purge_pass(cfg)` runs `purge_closed_jobs`.
+  `expire_discoveries`, then answers with the queue's status, whose `needs_worker` decides the
+  spawn (CRL-312; it answered `needs_worker` alone before); `purge_pass(cfg)` runs
+  `purge_closed_jobs`.
   Both live in the engine with Postgres tests; the Modal functions only call them.
 - **R-M19-10 (the proxy secret).** `X-Corelata-Proxy-Secret`, constant-time compare, only
   `/api/health` open, a pure ASGI middleware so streams pass unbuffered.

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -318,23 +319,30 @@ async def needs_worker(url: str, stalled_after_s: float) -> bool:
     return (await queue_status(url, stalled_after_s)).needs_worker
 
 
-async def cron_pass(cfg: CorelataConfig) -> bool:
+async def cron_pass(
+    cfg: CorelataConfig, phase: Callable[[str], AbstractContextManager[object]] = nullcontext
+) -> QueueStatus:
     """The hosted demo's cron, every 5 minutes (spec §13.5): the minute tasks a long-running
     worker would run (fail orphaned runs and discoveries, then the discoveries past a deadline),
     run directly against the database, since a burst worker is rarely alive at those minutes;
-    then whether to start a worker (`needs_worker`). Returns that answer (R-M19-9)."""
+    then the queue as it stands, whose `needs_worker` is whether to start a worker (R-M19-9).
+    Each step runs inside `phase(name)`, where the caller can time it and see it fail
+    (CRL-312)."""
     url = database_url(cfg)
     db = Database(url)
     try:
-        await sweep_orphans(db, grace_s=ORPHAN_GRACE_S)
-        await expire_discoveries(
-            db,
-            start_deadline_s=cfg.worker.discovery_start_deadline_s,
-            deadline_s=cfg.worker.discovery_deadline_s,
-        )
+        with phase("orphan_sweep"):
+            await sweep_orphans(db, grace_s=ORPHAN_GRACE_S)
+        with phase("discovery_expiry"):
+            await expire_discoveries(
+                db,
+                start_deadline_s=cfg.worker.discovery_start_deadline_s,
+                deadline_s=cfg.worker.discovery_deadline_s,
+            )
     finally:
         await db.dispose()
-    return await needs_worker(url, cfg.worker.stalled_after_s)
+    with phase("queue_check"):
+        return await queue_status(url, cfg.worker.stalled_after_s)
 
 
 async def purge_pass(cfg: CorelataConfig) -> int:
