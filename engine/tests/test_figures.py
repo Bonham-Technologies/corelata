@@ -11,6 +11,7 @@ from corelata.scenarios import load_scenario, scenario_sources
 from corelata.schema import Claim, ReportBody, Source
 from corelata.testing.pdf import Table, make_pdf
 from corelata.testing.sources import text_source
+from tests.timing import GROWTH, grows_linearly
 
 RAIL = scenario_sources(load_scenario(REAL_SCENARIOS_DIR / "conflicting-rail-figures.yaml"))
 
@@ -323,13 +324,12 @@ def test_a_plural_word_before_a_number_is_no_label(text):
 
 
 def test_a_long_unit_of_numbers_parses_in_linear_time():
-    import time
-
     # a 1.1 MB unit: about a second; reading back from each number's start took ten
-    text = " ".join(f"{n:,}" for n in range(1000, 160000))
-    started = time.perf_counter()
-    assert len(claim_values(text, labels=False)) == 159000
-    assert time.perf_counter() - started < 5
+    def parse(step: int) -> None:
+        text = " ".join(f"{n:,}" for n in range(1000, 160000, step))
+        assert len(claim_values(text, labels=False)) == 159000 // step
+
+    assert grows_linearly(lambda: parse(GROWTH), lambda: parse(1))
 
 
 @pytest.mark.parametrize(
