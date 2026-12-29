@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router";
 import { useDiscovery, useStartDiscovery } from "../../api/discoveries";
+import type { SourceView } from "../../api/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { SourceChanges } from "../../components/SourceChanges";
 import { useUpdateSearchParams } from "../../lib/searchParams";
@@ -10,7 +11,18 @@ import { discoveryWait } from "./DiscoveryWait";
 /** "What does this change?" (CRL-317): checks the chosen sources against the project's accepted
  * reports. It starts no report. The check lives in the URL, as Suggest value's does, so a reload
  * reads it again. The page shows this only when the project can be checked. */
-export function ChangeCheck({ projectId, sourceIds }: { projectId: string; sourceIds: string[] }) {
+export function ChangeCheck({
+  projectId,
+  sources,
+  sourceIds,
+  onUpdate,
+}: {
+  projectId: string;
+  sources: SourceView[];
+  /** The sources selected now: what a new check reads. */
+  sourceIds: string[];
+  onUpdate: () => void;
+}) {
   const start = useStartDiscovery();
   const [params] = useSearchParams();
   const update = useUpdateSearchParams();
@@ -72,14 +84,24 @@ export function ChangeCheck({ projectId, sourceIds }: { projectId: string; sourc
           <h2 ref={heading} tabIndex={-1}>
             What these sources change
           </h2>
-          <Result projectId={projectId} checkId={checkId} />
+          <Result projectId={projectId} checkId={checkId} sources={sources} onUpdate={onUpdate} />
         </>
       ) : null}
     </section>
   );
 }
 
-function Result({ projectId, checkId }: { projectId: string; checkId: string }) {
+function Result({
+  projectId,
+  checkId,
+  sources,
+  onUpdate,
+}: {
+  projectId: string;
+  checkId: string;
+  sources: SourceView[];
+  onUpdate: () => void;
+}) {
   const discovery = useDiscovery(checkId);
   const wait = discoveryWait(discovery, {
     label: "What these sources change",
@@ -88,13 +110,23 @@ function Result({ projectId, checkId }: { projectId: string; checkId: string }) 
   });
   if (wait) return wait;
   const view = discovery.data!;
+  // the selection above may have changed since
+  const checked = sources.filter((s) => view.source_ids.includes(s.id)).map((s) => s.name);
   return (
-    <SourceChanges
-      reports={view.reports ?? []}
-      findings={view.changes ?? []}
-      projectId={projectId}
-      checkId={checkId}
-      linked
-    />
+    <>
+      {checked.length > 0 ? (
+        <p className="muted">
+          Sources checked: <span dir="auto">{checked.join(", ")}</span>
+        </p>
+      ) : null}
+      <SourceChanges
+        reports={view.reports ?? []}
+        findings={view.changes ?? []}
+        projectId={projectId}
+        checkId={checkId}
+        linked
+        onUpdate={onUpdate}
+      />
+    </>
   );
 }

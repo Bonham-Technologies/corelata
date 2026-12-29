@@ -203,6 +203,20 @@ export function NewRunPage() {
     update,
   ]);
 
+  // Start an update on this page removes its own link: once the form is filled, the line that
+  // says what the report updates takes the focus the link had.
+  const updateNote = useRef<HTMLParagraphElement>(null);
+  const noteWanted = useRef(false);
+  const focusUpdateNote = useCallback(() => {
+    noteWanted.current = true;
+  }, []);
+  const noteShown = check !== null && fromId === null;
+  useEffect(() => {
+    if (!noteShown || !noteWanted.current) return;
+    noteWanted.current = false;
+    updateNote.current?.focus();
+  }, [noteShown]);
+
   // Use this statement on a report row: the statement field takes it, and the focus, since it
   // is far above the list.
   const statementBox = useRef<HTMLTextAreaElement>(null);
@@ -311,7 +325,13 @@ export function NewRunPage() {
         {current && info.data?.project_groups ? <ProjectAccess groups={current.groups} /> : null}
         <SourcesPanel projectId={projectId} selected={selected} onToggle={toggle} onAdded={added} />
         {current?.change_check ? (
-          <ChangeCheck key={`check:${projectId}`} projectId={projectId} sourceIds={sourceIds} />
+          <ChangeCheck
+            key={`check:${projectId}`}
+            projectId={projectId}
+            sources={sources.data ?? []}
+            sourceIds={sourceIds}
+            onUpdate={focusUpdateNote}
+          />
         ) : null}
         <ValueStatement
           ref={statementBox}
@@ -333,8 +353,8 @@ export function NewRunPage() {
           onMaxIterations={setMaxIterations}
         />
         {changes.error ? <ErrorMessage error={changes.error} /> : null}
-        {check !== null && fromId === null ? (
-          <p role="status" aria-label="Update" className="muted">
+        {noteShown ? (
+          <p ref={updateNote} tabIndex={-1} role="status" aria-label="Update" className="muted">
             {checkKept
               ? "This report updates an accepted one. Its record will keep what the check of the new sources found."
               : "The check of the new sources will not be kept with this report: not every source it read is selected."}

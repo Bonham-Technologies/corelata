@@ -61,6 +61,7 @@ describe("What does this change? (CRL-317)", () => {
     expect(body).toEqual({ project_id: project.id, source_ids: [LETTER.id], kind: "changes" });
     expect(new URLSearchParams(router.state.location.search).get("check")).toBe(CHECK_ID);
     expect(screen.getByRole("heading", { name: "What these sources change" })).toHaveFocus();
+    expect(card()).toHaveTextContent(`Sources checked: ${LETTER.name}`);
     const [contradicted, observed] = within(list).getAllByRole("listitem");
     expect(contradicted).toHaveTextContent("Contradicts · key judgment 1 (moderate confidence)");
     expect(contradicted).toHaveTextContent("Varna will add grain capacity in 2027.");
@@ -180,6 +181,13 @@ describe("starting an update (CRL-317)", () => {
       source_ids: [PORT.id, LETTER.id],
       change_check_id: CHECK_ID,
     });
+  });
+
+  it("moves the focus from the link to the line that says what the report updates", async () => {
+    serveUpdate();
+    const { user } = renderApp(`/new?project=${project.id}&check=${CHECK_ID}`);
+    await user.click(await screen.findByRole("link", { name: "Start an update" }));
+    await waitFor(async () => expect(await line()).toHaveFocus());
   });
 
   it("does not send the check once one of its sources is left out, and says so", async () => {

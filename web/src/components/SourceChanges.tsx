@@ -12,6 +12,7 @@ export function SourceChanges({
   projectId,
   checkId,
   linked = false,
+  onUpdate,
 }: {
   reports: CheckedReport[];
   findings: JudgmentChange[];
@@ -19,6 +20,8 @@ export function SourceChanges({
   checkId?: string;
   /** Name each report as a link to it; not on the report's own page. */
   linked?: boolean;
+  /** The update was started: called as its link is followed. */
+  onUpdate?: () => void;
 }) {
   return (
     <div className="source-changes">
@@ -56,7 +59,11 @@ export function SourceChanges({
                   </p>
                 ) : null}
                 {projectId && checkId ? (
-                  <Link className="button" to={updateLink(projectId, report.run_id, checkId)}>
+                  <Link
+                    className="button"
+                    to={updateLink(projectId, report.run_id, checkId)}
+                    onClick={onUpdate}
+                  >
                     Start an update
                   </Link>
                 ) : null}
