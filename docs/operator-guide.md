@@ -3096,8 +3096,8 @@ changes no data. A run retries a model server that is down exactly as before unl
 
 Migration 0016 runs there too. It adds columns for checks of new sources (section 5, Pipeline,
 `prior_judgments`): `kind`, `reports` and `changes` on the discovery table, where every existing
-discovery is a `statements` one, and `change_check` on the run table. Nothing uses them while
-`pipeline.prior_judgments.max_reports` is 0.
+discovery is a `statements` one, and `change_check` on the run table. No check can be started
+while `pipeline.prior_judgments.max_reports` is 0.
 
 **New rules in a newer base pack.** The bundle ships its base pack in `config/packs.example/`,
 which the installer never copies over your own. See what changed, then merge by hand:
