@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable, Collection, Hashable
+from collections.abc import Callable, Collection, Hashable, Mapping
 from typing import Any
 
 import pytest
@@ -52,10 +52,11 @@ class Gauged(FakeBackend):
     """CRL-228: a backend that answers `task` requests one call at a time as a model server
     would, and counts the requests it holds at once (`peak`). A call is `(key(payload), n)`,
     `n` counting the earlier requests with that key (a retry or a repair turn of the call, or the
-    next sample of a judgment). Each answers `answer(call)` after `delay(call)` seconds; a call in
-    `fail` raises a permanent error and one in `hang` never answers; `cancelled` counts requests
-    cancelled mid-call, each of which takes `cleanup_s` to wind down. Other tasks get the fake
-    backend's answers."""
+    next sample of a judgment). Each answers `answer(call)` after `delay(call)` seconds, or, for a
+    call in `after`, once the tasks asking about the keys it names there have ended, however long
+    a busy machine takes over them. A call in `fail` raises a permanent error and one in `hang`
+    never answers; `cancelled` counts requests cancelled mid-call, each of which takes `cleanup_s`
+    to wind down. Other tasks get the fake backend's answers."""
 
     def __init__(
         self,
@@ -64,6 +65,7 @@ class Gauged(FakeBackend):
         answer: Callable[[tuple[Hashable, int]], str],
         *,
         delay: Callable[[tuple[Hashable, int]], float] = lambda call: 0.0,
+        after: Mapping[tuple[Hashable, int], Collection[Hashable]] | None = None,
         fail: Collection[tuple[Hashable, int]] = (),
         hang: Collection[tuple[Hashable, int]] = (),
         cleanup_s: float = 0.0,
@@ -71,7 +73,9 @@ class Gauged(FakeBackend):
         super().__init__(name="fake")
         self.task, self.key, self.answer, self.delay = task, key, answer, delay
         self.fail, self.hang, self.cleanup_s = set(fail), set(hang), cleanup_s
+        self.after = after or {}
         self.seen: dict[Hashable, int] = {}
+        self.asking: dict[Hashable, asyncio.Task[Any]] = {}
         self.in_flight = self.peak = self.cancelled = 0
 
     async def chat(self, request: ChatRequest) -> ChatResponse:
@@ -82,11 +86,16 @@ class Gauged(FakeBackend):
         key = self.key(payload)
         call = (key, self.seen.get(key, 0))
         self.seen[key] = call[1] + 1
+        self.asking[key] = asyncio.current_task()
         self.in_flight += 1
         self.peak = max(self.peak, self.in_flight)
         try:
             if call in self.hang:
                 await asyncio.Event().wait()
+            for earlier in self.after.get(call, ()):
+                while earlier not in self.asking:
+                    await asyncio.sleep(0)
+                await asyncio.wait([self.asking[earlier]])
             await asyncio.sleep(self.delay(call))
             if call in self.fail:
                 raise PermanentBackendError(f"down at {call}")
