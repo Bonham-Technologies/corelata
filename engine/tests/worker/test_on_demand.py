@@ -2,13 +2,18 @@
 on a real Postgres. queue_status and needs_worker are copied from Coglossa with their tests;
 cron_pass and purge_pass are Corelata's."""
 
+import contextlib
 import dataclasses
 from datetime import timedelta
 
+import pytest
+from psycopg.errors import ConnectionTimeout
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from corelata import service
 from corelata.schema import DiscoveryState, RunState
+from corelata.store import runs
 from corelata.store.db import Database
 from corelata.store.models import utcnow
 from corelata.worker import app as worker_app
@@ -108,11 +113,11 @@ async def test_cron_pass_starts_a_worker_for_a_run_whose_kick_was_lost(
     """Review Focus 1: a run queued while its kick failed (the placeholder URL of the first
     deploy, a 5xx, a timeout) still gets a worker from the next cron tick."""
     cfg = _cfg(monkeypatch, pg_url)
-    assert not await cron_pass(cfg)  # nothing queued: no worker, no Modal bill
+    assert not (await cron_pass(cfg)).needs_worker  # nothing queued: no worker, no Modal bill
     svc = make_services(db, fake_backend, tmp_path)
     async with open_app(pg_url) as opened:
         run_id = await submit(dataclasses.replace(svc, queue=ProcrastinateQueue(opened)))
-    assert await cron_pass(cfg)
+    assert (await cron_pass(cfg)).needs_worker
     assert (await service.run_progress(db, run_id)).state is RunState.CREATED  # left alone
 
 
@@ -130,7 +135,8 @@ async def test_cron_pass_ends_orphaned_runs_and_expired_discoveries(
     async with db.engine.begin() as conn:
         await conn.execute(text("UPDATE run SET created_at = :t"), {"t": long_ago})
         await conn.execute(text("UPDATE discovery SET created_at = :t"), {"t": long_ago})
-    assert await cron_pass(cfg)  # the discovery's job is still due, so a worker is wanted
+    # the discovery's job is still due, so a worker is wanted
+    assert (await cron_pass(cfg)).needs_worker
     progress = await service.run_progress(db, orphan)
     assert progress.state is RunState.FAILED and progress.error == ORPHAN_ERROR.format(what="run")
     view = await service.get_discovery(db, waiting)
@@ -150,6 +156,119 @@ async def test_cron_pass_closes_its_database(db, pg_url, monkeypatch):
     await cron_pass(_cfg(monkeypatch, pg_url))
     await purge_pass(_cfg(monkeypatch, pg_url))
     assert disposed == [pg_url, pg_url]
+
+
+class _Phases:
+    """Records the phases `cron_pass` enters and how each ended."""
+
+    def __init__(self):
+        self.seen = []
+
+    @contextlib.contextmanager
+    def __call__(self, name):
+        try:
+            yield
+        except BaseException as e:
+            self.seen.append((name, type(e).__name__))
+            raise
+        self.seen.append((name, "ok"))
+
+
+async def test_cron_pass_runs_each_step_once_inside_its_phase(db, pg_url, monkeypatch):
+    """CRL-312: three phases in order, and the status it answers with is the one it read."""
+    await _defer_run(pg_url)
+    await _register_worker(db)
+    reads = []
+
+    async def counted(*args):
+        reads.append(args)
+        return await queue_status(*args)
+
+    monkeypatch.setattr(worker_app, "queue_status", counted)
+    phases = _Phases()
+    status = await cron_pass(_cfg(monkeypatch, pg_url), phases)
+    assert phases.seen == [
+        ("orphan_sweep", "ok"),
+        ("discovery_expiry", "ok"),
+        ("queue_check", "ok"),
+    ]
+    assert status == QueueStatus(due=True, stalled=False, live_worker=True)
+    assert len(reads) == 1
+
+
+async def _discovery(db, discovery_id):
+    async with db.engine.connect() as conn:
+        row = await conn.execute(text("SELECT * FROM discovery WHERE id = :i"), {"i": discovery_id})
+        return dict(row.mappings().one())
+
+
+@pytest.mark.parametrize(
+    ("phase", "step"),
+    [
+        ("orphan_sweep", "sweep_orphans"),
+        ("discovery_expiry", "expire_discoveries"),
+        ("queue_check", "queue_status"),
+    ],
+)
+async def test_a_step_that_loses_the_database_ends_the_pass(
+    db, pg_url, fake_backend, tmp_path, monkeypatch, phase, step
+):
+    """CRL-312: a wrapped timeout right after a step's own work, as on 2026-12-22. The error
+    passes through, the database is closed, no later step runs, and the next pass changes and
+    notifies nothing a second time."""
+    cfg = _cfg(monkeypatch, pg_url, discovery_start_deadline_s=600)
+    orphan = await submit(make_services(db, fake_backend, tmp_path))
+    pid = (await service.run_progress(db, orphan)).project_id
+    sources = [s.id for s in await service.list_sources(db, pid)]
+    async with open_app(pg_url) as opened:
+        waiting = await service.start_discovery(db, ProcrastinateQueue(opened), pid, sources)
+    long_ago = {"t": utcnow() - timedelta(seconds=max(ORPHAN_GRACE_S, 600) + 60)}
+    async with db.engine.begin() as conn:
+        await conn.execute(text("UPDATE run SET created_at = :t"), long_ago)
+        await conn.execute(text("UPDATE discovery SET created_at = :t"), long_ago)
+    disposed, notified = [], []
+    real_step, dispose = getattr(worker_app, step), Database.dispose
+    notify = runs.notify_run
+
+    async def fails(*args, **kwargs):
+        await real_step(*args, **kwargs)
+        raise OperationalError("SELECT 1", {}, ConnectionTimeout("timed out"))
+
+    async def counted_dispose(self):
+        disposed.append(self.url)
+        await dispose(self)
+
+    async def counted_notify(s, run_id):
+        notified.append(run_id)
+        await notify(s, run_id)
+
+    monkeypatch.setattr(Database, "dispose", counted_dispose)
+    monkeypatch.setattr(runs, "notify_run", counted_notify)
+    phases = _Phases()
+    with monkeypatch.context() as m:
+        m.setattr(worker_app, step, fails)
+        with pytest.raises(OperationalError) as caught:
+            await cron_pass(cfg, phases)
+    assert isinstance(caught.value.orig, ConnectionTimeout)
+    order = ["orphan_sweep", "discovery_expiry", "queue_check"]
+    ended = order[: order.index(phase) + 1]
+    assert phases.seen == [*((p, "ok") for p in ended[:-1]), (phase, "OperationalError")]
+    assert disposed == [pg_url]
+    failed = await service.run_progress(db, orphan)
+    assert failed.state is RunState.FAILED
+    expired = await _discovery(db, waiting)
+    # the sweep that failed came before the expiry, so the next pass is the first to expire it
+    assert (expired["state"] == "failed") == (phase != "orphan_sweep")
+
+    await cron_pass(cfg)
+    first = await _discovery(db, waiting)
+    assert first["state"] == "failed" and first["finished_at"] is not None
+    if phase != "orphan_sweep":
+        assert first == expired
+    assert (await cron_pass(cfg)).due  # the discovery's job still waits
+    assert await _discovery(db, waiting) == first
+    assert await service.run_progress(db, orphan) == failed
+    assert notified == [orphan]
 
 
 async def test_purge_pass_deletes_closed_jobs_older_than_the_retention(db, pg_url, monkeypatch):
@@ -182,5 +301,5 @@ async def test_an_idle_burst_worker_leaves_nothing_for_the_cron(
 
     await run_worker(cfg, burst=True, install_signal_handlers=False, services_factory=factory)
     assert not await needs_worker(pg_url, cfg.worker.stalled_after_s)
-    assert not await cron_pass(cfg)
+    assert not (await cron_pass(cfg)).needs_worker
     assert worker_app.QUEUE == "corelata"

@@ -18,6 +18,7 @@ from settings import (
     run_cli,
     seed_command,
 )
+from ticks import Tick, quiet_logs, run_tick
 
 # A Modal container imports this file as /root/app.py, which has no repository around it.
 REPO = repo_root(__file__, modal.is_local())
@@ -66,7 +67,7 @@ app_image = (
     .add_local_file(HOSTED_TEMPLATE, str(CONFIG), copy=True)
     .add_local_file(REPO / "docs" / "examples" / "varna-port.txt", EXAMPLE_SOURCE, copy=True)
     .env({"CORELATA_CONFIG": str(RENDERED)})
-    .add_local_python_source("settings")  # not copied: must stay the last step
+    .add_local_python_source("settings", "ticks")  # not copied: must stay the last step
 )
 
 
@@ -131,13 +132,19 @@ def cron():
     """The minute tasks a long-running worker would run (orphaned runs and discoveries, the
     discovery deadlines), then a worker when a job is waiting and none is alive (one queued as a
     worker decided to exit, a failed kick, a retry whose backoff has passed), or when a worker
-    that died left jobs stalled (spec §13.5)."""
+    that died left jobs stalled (spec §13.5). Each step and the run's end are lines in the log
+    (`ticks.py`, CRL-312)."""
     import asyncio
 
-    from corelata.worker.app import cron_pass
+    def check(phase):
+        with phase("config_guard"):
+            from corelata.worker.app import cron_pass
 
-    if asyncio.run(cron_pass(_config())):
-        worker.spawn()
+            cfg = _config()
+        return asyncio.run(cron_pass(cfg, phase))
+
+    quiet_logs()
+    run_tick(Tick(APP_NAME), check, worker.spawn)
 
 
 @app.function(image=app_image, secrets=[secret], cpu=0.25, schedule=modal.Cron("17 3 * * *"))

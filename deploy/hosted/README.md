@@ -158,10 +158,11 @@ a 401, so the smoke test fails.
   failure.
 - Rollback: deploy an earlier commit. Migrations only move forward.
 - Backups: Supabase's daily database backups. The bucket has none, which is acceptable for a demo.
-- Logs: Modal (one day on the Starter plan) and Vercel.
+- Logs: Modal (one day on the Starter plan) and Vercel. What the cron logs, and the alert rule over
+  it: Cron events and the alert rule, below.
 - CI (`ci.yml`, on every pull request and every push to `main`; both jobs feed `ci-status`)
   imports the Modal app without an account (`deploy/hosted/modal/check_app.py`) and runs the
-  settings, start-clean and smoke tests (`hosted-modal`), and the front door's Vitest and `tsc`
+  settings, start-clean, cron and smoke tests (`hosted-modal`), and the front door's Vitest and `tsc`
   (`hosted-web`). To run them locally:
 
   ```
@@ -190,6 +191,117 @@ a 401, so the smoke test fails.
   runs from a session on the project's `postgres` database and changes nothing in it); delete
   the bucket `corelata-files` (Storage, that bucket only); remove the Vercel project
   `corelata-demo`.
+
+## Cron events and the alert rule
+
+Every run of `cron` prints JSON lines to its log (`deploy/hosted/modal/ticks.py`): one for each
+attempt at a step (`"kind": "phase"`), then exactly one for the run (`"kind": "tick"`). Coglossa's
+cron is to print the same lines under its own name, so one rule can read both. Only these lines
+are telemetry. The sweep's own warnings about a run or discovery it failed are separate, on stderr,
+and name it. Logs that can quote the database's message are silenced in this function.
+
+| Field | Values |
+|---|---|
+| `event`, `v` | `hosted_cron`, `1` |
+| `kind` | `phase` or `tick` |
+| `tick` | a random id, the same on every line of one run |
+| `ts` | when the line was written, UTC |
+| `app` | `corelata` |
+| `dependency` | what the step needs: `shared-postgres` (the Supabase project both demos share), `modal` for the spawn, `corelata-config` for the config guard; on a run's last line, the failed step's, or else `shared-postgres` |
+| `phase` | `config_guard`, `orphan_sweep`, `discovery_expiry`, `queue_check`, `spawn`; on a run's last line, the step that failed or was cancelled, or null |
+| `attempt` | which attempt at the step this was; on a run's last line, the failed step's, or else the most any step took (always 1 until the cron retries, CRL-313) |
+| `elapsed_ms` | how long the step, or the whole run, took |
+| `outcome` | a step: `ok`, `failed`, `cancelled`; a run: `idle` (nothing needs a worker, and none is alive), `live_worker`, `spawn_requested` (a worker was asked for, which does not say that a job finished), `failed`, `cancelled` |
+| `error` | the exception's class, from the fixed list in `ticks.py`, or `other`; never a message |
+| `decision` | `unknown` until the queue is read, then `none`, `live_worker` or `spawn` |
+| `due`, `stalled` | whether a job waits, and whether a dead worker left one; null until the queue is read |
+
+A failed run still fails in Modal, as `CronFailed: <step>: <class>`. The driver's own message holds
+the host and the user, so it is not shown; `doctor` prints the details of a bad config or database.
+
+The rule (`deploy/hosted/modal/cron_rule.py`) is offline and read-only. It reads those lines, prints
+what is wrong as JSON, and sends nothing. For each app it is given:
+
+- **Warning** on the first failed run. **Critical** after two in a row, or 12 minutes without a
+  successful run, counted from the last one or from when monitoring started. Silence counts, and
+  only silence shows a run that Modal killed at its time limit, since such a run writes no last line.
+- Only a run's last line counts, once however often the log repeats it, so a failed attempt that a
+  retry made good is no failure. A cancelled run is neither a success nor a failure.
+- **Over** after two successful runs in a row with nothing due and nothing stalled. Work that is
+  due while a worker is alive counts as waiting here too.
+- **Backlog**, apart from the level: three runs in a row that found work due or stalled. A long
+  report on a busy worker can cause it, so it is a prompt to look, not a failure.
+- Incidents on the same dependency that overlap, or start within 10 minutes of each other, are one,
+  which stays open, at the worst level it reached, until every app in it has recovered. An app that
+  has only gone silent is under `modal`.
+
+To read the last two hours (the Modal log keeps one day), from the repository root, with
+`--app` naming when the window starts:
+
+```sh
+modal app logs corelata --since 2h --source stdout --search hosted_cron \
+  | python deploy/hosted/modal/cron_rule.py --app "corelata=$(date -u -d '2 hours ago' +%FT%TZ)"
+```
+
+(`date -u -v-2H +%FT%TZ` on macOS.) An incident that began before the window looks as if it began
+in it. `unreadable_lines` counts lines that name the event but could not be read.
+
+An example with made-up lines, shaped like the outage of 2026-12-22: both apps fail twice, 52
+seconds apart. Coglossa is over it, while Corelata has had only one clean run, so the one incident
+is still open.
+
+<!-- cron-rule example -->
+
+```sh
+python deploy/hosted/modal/cron_rule.py deploy/hosted/modal/cron_events.example.jsonl \
+  --app coglossa=2026-12-22T22:30:00Z --app corelata=2026-12-22T22:30:00Z \
+  --now 2026-12-22T22:54:00Z
+```
+
+```json
+{
+  "now": "2026-12-22T22:54:00Z",
+  "level": "critical",
+  "apps": {
+    "coglossa": {
+      "state": "clear",
+      "last_success": "2026-12-22T22:52:58Z"
+    },
+    "corelata": {
+      "state": "recovering",
+      "last_success": "2026-12-22T22:53:50Z"
+    }
+  },
+  "incidents": [
+    {
+      "dependency": "shared-postgres",
+      "level": "critical",
+      "opened": "2026-12-22T22:37:58Z",
+      "cleared": null,
+      "apps": [
+        {
+          "app": "coglossa",
+          "state": "clear",
+          "opened": "2026-12-22T22:37:58Z",
+          "cleared": "2026-12-22T22:52:58Z",
+          "failed_ticks": 2
+        },
+        {
+          "app": "corelata",
+          "state": "recovering",
+          "opened": "2026-12-22T22:38:50Z",
+          "cleared": null,
+          "failed_ticks": 2
+        }
+      ]
+    }
+  ],
+  "backlog": [],
+  "unreadable_lines": 0
+}
+```
+
+<!-- cron-rule example -->
 
 ## Revoking access
 
