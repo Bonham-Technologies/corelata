@@ -319,7 +319,7 @@ trace alone. No stage of the run reads it, and its model calls are not in the ru
   key_judgments, assumptions, indicators, cut}`, `cut: true` for one `budget_tokens` left out,
   which was not checked.
 - `findings`: one `{run_id, judgment, judgment_text, confidence, effect, indicator, passages,
-  reason}` per key judgment (by number from 1) and effect: `supports`, `contradicts` or
+  reason}` per key judgment (by number from 1), effect and indicator: `supports`, `contradicts` or
   `indicator_observed`. Each passage is copied, `{ref, source_name, locator, text, suspect}`, with
   `ref` in the check's own numbering. An empty list means that nothing was found.
 - `llm_calls`: the check's model calls, in the form of the run's `llm_calls`.

@@ -1190,14 +1190,16 @@ pipeline:
   indicator they show, with the passages and one line of reason; or it says that nothing was found.
   Corelata checks that every report, judgment, indicator and passage named exists; the reading
   itself is the model's, so read the passages before acting on it. Hidden passages are never sent
-  and suspect ones are flagged, as for every other call. The check starts no report and changes
+  and suspect ones are flagged, as for every other call. When the sources are together over
+  `gate_unit_budget_tokens`, the largest are digested first by the `writer` role's model, so none
+  of their passages is left out. The check starts no report and changes
   none: an accepted report stays as it was accepted. The newest check that read a report also
   shows on its review screen, in the **New sources** tab. **Start an update** there, or on the
   project page, opens the new-report form with the earlier report's sources and the new ones
-  selected; the report written from it keeps the check and its model call in its trace
+  selected; the report written from it keeps the check and its model calls in its trace
   (`change_check`) and shows it in its Process tab, unless a checked source was deselected, which
   the form says. In the API it is
-  `POST /api/projects/<id>/discoveries` with `"kind": "changes"`, then `change_check_id` on the
+  `POST /api/discoveries` with `"kind": "changes"`, then `change_check_id` on the
   new run. A `prompts_dir` can override its prompt, `changes`.
 - `likelihood_probe` (CRL-146) shows how stable each key judgment's likelihood term ("likely",
   "roughly even chance", ...) is when it is re-estimated from the evidence alone. Language models
