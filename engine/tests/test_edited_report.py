@@ -17,6 +17,7 @@ import yaml
 from corelata import pipeline
 from corelata.cli import main
 from corelata.exports import render_outputs
+from corelata.ingest.base import printable
 from corelata.ingest.units import make_source
 from corelata.llm.agent import CallLog
 from corelata.llm.payload import parse_input
@@ -1826,3 +1827,21 @@ def test_corelata_check_from_run_refuses_a_source_as_the_report(config_path, tmp
         ["check", str(sources), "--from-run", str(delivered_dir), "--config", str(config_path)]
     )
     assert code == 2 and "is a source of run" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("ch", ["\x01", "\x0b"], ids=ascii)
+@pytest.mark.parametrize("raw", [False, True], ids=["cleaned export", "older export"])
+def test_a_claim_with_a_control_character_is_still_its_own_sentence(ch, raw):
+    """CRL-307: the exports leave control characters out, the stored claim keeps them. The claim is
+    still matched word for word: carried while its sentence stands, removed once it is deleted.
+    An HTML or Markdown file downloaded before CRL-307 holds the character and reads the same."""
+    text = f"The port{ch} grew.{ch} It grew{ch} fast."
+    delivered = _one_paragraph(f"{text} Traffic rose.", ("c1", text))
+    delivered.report.analysis[0].paragraphs[0].claim_ids = []  # stated, listed by no paragraph
+    left = f"{text} Traffic rose." if raw else printable(f"{text} Traffic rose.")
+    a = align(_report(*HEAD, left), delivered, PACK, [])
+    assert a.carried == ["c1"] and a.new == [] and a.recheck == []
+    assert a.claim_at == [None, None, "c1", "c1", None]
+    gone = align(_report(*HEAD, "Traffic rose."), delivered, PACK, [])
+    assert gone.carried == [] and gone.removed == ["c1"]
+    assert delivered.report.claims[0].text == text
