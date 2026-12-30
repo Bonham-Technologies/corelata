@@ -1356,8 +1356,7 @@ async def _qualifications(
         except Exception as e:  # noqa: BLE001
             database, unread = False, f"the record can't be read: {type(e).__name__}"
 
-    def line(role: str) -> DoctorCheck:
-        label = f"{role} qualification"
+    def line(role: str, label: str) -> DoctorCheck:
         if not database:
             fix = "set up the database, then run corelata qualify"
             return _check(label, CheckStatus.WARN, f"not qualified: {unread}", fix)
@@ -1373,11 +1372,16 @@ async def _qualifications(
         status = CheckStatus.PASS if qualified else CheckStatus.WARN
         return _check(label, status, message, fix)
 
+    def guarded(role: str) -> DoctorCheck:
+        label = f"{role} qualification"
+        try:
+            return line(role, label)
+        except Exception as e:  # noqa: BLE001 - a warning, where `_guard` would fail doctor
+            why = f"not qualified: internal error: {type(e).__name__}: {e}"
+            return _check(label, CheckStatus.WARN, why)
+
     # off the event loop: the suites' manifests are files
-    return [
-        await asyncio.to_thread(_guard, f"{role} qualification", lambda r=role: line(r))
-        for role in JOB_OF
-    ]
+    return [await asyncio.to_thread(guarded, role) for role in JOB_OF]
 
 
 async def _records(cfg: CorelataConfig) -> dict[str, QualificationRecord]:

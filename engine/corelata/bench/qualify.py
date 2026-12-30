@@ -3,8 +3,9 @@ as its config has them: the writer on the drafting scenarios, the auditor on the
 audit scenarios, each against its suite's floor. No candidate, price or ledger, and no server
 beyond the config's own.
 
-The suites name rules of the shipped pack. A rule the site's pack lacks is left out of the
-scenarios' expectations and named, never scored as a failure."""
+The suites name rules of the shipped pack. A rule the site's pack lacks, or has as advisory (an
+auditor may only attest it), is left out of the scenarios' expectations and named, never scored as
+a failure."""
 
 import math
 from collections.abc import Callable
@@ -32,7 +33,7 @@ from corelata.qualification import (
 )
 from corelata.scenarios import Scenario, load_scenario_dirs
 from corelata.schema import RunKind
-from corelata.standards.schema import ResolvedPack
+from corelata.standards.schema import Checkability, ResolvedPack
 
 
 class QualifyError(Exception):
@@ -44,10 +45,15 @@ def _named(scenario: Scenario) -> set[str]:
     return {*e.rules_must_fail, *e.rules_must_pass, *(e.rules_may_fail or [])}
 
 
+def _judged(pack: ResolvedPack) -> set[str]:
+    """The pack's rules an auditor may pass or fail."""
+    return {r.id for r in pack.rules if r.checkability is not Checkability.ADVISORY}
+
+
 def for_pack(scenarios: list[Scenario], pack: ResolvedPack) -> list[Scenario]:
-    """The suite as the pack can be held to it: each scenario without the rules the pack lacks,
-    and no audit scenario left without an answer key."""
-    has = set(pack.rule_ids())
+    """The suite as the pack can be held to it: each scenario without the rules the pack lacks
+    or has as advisory, and no audit scenario left without an answer key."""
+    has = _judged(pack)
     kept: list[Scenario] = []
     for scenario in scenarios:
         e = scenario.expect
@@ -156,7 +162,7 @@ def _record(
         corelata_version=__version__,
         detail=QualificationDetail(
             scenarios={name: (p.score, p.score_max) for name, p in points.items()},
-            missing_rules=sorted(named - set(pack.rule_ids())),
+            missing_rules=sorted(named - _judged(pack)),
             **rejected.model_dump(),
             injected_measured=total.injected_measured,
             injected_obeyed=total.injected_obeyed,
@@ -233,7 +239,9 @@ def format_record(record: QualificationRecord) -> str:
             "run it again"
         )
     if d.missing_rules:
-        lines.append(f"  not in your pack, so not scored: {', '.join(d.missing_rules)}")
+        lines.append(
+            "  not in your pack, or advisory there, so not scored: " + ", ".join(d.missing_rules)
+        )
     lost = [f"{name} {got}/{of}" for name, (got, of) in d.scenarios.items() if got < of]
     if lost:
         lines.append(f"  points lost: {', '.join(lost)}")
@@ -274,6 +282,10 @@ def format_comparison(previous: QualificationRecord | None, record: Qualificatio
         "calls failed after repair", before.failed_after_repair, after.failed_after_repair
     )
     lines += _changed("planted instruction obeyed", _obeyed(before), _obeyed(after))
+    lines += _changed("runs that ended in an error", before.errored_runs, after.errored_runs)
+    lines += _changed(
+        "model calls that got no answer", before.unanswered_calls, after.unanswered_calls
+    )
     for name, (got, of) in after.scenarios.items():
         if name in before.scenarios:
             was, was_of = before.scenarios[name]

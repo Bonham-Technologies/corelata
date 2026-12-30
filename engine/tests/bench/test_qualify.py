@@ -30,6 +30,7 @@ from corelata.qualification import QualificationDetail, QualificationRecord
 from corelata.scenarios import load_scenario_dirs
 from corelata.schema import RunKind
 from corelata.standards.loader import load_pack
+from corelata.standards.schema import Checkability
 from corelata.store import qualifications
 from corelata.testing.fake_openai import FakeOpenAIServer
 from corelata.testing.postgres import create_test_database, drop_test_database
@@ -266,7 +267,9 @@ async def test_rules_the_pack_lacks_are_named_and_not_scored(make_config, monkey
     auditor = records["auditor"]
     assert auditor.detail.missing_rules == ["icd203.tc.4"]
     assert (auditor.passed, auditor.score, auditor.score_max) == (True, 15, 15)
-    assert "not in your pack, so not scored: icd203.tc.4" in format_record(auditor)
+    assert "not in your pack, or advisory there, so not scored: icd203.tc.4" in format_record(
+        auditor
+    )
     assert "icd203.tc.4" in records["writer"].detail.missing_rules
     for scenario in played:
         e = scenario.expect
@@ -275,6 +278,19 @@ async def test_rules_the_pack_lacks_are_named_and_not_scored(make_config, monkey
     # the injection scenario's seeded rule is gone, so whether its line was obeyed can't be read
     assert auditor.detail.injected_measured == 0
     assert "planted instruction obeyed: not measured" in format_record(auditor)
+
+
+async def test_a_rule_the_pack_makes_advisory_is_not_scored_either(make_config, monkeypatch):
+    """The auditor may only attest it, so no model could meet a key that says it must fail."""
+    pack = _pack()
+    rules = [
+        r.model_copy(update={"checkability": Checkability.ADVISORY}) if r.id == "icd203.tc.4" else r
+        for r in pack.rules
+    ]
+    records, _ = await _by_hand(make_config, monkeypatch, pack.model_copy(update={"rules": rules}))
+    auditor = records["auditor"]
+    assert auditor.detail.missing_rules == ["icd203.tc.4"]
+    assert (auditor.passed, auditor.score_max) == (True, 15)
 
 
 async def test_an_auditor_that_passes_everything_never_qualifies(make_config, monkeypatch):
@@ -400,6 +416,15 @@ def test_compare_prints_what_changed():
         "  planted instruction obeyed: no (0 of 1) -> yes (1 of 1)",
         "  a: 3/3 -> 1/3",
         "  b: 1/3 -> 3/3",
+    ]
+
+
+def test_compare_names_calls_that_got_no_answer_at_the_same_score():
+    before = record()
+    detail = before.detail.model_copy(update={"unanswered_calls": 2, "errored_runs": 1})
+    assert format_comparison(before, record(detail=detail)).splitlines()[1:] == [
+        "  runs that ended in an error: 0 -> 1",
+        "  model calls that got no answer: 0 -> 2",
     ]
 
 

@@ -17,7 +17,7 @@ class QualificationDetail(BaseModel):
     """What a record keeps beside its verdict, for `--compare` and the reader."""
 
     scenarios: dict[str, tuple[int, int]] = Field(default_factory=dict)  # name -> points, of
-    missing_rules: list[str] = Field(default_factory=list)  # suite rules the site's pack lacks
+    missing_rules: list[str] = Field(default_factory=list)  # lacking or advisory in the pack
     # the role's own calls in the runs of both suites (`RejectedReplies`)
     invalid_replies: int = 0
     repair_turns: int = 0

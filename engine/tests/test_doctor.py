@@ -273,6 +273,20 @@ async def test_without_a_readable_record_the_roles_are_not_qualified(
         assert line.message == "not qualified: the record can't be read: RuntimeError"
 
 
+async def test_an_error_in_a_qualification_line_warns_and_never_fails(
+    tmp_path, server, monkeypatch, db, pg_url
+):
+    monkeypatch.setenv("CORELATA_DATABASE_URL", pg_url)
+
+    def broken():
+        raise ValueError("bad manifest")
+
+    monkeypatch.setattr("corelata.doctor.load_manifests", broken)
+    for line in await _qualification_lines(_config(tmp_path, server.base_url)):
+        assert line.status is CheckStatus.WARN
+        assert line.message == "not qualified: internal error: ValueError: bad manifest"
+
+
 async def test_a_backend_that_crashes_fails_only_its_check(tmp_path, server):
     class Crashing(FakeBackend):
         async def list_models(self):
