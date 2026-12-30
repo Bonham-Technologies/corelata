@@ -129,7 +129,8 @@ function ReferenceRow({
     !s.stated?.handling_marking &&
     !s.processing &&
     !s.stated?.processing &&
-    !s.uploaded_by
+    !s.uploaded_by &&
+    !s.stated_by
   ) {
     return null;
   }

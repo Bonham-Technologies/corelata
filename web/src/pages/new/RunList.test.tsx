@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { RUN_PAGE } from "../../api/projects";
+import { projectKeys, RUN_PAGE } from "../../api/projects";
 import type { RunSummary } from "../../api/types";
 import { deferred } from "../../test/deferred";
 import { info, packs, project, runSummary } from "../../test/fixtures";
@@ -349,6 +349,29 @@ it("keeps the choice when none of the reports are one's own (CRL-319)", async ()
   expect(screen.queryByRole("list", { name: "Reports" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("radio", { name: "All" }));
   expect(await screen.findByRole("list", { name: "Reports" })).toBeVisible();
+});
+
+it("keeps the card and the focus when All has to be read again (CRL-319)", async () => {
+  serveWhose([{ ...runSummary, started_by: "ben" }], "ana");
+  const { user, queryClient } = renderApp(`/new?project=${project.id}`);
+  await user.click(await screen.findByRole("radio", { name: "Mine" }));
+  await screen.findByText("You have started no reports in this project.");
+  // as after five minutes under Mine: the list of all is no longer cached
+  queryClient.removeQueries({ queryKey: projectKeys.runs(project.id), exact: true });
+  const reply = deferred();
+  server.use(
+    http.get("*/api/runs", async () => {
+      await reply.promise;
+      return HttpResponse.json({ runs: [runSummary], next_before: null });
+    }),
+  );
+  const all = screen.getByRole("radio", { name: "All" });
+  await user.click(all);
+  expect(screen.getByText(/Loading reports/)).toBeInTheDocument();
+  expect(all).toHaveFocus();
+  reply.resolve();
+  expect(await screen.findByRole("list", { name: "Reports" })).toBeVisible();
+  expect(all).toHaveFocus();
 });
 
 it("shows an error under Mine and leaves the way back to All (CRL-319)", async () => {

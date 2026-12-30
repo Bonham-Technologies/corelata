@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { reportJson as report, RUN_ID, runTrace } from "../../test/fixtures";
 import { renderWithClient } from "../../test/render";
@@ -503,4 +503,22 @@ it("says who uploaded each source and who last stated its details (CRL-319)", as
   expect(rows[1]).toHaveTextContent("Uploaded by: ana");
   expect(rows[1]).not.toHaveTextContent("Details last stated by");
   expect(rows[2]).not.toHaveTextContent("Uploaded by");
+});
+
+it("names who stated details the report does not use, with no uploader known (CRL-319)", async () => {
+  // the pack asks for no source details, so the report's entry leaves the stated origin out
+  const entry = { source_id: "src3", descriptor: "", reliability_note: "" };
+  const plain = runTrace.summary.sources[0]!;
+  const sources = [{ ...plain, id: "src3", stated_by: "ben", stated: { origin: "Varna Daily" } }];
+  const trace = { ...runTrace, summary: { ...runTrace.summary, sources } };
+  server.use(
+    http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)),
+    http.get(`*/api/runs/${RUN_ID}/exports/report.json`, () =>
+      HttpResponse.json({ ...report, sources: [entry] }),
+    ),
+  );
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  const table = await screen.findByRole("table", { name: "Sources" });
+  await waitFor(() => expect(table).not.toHaveTextContent("Varna Daily")); // the report is read
+  expect(table).toHaveTextContent("Details last stated by: ben");
 });

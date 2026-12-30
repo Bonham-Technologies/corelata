@@ -37,6 +37,7 @@
 
 .source-list li {
   padding: var(--space-1) 0;
+  overflow-wrap: anywhere; /* file and user names can be one long word */
 }
 
 .add-sources {

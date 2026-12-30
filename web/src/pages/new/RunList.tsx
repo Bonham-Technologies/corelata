@@ -50,19 +50,22 @@ export function RunList({
   projectId: string;
   onUse: (statement: string) => void;
 }) {
-  const [mine, setMine] = useState(false);
+  // null until All or Mine is chosen. From then on the card stays, so the choice made keeps focus
+  // while a list is read again (one left for five minutes is no longer cached).
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const mine = choice === true;
   const signedIn = Boolean(useInfo().data?.user);
   const runs = useRuns(projectId, mine);
   const ids = useId();
   const rows = runs.data?.pages.flatMap((page) => page.runs) ?? [];
-  if (!mine && rows.length === 0) {
+  if (choice === null && rows.length === 0) {
     return runs.error ? <ErrorMessage error={runs.error} /> : null;
   }
   return (
     <section aria-label="Reports" className="card">
       <h2>Reports</h2>
-      {signedIn ? <WhoseReports mine={mine} onChange={setMine} /> : null}
-      {mine && runs.isPending ? <Loading what="Loading your reports" /> : null}
+      {signedIn ? <WhoseReports mine={mine} onChange={setChoice} /> : null}
+      {runs.isPending ? <Loading what={mine ? "Loading your reports" : "Loading reports"} /> : null}
       {mine && runs.isSuccess && rows.length === 0 ? (
         <p className="muted">You have started no reports in this project.</p>
       ) : null}

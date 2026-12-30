@@ -258,6 +258,10 @@
 }
 
 /* CRL-138: one line per value of a source's reference, labelled by who gave it */
+.reference-line {
+  overflow-wrap: anywhere; /* a user's name can be one long word */
+}
+
 .reference-line + .reference-line {
   margin-block-start: var(--space-1);
 }
