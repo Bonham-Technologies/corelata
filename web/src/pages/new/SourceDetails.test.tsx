@@ -116,3 +116,11 @@ it("names nothing for a source with nothing stated", () => {
     "You stated: processing",
   );
 });
+
+it("says who stated a source's details where people sign in (CRL-319)", () => {
+  const stated = { ...source, stated: { origin: "Varna Daily" } };
+  expect(statedText({ ...stated, stated_by: "ben" }, "ana")).toBe("Stated by ben: origin");
+  expect(statedText({ ...stated, stated_by: "ana" }, "ana")).toBe("You stated: origin");
+  expect(statedText({ ...stated, stated_by: "ben" })).toBe("Stated by ben: origin");
+  expect(statedText(stated, "ana")).toBe("Stated: origin"); // from before names were recorded
+});

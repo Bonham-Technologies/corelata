@@ -108,6 +108,10 @@ class SourceRow(Base):
     # SourceStatement (CRL-138, migration 0010): what the analyst states about the source; NULL
     # when nothing is stated, as for every source made before it
     stated: Mapped[Json | None]
+    # CRL-319 (migration 0018): the signed-in user who uploaded it, and who last changed what is
+    # stated about it; NULL when unknown (no sign-in, or a source made before it)
+    uploaded_by: Mapped[str | None]
+    stated_by: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
@@ -185,6 +189,8 @@ class Run(Base):
     # ChangeCheck (CRL-317, migration 0016): the check of new sources an update run came from,
     # copied when it was queued; NULL for every other run
     change_check: Mapped[Json | None]
+    # the signed-in user who started it (CRL-319, migration 0018); NULL when unknown
+    started_by: Mapped[str | None]
     # the database's clock, which the orphan sweep's grace is measured by (CRL-87); a SQL
     # expression rendered into the INSERT, not a server default, so the schema is unchanged
     created_at: Mapped[datetime] = mapped_column(default=func.now())
@@ -202,6 +208,8 @@ class RunSource(Base):
     # the source's `stated` when the run was queued (CRL-138, migration 0010), so a later edit
     # does not change the run; NULL when nothing was stated
     stated: Mapped[Json | None]
+    # and who had stated it then (`source.stated_by`, CRL-319, migration 0018); NULL when unknown
+    stated_by: Mapped[str | None]
 
 
 class StageResultRow(Base):

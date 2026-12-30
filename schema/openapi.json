@@ -3353,6 +3353,18 @@
             ],
             "title": "Started At"
           },
+          "started_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The signed-in user who started the run (`cli` for a command); for a returned report's revision, the reviewer who returned it (CRL-319). Left out when unknown: without `auth.mode: trusted_header`, and for a run made before it was recorded.",
+            "title": "Started By"
+          },
           "state": {
             "$ref": "#/components/schemas/RunState"
           },
@@ -3515,6 +3527,18 @@
           "run_id": {
             "title": "Run Id",
             "type": "string"
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who started it (`RunProgress.started_by`, CRL-319); left out when unknown.",
+            "title": "Started By"
           },
           "state": {
             "$ref": "#/components/schemas/RunState"
@@ -3963,6 +3987,17 @@
           "stated": {
             "$ref": "#/components/schemas/SourceStatement"
           },
+          "stated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated By"
+          },
           "suspect_units": {
             "title": "Suspect Units",
             "type": "integer"
@@ -3970,6 +4005,17 @@
           "units": {
             "title": "Units",
             "type": "integer"
+          },
+          "uploaded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded By"
           }
         },
         "required": [
@@ -4054,10 +4100,34 @@
             "$ref": "#/components/schemas/SourceStatement",
             "description": "What the analyst states about the source for its entry in a report (CRL-138); a run writes each stated value over the model's. Left out when nothing is stated."
           },
+          "stated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who last changed what is stated about the source (CRL-319). Left out when unknown, and when nothing is stated.",
+            "title": "Stated By"
+          },
           "units": {
             "description": "How many units (passages, rows, records) the source was read into, its hidden ones among them (CRL-182)",
             "title": "Units",
             "type": "integer"
+          },
+          "uploaded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The signed-in user who uploaded the source (`cli` for a command, CRL-319); a second upload of the same file does not change it. Left out when unknown: without `auth.mode: trusted_header`, and for a source made before it was recorded.",
+            "title": "Uploaded By"
           }
         },
         "required": [
@@ -5695,7 +5765,7 @@
     },
     "/api/runs": {
       "get": {
-        "description": "A project's runs, newest first, `limit` at a time; `before` is the previous page's\n`next_before`.",
+        "description": "A project's runs, newest first, `limit` at a time; `before` is the previous page's\n`next_before`. 422 for `mine` when nobody is signed in (`auth.mode: none`).",
         "operationId": "list_runs_api_runs_get",
         "parameters": [
           {
@@ -5725,6 +5795,18 @@
                 }
               ],
               "title": "Before"
+            }
+          },
+          {
+            "description": "Only the runs the signed-in user started (CRL-319).",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only the runs the signed-in user started (CRL-319).",
+              "title": "Mine",
+              "type": "boolean"
             }
           },
           {

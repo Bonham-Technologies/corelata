@@ -296,6 +296,12 @@ def _read(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def _cli_user(cfg: CorelataConfig) -> str | None:
+    """Who a command is recorded as on the runs and sources it makes (CRL-319): `cli`, as in the
+    access audit, where people sign in; nobody where they don't, as for a request there."""
+    return CLI_USER if cfg.auth.mode == "trusted_header" else None
+
+
 async def _ingest_files(
     db: Database,
     storage,
@@ -306,6 +312,7 @@ async def _ingest_files(
     statement: dict[str, str] | None = None,
     *,
     max_units: int = MAX_UNITS,
+    user: str | None = None,
 ) -> list[uuid.UUID]:
     ids: list[uuid.UUID] = []
     for path in inputs:
@@ -318,6 +325,7 @@ async def _ingest_files(
             ocr=ocr,
             max_units=max_units,
             statement=statement,
+            user=user,
         )
     for path in exports:
         ids += await service.add_source(
@@ -329,6 +337,7 @@ async def _ingest_files(
             coglossa_export=True,
             max_units=max_units,
             statement=statement,
+            user=user,
         )
     return ids
 
@@ -362,6 +371,7 @@ def _ingest(args: argparse.Namespace) -> int:
             cfg.ingest.ocr_settings(),
             statement,
             max_units=cfg.ingest.max_units_per_source,
+            user=_cli_user(cfg),
         )
 
     for sid in _with_db(cfg, go):
@@ -381,7 +391,7 @@ def _source(args: argparse.Namespace) -> int:
     async def go(db: Database) -> dict[str, str]:
         async with db.session() as s:
             project = await runs.find_project(s, args.project)
-        row = await service.edit_source(db, cfg, project.id, source_id, given)
+        row = await service.edit_source(db, cfg, project.id, source_id, given, user=_cli_user(cfg))
         return dict(row.stated or {})
 
     stated = _with_db(cfg, go)
@@ -415,6 +425,7 @@ def _queue_run(args: argparse.Namespace) -> int:
             args.coglossa_export,
             cfg.ingest.ocr_settings(),
             max_units=cfg.ingest.max_units_per_source,
+            user=_cli_user(cfg),
         )
         # a file the project has already gives its source back (CRL-126): listed once
         ids = list(dict.fromkeys([*source_ids, *ingested]))
@@ -426,6 +437,7 @@ def _queue_run(args: argparse.Namespace) -> int:
             max_iterations=args.max_iterations,
             extra_guidance=args.guidance,
             parent_run_id=parent,
+            started_by=_cli_user(cfg),
         )
         return await service.start_run(db, storage, queue, cfg, prompts, req)
 
@@ -453,6 +465,7 @@ def _queue_discover(args: argparse.Namespace) -> int:
             args.coglossa_export,
             cfg.ingest.ocr_settings(),
             max_units=cfg.ingest.max_units_per_source,
+            user=_cli_user(cfg),
         )
         # a file the project has already gives its source back (CRL-126): listed once
         ids = list(dict.fromkeys([*source_ids, *ingested]))
@@ -573,7 +586,16 @@ def _review(args: argparse.Namespace) -> int:
 
     async def go(db: Database, queue: service.JobQueue) -> uuid.UUID | None:
         return await service.review_run(
-            db, storage, queue, cfg, prompts, run_id, action, note=args.note, actor=args.actor
+            db,
+            storage,
+            queue,
+            cfg,
+            prompts,
+            run_id,
+            action,
+            note=args.note,
+            actor=args.actor,
+            started_by=_cli_user(cfg),
         )
 
     child = _with_queue(cfg, go)
