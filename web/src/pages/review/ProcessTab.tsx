@@ -1,7 +1,8 @@
 import { useTrace } from "../../api/reports";
-import type { DraftChanges, PriorReport } from "../../api/types";
+import type { ChangeCheck, DraftChanges, PriorReport } from "../../api/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
+import { SourceChanges } from "../../components/SourceChanges";
 import { formatDateTime, formatDuration, formatInt } from "../../lib/format";
 import { STEP_LABEL } from "../../lib/words";
 import { CounterCases } from "./CounterCases";
@@ -47,6 +48,21 @@ function PriorReports({ reports }: { reports: PriorReport[] | undefined }) {
   );
 }
 
+/** The check of new sources this update came from (CRL-317); nothing for any other report. */
+function CheckedSources({ check }: { check: ChangeCheck | null | undefined }) {
+  if (!check) return null;
+  return (
+    <>
+      <h3>New sources checked before this update</h3>
+      <p className="muted">
+        <span dir="auto">{check.sources.map((s) => s.name).join(", ")}</span> · checked{" "}
+        {formatDateTime(check.checked_at)}
+      </p>
+      <SourceChanges reports={check.reports} findings={check.findings} linked />
+    </>
+  );
+}
+
 /** A stage in the reader's words with the engine's in brackets (M18 spec §4.4); a stage the
  * app does not know stays as it is. */
 export function stageName(stage: string): string {
@@ -83,6 +99,7 @@ export function ProcessTab({ runId }: { runId: string }) {
         </tbody>
       </table>
       <PriorReports reports={summary.prior_reports} />
+      <CheckedSources check={summary.change_check} />
       <RankedPassages ranking={summary.ranking} sources={summary.sources} />
       <LikelihoodProbeTable probe={summary.likelihood_probe} />
       <CounterCases challenge={summary.challenge} sources={summary.sources} />

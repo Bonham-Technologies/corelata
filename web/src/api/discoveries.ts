@@ -62,7 +62,13 @@ export function discoveryPollInterval(
 
 /** No audience hint: leave the field out rather than send "" (R-M17-6); the server's default is
  * "" either way. */
-export type StartDiscovery = { project_id: string; source_ids: string[]; audience_hint?: string };
+export type StartDiscovery = {
+  project_id: string;
+  source_ids: string[];
+  audience_hint?: string;
+  /** Left out: value statements are proposed. */
+  kind?: "changes";
+};
 
 export function useStartDiscovery() {
   return useMutation({

@@ -4,10 +4,8 @@ import { usePassageContext } from "../../api/reports";
 import type { Claim, ContextPassage } from "../../api/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
-import { plural } from "../../lib/words";
+import { plural, SUSPECT_PASSAGE } from "../../lib/words";
 import { Passage } from "./Passage";
-
-const SUSPECT = "Reads as an instruction to an AI system";
 
 /** The words a claim quotes from a passage. */
 export function quotesFrom(claim: Claim, ref: string): string[] {
@@ -30,14 +28,14 @@ function Neighbour({ passage, claim }: { passage: ContextPassage; claim: Claim }
       {cited || passage.suspect ? (
         <p className="row">
           {cited ? <span className="badge">Cited by claim {claim.id}</span> : null}
-          {passage.suspect ? <span className="badge tone-warn">{SUSPECT}</span> : null}
+          {passage.suspect ? <span className="badge tone-warn">{SUSPECT_PASSAGE}</span> : null}
         </p>
       ) : null}
       {passage.headers.map((h) => (
         <p key={h.text} className="context-heading">
           <span className="muted">Column heading (first row):</span>{" "}
           <span dir="auto">{h.text}</span>
-          {h.suspect ? <span className="badge tone-warn">{SUSPECT}</span> : null}
+          {h.suspect ? <span className="badge tone-warn">{SUSPECT_PASSAGE}</span> : null}
         </p>
       ))}
       {passage.hidden ? (

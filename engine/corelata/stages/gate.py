@@ -6,13 +6,14 @@ from corelata.stages.context import StageContext, estimate_tokens
 from corelata.text import key_terms
 
 
-def select_units(ctx: StageContext, budget_tokens: int) -> list[str]:
+def select_units(ctx: StageContext, budget_tokens: int, about: str | None = None) -> list[str]:
     """Refs of units from non-digested sources (or digested only for the writer's budget),
-    ranked by overlap with the statement's key terms, or with `roles.ranker` by the run's
-    ranking (CRL-171), then document order, cut when the budget is spent. With a ranking, the
-    chosen units' scores and ranks are left on `ctx.gate_ranked`."""
+    ranked by overlap with the key terms of the statement (or of `about`, CRL-317), or with
+    `roles.ranker` by the run's ranking (CRL-171), then document order, cut when the budget is
+    spent. With a ranking, the chosen units' scores and ranks are left on `ctx.gate_ranked`."""
     ranking = ctx.ranking
-    terms = key_terms(ctx.value_statement) if ranking is None else []
+    text = ctx.value_statement if about is None else about
+    terms = key_terms(text) if ranking is None else []
     ranked: list[tuple[float, int, str]] = []
     position = 0
     for source in ctx.sources:

@@ -1,4 +1,5 @@
 import type {
+  ChangeEffect,
   ClaimKind,
   ClaimMark,
   ReportStatus,
@@ -102,6 +103,16 @@ export const CLAIM_KIND: Record<ClaimKind, string> = {
 /** A report's status while it waits for a decision. One place, so the sidebar, the writing page
  * and Help say it the same way. */
 export const WAITING_FOR_REVIEW = "waiting for review";
+
+/** What new sources say of an accepted key judgment (CRL-317). */
+export const CHANGE_EFFECT: Record<ChangeEffect, string> = {
+  contradicts: "Contradicts",
+  indicator_observed: "Indicator observed",
+  supports: "Supports",
+};
+
+/** The badge on a passage that reads as an instruction to an AI system (CRL-137). */
+export const SUSPECT_PASSAGE = "Reads as an instruction to an AI system";
 
 /** A reviewer's mark on a claim (CRL-139), as the Claims tab and its list show it. */
 export const CLAIM_MARK: Record<ClaimMark, string> = {
