@@ -14,6 +14,8 @@ export const projectKeys = {
   one: (id: string) => ["projects", id] as const,
   sources: (id: string) => ["projects", id, "sources"] as const,
   runs: (id: string) => ["projects", id, "runs"] as const,
+  // under `runs`, so whatever invalidates the project's runs reads these again too
+  myRuns: (id: string) => ["projects", id, "runs", "mine"] as const,
 };
 
 /** How often the project list is read again while a report is being written that no run event
@@ -211,10 +213,11 @@ export const RUN_PAGE = 50;
 /** A project's runs, newest first, `RUN_PAGE` at a time: each next page continues after the last
  * run shown, by the cursor the API returned with the page before (R-M14-1), so a project of any
  * size can be paged to its oldest run. The key is `projectKeys.runs(id)`: a mutation that
- * invalidates it refetches every loaded page. */
-export function useRuns(projectId: string | null) {
+ * invalidates it refetches every loaded page. `mine`: only the runs the signed-in user started
+ * (CRL-319). */
+export function useRuns(projectId: string | null, mine = false) {
   return useInfiniteQuery({
-    queryKey: projectKeys.runs(projectId ?? ""),
+    queryKey: mine ? projectKeys.myRuns(projectId ?? "") : projectKeys.runs(projectId ?? ""),
     queryFn: ({ pageParam, signal }) =>
       unwrap<RunPage>(
         client.GET("/api/runs", {
@@ -222,6 +225,7 @@ export function useRuns(projectId: string | null) {
             query: {
               project_id: projectId!,
               limit: RUN_PAGE,
+              ...(mine ? { mine } : {}),
               ...(pageParam === null ? {} : { before: pageParam }),
             },
           },

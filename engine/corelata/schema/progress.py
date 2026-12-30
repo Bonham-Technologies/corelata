@@ -13,6 +13,10 @@ from corelata.schema.report import ReportStatus
 from corelata.schema.run import RunKind, RunState, StageResult
 
 
+def _absent(value: object) -> bool:
+    return value is None
+
+
 class ReviewAction(StrEnum):
     ACCEPT = "accept"
     RETURN = "return"
@@ -118,6 +122,15 @@ class RunProgress(BaseModel):
         ),
     )
     review: ReviewState | None = None  # completed runs only (M9, CRL-15)
+    started_by: str | None = Field(
+        None,
+        description=(
+            "The signed-in user who started the run (`cli` for a command); for a returned report's "
+            "revision, the reviewer who returned it (CRL-319). Left out when unknown: without "
+            "`auth.mode: trusted_header`, and for a run made before it was recorded."
+        ),
+        exclude_if=_absent,
+    )
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -152,6 +165,11 @@ class RunSummary(BaseModel):
             "The state the revision of a returned run ended in; null while it is still being "
             "written. Failed, cancelled and gate-rejected mean the return produced no report."
         ),
+    )
+    started_by: str | None = Field(
+        None,
+        description="Who started it (`RunProgress.started_by`, CRL-319); left out when unknown.",
+        exclude_if=_absent,
     )
 
 
@@ -208,10 +226,6 @@ class DiscoveryState(StrEnum):
 
 def _statements(kind: DiscoveryKind) -> bool:
     return kind is DiscoveryKind.STATEMENTS
-
-
-def _absent(value: object) -> bool:
-    return value is None
 
 
 class DiscoveryView(BaseModel):

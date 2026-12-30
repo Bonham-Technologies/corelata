@@ -410,6 +410,19 @@
       "default": null,
       "title": "Started At"
     },
+    "started_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The signed-in user who started the run (`cli` for a command); for a returned report's revision, the reviewer who returned it (CRL-319). Left out when unknown: without `auth.mode: trusted_header`, and for a run made before it was recorded.",
+      "title": "Started By"
+    },
     "state": {
       "$ref": "#/$defs/RunState"
     },

@@ -28,6 +28,10 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   `parent_run_id` (the run this one reruns after a review "return" or a gate rejection; null
   for a first run), `extra_guidance` (additional writer guidance the analyst or a reviewer
   supplied; empty when none).
+- Who (CRL-319): `started_by`, the signed-in user who started the run: the reviewer, for the rerun
+  a review "return" makes. Absent when nobody was signed in (`auth.mode: none`, `corelata run`),
+  and in every older trace; `cli` for a command that stores its run in the database where people
+  sign in.
 - Kind (CRL-94): `kind` is `"check"` for a check run, which audits `checked_report` (the
   finished report as ingested, source id `report`, never one of `sources`) without rewriting it:
   its stages are `ingesting`, `structuring`, `auditing`, `rendering`, its one draft has the role
@@ -210,6 +214,11 @@ sources have no `stated`; a check of an edited report (`derived_from_run_id`) re
 the run that delivered it (CRL-278). Sources with nothing stated, and every older trace, have
 neither key.
 
+CRL-319: a source also has `uploaded_by`, the signed-in user who added it to the project, and
+`stated_by`, the one who last changed what is stated about it, as the run was queued. Each is
+absent when nobody was signed in, and `stated_by` when nothing is stated. No model is sent these
+names or `started_by`, and no rendered report or findings file carries them.
+
 CRL-278: `stated` may also carry `processing`, the tool that transcribed, translated or read the
 source outside Corelata, in the analyst's words (at most 500 characters). It is no field of the
 source's entry, no model is asked for it or sent it, and no reply can change it: the renders write
@@ -377,7 +386,8 @@ sources with unit counts, digest flags, the number of pages and pictures OCR rea
 `ocr_pictures`), a Coglossa
 export's `reliability_tier` (CRL-96) and the units marked hidden and suspect (`hidden_units`,
 `suspect_units`, CRL-137), what the analyst stated about each (`stated`, CRL-138, absent when
-nothing; `corelata trace` prints each value with "(stated by analyst)"), how the engine says its
+nothing; `corelata trace` prints each value with "(stated by analyst)"), who uploaded it and last
+changed what is stated (`uploaded_by`, `stated_by`, CRL-319), how the engine says its
 text was made (`processing`, CRL-278, from `provenance` and the format alone: OCR, a Coglossa
 translation or its guide, or a transcript; absent for a source read as it was written), the gate
 verdict, a stage timeline with durations, failed and

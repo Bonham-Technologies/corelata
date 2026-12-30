@@ -481,3 +481,26 @@ it("names a returned report the banner counted when a source decided", async () 
       "(r-returned), whose disputed claims the writer read, is marked CUI.",
   );
 });
+
+it("says who uploaded each source and who last stated its details (CRL-319)", async () => {
+  const [plain, coglossa] = runTrace.summary.sources;
+  const trace = {
+    ...runTrace,
+    summary: {
+      ...runTrace.summary,
+      sources: [
+        { ...plain!, uploaded_by: "ana", stated_by: "ben", stated: { origin: "Varna Daily" } },
+        { ...coglossa!, uploaded_by: "ana" },
+        { ...plain!, id: "src3" },
+      ],
+    },
+  };
+  server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
+  renderWithClient(<SourcesTab runId={RUN_ID} />);
+  const rows = sourceRows(await screen.findByRole("table", { name: "Sources" }));
+  expect(rows[0]).toHaveTextContent("Uploaded by: ana");
+  expect(rows[0]).toHaveTextContent("Details last stated by: ben");
+  expect(rows[1]).toHaveTextContent("Uploaded by: ana");
+  expect(rows[1]).not.toHaveTextContent("Details last stated by");
+  expect(rows[2]).not.toHaveTextContent("Uploaded by");
+});

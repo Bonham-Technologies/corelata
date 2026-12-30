@@ -247,6 +247,8 @@ class RunRequest:
     derived_from_run_id: uuid.UUID | None = None
     # CRL-317: the completed check of new sources this update comes from; its trace keeps a copy
     change_check_id: uuid.UUID | None = None
+    # CRL-319: the signed-in user who asks for it (`cli` for a command); None when unknown
+    started_by: str | None = None
 
 
 # ---------------------------------------------------------------- projects and sources
@@ -446,10 +448,12 @@ async def edit_source(
     changes: Mapping[str, str],
     *,
     hide_other_projects: bool = False,
+    user: str | None = None,
 ) -> SourceRow:
     """`PATCH /api/projects/{id}/sources/{sid}` and `corelata source set` (CRL-138): set the
     fields of what the analyst states about the source that `changes` names, an empty value
-    clearing one; the others stay. A run already queued keeps what it was queued with. With
+    clearing one; the others stay. A run already queued keeps what it was queued with. `user`,
+    who is signed in, is recorded as who stated it when the edit changes it (CRL-319). With
     `hide_other_projects` (project groups on, CRL-214) an unknown source answers as one of
     another project does, so the answer never says that a source the caller cannot see
     exists."""
@@ -463,7 +467,7 @@ async def edit_source(
             row = None
         if row is None or row.project_id != project_id:
             raise runs.NotFoundError(f"source {source_id} not in project {project_id}")
-        return await runs.set_source_statement(s, source_id, _restated(row, given))
+        return await runs.set_source_statement(s, source_id, _restated(row, given), by=user)
 
 
 def _nothing_left(data: BinaryIO) -> bool:
@@ -528,6 +532,7 @@ async def store_source(
     max_units: int = MAX_UNITS,
     statement: Mapping[str, str] | None = None,
     parsers: ParsePool | None = None,
+    user: str | None = None,
 ) -> AddedSources:
     """Store an upload, parse it into units (spec §5) and record it. It gives the new source
     ids: one, or two for a Coglossa export that carries a translation guide. A file that cannot
@@ -547,7 +552,10 @@ async def store_source(
     `statement`: fields of what the analyst states about the source, checked by
     `check_statement` (CRL-138). They are set on the upload's first source, the file itself
     (not a Coglossa export's translation guide), and on that source when the project had the file
-    already, as an edit would set them."""
+    already, as an edit would set them.
+
+    `user`, who is signed in, is recorded as who uploaded each new source (CRL-319); a source the
+    project had already keeps its first uploader."""
     name = display_name(filename)
     if not name:
         raise InvalidRequestError("the upload has no file name")
@@ -567,7 +575,7 @@ async def store_source(
         await runs.get_project(s, project_id)
         found = await runs.find_source(s, project_id, sha256, kind)
     if found:
-        await _restate_existing(db, found[0], statement)
+        await _restate_existing(db, found[0], statement, user)
         return AddedSources(found, existing=True)
     source_id = uuid.uuid4()
     prefix = f"projects/{project_id}/sources/{source_id}/"
@@ -597,12 +605,13 @@ async def store_source(
                     storage_key=key,
                     source_id=source_id if i == 0 else None,
                     notices=notices,
+                    uploaded_by=user,
                 )
                 ids.append(row.id)
     except _AlreadyThere as there:
         with contextlib.suppress(StorageError):
             await storage_call(storage.delete_prefix, prefix)
-        await _restate_existing(db, there.ids[0], statement)
+        await _restate_existing(db, there.ids[0], statement, user)
         return AddedSources(there.ids, existing=True)
     except BaseException:
         with contextlib.suppress(StorageError):  # nothing points at the file
@@ -612,7 +621,7 @@ async def store_source(
 
 
 async def _restate_existing(
-    db: Database, source_id: uuid.UUID, statement: Mapping[str, str] | None
+    db: Database, source_id: uuid.UUID, statement: Mapping[str, str] | None, user: str | None
 ) -> None:
     """An upload of a file the project has already sets the statement given with it on that
     source (CRL-138), as an edit would."""
@@ -620,7 +629,7 @@ async def _restate_existing(
         return
     async with db.session() as s, s.begin():
         row = await runs.get_source(s, source_id, lock=True)
-        await runs.set_source_statement(s, source_id, _restated(row, statement))
+        await runs.set_source_statement(s, source_id, _restated(row, statement), by=user)
 
 
 async def add_source(
@@ -634,6 +643,7 @@ async def add_source(
     ocr: OcrSettings | None = None,
     max_units: int = MAX_UNITS,
     statement: Mapping[str, str] | None = None,
+    user: str | None = None,
 ) -> list[uuid.UUID]:
     """`store_source`'s ids: the new sources, or the ones the project has for this file."""
     added = await store_source(
@@ -646,6 +656,7 @@ async def add_source(
         ocr=ocr,
         max_units=max_units,
         statement=statement,
+        user=user,
     )
     return added.ids
 
@@ -715,6 +726,7 @@ async def _create_run(
             reviewer_findings=req.reviewer_findings,
             derived_from_run_id=req.derived_from_run_id,
             change_check=change_check,
+            started_by=req.started_by,
         )
 
     try:
@@ -1003,10 +1015,12 @@ async def review_run(
     *,
     note: str = "",
     actor: str | None = None,
+    started_by: str | None = None,
 ) -> uuid.UUID | None:
     """Spec §10.1 review: `accept` records the decision; `return` records it and creates a
     linked run (`parent_run_id`) over the same sources, statement and pack snapshot, with the
-    note appended to the writer guidance. Returns the new run's id for a return. A run whose
+    note appended to the writer guidance; `started_by` is recorded as who started that run
+    (CRL-319). Returns the new run's id for a return. A run whose
     rerun ended without a report can be returned again (R-M15-1); a run whose stored decision
     is an accept cannot be returned (R-M16-1). The rerun, the return event and the stored
     decision commit in one transaction under the run's row lock (R-M15-3): a second return, or
@@ -1093,6 +1107,7 @@ async def review_run(
                     extra_guidance=guidance,
                     parent_run_id=run_id,
                     reviewer_findings=findings,
+                    started_by=started_by,
                 ),
                 pack_name=run.pack_name,
                 pack_hash_=run.pack_hash,
@@ -1240,6 +1255,7 @@ def _progress(
         error=run.error,
         export_error=run.export_error,
         review=ReviewState.model_validate(run.review_state) if run.review_state else None,
+        started_by=run.started_by,
         created_at=run.created_at,
         started_at=run.started_at,
         finished_at=run.finished_at,
@@ -1279,6 +1295,7 @@ def _summary(run: Run) -> RunSummary:
         finished_at=run.finished_at,
         review_decision=review.get("decision"),
         review_child_state=review.get("child_state"),
+        started_by=run.started_by,
     )
 
 
@@ -1288,11 +1305,15 @@ async def list_runs(
     *,
     limit: int = 100,
     before: tuple[datetime, uuid.UUID] | None = None,
+    started_by: str | None = None,
 ) -> list[RunSummary]:
-    """A project's runs, newest first; `before` (from `parse_run_cursor`) starts after that run."""
+    """A project's runs, newest first; `before` (from `parse_run_cursor`) starts after that run,
+    and `started_by` keeps only the runs that user started (CRL-319)."""
     async with db.session() as s:
         await runs.get_project(s, project_id)
-        found = await runs.list_runs(s, project_id, limit=limit, before=before)
+        found = await runs.list_runs(
+            s, project_id, limit=limit, before=before, started_by=started_by
+        )
         return [_summary(r) for r in found]
 
 

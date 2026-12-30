@@ -162,6 +162,20 @@
   }
 }
 
+/* a signed-in user's name is as long as the proxy sends it */
+.report-row .started-by {
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+
+/* All or Mine (CRL-319) */
+.report-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-block-end: var(--space-2);
+}
+
 .report-row time {
   color: var(--text-muted);
   font-size: var(--text-sm);

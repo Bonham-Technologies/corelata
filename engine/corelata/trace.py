@@ -74,6 +74,10 @@ class SourceSummary(BaseModel):
     stated: SourceStatement = Field(
         default_factory=SourceStatement, exclude_if=lambda stated: not stated.values()
     )
+    # CRL-319: who uploaded it, and who had last changed what is stated when the run was queued;
+    # left out when unknown
+    uploaded_by: str | None = Field(None, exclude_if=lambda name: name is None)
+    stated_by: str | None = Field(None, exclude_if=lambda name: name is None)
     # CRL-278: how the engine says the source's text was made (`corelata.processing`), beside what
     # the analyst stated of it above; left out for a source read as it was written (a factory, so
     # the web client's type says it may be missing)
@@ -317,6 +321,8 @@ def summarize(
                 hidden_units=units[s.id].hidden,
                 suspect_units=units[s.id].suspect,
                 stated=s.stated,
+                uploaded_by=s.uploaded_by,
+                stated_by=s.stated_by,
                 processing=derived_processing(s),
                 overlaps=overlap_counts(overlap, s.id),
             )

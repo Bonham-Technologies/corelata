@@ -1817,12 +1817,36 @@
         "stated": {
           "$ref": "#/$defs/SourceStatement"
         },
+        "stated_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stated By"
+        },
         "units": {
           "items": {
             "$ref": "#/$defs/SourceUnit"
           },
           "title": "Units",
           "type": "array"
+        },
+        "uploaded_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uploaded By"
         }
       },
       "required": [
@@ -2350,6 +2374,18 @@
       },
       "title": "Stages",
       "type": "array"
+    },
+    "started_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Started By"
     },
     "state": {
       "$ref": "#/$defs/RunState",

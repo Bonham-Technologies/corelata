@@ -1035,6 +1035,18 @@
         "stated": {
           "$ref": "#/$defs/SourceStatement"
         },
+        "stated_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stated By"
+        },
         "suspect_units": {
           "title": "Suspect Units",
           "type": "integer"
@@ -1042,6 +1054,18 @@
         "units": {
           "title": "Units",
           "type": "integer"
+        },
+        "uploaded_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uploaded By"
         }
       },
       "required": [

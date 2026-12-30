@@ -98,7 +98,9 @@ class RunPage(BaseModel):
 
 
 @router.post("/runs", status_code=202)
-async def create_run(body: CreateRun, ctx: Ctx, who: Who, audit: AuditNote) -> RunProgress:
+async def create_run(
+    body: CreateRun, ctx: Ctx, who: Who, user: User, audit: AuditNote
+) -> RunProgress:
     """Snapshot the pack, store the run and queue it; the worker does the rest unattended. A
     check (`kind: check`) audits an uploaded report without rewriting it."""
     audit.update(project=str(body.project_id), kind=body.kind.value)
@@ -123,6 +125,7 @@ async def create_run(body: CreateRun, ctx: Ctx, who: Who, audit: AuditNote) -> R
         report_source_id=body.report_source_id,
         derived_from_run_id=body.derived_from_run_id,
         change_check_id=body.change_check_id,
+        started_by=user,
     )
     run_id = await service.start_run(ctx.db, ctx.storage, ctx.queue, ctx.cfg, ctx.prompts, req)
     audit["run"] = str(run_id)
@@ -136,14 +139,22 @@ async def list_runs(
     ctx: Ctx,
     audit: AuditNote,
     project_id: ReadableProject,
+    user: User,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     before: Annotated[str | None, Query(max_length=100)] = None,
+    mine: Annotated[
+        bool, Query(description="Only the runs the signed-in user started (CRL-319).")
+    ] = False,
 ) -> RunPage:
     """A project's runs, newest first, `limit` at a time; `before` is the previous page's
-    `next_before`."""
+    `next_before`. 422 for `mine` when nobody is signed in (`auth.mode: none`)."""
     audit["project"] = str(project_id)
     after = service.parse_run_cursor(before) if before is not None else None
-    found = await service.list_runs(ctx.db, project_id, limit=limit + 1, before=after)
+    if mine and user is None:
+        raise service.InvalidRequestError("mine: nobody is signed in (auth.mode is none)")
+    found = await service.list_runs(
+        ctx.db, project_id, limit=limit + 1, before=after, started_by=user if mine else None
+    )
     page = found[:limit]
     more = len(found) > limit  # one row past the page says whether another page exists
     return RunPage(runs=page, next_before=service.run_cursor(page[-1]) if more else None)
@@ -184,6 +195,7 @@ async def review_run(
         body.action,
         note=body.note,
         actor=user,
+        started_by=user,
     )
     audit["child_run"] = str(child) if child is not None else None
     progress = (

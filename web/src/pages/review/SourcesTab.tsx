@@ -124,7 +124,13 @@ function ReferenceRow({
     s.stated,
   );
   const basis = report?.metadata.marking;
-  if (!lines.length && !s.stated?.handling_marking && !s.processing && !s.stated?.processing) {
+  if (
+    !lines.length &&
+    !s.stated?.handling_marking &&
+    !s.processing &&
+    !s.stated?.processing &&
+    !s.uploaded_by
+  ) {
     return null;
   }
   return (
@@ -172,6 +178,18 @@ function ReferenceRow({
           <div className="reference-line">
             <span className="muted">Processing:</span> <span dir="auto">{s.stated.processing}</span>{" "}
             <span className="badge stated">stated by analyst</span>
+          </div>
+        ) : null}
+        {/* CRL-319: who, where people sign in; as the run was queued */}
+        {s.uploaded_by ? (
+          <div className="reference-line">
+            <span className="muted">Uploaded by:</span> <span dir="auto">{s.uploaded_by}</span>
+          </div>
+        ) : null}
+        {s.stated_by ? (
+          <div className="reference-line">
+            <span className="muted">Details last stated by:</span>{" "}
+            <span dir="auto">{s.stated_by}</span>
           </div>
         ) : null}
       </td>

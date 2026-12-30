@@ -1843,8 +1843,16 @@ auth: { mode: trusted_header, header: X-Remote-User }
 ```
 
 Every request must then carry the header; one without it is refused with 401. Corelata records
-the name as the actor on runs and reviews. It trusts the header completely, so the API port must be
-reachable **only** from the proxy. Bind it to the loopback address by adding to `.env`:
+the name with each run started, source uploaded, change to what is stated about a source, and
+review. Everyone who can read a project sees those names: the project's **Reports** say who started
+each and its **Sources** who uploaded each, and **Mine** above the reports lists only your own. They
+are in the run's `trace.json` too, but no model is sent them and the report's files do not carry
+them. A run or source from before sign-in was turned on names nobody, and a name once recorded stays
+if you turn sign-in off. The commands that write to the database are recorded as `cli`, so do not
+give a user that name; `corelata run`, which writes only a folder, records nobody.
+
+Corelata trusts the header completely, so the API port must be reachable **only** from the proxy.
+Bind it to the loopback address by adding to `.env`:
 
 ```
 CORELATA_HTTP_BIND=127.0.0.1

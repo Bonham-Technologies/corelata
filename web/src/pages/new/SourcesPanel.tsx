@@ -29,6 +29,7 @@ export function SourcesPanel({
   const info = useInfo();
   const sources = useSources(projectId);
   const list = sources.data ?? [];
+  const user = info.data?.user ?? null;
   // After an Upload the button has no more to do; focus goes to the count of selected sources,
   // which says what the list now holds. It waits for the list when this is the first source.
   const status = useRef<HTMLParagraphElement>(null);
@@ -60,7 +61,12 @@ export function SourcesPanel({
                 />
                 <span dir="auto">{s.name}</span>
                 <span className="badge">{kindText(s)}</span>
-                {statedText(s) ? <span className="muted">{statedText(s)}</span> : null}
+                {s.uploaded_by ? (
+                  <span className="muted">
+                    Uploaded by <span dir="auto">{s.uploaded_by}</span>
+                  </span>
+                ) : null}
+                {statedText(s, user) ? <span className="muted">{statedText(s, user)}</span> : null}
                 {readNote(s) ? <span className="muted">{readNote(s)}</span> : null}
               </label>
               <SourceDetails projectId={projectId} source={s} />

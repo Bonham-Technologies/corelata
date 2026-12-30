@@ -110,6 +110,10 @@ class SourceStatement(BaseModel):
         return {name: getattr(self, name) for name in STATED_FIELDS if getattr(self, name)}
 
 
+def _unknown(value: object) -> bool:
+    return value is None
+
+
 def _nothing_stated(stated: SourceStatement) -> bool:
     return not stated.values()
 
@@ -125,6 +129,11 @@ class Source(BaseModel):
     # CRL-138: what the analyst stated about the source when the run was queued; left out of the
     # dump when nothing was, so such a source reads as it did before.
     stated: SourceStatement = Field(default_factory=SourceStatement, exclude_if=_nothing_stated)
+    # CRL-319: the signed-in user who uploaded it, and who had last changed what is stated about it
+    # when the run was queued; for the trace alone (no model and no render reads them), and left
+    # out of the dump when unknown.
+    uploaded_by: str | None = Field(None, exclude_if=_unknown)
+    stated_by: str | None = Field(None, exclude_if=_unknown)
 
     def refs(self) -> list[str]:
         return [unit_ref(self.id, u.id) for u in self.units]
