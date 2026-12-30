@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from corelata.bench.bakeoff import load_manifests
 from corelata.config import (
     ConfigError,
     CorelataConfig,
@@ -51,6 +52,7 @@ from corelata.llm.types import (
 from corelata.pipeline import load_run_pack
 from corelata.prompts.check import validate_prompts
 from corelata.prompts.library import PromptLibrary
+from corelata.qualification import JOB_OF, QualificationRecord, describe, listed_id
 from corelata.schema import (
     CheckStatus,
     ClaimSupport,
@@ -74,7 +76,8 @@ from corelata.storage import (
     describe_storage,
     storage_call,
 )
-from corelata.store.db import redact
+from corelata.store import qualifications
+from corelata.store.db import Database, database_url, redact
 from corelata.store.migrate import connect_error, migration_state
 from corelata.tls import TrustFailure, ssl_context, trust_failure, trust_hint
 from corelata.worker.execute import DB_ERRORS
@@ -319,8 +322,7 @@ def _prefix(model_id: str) -> str:
 
 
 def _served(name: str, served: list[str]) -> bool:
-    """Ollama lists `phi4-mini:latest` for a configured `phi4-mini`, and a run works."""
-    return name in served or f"{name}:latest" in served
+    return listed_id(name, served) is not None
 
 
 def _similar(model_id: str, served: list[str]) -> list[str]:
@@ -368,8 +370,11 @@ async def run_doctor(
     if cfg.roles.challenger is not None:
         challenger = cfg.roles.challenger.model
         checks.append(_guard("challenger role", lambda: _challenger_independence(cfg, challenger)))
-    checks += await _backends(cfg, probe, backends_factory)
-    checks.append(await _aguard("database", lambda: _database(cfg)))
+    served: dict[str, list[str]] = {}
+    checks += await _backends(cfg, probe, backends_factory, served)
+    database = await _aguard("database", lambda: _database(cfg))
+    checks.append(database)
+    checks += await _qualifications(cfg, served, database.status is CheckStatus.PASS)
     # off the event loop: the API runs doctor for Settings, and S3 is a network call
     checks.append(await storage_call(_guard, "storage", lambda: _storage(cfg)))
     # off the event loop: it looks at the audit file's path, which may be on a slow disk
@@ -606,8 +611,10 @@ def _pack_names(cfg: CorelataConfig) -> DoctorCheck:
 
 
 async def _backends(
-    cfg: CorelataConfig, probe: bool, factory: BackendsFactory
+    cfg: CorelataConfig, probe: bool, factory: BackendsFactory, served: dict[str, list[str]]
 ) -> list[DoctorCheck]:
+    """The backends' and the models' checks; fills `served` with the ids each backend that
+    answered lists."""
     try:
         backends = factory(cfg)
     except ConfigError as e:
@@ -618,7 +625,7 @@ async def _backends(
     try:
         for name, backend in backends.items():
             try:
-                checks += await _backend(cfg, name, backend, probe)
+                checks += await _backend(cfg, name, backend, probe, served)
             except Exception as e:  # noqa: BLE001
                 checks.append(_crashed(f"backend {name}", e))
     finally:
@@ -629,11 +636,15 @@ async def _backends(
 
 
 async def _backend(
-    cfg: CorelataConfig, name: str, backend: Backend, probe: bool
+    cfg: CorelataConfig,
+    name: str,
+    backend: Backend,
+    probe: bool,
+    served_by: dict[str, list[str]],
 ) -> list[DoctorCheck]:
     label = f"backend {name}"
     try:
-        served = await backend.list_models()
+        served = served_by[name] = await backend.list_models()
     except BackendError as e:
         if (failure := trust_failure(e)) is not None:  # CRL-276: not a bare connection error
             # the server's address only: a user and password in base_url stay out of the report
@@ -1329,6 +1340,53 @@ async def _database(cfg: CorelataConfig) -> DoctorCheck:
             "run corelata migrate",
         )
     return _check("database", CheckStatus.PASS, f"{redact(url)} at revision {state.head}")
+
+
+async def _qualifications(
+    cfg: CorelataConfig, served: dict[str, list[str]], database: bool
+) -> list[DoctorCheck]:
+    """CRL-318: a line for the writer and one for the auditor: whether `corelata qualify` found
+    the model the role runs now good enough. Reads the record and the servers' model lists, and
+    sends no completion. Never fails doctor: reports are written either way."""
+    records: dict[str, QualificationRecord] = {}
+    unread = "no record can be read (see the database check)"
+    if database:
+        try:
+            records = await _records(cfg)
+        except Exception as e:  # noqa: BLE001
+            database, unread = False, f"the record can't be read: {type(e).__name__}"
+
+    def line(role: str) -> DoctorCheck:
+        label = f"{role} qualification"
+        if not database:
+            fix = "set up the database, then run corelata qualify"
+            return _check(label, CheckStatus.WARN, f"not qualified: {unread}", fix)
+        key = cfg.roles.model_for(role)
+        model = cfg.models[key]
+        qualified, message, fix = describe(
+            records.get(role),
+            key,
+            model,
+            served.get(model.backend),
+            load_manifests()[JOB_OF[role]]["suite_version"],
+        )
+        status = CheckStatus.PASS if qualified else CheckStatus.WARN
+        return _check(label, status, message, fix)
+
+    # off the event loop: the suites' manifests are files
+    return [
+        await asyncio.to_thread(_guard, f"{role} qualification", lambda r=role: line(r))
+        for role in JOB_OF
+    ]
+
+
+async def _records(cfg: CorelataConfig) -> dict[str, QualificationRecord]:
+    db = Database(database_url(cfg))
+    try:
+        async with db.session() as s:
+            return await qualifications.latest(s)
+    finally:
+        await db.dispose()
 
 
 def _storage(cfg: CorelataConfig) -> DoctorCheck:

@@ -378,3 +378,27 @@ class DiscoveryCandidate(Base):
     audience: Mapped[str]
     evidence: Mapped[JsonList] = mapped_column(default=list)
     confidence_note: Mapped[str] = mapped_column(default="")
+
+
+class Qualification(Base):
+    """One role's result in one `corelata qualify` (CRL-318, migration 0017): how the model the
+    site runs as its writer or its auditor did on the shipped suite. The newest row of a role is
+    its record; ids count up, so newest does not rest on the host's clock."""
+
+    __tablename__ = "qualification"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    at: Mapped[datetime]
+    role: Mapped[str]  # writer, auditor
+    model_key: Mapped[str]
+    backend: Mapped[str]
+    model_id: Mapped[str]  # as the server listed it
+    suite: Mapped[str]
+    suite_version: Mapped[int]
+    score: Mapped[int]
+    score_max: Mapped[int]
+    needed: Mapped[int]
+    floor: Mapped[float]
+    passed: Mapped[bool | None]  # NULL: the pack left the suite nothing to judge the role by
+    pack: Mapped[str]
+    corelata_version: Mapped[str]
+    detail: Mapped[Json] = mapped_column(default=dict)  # QualificationDetail

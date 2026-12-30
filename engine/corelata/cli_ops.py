@@ -209,6 +209,20 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     doctor.add_argument("--json", action="store_true", help="print the result as JSON")
     doctor.add_argument("--no-probe", action="store_true", help="skip the test completions")
 
+    qualify = sub.add_parser(  # CRL-318
+        "qualify",
+        help="test the configured writer and auditor on the shipped suites (24 runs on your model "
+        "servers) and keep a dated record",
+    )
+    _config_arg(qualify)
+    qualify.add_argument(
+        "--compare", action="store_true", help="also print the difference from the last record"
+    )
+    qualify.add_argument(
+        "--concurrency", type=int, default=1, help="scenario runs in flight at once (1-16)"
+    )
+    qualify.add_argument("--out", type=Path, help="write bench.json and each run's trace here")
+
 
 def _load(args: argparse.Namespace) -> CorelataConfig:
     cfg, warnings = load_config(args.config)
@@ -838,6 +852,12 @@ def _doctor(args: argparse.Namespace) -> int:
     return EXIT_OK if report.ok else EXIT_FAILED
 
 
+def _qualify(args: argparse.Namespace) -> int:
+    from corelata.cli_qualify import run
+
+    return run(args)
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "migrate": _migrate,
     "worker": _worker,
@@ -848,6 +868,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "review": _review,
     "export": _export,
     "doctor": _doctor,
+    "qualify": _qualify,
     "audit": _audit,
     "sources": _sources,
     "delete-source": _delete_source,

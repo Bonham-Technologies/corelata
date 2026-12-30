@@ -31,8 +31,9 @@ OUR_TABLES = {
     "discovery",
     "discovery_source",
     "discovery_candidate",
+    "qualification",
 }
-HEAD = "0016"
+HEAD = "0017"
 
 
 def _tables(url):

@@ -118,6 +118,28 @@
       "title": "Rate",
       "type": "object"
     },
+    "RejectedReplies": {
+      "description": "One role's structured calls in a run (CRL-318).",
+      "properties": {
+        "failed_after_repair": {
+          "default": 0,
+          "title": "Failed After Repair",
+          "type": "integer"
+        },
+        "invalid_replies": {
+          "default": 0,
+          "title": "Invalid Replies",
+          "type": "integer"
+        },
+        "repair_turns": {
+          "default": 0,
+          "title": "Repair Turns",
+          "type": "integer"
+        }
+      },
+      "title": "RejectedReplies",
+      "type": "object"
+    },
     "ReportStatus": {
       "enum": [
         "clean",
@@ -264,6 +286,13 @@
         "ok": {
           "title": "Ok",
           "type": "boolean"
+        },
+        "rejected_by_role": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RejectedReplies"
+          },
+          "title": "Rejected By Role",
+          "type": "object"
         },
         "repair_turns": {
           "default": 0,

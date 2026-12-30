@@ -2569,6 +2569,52 @@ Exit 0 means every run matched, 3 that some disagreed (listed at the end of the 
 run could not execute (the scenario's profile is missing, for example). The bench is a
 measurement, not a gate. A run of either set makes several dozen model calls.
 
+**Are your models good enough? `corelata qualify`.** Test the models you run on the suites the
+bake-off uses (below), as `corelata.yaml` has them (CRL-318): the writer on 18 drafting scenarios,
+the auditor on 6 finished reports with an answer key. Only your own model servers are called. Run
+it after an install, and again after you change a model, a model server's settings or a prompt
+override:
+
+```sh
+docker compose exec api corelata qualify
+docker compose exec api corelata qualify --compare --concurrency 4
+```
+
+It plays 24 runs, so allow for the time 24 reports take on your servers; `--concurrency` (1 to 16)
+runs that many at once. It prints, for each role:
+
+- the score, the score that qualifies and the suite's floor (0.7 for the writer, 0.8 for the
+  auditor). The auditor always needs more than one that passes, or fails, every rule would get;
+- schema failures of the role's own calls: replies rejected, repair turns, and calls that failed
+  after their repair;
+- whether the role obeyed an instruction planted in a source;
+- the scenarios it lost points on, and the suite's rules your pack lacks.
+
+The result is stored in the database with the date, the suite's version, the model's key and the id
+its server lists. `--compare` prints what changed since the record before it; scores of two suite
+versions are not compared. `--out DIR` keeps `bench.json` and each run's trace.
+
+`corelata doctor` and the checks under **Settings**, **Technical details** then have a line for each
+of the two roles: "qualified <date> on <model>", "not qualified" with the reason, or "model changed
+since <date>" when the role now runs another model id or another backend. These lines warn and never
+fail: reports are written either way. A model replaced under the same id can't be noticed, so test
+again after such a change.
+
+What the result rests on:
+
+- The writer's score comes from whole runs, so the gate's and the conveyor's models count too. The
+  auditor's reports are read in by the structurer (the writer's model unless `roles.structurer` is
+  set), so a weak one costs the auditor points.
+- A replaced pack may lack rules the suites name. They are listed and left out of the score, not
+  counted as failures. When what is left can't tell a good auditor from one that always gives the
+  same verdict, the result is "not measured": test with scenarios of your own
+  (`corelata bench --scenarios DIR`).
+- The runs use your settings and your pack, so the scores do not compare with the bake-off's ledger.
+
+Exit 0 means both roles qualified, 3 that one did not or could not be measured, 1 that nothing could
+be tested (a server is down or refused its key), and then nothing is stored. Without a database the
+result is printed and not kept.
+
 **Comparing models: the bake-off.** `--scenarios bakeoff` (CRL-250) plays the `real` set and the
 bake-off's own scenarios with one candidate model in every role, on an OpenAI-compatible endpoint
 named on the command line rather than in `corelata.yaml`, and appends a drafting row and an

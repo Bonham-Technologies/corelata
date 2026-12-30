@@ -3,6 +3,7 @@ import json
 import os
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -43,12 +44,14 @@ from corelata.llm.types import (
     TransientBackendError,
 )
 from corelata.prompts.library import PromptLibrary
+from corelata.qualification import QualificationRecord
 from corelata.quotes import quote_found
 from corelata.schema import CheckStatus, ClaimSupport, GateVerdict
 from corelata.stages.audit import auditor_payload
 from corelata.stages.audit_schema import audit_output_type
 from corelata.stages.challenge import challenger_payload, counter_case_type
 from corelata.standards.loader import PACK_NAME_MAX_LENGTH, PACK_NAME_PATTERN, load_pack
+from corelata.store import qualifications
 from corelata.testing.fake_backend import FakeBackend
 from corelata.testing.fake_openai import FakeOpenAIServer
 from corelata.testing.https_stub import https_stub
@@ -108,7 +111,7 @@ async def test_a_healthy_installation(tmp_path, server, monkeypatch, pg_url):
     )
     names = [c.name for c in report.checks]
     assert names.index("model fake-model auditor schema") == names.index("model fake-model") + 1
-    assert "0016" in checks["database"].message
+    assert "0017" in checks["database"].message
     assert f":{make_url(pg_url).password}@" not in checks["database"].message  # redacted
 
 
@@ -190,6 +193,84 @@ async def test_database_states(tmp_path, server, monkeypatch, pg_admin):
         assert _by_name(report)["database"].fix == "run corelata migrate"
     finally:
         drop_test_database(pg_admin, url)
+
+
+# CRL-318: whether `corelata qualify` found the writer and the auditor good enough
+
+
+def _tested(role: str, **kw) -> QualificationRecord:
+    values = {
+        "role": role,
+        "at": datetime(2026, 12, 1, tzinfo=UTC),
+        "model_key": "fake-model",
+        "backend": "local",
+        "model_id": "fake-model",
+        "suite": "s",
+        "suite_version": 1,
+        "score": 18,
+        "score_max": 19,
+        "needed": 16,
+        "floor": 0.8,
+        "passed": True,
+        "pack": "icd203-base 1.0",
+        "corelata_version": "1",
+    }
+    return QualificationRecord(**{**values, **kw})
+
+
+async def _qualification_lines(path, **kw):
+    checks = _by_name(await run_doctor(path, probe=False, **kw))
+    return checks["writer qualification"], checks["auditor qualification"]
+
+
+async def test_the_qualification_lines_follow_the_newest_record_and_the_model(
+    tmp_path, server, monkeypatch, db, pg_url
+):
+    monkeypatch.setenv("CORELATA_DATABASE_URL", pg_url)
+    path = _config(tmp_path, server.base_url)
+    for line in await _qualification_lines(path):
+        assert line.status is CheckStatus.WARN and line.message == "not qualified: never tested"
+        assert line.fix == "run corelata qualify"
+    async with db.session() as s, s.begin():
+        # an earlier failure, and a clock that has since gone back: the newest row counts
+        await qualifications.add(s, [_tested("writer", passed=False, at=datetime.now(UTC))])
+        await qualifications.add(s, [_tested("writer"), _tested("auditor", model_id="old-model")])
+    server.requests.clear()
+    writer, auditor = await _qualification_lines(path)
+    assert writer.status is CheckStatus.PASS
+    assert writer.message == "qualified 2026-12-01 on fake-model (18 of 19)"
+    assert auditor.status is CheckStatus.WARN
+    assert auditor.message.startswith("model changed since 2026-12-01: old-model on local")
+    assert not [b for b in server.requests if "messages" in b]  # no completion is sent
+
+
+async def test_a_server_that_cannot_be_asked_leaves_the_record_standing(
+    tmp_path, monkeypatch, db, pg_url
+):
+    monkeypatch.setenv("CORELATA_DATABASE_URL", pg_url)
+    async with db.session() as s, s.begin():
+        await qualifications.add(s, [_tested("writer")])
+    writer, _ = await _qualification_lines(_config(tmp_path, "http://127.0.0.1:9/v1"))
+    assert writer.status is CheckStatus.PASS
+    assert "the server could not be asked which model it runs now" in writer.message
+
+
+async def test_without_a_readable_record_the_roles_are_not_qualified(
+    tmp_path, server, monkeypatch, pg_url
+):
+    monkeypatch.delenv("CORELATA_DATABASE_URL", raising=False)
+    path = _config(tmp_path, server.base_url)
+    for line in await _qualification_lines(path):
+        assert line.status is CheckStatus.WARN
+        assert line.message == "not qualified: no record can be read (see the database check)"
+    monkeypatch.setenv("CORELATA_DATABASE_URL", pg_url)
+
+    async def broken(_s):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(qualifications, "latest", broken)
+    for line in await _qualification_lines(path):
+        assert line.message == "not qualified: the record can't be read: RuntimeError"
 
 
 async def test_a_backend_that_crashes_fails_only_its_check(tmp_path, server):
