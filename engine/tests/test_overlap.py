@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from corelata import overlap
 from corelata.overlap import (
     EXAMPLES,
     MIN_WORDS,
@@ -13,6 +14,7 @@ from corelata.overlap import (
     POSTINGS,
     SOURCE_SHARE,
     _may_match,
+    _Passage,
     _passage,
     containment,
     cut_line,
@@ -260,22 +262,54 @@ def _corpus(passages: int) -> list:
     ]
 
 
-def _seconds(sources) -> float:
-    best = float("inf")
-    for _ in range(3):
-        start = time.process_time()
-        find_overlap(sources)
-        best = min(best, time.process_time() - start)
-    return best
+def _pairwise(passages: list) -> list[tuple[int, int, float]]:
+    """What `_matches` returns, found by comparing every passage with every earlier one."""
+    return [
+        (i, j, share)
+        for j, q in enumerate(passages)
+        for i, p in enumerate(passages[:j])
+        if p.source != q.source and (share := containment(p, q)) >= PAIR_CONTAINMENT
+    ]
 
 
-def test_the_work_grows_linearly_with_the_passages():
-    """Criterion 6: four times the passages take about four times as long (a pairwise
-    comparison would take sixteen)."""
-    quarter, full = _corpus(1000), _corpus(4000)
-    assert sum(len(s.units) for s in full) > 4000
-    ratio = _seconds(full) / _seconds(quarter)
-    assert ratio < 8, ratio
+def _growth(monkeypatch) -> float:
+    """How many times the work grows when the passages grow four times. The work is counted, not
+    timed (CRL-335), so the answer is the same on every machine and under any load. What counts is
+    each read of a passage's fields, as `_matches`, `_may_match` and `containment` make them; work
+    on values copied out of the passages first is not seen."""
+    reads = 0
+
+    class Counted(_Passage):
+        def __getattribute__(self, name):
+            nonlocal reads
+            reads += 1
+            return super().__getattribute__(name)
+
+    monkeypatch.setattr(overlap, "_Passage", Counted)
+    counts = []
+    for passages in (200, 800):
+        sources, reads = _corpus(passages), 0
+        assert find_overlap(sources).passages >= passages
+        counts.append(reads)
+    return counts[1] / counts[0]
+
+
+def test_the_work_grows_linearly_with_the_passages(monkeypatch):
+    """Criterion 6: four times the passages take about four times the work."""
+    growth = _growth(monkeypatch)
+    assert growth < 8, (
+        f"4 times the passages took {growth:.1f} times the work: linear is about 4, pairwise 16"
+    )
+
+
+def test_a_pairwise_comparison_would_not_grow_linearly(monkeypatch):
+    """The control for the test above: comparing every pair finds the same overlap for about
+    sixteen times the work."""
+    sources = _corpus(200)
+    found = find_overlap(sources)
+    monkeypatch.setattr(overlap, "_matches", _pairwise)
+    assert find_overlap(sources) == found
+    assert _growth(monkeypatch) > 12
 
 
 def test_the_largest_set_finishes_in_bounded_time():

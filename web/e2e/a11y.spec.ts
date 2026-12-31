@@ -327,7 +327,8 @@ for (const theme of ["light", "dark"] as const) {
 }
 
 // CRL-324: six sources, two sharing passages and one a transcript, so the Sources tab has its
-// overlap notes and processing line. The table scrolls inside its pane, never the page, and a
+// overlap notes and processing line, and a message whose attachment was not read, so it has an
+// upload notice (CRL-325). The table scrolls inside its pane, never the page, and a
 // source's reference has room to read as text.
 const MANY_SOURCES = [
   { name: "port.txt", mimeType: "text/plain", text: PORT_TEXT },
@@ -341,7 +342,30 @@ const MANY_SOURCES = [
     mimeType: "text/vtt",
     text: "WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nThe new terminal at Varna opens in 2027.\n",
   },
-  ...["rail", "road", "weather"].map((name) => ({
+  {
+    name: "rail.eml",
+    mimeType: "message/rfc822",
+    text: [
+      "From: desk@example.test",
+      "To: port@example.test",
+      "Subject: Rail",
+      "MIME-Version: 1.0",
+      'Content-Type: multipart/mixed; boundary="b"',
+      "",
+      "--b",
+      "Content-Type: text/plain; charset=utf-8",
+      "",
+      "The rail report covers the routes that serve the port of Varna in 2026.",
+      "--b",
+      "Content-Type: application/octet-stream",
+      'Content-Disposition: attachment; filename="routes.bin"',
+      "",
+      "routes",
+      "--b--",
+      "",
+    ].join("\r\n"),
+  },
+  ...["road", "weather"].map((name) => ({
     name: `${name}.txt`,
     mimeType: "text/plain",
     text: `The ${name} report covers the routes that serve the port of Varna in 2026.`,
@@ -368,6 +392,8 @@ for (const theme of ["light", "dark"] as const) {
       await expect(table).toContainText("inferred by model"); // the report's references are in
       await expect(table).toContainText(/shares \d+ passages? with/);
       await expect(table).toContainText("recorded by Corelata");
+      const notices = table.getByRole("row", { name: /^Upload notices/ });
+      await expect(notices).toContainText("1 attachment was not read");
       const sideways = await page.evaluate(() => {
         const root = document.documentElement;
         return root.scrollWidth - root.clientWidth;

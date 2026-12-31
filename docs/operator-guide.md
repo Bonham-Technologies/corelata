@@ -1246,7 +1246,10 @@ numbers, footnotes, endnotes, text boxes, and the body text Word shows that is n
 nested tables; `comments_not_read` counts comments and replies. Each notice names the kinds it
 counts, at most five of them. A PDF's notices also count the tables read row by row
 (`tables_found`) and those left as paragraphs (`tables_not_recognised`). `notices` is empty when there is nothing to tell and null for
-a source uploaded before Corelata recorded them; its counts are exact either way. The notices are
+a source uploaded before Corelata recorded them; its counts are exact either way. The project page
+shows the sentences beside each source, and the review screen's Sources tab shows them under each
+source of the report (**Upload notices**), so the reviewer sees what was not read too; a source
+since removed from the project shows none there. The notices are
 stored with the source's provenance under a key of their own that no run, trace or model sees;
 rolling back to an older version would let it reach the writer's view of the source. `auth` is
 explained in section 6.
