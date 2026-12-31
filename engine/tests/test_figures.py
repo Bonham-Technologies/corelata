@@ -689,21 +689,15 @@ def test_crl289_number_words_are_read_only_in_the_evidence():
 
 
 def test_crl289_long_runs_of_grouped_figures_and_number_words_parse_in_linear_time():
-    import time
-
-    def parse(n: int) -> float:
+    def parse(k: int) -> None:
         # space-grouped runs, dot-grouped runs that end in a bad group, number words and units
         chunk = "1 234 567 890 and 1.234.567.89 and two hundred and fifty thousand and 300km "
-        text = chunk * n
-        started = time.perf_counter()
+        text = chunk * (10_000 // k)
         claim_values(text, labels=False)
         _unmatched(_fact("c1", "1 trucks", "src1/u1"), sources=[text_source("src1", text)])
-        return time.perf_counter() - started
 
-    parse(200)  # warm up
-    small, large = parse(1000), parse(10000)
-    # ten times the text takes about ten times as long; a quadratic parse would take a hundred
-    assert large < small * 30
+    parse(50)  # warm up
+    assert grows_linearly(lambda: parse(GROWTH), lambda: parse(1))
 
 
 @pytest.mark.parametrize(
