@@ -203,7 +203,7 @@ export function ReviewPage() {
                 case "changes":
                   return <ChangesTab runId={runId} projectId={run.data!.project_id} />;
                 case "sources":
-                  return <SourcesTab runId={runId} />;
+                  return <SourcesTab runId={runId} projectId={run.data!.project_id} />;
                 case "hypotheses":
                   return (
                     <HypothesesTab
