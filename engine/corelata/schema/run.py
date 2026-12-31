@@ -102,6 +102,8 @@ class RunRecord(BaseModel):
     # CRL-168: the run whose delivered report `checked_report` is, as the analyst edited it; a
     # check of an edited report. Left out of the dump when there is none.
     derived_from_run_id: str | None = Field(None, exclude_if=_none)
+    # CRL-319: the signed-in user who started the run (`cli` for a command); left out when unknown
+    started_by: str | None = Field(None, exclude_if=_none)
     digests: list[Digest] = Field(default_factory=list)
     # CRL-97: the project's earlier accepted reports the run was given, newest first, those the
     # budget left out marked `cut`; left out of the dump when there are none.

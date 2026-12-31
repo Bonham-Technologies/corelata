@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import type { DoctorCheck } from "../api/types";
 import { deferred } from "../test/deferred";
 import { expectNoEngineWords } from "../test/engine-words";
-import { doctorReport, info, packs } from "../test/fixtures";
+import { doctorReport, info, packs, qualificationChecks } from "../test/fixtures";
 import { renderApp } from "../test/render";
 import { server } from "../test/server";
 import { resetThemeForTests } from "../theme/theme";
@@ -102,6 +102,26 @@ it("keeps the technical details folded: version, sign-in, limits, packs and ever
   expect(within(details).getByRole("table", { name: "Checks" })).toHaveTextContent(
     "run a full check to send a test completion",
   );
+});
+
+it("shows for each role whether its model was tested, and what to do when it changed", async () => {
+  server.use(
+    http.get("*/api/system/doctor", () =>
+      HttpResponse.json({
+        ok: true,
+        checks: [...doctorReport.checks, ...qualificationChecks],
+      }),
+    ),
+  );
+  renderApp("/settings");
+  const details = (await screen.findByText("Technical details")).closest("details")!;
+  const table = await within(details).findByRole("table", { name: "Checks" });
+  expect(within(table).getByText("writer qualification").closest("tr")).toHaveTextContent(
+    "qualified 2026-12-01 on m1 (15 of 18)",
+  );
+  const auditor = within(table).getByText("auditor qualification").closest("tr");
+  expect(auditor).toHaveTextContent("model changed since 2026-12-01");
+  expect(auditor).toHaveTextContent("run corelata qualify again");
 });
 
 it("keeps the expert words to Technical details on the main view, in every state", async () => {

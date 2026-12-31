@@ -323,11 +323,13 @@ async def add_source(
     storage_key: str,
     source_id: uuid.UUID | None = None,
     notices: list[SourceNotice] | None = None,
+    uploaded_by: str | None = None,
 ) -> SourceRow:
     """Store a parsed source and its units. `source.id` (the in-run name) is not kept: a run
     names its sources src1, src2, … by position (see RunSource). `source.stated` is kept
     (CRL-138), NULL when nothing is stated. `notices`: what of the file was not read, kept under
-    `NOTICES_KEY` (CRL-182); None records nothing."""
+    `NOTICES_KEY` (CRL-182); None records nothing. `uploaded_by`: the signed-in user (CRL-319),
+    who also stated what is stated with the upload."""
     provenance = dict(source.provenance)
     if notices is not None:
         provenance[NOTICES_KEY] = [n.model_dump(mode="json") for n in notices]
@@ -340,7 +342,9 @@ async def add_source(
         sha256=source.sha256,
         storage_key=storage_key,
         provenance=provenance,
-        stated=stated_json(source.stated),
+        stated=(stated := stated_json(source.stated)),
+        uploaded_by=uploaded_by,
+        stated_by=uploaded_by if stated else None,
     )
     s.add(row)
     await s.flush()
@@ -453,13 +457,17 @@ def stated_json(stated: SourceStatement) -> dict[str, str] | None:
 
 
 async def set_source_statement(
-    s: AsyncSession, source_id: uuid.UUID, stated: SourceStatement
+    s: AsyncSession, source_id: uuid.UUID, stated: SourceStatement, *, by: str | None = None
 ) -> SourceRow:
     """Replace what the analyst states about a source (CRL-138); a run already queued keeps the
-    statement it was queued with (`RunSource.stated`)."""
+    statement it was queued with (`RunSource.stated`). `by`, the signed-in user, is who stated it
+    from now on (CRL-319), unknown (None) included; a save that changes nothing leaves the name
+    there is, and a source with nothing stated has none."""
     row = await get_source(s, source_id)
-    row.stated = stated_json(stated)
-    await s.flush()
+    new = stated_json(stated)
+    if new != row.stated:
+        row.stated, row.stated_by = new, by if new else None
+        await s.flush()
     return row
 
 
@@ -470,12 +478,14 @@ async def load_source(
     as_id: str,
     unit_ids: Collection[str] | None = None,
     stated: dict[str, Any] | None = None,
+    stated_by: str | None = None,
 ) -> Source:
     """`unit_ids`: only the units with those ids, and none (nor a query) when it is empty
     (CRL-124). `stated`: what the analyst stated about the source as a run snapshot it
-    (`RunSource.stated`, CRL-138); nothing stated when None. The units are read as plain rows,
-    their `meta` as JSON text, and parsed and validated off the event loop, which a source of
-    tens of thousands of units would otherwise hold for most of a second."""
+    (`RunSource.stated`, CRL-138); nothing stated when None; `stated_by`: who had (CRL-319). The
+    units are read as plain rows, their `meta` as JSON text, and parsed and validated off the
+    event loop, which a source of tens of thousands of units would otherwise hold for most of a
+    second."""
     rows: Sequence[Row[Any]] = ()
     if unit_ids is None or unit_ids:
         query = select(
@@ -496,6 +506,8 @@ async def load_source(
         "sha256": row.sha256,
         "provenance": stored_notices(row.provenance)[0],  # the upload's record is not the source's
         "stated": SourceStatement.model_validate(stated or {}),
+        "uploaded_by": row.uploaded_by,
+        "stated_by": stated_by,
     }
     return await asyncio.to_thread(_source, head, rows)
 
@@ -546,11 +558,13 @@ async def create_run(
     reviewer_findings: list[Finding] | None = None,
     derived_from_run_id: uuid.UUID | None = None,
     change_check: ChangeCheck | None = None,
+    started_by: str | None = None,
 ) -> Run:
     """A run row plus its ordered sources; every source, and a check run's report (CRL-94),
     must belong to the project. Each source's statement is copied as it stands now (CRL-138),
     so a later edit does not change the run. A check of an edited report copies those the
-    delivered run was queued with (CRL-278): the report it checks was rendered from them."""
+    delivered run was queued with (CRL-278): the report it checks was rendered from them. Who
+    stated each is copied with it (CRL-319)."""
     rows = {r.id: r for r in await list_sources(s, project_id)}
     for sid in [*source_ids, *([report_source_id] if report_source_id else [])]:
         if sid not in rows:
@@ -579,15 +593,17 @@ async def create_run(
             [f.model_dump(mode="json") for f in reviewer_findings] if reviewer_findings else None
         ),
         change_check=change_check.model_dump(mode="json") if change_check else None,
+        started_by=started_by,
     )
     if created_at is not None:
         run.created_at = created_at
     # any other check run audits a report as its author wrote it: nothing is stated over it
-    stated: dict[uuid.UUID, dict[str, Any] | None] = {}
+    stated: dict[uuid.UUID, QueuedStatement] = {}
     if kind == "report":
-        stated = {sid: rows[sid].stated for sid in source_ids}
+        stated = {sid: QueuedStatement(rows[sid].stated, rows[sid].stated_by) for sid in source_ids}
     elif derived_from_run_id is not None:
         stated = dict(await run_sources(s, derived_from_run_id))
+    nothing = QueuedStatement(None, None)
     s.add(run)
     await s.flush()
     s.add_all(
@@ -595,7 +611,7 @@ async def create_run(
             run_id=run.id,
             ordinal=i,
             source_id=sid,
-            stated=stated.get(sid),
+            **stated.get(sid, nothing)._asdict(),
         )
         for i, sid in enumerate(source_ids, start=1)
     )
@@ -641,16 +657,20 @@ async def list_runs(
     *,
     limit: int,
     before: tuple[datetime, uuid.UUID] | None = None,
+    started_by: str | None = None,
 ) -> list[Run]:
     """A project's runs, newest first: `(created_at, id)` descending, so runs created in the same
     microsecond keep one order. `before` is the `(created_at, id)` of the last run of the previous
-    page; the page holds the runs after it in that order (keyset paging, CRL-24). The large JSON
-    columns are deferred, as in `get_run_brief`: a summary never reads them (CRL-51)."""
+    page; the page holds the runs after it in that order (keyset paging, CRL-24). `started_by`:
+    only the runs that user started (CRL-319). The large JSON columns are deferred, as in
+    `get_run_brief`: a summary never reads them (CRL-51)."""
     query = (
         select(Run)
         .where(Run.project_id == project_id)
         .options(*(defer(c) for c in HEAVY_RUN_COLUMNS))
     )
+    if started_by is not None:
+        query = query.where(Run.started_by == started_by)
     if before is not None:
         query = query.where(tuple_(Run.created_at, Run.id) < tuple_(*before))
     return list(await s.scalars(query.order_by(Run.created_at.desc(), Run.id.desc()).limit(limit)))
@@ -782,16 +802,24 @@ async def report_marking(s: AsyncSession, run_id: uuid.UUID) -> str | None:
     )
 
 
+class QueuedStatement(NamedTuple):
+    """What was stated about a run's source when the run was queued (CRL-138), and by whom
+    (CRL-319); the names are `RunSource`'s columns."""
+
+    stated: dict[str, Any] | None
+    stated_by: str | None
+
+
 async def run_sources(
     s: AsyncSession, run_id: uuid.UUID
-) -> list[tuple[uuid.UUID, dict[str, Any] | None]]:
-    """The run's sources in order, each with the statement it was queued with (CRL-138)."""
+) -> list[tuple[uuid.UUID, QueuedStatement]]:
+    """The run's sources in order, each with the statement it was queued with."""
     rows = await s.execute(
-        select(RunSource.source_id, RunSource.stated)
+        select(RunSource.source_id, RunSource.stated, RunSource.stated_by)
         .where(RunSource.run_id == run_id)
         .order_by(RunSource.ordinal)
     )
-    return [(sid, stated) for sid, stated in rows]
+    return [(sid, QueuedStatement(stated, by)) for sid, stated, by in rows]
 
 
 async def run_source_ids(s: AsyncSession, run_id: uuid.UUID) -> list[uuid.UUID]:

@@ -59,9 +59,9 @@ async def load_sources(
             await runs.get_source(s, sid),
             as_id=f"src{i}",
             unit_ids=None if refs is None else wanted.get(f"src{i}", set()),
-            stated=stated,  # as the run was queued with it (CRL-138)
+            **queued._asdict(),  # as the run was queued with it (CRL-138, CRL-319)
         )
-        for i, (sid, stated) in enumerate(await runs.run_sources(s, run_id), start=1)
+        for i, (sid, queued) in enumerate(await runs.run_sources(s, run_id), start=1)
     ]
 
 
@@ -358,6 +358,7 @@ async def load_record(
         value_statement=run.value_statement,
         profile=run.profile,
         parent_run_id=str(run.parent_run_id) if run.parent_run_id else None,
+        started_by=run.started_by,
         extra_guidance=run.extra_guidance,
         pack_name=run.pack_name,
         pack_hash=run.pack_hash,

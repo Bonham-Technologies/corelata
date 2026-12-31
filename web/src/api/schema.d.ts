@@ -232,7 +232,7 @@ export interface paths {
         /**
          * List Runs
          * @description A project's runs, newest first, `limit` at a time; `before` is the previous page's
-         *     `next_before`.
+         *     `next_before`. 422 for `mine` when nobody is signed in (`auth.mode: none`).
          */
         get: operations["list_runs_api_runs_get"];
         put?: never;
@@ -2161,6 +2161,11 @@ export interface components {
             stages?: components["schemas"]["StageResult"][];
             /** Started At */
             started_at?: string | null;
+            /**
+             * Started By
+             * @description The signed-in user who started the run (`cli` for a command); for a returned report's revision, the reviewer who returned it (CRL-319). Left out when unknown: without `auth.mode: trusted_header`, and for a run made before it was recorded.
+             */
+            started_by?: string | null;
             state: components["schemas"]["RunState"];
             status?: components["schemas"]["ReportStatus"] | null;
             usage?: components["schemas"]["Usage"] | null;
@@ -2216,6 +2221,11 @@ export interface components {
             review_decision?: components["schemas"]["ReviewDecision"] | null;
             /** Run Id */
             run_id: string;
+            /**
+             * Started By
+             * @description Who started it (`RunProgress.started_by`, CRL-319); left out when unknown.
+             */
+            started_by?: string | null;
             state: components["schemas"]["RunState"];
             status?: components["schemas"]["ReportStatus"] | null;
             /** Value Statement */
@@ -2442,10 +2452,14 @@ export interface components {
             /** Sha256 */
             sha256: string;
             stated?: components["schemas"]["SourceStatement"];
+            /** Stated By */
+            stated_by?: string | null;
             /** Suspect Units */
             suspect_units: number;
             /** Units */
             units: number;
+            /** Uploaded By */
+            uploaded_by?: string | null;
         };
         /** SourceView */
         SourceView: {
@@ -2488,10 +2502,20 @@ export interface components {
             /** @description What the analyst states about the source for its entry in a report (CRL-138); a run writes each stated value over the model's. Left out when nothing is stated. */
             stated?: components["schemas"]["SourceStatement"];
             /**
+             * Stated By
+             * @description Who last changed what is stated about the source (CRL-319). Left out when unknown, and when nothing is stated.
+             */
+            stated_by?: string | null;
+            /**
              * Units
              * @description How many units (passages, rows, records) the source was read into, its hidden ones among them (CRL-182)
              */
             units: number;
+            /**
+             * Uploaded By
+             * @description The signed-in user who uploaded the source (`cli` for a command, CRL-319); a second upload of the same file does not change it. Left out when unknown: without `auth.mode: trusted_header`, and for a source made before it was recorded.
+             */
+            uploaded_by?: string | null;
         };
         /** StageLine */
         StageLine: {
@@ -3600,6 +3624,8 @@ export interface operations {
             query: {
                 limit?: number;
                 before?: string | null;
+                /** @description Only the runs the signed-in user started (CRL-319). */
+                mine?: boolean;
                 project_id: string;
             };
             header?: never;

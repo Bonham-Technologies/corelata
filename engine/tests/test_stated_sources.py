@@ -171,3 +171,23 @@ async def test_a_run_checks_the_statement_against_its_own_lexicon(db, tmp_path, 
     ):
         await house.run(pid, [sid])
     assert await house.run(pid, [sid], profile="liaison")
+
+
+async def test_an_edit_by_nobody_known_takes_the_earlier_name_off(svc):
+    """CRL-319: with sign-in switched off since, the name on the statement would be of someone who
+    did not state what it says now; the uploader's stays."""
+    pid = await svc.project()
+    stored = await service.store_source(
+        svc.db,
+        svc.storage,
+        pid,
+        "port.txt",
+        PORT_TEXT.encode(),
+        statement={"origin": "Varna Daily"},
+        user="ana",
+    )
+    [sid] = stored.ids
+    row = await service.edit_source(svc.db, svc.cfg, pid, sid, {"origin": "Varna Daily"})
+    assert (row.uploaded_by, row.stated_by) == ("ana", "ana")  # nothing changed
+    row = await service.edit_source(svc.db, svc.cfg, pid, sid, {"origin": "The port"})
+    assert (row.uploaded_by, row.stated_by) == ("ana", None)

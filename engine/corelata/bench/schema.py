@@ -43,6 +43,14 @@ class GateResult(BaseModel):
     reasons: list[str] = Field(default_factory=list)
 
 
+class RejectedReplies(BaseModel):
+    """One role's structured calls in a run (CRL-318)."""
+
+    invalid_replies: int = 0
+    repair_turns: int = 0
+    failed_after_repair: int = 0
+
+
 class RunResult(BaseModel):
     repeat: int
     ok: bool  # the run produced a record (even a failed one); False means an exception
@@ -71,6 +79,9 @@ class RunResult(BaseModel):
     invalid_replies: int = 0  # replies rejected as invalid output, repair turns' included
     repair_turns: int = 0  # structured calls whose first reply was rejected
     failed_after_repair: int = 0  # structured calls whose repaired reply was rejected too
+    # CRL-318: the three counts above by the role that made the call; only roles with a rejected
+    # reply are listed. A site can run each role on its own model.
+    rejected_by_role: dict[str, RejectedReplies] = Field(default_factory=dict)
     # the HTTP status of each call that failed with one; a 403 that reads as a moderation
     # refusal after the run's model answered refuses one request and is not listed
     http_status_failures: list[int] = Field(default_factory=list)

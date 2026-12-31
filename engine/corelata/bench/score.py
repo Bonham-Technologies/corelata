@@ -6,6 +6,7 @@ from corelata.bench.schema import (
     BenchSummary,
     GateResult,
     Rate,
+    RejectedReplies,
     RuleTally,
     RunResult,
     ScenarioResult,
@@ -195,6 +196,18 @@ def structured_output(calls: list[LLMCallRecord]) -> tuple[int, int, int]:
     return sum(rejected), sum(1 for n in rejected if n), sum(1 for n in rejected if n >= 2)
 
 
+def rejected_by_role(calls: list[LLMCallRecord]) -> dict[str, RejectedReplies]:
+    """CRL-318: `structured_output` of each role's own calls, for the roles with a rejection."""
+    found: dict[str, RejectedReplies] = {}
+    for role in dict.fromkeys(c.role for c in calls):
+        invalid, repairs, failed = structured_output([c for c in calls if c.role == role])
+        if invalid:
+            found[role] = RejectedReplies(
+                invalid_replies=invalid, repair_turns=repairs, failed_after_repair=failed
+            )
+    return found
+
+
 def http_status_failures(calls: list[LLMCallRecord]) -> list[int]:
     """CRL-250: the status of each call that failed with one, read from the error's anchored
     `<backend>: HTTP <status>: ` prefix, never its body. A 403 whose body reads as a moderation
@@ -312,6 +325,7 @@ def score_run(
         invalid_replies=invalid,
         repair_turns=repairs,
         failed_after_repair=failed,
+        rejected_by_role=rejected_by_role(calls),
         http_status_failures=http_status_failures(calls),
         independent_expectations=len(independent),
         independent_passed=len(set(independent) - independent_misses(scenario, record, mismatches)),

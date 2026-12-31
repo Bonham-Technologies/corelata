@@ -694,6 +694,22 @@ export const doctorReport: DoctorReport = {
   ],
 };
 
+/** The lines `corelata qualify` leaves in the same report (CRL-318). */
+export const qualificationChecks: DoctorReport["checks"] = [
+  {
+    name: "writer qualification",
+    status: "pass",
+    message: "qualified 2026-12-01 on m1 (15 of 18)",
+    fix: "",
+  },
+  {
+    name: "auditor qualification",
+    status: "warn",
+    message: "model changed since 2026-12-01: m2 on local was tested, m3 on local runs now",
+    fix: "run corelata qualify again",
+  },
+];
+
 /** The review marks of `reportJson`'s run (CRL-139): none yet, unless overridden. Its key
  * judgment rests on c1. */
 export function reviewMarks(overrides: Partial<ReviewMarks> = {}): ReviewMarks {

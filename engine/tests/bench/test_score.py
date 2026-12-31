@@ -5,6 +5,7 @@ from corelata.bench.schema import (
     BenchReport,
     GateResult,
     Rate,
+    RejectedReplies,
     RuleTally,
     RunResult,
     ScenarioResult,
@@ -13,6 +14,7 @@ from corelata.bench.score import (
     auditor_verdicts,
     error_result,
     http_status_failures,
+    rejected_by_role,
     score_run,
     structured_output,
     summarize,
@@ -360,6 +362,22 @@ def test_structured_output_counts_rejections_repairs_and_failures_per_call():
     ]
     assert structured_output(calls) == (4, 3, 1)
     assert structured_output([]) == (0, 0, 0)
+
+
+def test_rejections_are_counted_by_the_role_that_made_the_call():
+    """CRL-318: calls of two roles can interleave, and each keeps its own count."""
+    bad = "invalid output: missing field"
+    calls = [
+        _call(1, error=bad),
+        _call(1, ok=True).model_copy(update={"role": "gate"}),
+        _call(1, error=bad).model_copy(update={"role": "auditor"}),
+        _call(2, error=bad),
+        _call(2, ok=True).model_copy(update={"role": "auditor"}),
+    ]
+    assert rejected_by_role(calls) == {
+        "writer": RejectedReplies(invalid_replies=2, repair_turns=1, failed_after_repair=1),
+        "auditor": RejectedReplies(invalid_replies=1, repair_turns=1),
+    }
 
 
 def test_http_status_failures_read_the_anchored_prefix_only():

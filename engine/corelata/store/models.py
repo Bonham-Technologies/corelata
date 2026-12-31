@@ -108,6 +108,10 @@ class SourceRow(Base):
     # SourceStatement (CRL-138, migration 0010): what the analyst states about the source; NULL
     # when nothing is stated, as for every source made before it
     stated: Mapped[Json | None]
+    # CRL-319 (migration 0018): the signed-in user who uploaded it, and who last changed what is
+    # stated about it; NULL when unknown (no sign-in, or a source made before it)
+    uploaded_by: Mapped[str | None]
+    stated_by: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
@@ -185,6 +189,8 @@ class Run(Base):
     # ChangeCheck (CRL-317, migration 0016): the check of new sources an update run came from,
     # copied when it was queued; NULL for every other run
     change_check: Mapped[Json | None]
+    # the signed-in user who started it (CRL-319, migration 0018); NULL when unknown
+    started_by: Mapped[str | None]
     # the database's clock, which the orphan sweep's grace is measured by (CRL-87); a SQL
     # expression rendered into the INSERT, not a server default, so the schema is unchanged
     created_at: Mapped[datetime] = mapped_column(default=func.now())
@@ -202,6 +208,8 @@ class RunSource(Base):
     # the source's `stated` when the run was queued (CRL-138, migration 0010), so a later edit
     # does not change the run; NULL when nothing was stated
     stated: Mapped[Json | None]
+    # and who had stated it then (`source.stated_by`, CRL-319, migration 0018); NULL when unknown
+    stated_by: Mapped[str | None]
 
 
 class StageResultRow(Base):
@@ -378,3 +386,27 @@ class DiscoveryCandidate(Base):
     audience: Mapped[str]
     evidence: Mapped[JsonList] = mapped_column(default=list)
     confidence_note: Mapped[str] = mapped_column(default="")
+
+
+class Qualification(Base):
+    """One role's result in one `corelata qualify` (CRL-318, migration 0017): how the model the
+    site runs as its writer or its auditor did on the shipped suite. The newest row of a role is
+    its record; ids count up, so newest does not rest on the host's clock."""
+
+    __tablename__ = "qualification"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    at: Mapped[datetime]
+    role: Mapped[str]  # writer, auditor
+    model_key: Mapped[str]
+    backend: Mapped[str]
+    model_id: Mapped[str]  # as the server listed it
+    suite: Mapped[str]
+    suite_version: Mapped[int]
+    score: Mapped[int]
+    score_max: Mapped[int]
+    needed: Mapped[int]
+    floor: Mapped[float]
+    passed: Mapped[bool | None]  # NULL: the pack left the suite nothing to judge the role by
+    pack: Mapped[str]
+    corelata_version: Mapped[str]
+    detail: Mapped[Json] = mapped_column(default=dict)  # QualificationDetail
