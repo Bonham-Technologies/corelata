@@ -117,8 +117,9 @@ async def test_without_a_store_every_request_is_sent(make_ctx, make_config, fake
         {"bytes_per_token": 2.4},
         {"pipeline": {"digest_chunk_tokens": 510}},
         {"backend": {"base_url": "http://elsewhere.local/v1"}},
+        {"backend": {"kind": "a_plugin"}},
     ],
-    ids=lambda changed: next(iter(changed)),
+    ids=str,
 )
 async def test_what_shapes_the_answer_makes_another_request(
     make_ctx, make_config, fake_backend, changed

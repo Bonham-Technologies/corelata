@@ -217,6 +217,29 @@ async def test_a_run_started_over_reads_its_earlier_attempts_answers(svc, fake_b
     assert "reused from an earlier attempt of this run" in format_summary(summarize(rec))
 
 
+async def test_an_answer_being_stored_when_the_worker_stops_is_kept(svc, fake_backend, monkeypatch):
+    """The cancel comes inside the write: the write ends, and the execution waits for it."""
+    writing = asyncio.Event()
+    keep = source_digests.keep
+
+    async def slow(s, *args, **kw):
+        writing.set()
+        await asyncio.sleep(0.2)
+        await keep(s, *args, **kw)
+
+    monkeypatch.setattr(source_digests, "keep", slow)
+    svc.cfg.backends["fake"].max_concurrency = 1
+    pid, ids = await project(svc)
+    await report(svc, pid, ids)
+    job = svc.queue.pop()
+    attempt = asyncio.create_task(run_job(svc, job.task, job.kwargs))
+    await asyncio.wait_for(writing.wait(), 10)
+    attempt.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await attempt
+    assert digests_sent(fake_backend) == 1 and len(await rows(svc.db)) == 1
+
+
 async def test_the_switch_turns_it_off(db, fake_backend, tmp_path):
     on = make_services(db, fake_backend, tmp_path, pipeline=PIPELINE)
     off = make_services(db, fake_backend, tmp_path, pipeline=PIPELINE | {"reuse_digests": False})

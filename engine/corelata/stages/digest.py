@@ -173,12 +173,14 @@ def summary_key(ctx: StageContext, part: _Part) -> SummaryKey:
     among the run's sources, so the same source chosen beside others is still found."""
     model_key = ctx.model_key("writer")
     model = ctx.cfg.models[model_key]
+    backend = ctx.cfg.backends[model.backend]
     request = ctx.runner.first_request(model_key=model_key, **part.request(_KEY_LABEL))
     shaped_by = {
         "version": _KEY_VERSION,
         "request": request.model_dump(mode="json"),
         "backend": model.backend,
-        "base_url": ctx.cfg.backends[model.backend].base_url,
+        "kind": backend.kind,  # a plugin's client may send the same request differently
+        "base_url": backend.base_url,
         "digest_chunk_tokens": ctx.cfg.pipeline.digest_chunk_tokens,
         "bytes_per_token": model.bytes_per_token,
     }

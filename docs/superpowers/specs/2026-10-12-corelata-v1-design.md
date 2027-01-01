@@ -167,7 +167,7 @@ CRL-338 amendment: each part of a digest is also kept in `source_digest` (§8.3)
 answered, and a later run, suggestion or check of new sources in the project whose request for that
 part would be the same reads it instead of sending the request (`pipeline.reuse_digests`, default
 on, left out of `config_hash`). The key is a hash of the whole request with the source's label
-neutral, the backend's name and address, `digest_chunk_tokens` and the model's `bytes_per_token`.
+neutral, the backend's name, kind and address, `digest_chunk_tokens` and the model's `bytes_per_token`.
 A reused part is checked as an answer is, is named in the trace (`digests[].reused`) and adds
 nothing to `usage`. An analyst can have a report summarise its sources again. An execution whose
 server cut its prompts (CRL-239) deletes the parts of that server it made or read. Nothing else a
