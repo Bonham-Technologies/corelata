@@ -443,6 +443,7 @@ each claim that states one its evidence does not give, in claim order:
 | `claim_id` | the claim |
 | `unmatched_values` | every figure or date found nowhere in the claim's evidence, as the claim writes it, in order |
 | `derived_values` | those of `unmatched_values` the claim works out from two figures of its evidence (worded softly; never a failure): only on a claim whose `derived` is `true`, and only when the arithmetic checks out at the precision written; on a claim without `derived`, when its wording says so ("fewer", "rose", "total", "percent" and the like), as before CRL-232; never on a claim whose `derived` is `false` |
+| `unquoted_values` | those of `unmatched_values`, none of them derived, that the full text of a passage the claim cites gives, outside the words the claim quotes from it (CRL-326); absent when there are none |
 | `judgment` | the claim is a `judgment`: all its values are estimates (worded softly; never a failure) |
 | `assumption` | the claim is an `assumption`: all its values are its own premise (worded softly; never a failure; CRL-221); absent unless true |
 
@@ -450,7 +451,8 @@ A check run (CRL-94, CRL-168) records the same. The key is absent when no claim 
 figure, as in every report made before the check. With the profile's `figure_check: fail` (in the
 pack snapshot, absent while `flag`) each claim with a value that is neither soft nor derived fails
 `icd203.tc.8` as an engine check routed to the writer, with `figure not in cited evidence:
-14,800 (c3)` among its problems and the claim in `claim_ids`; when the auditor already failed the
+14,800 (c3)` among its problems, or `figure outside the quoted words: 8 million (c3)` for one in
+`unquoted_values`, and the claim in `claim_ids`; when the auditor already failed the
 rule the problem is appended to its evidence, as quote and verifier problems are. It fails on a
 degraded audit too.
 

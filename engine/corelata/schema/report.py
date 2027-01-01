@@ -493,6 +493,9 @@ class FigureCheck(BaseModel):
     # Those of them the claim works out from two figures of its evidence: worded softly on the
     # Claims tab and never failing a rule.
     derived_values: list[str] = Field(default_factory=list)
+    # CRL-326: those of the unmatched values, not derived, that a passage the claim quotes gives
+    # outside the quoted words; left out when there are none, so other checks serialise as before.
+    unquoted_values: list[str] = Field(default_factory=list, exclude_if=_empty)
     # A `judgment` claim: every value is worded softly and fails no rule.
     judgment: bool = False
     # CRL-221: an `assumption` claim, whose values are its own premise: worded softly and failing
