@@ -444,12 +444,12 @@ describe("with figures the cited evidence does not give (CRL-212)", () => {
     expect(items[1]).toHaveTextContent("Figure not stated in cited evidence");
     await user.click(within(items[0]!).getByRole("button"));
     const c1 = await screen.findByRole("region", { name: "Evidence for claim c1" });
-    expect(within(c1).getByRole("list", { name: "Figures not in the evidence" })).toHaveTextContent(
+    expect(within(c1).getByRole("list", { name: "Figure check" })).toHaveTextContent(
       "Figure not in cited evidence: 2027",
     );
     await user.click(within(items[1]!).getByRole("button"));
     const c3 = await screen.findByRole("region", { name: "Evidence for claim c3" });
-    const notes = within(within(c3).getByRole("list", { name: "Figures not in the evidence" }))
+    const notes = within(within(c3).getByRole("list", { name: "Figure check" }))
       .getAllByRole("listitem")
       .map((li) => li.textContent);
     expect(notes).toEqual([
@@ -465,5 +465,5 @@ it("shows no figure note for a report without figures, as before the check (CRL-
   expect(list).not.toHaveTextContent("Figure");
   await user.click(within(within(list).getAllByRole("listitem")[0]!).getByRole("button"));
   const evidence = await screen.findByRole("region", { name: "Evidence for claim c1" });
-  expect(within(evidence).queryByRole("list", { name: "Figures not in the evidence" })).toBeNull();
+  expect(within(evidence).queryByRole("list", { name: "Figure check" })).toBeNull();
 });

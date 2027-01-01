@@ -19,6 +19,7 @@ from corelata.assumptions import (
 )
 from corelata.checks import checked_rules, engine_check_problems
 from corelata.config import EvidenceQuotes
+from corelata.figures import UNQUOTED_PROBLEM
 from corelata.hypotheses import HYPOTHESES_FIX, hypothesis_problems
 from corelata.overlap import OVERLAP_FIX, OVERLAP_RULE, OverlapFinding
 from corelata.quotes import QuoteCheck, quote_problems
@@ -108,6 +109,10 @@ FIGURES_FIX = (
     "Write each figure and date as its cited passages give it, cite or quote the passage that "
     "gives it, or remove it."
 )
+UNQUOTED_FIX = (
+    "For each figure outside the quoted words, also quote the text of the cited passage that "
+    "gives it, or remove it."
+)
 
 
 def _engine_evidence(
@@ -128,7 +133,9 @@ def _engine_evidence(
     fixes = [BOTH_FIX if unsourced and quoted else QUOTE_FIX] if quoted else []
     fixes += [UNSOURCED_FIX] if unsourced and not quoted else []
     fixes += [VERIFIER_FIX] if unsupported else []
-    fixes += [FIGURES_FIX] if figures else []
+    unquoted = [p.startswith(UNQUOTED_PROBLEM) for found in figures.values() for p in found]
+    fixes += [FIGURES_FIX] if not all(unquoted) else []
+    fixes += [UNQUOTED_FIX] if any(unquoted) else []
     return f"{ENGINE_CHECK}{'; '.join(parts)}", " ".join(fixes) or UNSOURCED_FIX
 
 

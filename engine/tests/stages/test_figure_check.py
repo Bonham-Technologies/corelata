@@ -10,6 +10,7 @@ from corelata.schema import Finding, ReportBody, ReportStatus, RunState, Verdict
 from corelata.stages.audit import (
     ENGINE_CHECK,
     FIGURES_FIX,
+    UNQUOTED_FIX,
     VERIFIER_FIX,
     apply_engine_checks,
     engine_only_findings,
@@ -173,6 +174,46 @@ def test_figures_join_the_verifiers_problems_and_an_auditors_failure(pack):
     # run again over its own output (an edited report's second pass), nothing is added twice
     [again] = apply_engine_checks(DRIFT, [kept], pack, figures=figures)
     assert again.evidence == kept.evidence
+
+
+# CRL-326: the claim quotes its passage's first sentence; the second gives its figure
+CAPACITY = (
+    "A second grain terminal is planned for 2027. It will double the port's capacity from "
+    "4 million to 8 million tonnes a year."
+)
+
+
+def _quoting(text: str) -> ReportBody:
+    body = _draft(("c1", text, "fact")).model_dump()
+    body["claims"][0] |= {
+        "evidence": ["src1/u1"],
+        "quotes": [{"ref": "src1/u1", "text": "A second grain terminal is planned for 2027."}],
+    }
+    return ReportBody.model_validate(body)
+
+
+def test_with_fail_a_figure_outside_the_quoted_words_asks_for_a_quote_of_it(make_ctx, pack):
+    ctx = make_ctx(text_source("src1", CAPACITY))
+    draft = _quoting("Capacity will reach 8 million tonnes a year.")
+    assert ctx.figure_checks(draft)[0].unquoted_values == ["8 million"]
+    assert ctx.figure_problems(draft) == {}  # the default, `flag`
+    ctx.pack = _failing(pack)
+    problems = ctx.figure_problems(draft)
+    outside = "figure outside the quoted words: 8 million (c1)"
+    [tc8] = engine_only_findings(draft, ctx.pack, 0, figures=problems)
+    assert tc8.evidence == f"{ENGINE_CHECK}{outside}" and tc8.claim_ids == ["c1"]
+    assert tc8.recommendation == UNQUOTED_FIX and "also quote" in UNQUOTED_FIX
+    assert open_findings([tc8]) == [tc8] and tc8.route_to == "writer"
+
+    both = _quoting("Capacity will reach 8 million, then 9 million tonnes a year.")
+    problems = ctx.figure_problems(both)
+    missing = "figure not in cited evidence: 9 million (c1)"
+    [tc8] = engine_only_findings(both, ctx.pack, 0, figures=problems)
+    assert tc8.evidence == f"{ENGINE_CHECK}{missing}; {outside}"
+    assert tc8.recommendation == f"{FIGURES_FIX} {UNQUOTED_FIX}"
+    # an edited report's second pass names neither again
+    [again] = apply_engine_checks(both, [tc8], ctx.pack, figures=problems)
+    assert again.evidence == tc8.evidence
 
 
 def test_with_tc8_disabled_or_minor_a_figure_neither_crashes_nor_loops(make_ctx, pack):

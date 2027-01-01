@@ -609,6 +609,16 @@ def _evidence(claim: Claim, index: UnitIndex, years: dict[str, set[int]]) -> _Ev
     return ev
 
 
+def _whole_evidence(claim: Claim, index: UnitIndex, years: set[int]) -> _Evidence:
+    """What the claim's evidence would give if it quoted nothing: every cited unit in full."""
+    ev = _Evidence()
+    ev.years |= years
+    for ref in dict.fromkeys(claim.evidence):
+        if index.has(ref):
+            ev.add(index.text(ref))
+    return ev
+
+
 def check_claim(
     claim: Claim, index: UnitIndex, years: dict[str, set[int]] | None = None
 ) -> FigureCheck | None:
@@ -622,20 +632,26 @@ def check_claim(
     cued = bool(words & _CUES) or "%" in text
     # CRL-232: the writer's marker decides; only a claim without one falls back on its wording
     allowed = cued if claim.derived is None else claim.derived
-    unmatched: list[str] = []
+    unmatched: dict[str, Value] = {}
     derived: list[str] = []
     for v in claim_values(claim.text):
         if v.text in unmatched or _found(v, ev):
             continue
-        unmatched.append(v.text)
+        unmatched[v.text] = v
         if _derived(v, ev, allowed):
             derived.append(v.text)
     if not unmatched:
         return None
+    unquoted: list[str] = []
+    if claim.quotes:
+        # CRL-326: a figure the cited passage gives beyond the words the claim quotes from it
+        whole = _whole_evidence(claim, index, ev.years)
+        unquoted = [t for t, v in unmatched.items() if t not in derived and _found(v, whole)]
     return FigureCheck(
         claim_id=claim.id,
-        unmatched_values=unmatched,
+        unmatched_values=list(unmatched),
         derived_values=derived,
+        unquoted_values=unquoted,
         judgment=claim.kind is ClaimKind.JUDGMENT,
         assumption=claim.kind is ClaimKind.ASSUMPTION,
     )
@@ -648,13 +664,25 @@ def figure_checks(draft: ReportBody, index: UnitIndex) -> list[FigureCheck]:
     return [c for c in checks if c is not None]
 
 
+# the two ways a figure fails (CRL-326); the auditor's recommendation tells them apart by these
+MISSING_PROBLEM = "figure not in cited evidence: "
+UNQUOTED_PROBLEM = "figure outside the quoted words: "
+
+
 def figure_problems(checks: list[FigureCheck]) -> dict[str, list[str]]:
     """With the profile's `figure_check: fail`, the engine's `icd203.tc.8` evidence for each
     claim with a figure that is neither soft (a judgment's or an assumption's) nor derived:
-    "figure not in cited evidence: 14,800 (c3)"."""
+    "figure not in cited evidence: 14,800 (c3)", and apart from it (CRL-326) "figure outside the
+    quoted words: 8 million (c3)" for one a quoted passage gives elsewhere."""
     out: dict[str, list[str]] = {}
     for c in checks:
         hard = [v for v in c.unmatched_values if v not in c.derived_values]
         if hard and not (c.judgment or c.assumption):
-            out[c.claim_id] = [f"figure not in cited evidence: {', '.join(hard)} ({c.claim_id})"]
+            unquoted = [v for v in hard if v in c.unquoted_values]
+            missing = [v for v in hard if v not in c.unquoted_values]
+            out[c.claim_id] = [
+                f"{problem}{', '.join(values)} ({c.claim_id})"
+                for problem, values in ((MISSING_PROBLEM, missing), (UNQUOTED_PROBLEM, unquoted))
+                if values
+            ]
     return out

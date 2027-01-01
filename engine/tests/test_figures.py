@@ -175,6 +175,86 @@ def test_a_fuzzy_quote_does_not_lend_its_changed_figure():
     assert _unmatched(claim) == {"c1": ["14,800"]}
 
 
+# CRL-326: one unit, the figure in its second sentence
+TERMINAL = (
+    "A second grain terminal is planned for 2027. It will double the port's capacity from "
+    "4 million to 8 million tonnes a year."
+)
+PLANNED = "A second grain terminal is planned for 2027."
+RAISED = "A new terminal in 2027 will raise grain capacity to 8 million tonnes a year."
+
+
+def _check(text: str, *quotes: str, unit: str = TERMINAL, refs=("src1/u1",), **fields):
+    index = UnitIndex.from_sources([text_source("src1", unit, "Barley takes 14,800 wagons.")])
+    claim = _fact("c1", text, *refs, quotes=[("src1/u1", q) for q in quotes], **fields)
+    return check_claim(Claim.model_validate(claim), index)
+
+
+def test_a_figure_outside_the_quoted_words_is_told_apart_from_one_found_nowhere():
+    found = _check(RAISED, PLANNED)
+    assert (found.unmatched_values, found.unquoted_values) == (["8 million"], ["8 million"])
+    assert figure_problems([found]) == {"c1": ["figure outside the quoted words: 8 million (c1)"]}
+    # quoting the sentence that gives it too, or nothing at all, leaves nothing to say
+    assert _check(RAISED, PLANNED, TERMINAL[45:]) is None
+    assert _check(RAISED) is None
+
+
+def test_a_figure_in_no_cited_passage_reads_as_before():
+    nowhere = _check(RAISED.replace("8 million", "9 million"), PLANNED)
+    assert nowhere.unmatched_values == ["9 million"] and nowhere.unquoted_values == []
+    assert "unquoted_values" not in nowhere.model_dump()
+    assert figure_problems([nowhere]) == {"c1": ["figure not in cited evidence: 9 million (c1)"]}
+    # the passage that gives it is in the source but not cited
+    uncited = _check("The 2027 terminal needs 14,800 wagons.", PLANNED)
+    assert (uncited.unmatched_values, uncited.unquoted_values) == (["14,800"], [])
+    # cited and not quoted, that passage is read in full, as it always was
+    assert _check("It needs 14,800 wagons.", PLANNED, refs=("src1/u1", "src1/u2")) is None
+
+
+def test_a_claim_with_both_kinds_names_each_once_the_missing_first():
+    both = _check("From 4 million, capacity reaches 8 million, then 9 million tonnes.", PLANNED)
+    assert both.unmatched_values == ["4 million", "8 million", "9 million"]
+    assert both.unquoted_values == ["4 million", "8 million"]
+    assert figure_problems([both]) == {
+        "c1": [
+            "figure not in cited evidence: 9 million (c1)",
+            "figure outside the quoted words: 4 million, 8 million (c1)",
+        ]
+    }
+
+
+def test_two_quotes_of_one_unit_with_the_figure_in_neither():
+    found = _check(RAISED, PLANNED, "It will double the port's capacity")
+    assert found.unquoted_values == ["8 million"]
+
+
+@pytest.mark.parametrize("kind", ["judgment", "assumption"])
+def test_a_soft_claims_figure_outside_the_quoted_words_is_recorded_and_fails_nothing(kind):
+    found = _check(RAISED, PLANNED, kind=kind)
+    assert found.unquoted_values == ["8 million"] and figure_problems([found]) == {}
+
+
+def test_a_derived_figure_is_not_also_outside_the_quoted_words():
+    unit = "June had 3,300 and July 2,950. The two months came to 6,250 containers."
+    found = _check("Both came to 6,250.", "June had 3,300 and July 2,950", unit=unit, derived=True)
+    assert (found.derived_values, found.unquoted_values) == (["6,250"], [])
+
+
+def test_a_quote_that_miscopies_the_figure_leaves_it_outside_the_quoted_words():
+    unit = "The port handled 41 trains and 3,300 containers in June, its best month."
+    quote = unit.replace("3,300", "3,800")
+    assert quote_found(quote, unit, 0.8)
+    assert _check("It took 3,300 containers.", quote, unit=unit).unquoted_values == ["3,300"]
+    assert _check("It took 3,800 containers.", quote, unit=unit).unquoted_values == []
+
+
+def test_known_limit_a_hedge_reads_the_whole_passage_as_loosely_as_an_unquoted_one():
+    unit = "The port is busy. It took 9,000 tonnes of salt."
+    hedged = _check("More than 500 ships called.", "The port is busy.", unit=unit)
+    assert hedged.unquoted_values == hedged.unmatched_values
+    assert _check("More than 500 ships called.", unit=unit) is None  # unquoted, it is "found"
+
+
 def test_judgments_and_derived_figures_are_soft():
     index = UnitIndex.from_sources(RAIL)
     claims = [
