@@ -120,7 +120,8 @@ From the plan; rulings made during execution go in the next section.
 - **R-M19-9 (the cron and the purge).** `cron_pass(cfg)` runs `sweep_orphans` and
   `expire_discoveries`, then answers with the queue's status, whose `needs_worker` decides the
   spawn (CRL-312; it answered `needs_worker` alone before); `purge_pass(cfg)` runs
-  `purge_closed_jobs`.
+  `purge_closed_jobs`. Each step of the cron has its own connection and is tried once more when
+  making it timed out, a sweep only before its first statement (CRL-313).
   Both live in the engine with Postgres tests; the Modal functions only call them.
 - **R-M19-10 (the proxy secret).** `X-Corelata-Proxy-Secret`, constant-time compare, only
   `/api/health` open, a pure ASGI middleware so streams pass unbuffered.

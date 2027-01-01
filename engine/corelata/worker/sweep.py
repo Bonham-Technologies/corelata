@@ -6,6 +6,7 @@ import logging
 import uuid
 
 from sqlalchemy import bindparam, func, text, update
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from corelata.schema import TERMINAL_STATES, DiscoveryState, RunState
 from corelata.service import expire_discoveries as expire
@@ -38,10 +39,13 @@ _ORPHAN_DISCOVERIES = text(
 )
 
 
-async def sweep_orphans(db: Database, *, grace_s: float) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
-    """Mark such runs and discoveries `failed`; returns the ids it changed."""
+async def sweep_orphans(
+    db: Database, *, grace_s: float, conn: AsyncConnection | None = None
+) -> tuple[list[uuid.UUID], list[uuid.UUID]]:
+    """Mark such runs and discoveries `failed`, on `conn` when given one; returns the ids it
+    changed."""
     terminal = [state.value for state in TERMINAL_STATES]
-    async with db.session() as s, s.begin():
+    async with db.session(conn) as s, s.begin():
         # created_at and the grace are both the database's (CRL-87): a worker host whose clock
         # runs ahead must not sweep a run whose job is still being queued
         run_ids = list(await s.scalars(_ORPHAN_RUNS, {"terminal": terminal, "grace_s": grace_s}))
@@ -84,12 +88,16 @@ async def sweep_orphans(db: Database, *, grace_s: float) -> tuple[list[uuid.UUID
 
 
 async def expire_discoveries(
-    db: Database, *, start_deadline_s: float, deadline_s: float
+    db: Database,
+    *,
+    start_deadline_s: float,
+    deadline_s: float,
+    conn: AsyncConnection | None = None,
 ) -> list[uuid.UUID]:
     """Fail every discovery past the limit that applies to it that nobody has read since
     (R-M17-1, R-M17-26); returns the ids it failed. The API's read does the same for the one it
-    reads."""
-    async with db.session() as s, s.begin():
+    reads. On `conn` when given one."""
+    async with db.session(conn) as s, s.begin():
         expired = await expire(s, start_deadline_s=start_deadline_s, deadline_s=deadline_s)
     for discovery_id in expired:
         log.warning(

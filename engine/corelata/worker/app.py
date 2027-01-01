@@ -6,9 +6,10 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 import procrastinate
@@ -17,7 +18,10 @@ from procrastinate import JobContext, RetryStrategy, signals
 from procrastinate.exceptions import AlreadyEnqueued, ConnectorException
 from procrastinate.jobs import Job, Status
 from procrastinate.manager import JobManager
+from psycopg.errors import ConnectionTimeout
+from psycopg_pool import PoolTimeout
 from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from corelata.config import CorelataConfig
 from corelata.llm.registry import build_backends
@@ -27,6 +31,7 @@ from corelata.service import TASK_DISCOVER, TASK_RUN, JobQueue, QueueUnavailable
 from corelata.storage import ProbeLeftover, build_storage
 from corelata.store.db import CONNECT_ARGS, Database, database_url, error_reason, to_libpq_url
 from corelata.store.migrate import ensure_migrated
+from corelata.worker.connect_retry import ConnectRetry, Opened, Phase
 from corelata.worker.execute import WorkerServices, run_job
 from corelata.worker.sweep import (
     ORPHAN_GRACE_S,
@@ -201,13 +206,19 @@ async def purge_jobs_task(context: JobContext, timestamp: int) -> None:
 
 
 @contextlib.asynccontextmanager
-async def open_app(url: str) -> AsyncIterator[procrastinate.App]:
+async def open_app(url: str, **pool: Any) -> AsyncIterator[procrastinate.App]:
+    """The app on its own connection pool, which also takes the options in `pool`."""
     connector = procrastinate.PsycopgConnector(
-        conninfo=to_libpq_url(url), kwargs=dict(CONNECT_ARGS)
+        conninfo=to_libpq_url(url), kwargs=dict(CONNECT_ARGS), **pool
     )
     with app.replace_connector(connector) as opened:
-        async with opened.open_async():
-            yield opened
+        try:
+            async with opened.open_async():
+                yield opened
+        finally:
+            # procrastinate leaves the pool's tasks running when opening it is cancelled
+            # (CRL-313); closing it a second time does nothing
+            await connector.close_async()
 
 
 class ProcrastinateQueue:
@@ -299,8 +310,41 @@ SELECT count(*) AS live
 """
 
 
-async def queue_status(url: str, stalled_after_s: float) -> QueueStatus:
-    async with open_app(url) as opened:
+def _noting(errors: list[psycopg.Error]) -> type[psycopg.AsyncConnection[Any]]:
+    """A connection that adds each failure to connect to `errors`: a pool only logs them, and
+    says no more than that it did not fill in time."""
+
+    class Noting(psycopg.AsyncConnection[Any]):
+        @classmethod
+        async def connect(cls, *args: Any, **kwargs: Any) -> Any:
+            try:
+                return await super().connect(*args, **kwargs)
+            except psycopg.Error as e:
+                errors.append(e)
+                raise
+
+    return Noting
+
+
+async def cron_queue_status(url: str, stalled_after_s: float, opened: Opened) -> QueueStatus:
+    """`queue_status` for the cron (CRL-313): it calls `opened` once connected, and when it can't
+    connect for a reason that may last (a wrong password, a refused connection), it raises that
+    instead of the pool's timeout."""
+    errors: list[psycopg.Error] = []
+    try:
+        return await queue_status(url, stalled_after_s, opened, connection_class=_noting(errors))
+    except PoolTimeout:  # raised so only while the pool starts; procrastinate wraps later ones
+        lasting = next((e for e in errors if not isinstance(e, ConnectionTimeout)), None)
+        if lasting is None:
+            raise
+    raise lasting  # out here, so that the pool's timeout is not its context
+
+
+async def queue_status(
+    url: str, stalled_after_s: float, on_open: Opened = lambda: None, **pool: Any
+) -> QueueStatus:
+    async with open_app(url, **pool) as opened:
+        on_open()
         pending = await opened.connector.execute_query_one_async(_PENDING_SQL, queue=QUEUE)
         live = await opened.connector.execute_query_one_async(
             _LIVE_WORKERS_SQL, seconds=stalled_after_s
@@ -320,29 +364,51 @@ async def needs_worker(url: str, stalled_after_s: float) -> bool:
 
 
 async def cron_pass(
-    cfg: CorelataConfig, phase: Callable[[str], AbstractContextManager[object]] = nullcontext
+    cfg: CorelataConfig, phase: Phase = nullcontext, retry: ConnectRetry | None = None
 ) -> QueueStatus:
     """The hosted demo's cron, every 5 minutes (spec §13.5): the minute tasks a long-running
     worker would run (fail orphaned runs and discoveries, then the discoveries past a deadline),
     run directly against the database, since a burst worker is rarely alive at those minutes;
     then the queue as it stands, whose `needs_worker` is whether to start a worker (R-M19-9).
     Each step runs inside `phase(name)`, where the caller can time it and see it fail
-    (CRL-312)."""
+    (CRL-312). A step whose connection timed out is tried once more, a sweep only while its
+    connection has carried no statement (CRL-313, `connect_retry.py`)."""
     url = database_url(cfg)
+    retry = retry or ConnectRetry()
+
+    async def orphans(db: Database, conn: AsyncConnection) -> None:
+        await sweep_orphans(db, grace_s=ORPHAN_GRACE_S, conn=conn)
+
+    async def expiry(db: Database, conn: AsyncConnection) -> None:
+        await expire_discoveries(
+            db,
+            start_deadline_s=cfg.worker.discovery_start_deadline_s,
+            deadline_s=cfg.worker.discovery_deadline_s,
+            conn=conn,
+        )
+
+    for name, sweep in (("orphan_sweep", orphans), ("discovery_expiry", expiry)):
+        await retry.run(phase, name, partial(_swept, url, sweep))
+    return await retry.run(
+        phase,
+        "queue_check",
+        partial(cron_queue_status, url, cfg.worker.stalled_after_s),
+        read_only=True,
+    )
+
+
+async def _swept(
+    url: str, sweep: Callable[[Database, AsyncConnection], Awaitable[None]], opened: Opened
+) -> None:
+    """One sweep on a database and a connection of its own, so `opened` speaks for the very
+    connection the sweep's statements use."""
     db = Database(url)
     try:
-        with phase("orphan_sweep"):
-            await sweep_orphans(db, grace_s=ORPHAN_GRACE_S)
-        with phase("discovery_expiry"):
-            await expire_discoveries(
-                db,
-                start_deadline_s=cfg.worker.discovery_start_deadline_s,
-                deadline_s=cfg.worker.discovery_deadline_s,
-            )
+        async with db.engine.connect() as conn:
+            opened()
+            await sweep(db, conn)
     finally:
         await db.dispose()
-    with phase("queue_check"):
-        return await queue_status(url, cfg.worker.stalled_after_s)
 
 
 async def purge_pass(cfg: CorelataConfig) -> int:

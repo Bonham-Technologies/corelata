@@ -4,6 +4,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
@@ -71,8 +72,9 @@ class Database:
         )
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
 
-    def session(self) -> AsyncSession:
-        return self.sessions()
+    def session(self, conn: AsyncConnection | None = None) -> AsyncSession:
+        """A session on `conn`, which stays open after it, or on one from the pool."""
+        return self.sessions() if conn is None else self.sessions(bind=conn)
 
     async def ping(self) -> None:
         async with self.engine.connect() as conn:

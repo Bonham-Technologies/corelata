@@ -41,7 +41,7 @@ websocket without the secret is closed.
 | `api` | the REST API (one container, 1 CPU); listens for progress through the session pooler while awake |
 | `worker` | a burst worker: drains the queue, then exits (2 CPU, at most 2 containers) |
 | `kick` | starts a worker; the API posts to it after each queued job |
-| `cron` | every 5 minutes: fails orphaned runs and discoveries past their limits, then starts a worker if a job waits with none alive, or a dead worker left jobs stalled |
+| `cron` | every 5 minutes: fails orphaned runs and discoveries past their limits, then starts a worker if a job waits with none alive, or a dead worker left jobs stalled; a connection that timed out is tried once more (below) |
 | `purge` | daily: deletes closed jobs older than `worker.job_retention_days` |
 | `migrate`, `doctor`, `seed` | run by hand (`modal run deploy/hosted/modal/app.py::<name>`) |
 
@@ -209,7 +209,7 @@ and name it. Logs that can quote the database's message are silenced in this fun
 | `app` | `corelata` |
 | `dependency` | what the step needs: `shared-postgres` (the Supabase project both demos share), `modal` for the spawn, `corelata-config` for the config guard; on a run's last line, the failed step's, or else `shared-postgres` |
 | `phase` | `config_guard`, `orphan_sweep`, `discovery_expiry`, `queue_check`, `spawn`; on a run's last line, the step that failed or was cancelled, or null |
-| `attempt` | which attempt at the step this was; on a run's last line, the failed step's, or else the most any step took (always 1 until the cron retries, CRL-313) |
+| `attempt` | which attempt at the step this was; on a run's last line, the failed step's, or else the most any step took: 1, or 2 when a step was tried again |
 | `elapsed_ms` | how long the step, or the whole run, took |
 | `outcome` | a step: `ok`, `failed`, `cancelled`; a run: `idle` (nothing needs a worker, and none is alive), `live_worker`, `spawn_requested` (a worker was asked for, which does not say that a job finished), `failed`, `cancelled` |
 | `error` | the exception's class, from the fixed list in `ticks.py`, or `other`; never a message |
@@ -218,6 +218,15 @@ and name it. Logs that can quote the database's message are silenced in this fun
 
 A failed run still fails in Modal, as `CronFailed: <step>: <class>`. The driver's own message holds
 the host and the user, so it is not shown; `doctor` prints the details of a bad config or database.
+
+A step whose connection to the database timed out is tried once more, 1 to 4 seconds later
+(`engine/corelata/worker/connect_retry.py`). Each sweep makes its own connection and is tried again
+only when that connection was never made: once it was, its changes may have been saved, so the
+failure waits for the next run, five minutes later. The queue check only reads, so it may be read
+again; the sweeps before it are not repeated. A step has 75 seconds for both tries and the pause,
+then it is cancelled (`TimeoutError`). A failure that may last (a wrong password, a refused
+connection, a missing table) is not tried again, and nor is the spawn: a run asks for a worker at
+most once.
 
 The rule (`deploy/hosted/modal/cron_rule.py`) is offline and read-only. It reads those lines, prints
 what is wrong as JSON, and sends nothing. For each app it is given:
