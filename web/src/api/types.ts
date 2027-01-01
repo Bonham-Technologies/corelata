@@ -174,10 +174,10 @@ export type ReportJson = {
 
 /** CRL-212: one claim's figures and dates its cited evidence does not give, as the delivered
  * report's `metadata.figures` carries them (the engine's `FigureCheck`). `derived_values` are
- * those of `unmatched_values` the claim works out from its evidence, and `unquoted_values`
- * (CRL-326) those a passage it quotes gives outside the quoted words; a `judgment` claim's are
- * all estimates, and an `assumption` claim's (CRL-221) its own premise. All are worded softly and
- * fail no rule. */
+ * those of `unmatched_values` the claim works out from its evidence; a `judgment` claim's are
+ * all estimates, and an `assumption` claim's (CRL-221) its own premise. All of these fail no
+ * rule. `unquoted_values` (CRL-326) are those a passage it cites gives outside the quoted words:
+ * under `figure_check: fail` a fact claim's fail as a missing figure does. */
 export type FigureCheck = {
   claim_id: string;
   unmatched_values: string[];
