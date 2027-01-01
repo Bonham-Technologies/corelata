@@ -760,6 +760,13 @@ evidence's figures (sum, difference, ratio as a percent, percent change) at the 
 writes, when the claim names the arithmetic ("fewer", "rose", "total", "percent", ...). The
 writer and auditor are sent nothing new, so their requests are unchanged.
 
+CRL-326 amendment (figures outside the quoted words): a quoted claim's figures are still read
+against its quotes alone for a unit it quotes, and the same ones are unmatched and fail as before.
+Those the full text of a cited unit gives, and that are not derived, are also listed in
+`unquoted_values` (absent when empty). The Claims tab words them "Figure outside the quoted words",
+whatever the claim's kind, and under `figure_check: fail` the problem reads `figure outside the
+quoted words: 8 million (c3)`, with a recommendation to quote the text that gives it too.
+
 CRL-146 amendment (likelihood probe, advisory): `pipeline.likelihood_probe.samples` (default 0,
 off; at most 10, typically 3) re-estimates each key judgment's likelihood term after the last
 audit of a report run, before rendering: `samples` independent calls to the auditor's model

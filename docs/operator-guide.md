@@ -726,14 +726,19 @@ config/packs/icd203-base/
   report 3"); after a subject the word is a verb and its number is read ("they report 12 deaths",
   "they didn't report 12", "officials again claim 40"; CRL-261). A figure found nowhere is recorded
   on the delivered report (`metadata.figures`, `docs/trace-format.md`) and shown on the review
-  screen's Claims tab as "Figure not in cited evidence". By default that is all: a note for the
-  reviewer. A profile makes it a failure:
+  screen's Claims tab as "Figure not in cited evidence". One that the claim's quotes leave out but
+  the full text of a passage it cites gives is shown as "Figure outside the quoted words" instead
+  (CRL-326): the passage has it, and the quote doesn't cover it, or miscopies it. The whole passage
+  is read as loosely as any other evidence, so a hedged figure ("more than 500") can be said to be
+  in it on the strength of another number there. By default that is all: a note for the reviewer.
+  A profile makes it a failure:
 
   ```yaml
   figure_check: fail   # default flag; left out of the pack's hash while flag
   ```
 
-  With `fail` each such figure fails `icd203.tc.8` as an engine check routed to the writer, so
+  With `fail` each figure of either kind fails `icd203.tc.8` as an engine check routed to the
+  writer, which is told to quote the text that gives a figure outside the quoted words as well, so
   the draft goes back for a revision as for any engine finding, at most `pipeline.max_iterations`
   times; a check run (CRL-94, CRL-168) has no writer and delivers the report with `icd203.tc.8`
   open. Three kinds of figure are only ever worded softly and never fail a rule: those of a

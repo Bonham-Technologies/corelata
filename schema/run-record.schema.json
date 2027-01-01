@@ -597,6 +597,13 @@
           },
           "title": "Unmatched Values",
           "type": "array"
+        },
+        "unquoted_values": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unquoted Values",
+          "type": "array"
         }
       },
       "required": [
