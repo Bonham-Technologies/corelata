@@ -1,4 +1,5 @@
-"""Discovery rows (spec §7.1): a job that proposes value statements over chosen sources."""
+"""Discovery rows (spec §7.1): a job that proposes value statements over chosen sources, or
+checks them against the project's accepted reports (CRL-317)."""
 
 import uuid
 from dataclasses import dataclass
@@ -6,21 +7,33 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from corelata.llm.agent import CallLog
 from corelata.schema import (
     CandidateStatement,
+    ChangeCheck,
+    ChangeCheckResult,
+    ChangeCheckSource,
+    CheckedReport,
+    DiscoveryKind,
     DiscoveryResult,
     DiscoveryState,
     DiscoveryView,
+    JudgmentChangeFound,
     LLMCallRecord,
 )
 from corelata.store import runs
-from corelata.store.models import Discovery, DiscoveryCandidate, DiscoverySource, Project
+from corelata.store.models import Discovery, DiscoveryCandidate, DiscoverySource, Project, SourceRow
 
 
 async def create(
-    s: AsyncSession, *, project_id: uuid.UUID, source_ids: list[uuid.UUID], audience_hint: str
+    s: AsyncSession,
+    *,
+    project_id: uuid.UUID,
+    source_ids: list[uuid.UUID],
+    audience_hint: str,
+    kind: DiscoveryKind = DiscoveryKind.STATEMENTS,
 ) -> Discovery:
     known = {r.id for r in await runs.list_sources(s, project_id)}
     for sid in source_ids:
@@ -29,7 +42,11 @@ async def create(
     # created_at on the database's clock, like the start limit it is compared with (CRL-53)
     now = await s.scalar(select(func.now()))
     row = Discovery(
-        project_id=project_id, audience_hint=audience_hint, llm_calls=[], created_at=now
+        project_id=project_id,
+        kind=kind.value,
+        audience_hint=audience_hint,
+        llm_calls=[],
+        created_at=now,
     )
     s.add(row)
     await s.flush()
@@ -150,6 +167,80 @@ async def set_candidates(s: AsyncSession, discovery_id: uuid.UUID, result: Disco
     await s.flush()
 
 
+def set_changes(
+    row: Discovery, reports: list[CheckedReport], changes: list[JudgmentChangeFound]
+) -> None:
+    """A check's result (CRL-317), on the row the caller locked."""
+    row.reports = [r.model_dump(mode="json") for r in reports]
+    row.changes = [c.model_dump(mode="json") for c in changes]
+
+
+async def _check_sources(s: AsyncSession, discovery_id: uuid.UUID) -> list[ChangeCheckSource]:
+    rows = await s.execute(
+        select(DiscoverySource.ordinal, SourceRow.id, SourceRow.name)
+        .join(SourceRow, SourceRow.id == DiscoverySource.source_id)
+        .where(DiscoverySource.discovery_id == discovery_id)
+        .order_by(DiscoverySource.ordinal)
+    )
+    return [ChangeCheckSource(id=f"src{n}", source_id=str(i), name=name) for n, i, name in rows]
+
+
+def _completed_check(row: Discovery) -> bool:
+    return (
+        row.kind == DiscoveryKind.CHANGES.value
+        and row.state == DiscoveryState.COMPLETED.value
+        and row.finished_at is not None
+    )
+
+
+async def change_check(s: AsyncSession, discovery_id: uuid.UUID) -> ChangeCheck | None:
+    """A completed check of new sources (CRL-317) as the update run it leads to keeps it, with
+    its model calls; None for a discovery that is not one."""
+    row = await get(s, discovery_id)
+    if not _completed_check(row):
+        return None
+    assert row.finished_at is not None
+    return ChangeCheck(
+        check_id=str(row.id),
+        checked_at=row.finished_at,
+        sources=await _check_sources(s, row.id),
+        reports=[CheckedReport.model_validate(r) for r in row.reports or []],
+        findings=[JudgmentChangeFound.model_validate(c) for c in row.changes or []],
+        llm_calls=[LLMCallRecord.model_validate(c) for c in row.llm_calls],
+    )
+
+
+async def latest_changes(
+    s: AsyncSession, project_id: uuid.UUID, run_id: uuid.UUID
+) -> ChangeCheckResult | None:
+    """The newest completed check that read this run's accepted report (not `cut`), with that
+    report and what was found for it alone (CRL-317); None when there is none."""
+    row = await s.scalar(
+        select(Discovery)
+        .options(defer(Discovery.llm_calls))
+        .where(
+            Discovery.project_id == project_id,
+            Discovery.kind == DiscoveryKind.CHANGES.value,
+            Discovery.state == DiscoveryState.COMPLETED.value,
+            Discovery.reports.contains([{"run_id": str(run_id), "cut": False}]),
+        )
+        .order_by(Discovery.finished_at.desc(), Discovery.id.desc())
+        .limit(1)
+    )
+    if row is None or row.finished_at is None:
+        return None
+    mine = str(run_id)
+    return ChangeCheckResult(
+        check_id=str(row.id),
+        checked_at=row.finished_at,
+        sources=await _check_sources(s, row.id),
+        reports=[CheckedReport.model_validate(r) for r in row.reports or [] if r["run_id"] == mine],
+        findings=[
+            JudgmentChangeFound.model_validate(c) for c in row.changes or [] if c["run_id"] == mine
+        ],
+    )
+
+
 async def view(
     s: AsyncSession, discovery_id: uuid.UUID, *, deadline_s: float, start_deadline_s: float
 ) -> DiscoveryView:
@@ -168,6 +259,7 @@ async def view(
     return DiscoveryView(
         discovery_id=str(row.id),
         project_id=str(row.project_id),
+        kind=DiscoveryKind(row.kind),
         state=DiscoveryState(row.state),
         audience_hint=row.audience_hint,
         source_ids=[str(sid) for sid in await source_ids(s, discovery_id)],
@@ -180,6 +272,14 @@ async def view(
             )
             for c in candidates
         ],
+        reports=(
+            None if row.reports is None else [CheckedReport.model_validate(r) for r in row.reports]
+        ),
+        changes=(
+            None
+            if row.changes is None
+            else [JudgmentChangeFound.model_validate(c) for c in row.changes]
+        ),
         usage=CallLog(records=calls).usage() if calls else None,
         error=row.error,
         created_at=row.created_at,

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from corelata.llm.agent import CallLog
 from corelata.schema import (
+    ChangeCheck,
     Digest,
     Finding,
     GateVerdict,
@@ -58,9 +59,9 @@ async def load_sources(
             await runs.get_source(s, sid),
             as_id=f"src{i}",
             unit_ids=None if refs is None else wanted.get(f"src{i}", set()),
-            stated=stated,  # as the run was queued with it (CRL-138)
+            **queued._asdict(),  # as the run was queued with it (CRL-138, CRL-319)
         )
-        for i, (sid, stated) in enumerate(await runs.run_sources(s, run_id), start=1)
+        for i, (sid, queued) in enumerate(await runs.run_sources(s, run_id), start=1)
     ]
 
 
@@ -357,6 +358,7 @@ async def load_record(
         value_statement=run.value_statement,
         profile=run.profile,
         parent_run_id=str(run.parent_run_id) if run.parent_run_id else None,
+        started_by=run.started_by,
         extra_guidance=run.extra_guidance,
         pack_name=run.pack_name,
         pack_hash=run.pack_hash,
@@ -380,7 +382,20 @@ async def load_record(
         error=run.error,
         reviewer_findings=[Finding.model_validate(f) for f in run.reviewer_findings or []],
         review_marks=await runs.load_review_marks(s, run_id),
+        change_check=_change_check(run, with_io=with_io),
     )
+
+
+def _change_check(run: Run, *, with_io: bool) -> ChangeCheck | None:
+    """The check of new sources the run came from (CRL-317), its model calls without their
+    request and response when the run's are read without them."""
+    if run.change_check is None:
+        return None
+    check = ChangeCheck.model_validate(run.change_check)
+    if not with_io:
+        bare = {"request": None, "response": None, "reasoning": None}
+        check.llm_calls = [c.model_copy(update=bare) for c in check.llm_calls]
+    return check
 
 
 async def save_outcome(

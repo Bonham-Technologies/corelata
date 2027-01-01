@@ -6,6 +6,20 @@ from corelata.schema.audit import (
     FindingOut,
     Verdict,
 )
+from corelata.schema.changes import (
+    ChangeCheck,
+    ChangeCheckResult,
+    ChangeCheckSource,
+    ChangeEffect,
+    ChangePassage,
+    ChangesResult,
+    CheckedAssumption,
+    CheckedIndicator,
+    CheckedReport,
+    DiscoveryKind,
+    JudgmentChangeFound,
+    SourceChange,
+)
 from corelata.schema.common import (
     LLMCallRecord,
     Usage,
@@ -200,4 +214,16 @@ __all__ = [
     "SupportVerdict",
     "ClaimSupport",
     "ClaimVerification",
+    "ChangeCheck",
+    "ChangeCheckResult",
+    "ChangeCheckSource",
+    "ChangeEffect",
+    "ChangePassage",
+    "ChangesResult",
+    "CheckedAssumption",
+    "CheckedIndicator",
+    "CheckedReport",
+    "DiscoveryKind",
+    "JudgmentChangeFound",
+    "SourceChange",
 ]

@@ -1,9 +1,9 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { RUN_PAGE } from "../../api/projects";
+import { projectKeys, RUN_PAGE } from "../../api/projects";
 import type { RunSummary } from "../../api/types";
 import { deferred } from "../../test/deferred";
-import { packs, project, runSummary } from "../../test/fixtures";
+import { info, packs, project, runSummary } from "../../test/fixtures";
 import { renderApp } from "../../test/render";
 import { WAITING_FOR_REVIEW } from "../../lib/words";
 import { server } from "../../test/server";
@@ -294,4 +294,106 @@ it("clamps a long statement to two lines, keeps it whole in the title and in Use
   const box = screen.getByRole("textbox", { name: "Value statement" });
   await user.click(within(row!).getByRole("button", { name: "Use this statement" }));
   expect(box).toHaveValue(long);
+});
+
+const signedIn = (user: string) =>
+  http.get("*/api/system/info", () =>
+    HttpResponse.json({ ...info, auth_mode: "trusted_header", user }),
+  );
+
+/** The project's runs, and with `mine` those `user` started; records each request's `mine`. */
+function serveWhose(all: RunSummary[], user: string) {
+  const asked: (string | null)[] = [];
+  serveRuns([]);
+  server.use(
+    signedIn(user),
+    http.get("*/api/runs", ({ request }) => {
+      const mine = new URL(request.url).searchParams.get("mine");
+      asked.push(mine);
+      const runs = mine === "true" ? all.filter((r) => r.started_by === user) : all;
+      return HttpResponse.json({ runs, next_before: null });
+    }),
+  );
+  return asked;
+}
+
+it("says who started each report and shows one's own with Mine (CRL-319)", async () => {
+  const [first, second, old] = many(3) as [RunSummary, RunSummary, RunSummary];
+  const asked = serveWhose(
+    [{ ...first, started_by: "ana" }, { ...second, started_by: "ben" }, old],
+    "ana",
+  );
+  const { user } = renderApp(`/new?project=${project.id}`);
+  const list = await screen.findByRole("list", { name: "Reports" });
+  const rows = within(list).getAllByRole("listitem");
+  expect(rows.map((row) => row.querySelector(".started-by")?.textContent?.trim())).toEqual([
+    "by ana",
+    "by ben",
+    undefined, // from before names were recorded
+  ]);
+  const whose = await screen.findByRole("radiogroup", { name: "Show reports" });
+  expect(within(whose).getByRole("radio", { name: "All" })).toBeChecked();
+  await user.click(within(whose).getByRole("radio", { name: "Mine" }));
+  await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+  expect(within(list).getByText("Statement 0")).toBeInTheDocument();
+  await user.click(within(whose).getByRole("radio", { name: "All" }));
+  expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+  expect(asked.slice(0, 2)).toEqual([null, "true"]);
+});
+
+it("keeps the choice when none of the reports are one's own (CRL-319)", async () => {
+  serveWhose([{ ...runSummary, started_by: "ben" }], "ana");
+  const { user } = renderApp(`/new?project=${project.id}`);
+  await user.click(await screen.findByRole("radio", { name: "Mine" }));
+  expect(await screen.findByText("You have started no reports in this project.")).toBeVisible();
+  expect(screen.queryByRole("list", { name: "Reports" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("radio", { name: "All" }));
+  expect(await screen.findByRole("list", { name: "Reports" })).toBeVisible();
+});
+
+it("keeps the card and the focus when All has to be read again (CRL-319)", async () => {
+  serveWhose([{ ...runSummary, started_by: "ben" }], "ana");
+  const { user, queryClient } = renderApp(`/new?project=${project.id}`);
+  await user.click(await screen.findByRole("radio", { name: "Mine" }));
+  await screen.findByText("You have started no reports in this project.");
+  // as after five minutes under Mine: the list of all is no longer cached
+  queryClient.removeQueries({ queryKey: projectKeys.runs(project.id), exact: true });
+  const reply = deferred();
+  server.use(
+    http.get("*/api/runs", async () => {
+      await reply.promise;
+      return HttpResponse.json({ runs: [runSummary], next_before: null });
+    }),
+  );
+  const all = screen.getByRole("radio", { name: "All" });
+  await user.click(all);
+  expect(screen.getByText(/Loading reports/)).toBeInTheDocument();
+  expect(all).toHaveFocus();
+  reply.resolve();
+  expect(await screen.findByRole("list", { name: "Reports" })).toBeVisible();
+  expect(all).toHaveFocus();
+});
+
+it("shows an error under Mine and leaves the way back to All (CRL-319)", async () => {
+  serveRuns([runSummary]);
+  server.use(
+    signedIn("ana"),
+    http.get("*/api/runs", ({ request }) =>
+      new URL(request.url).searchParams.has("mine")
+        ? HttpResponse.json({ detail: "runs unavailable" }, { status: 400 })
+        : HttpResponse.json({ runs: [runSummary], next_before: null }),
+    ),
+  );
+  const { user } = renderApp(`/new?project=${project.id}`);
+  await user.click(await screen.findByRole("radio", { name: "Mine" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("runs unavailable");
+  expect(screen.getByRole("radio", { name: "All" })).toBeEnabled();
+});
+
+it("offers no Mine and names nobody without sign-in (CRL-319)", async () => {
+  serveRuns([runSummary]);
+  renderApp(`/new?project=${project.id}`);
+  const list = await screen.findByRole("list", { name: "Reports" });
+  expect(list.querySelector(".started-by")).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Show reports" })).not.toBeInTheDocument();
 });

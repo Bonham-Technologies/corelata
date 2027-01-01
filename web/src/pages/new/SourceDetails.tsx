@@ -31,10 +31,14 @@ function filled(stated: SourceStatement | undefined): Required<SourceStatement> 
   };
 }
 
-/** What a source's row says the analyst stated: the fields' names, or nothing. */
-export function statedText(source: SourceView): string {
+/** What a source's row says the analyst stated: the fields' names, or nothing. `user`, who is
+ * signed in, reads who stated it last, or no name when that is not recorded (CRL-319). */
+export function statedText(source: SourceView, user: string | null = null): string {
   const named = STATED_FIELDS.filter(({ field }) => source.stated?.[field]).map((f) => f.label);
-  return named.length ? `You stated: ${named.join(", ").toLowerCase()}` : "";
+  if (!named.length) return "";
+  const fields = named.join(", ").toLowerCase();
+  if (source.stated_by === user || (!source.stated_by && !user)) return `You stated: ${fields}`;
+  return source.stated_by ? `Stated by ${source.stated_by}: ${fields}` : `Stated: ${fields}`;
 }
 
 /** A source's Details button and the form behind it (CRL-138): what the analyst knows about the

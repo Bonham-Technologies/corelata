@@ -62,6 +62,7 @@ ACTIONS: dict[tuple[str, str], str] = {
         "GET",
         "/api/runs/{run_id}/sources/{source_id}/passages/{unit_id}/context",
     ): "source.context",
+    ("GET", "/api/runs/{run_id}/changes"): "changes.view",
     ("GET", "/api/runs/{run_id}/marks"): "marks.view",
     ("PUT", "/api/runs/{run_id}/marks/{claim_id}"): "claim.mark",
     ("GET", "/api/packs"): "pack.list",

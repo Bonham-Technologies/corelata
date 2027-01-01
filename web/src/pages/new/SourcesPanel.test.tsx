@@ -338,3 +338,14 @@ it("moves focus to the status once the first source arrives (M18 polish F1)", as
   await waitFor(() => expect(status).toHaveFocus());
   expect(status).toHaveAttribute("tabindex", "-1");
 });
+
+it("says who uploaded a source and who stated its details (CRL-319)", async () => {
+  const told = { ...source, uploaded_by: "ana", stated_by: "ben", stated: { origin: "Varna" } };
+  serve([told, { ...source, id: "s2", name: "rail.txt" }]);
+  renderApp(`/new?project=${project.id}`);
+  const region = await screen.findByRole("region", { name: "Sources" });
+  const [first, second] = await within(region).findAllByRole("listitem");
+  expect(first).toHaveTextContent("Uploaded by ana");
+  expect(first).toHaveTextContent("Stated by ben: origin");
+  expect(second).not.toHaveTextContent("Uploaded by");
+});

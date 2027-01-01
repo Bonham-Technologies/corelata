@@ -21,12 +21,23 @@ from corelata.config import CorelataConfig, config_hash
 from corelata.exports import DOCUMENT_FORMATS, export_failure, render_outputs
 from corelata.llm.agent import AGENT_FAILURES, CallLog
 from corelata.llm.types import Backend
-from corelata.pipeline import RunOptions, discover, load_run_pack, run_check, run_report
+from corelata.pipeline import (
+    RunOptions,
+    discover,
+    discover_changes,
+    load_run_pack,
+    run_check,
+    run_report,
+)
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
     TERMINAL_STATES,
+    CheckedReport,
+    DiscoveryKind,
+    DiscoveryResult,
     DiscoveryState,
     Finding,
+    JudgmentChangeFound,
     PriorReport,
     Report,
     RunRecord,
@@ -540,21 +551,40 @@ async def execute_discovery(svc: WorkerServices, discovery_id: uuid.UUID) -> Non
             for i, sid in enumerate(ids, start=1)
         ]
         audience_hint = row.audience_hint
+        # None: a discovery of value statements; else the accepted reports a check reads
+        # (CRL-317), as they are now
+        accepted = None
+        if DiscoveryKind(row.kind) is DiscoveryKind.CHANGES:
+            limit = svc.cfg.pipeline.prior_judgments.max_reports
+            accepted = await runs.checked_reports(s, row.project_id, limit=limit)
     calls = svc.call_log()
     error: str | None = None
-    result = None
+    result: DiscoveryResult | None = None
+    changes: tuple[list[CheckedReport], list[JudgmentChangeFound]] | None = None
     budget = asyncio.timeout_at(t0 + left)  # the work stops at its limit
     try:
         async with budget:
-            result = await discover(
-                svc.cfg,
-                sources,
-                backends=svc.backends,
-                prompts=svc.prompts,
-                log=calls,
-                audience_hint=audience_hint,
-                pack=load_run_pack(svc.cfg, None),
-            )
+            pack = load_run_pack(svc.cfg, None)
+            if accepted is None:
+                result = await discover(
+                    svc.cfg,
+                    sources,
+                    backends=svc.backends,
+                    prompts=svc.prompts,
+                    log=calls,
+                    audience_hint=audience_hint,
+                    pack=pack,
+                )
+            else:
+                changes = await discover_changes(
+                    svc.cfg,
+                    sources,
+                    accepted,
+                    backends=svc.backends,
+                    prompts=svc.prompts,
+                    log=calls,
+                    pack=pack,
+                )
     except DB_ERRORS:
         raise
     except (*AGENT_FAILURES, StageError, PackError, ValueError) as e:
@@ -579,12 +609,16 @@ async def execute_discovery(svc: WorkerServices, discovery_id: uuid.UUID) -> Non
         row.finished_at = ages.now  # the database's clock, like the expiry's (CRL-53)
         if budget.expired():
             row.state, row.error = DiscoveryState.FAILED.value, too_late
-        elif result is None:  # the agent's error says more than the deadline would
+        elif result is None and changes is None:
+            # the agent's error says more than the deadline would
             row.state, row.error = DiscoveryState.FAILED.value, error
         elif ages.since_started_s >= deadline_s:
             row.state, row.error = DiscoveryState.FAILED.value, too_late  # an answer too late
         else:
-            await discoveries.set_candidates(s, discovery_id, result)
+            if result is not None:
+                await discoveries.set_candidates(s, discovery_id, result)
+            elif changes is not None:
+                discoveries.set_changes(row, *changes)
             row.state = DiscoveryState.COMPLETED.value
 
 

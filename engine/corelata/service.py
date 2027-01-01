@@ -33,7 +33,10 @@ from corelata.prompts.check import check_prompt_ids, run_prompt_ids
 from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
     TERMINAL_STATES,
+    ChangeCheck,
+    ChangeCheckResult,
     ClaimMark,
+    DiscoveryKind,
     DiscoveryState,
     DiscoveryView,
     Finding,
@@ -242,6 +245,10 @@ class RunRequest:
     # CRL-168: a check of `report_source_id`, the report this run delivered as an analyst
     # edited it; its sources, statement, profile and pack snapshot are that run's.
     derived_from_run_id: uuid.UUID | None = None
+    # CRL-317: the completed check of new sources this update comes from; its trace keeps a copy
+    change_check_id: uuid.UUID | None = None
+    # CRL-319: the signed-in user who asks for it (`cli` for a command); None when unknown
+    started_by: str | None = None
 
 
 # ---------------------------------------------------------------- projects and sources
@@ -441,10 +448,12 @@ async def edit_source(
     changes: Mapping[str, str],
     *,
     hide_other_projects: bool = False,
+    user: str | None = None,
 ) -> SourceRow:
     """`PATCH /api/projects/{id}/sources/{sid}` and `corelata source set` (CRL-138): set the
     fields of what the analyst states about the source that `changes` names, an empty value
-    clearing one; the others stay. A run already queued keeps what it was queued with. With
+    clearing one; the others stay. A run already queued keeps what it was queued with. `user`,
+    who is signed in, is recorded as who stated it when the edit changes it (CRL-319). With
     `hide_other_projects` (project groups on, CRL-214) an unknown source answers as one of
     another project does, so the answer never says that a source the caller cannot see
     exists."""
@@ -458,7 +467,7 @@ async def edit_source(
             row = None
         if row is None or row.project_id != project_id:
             raise runs.NotFoundError(f"source {source_id} not in project {project_id}")
-        return await runs.set_source_statement(s, source_id, _restated(row, given))
+        return await runs.set_source_statement(s, source_id, _restated(row, given), by=user)
 
 
 def _nothing_left(data: BinaryIO) -> bool:
@@ -523,6 +532,7 @@ async def store_source(
     max_units: int = MAX_UNITS,
     statement: Mapping[str, str] | None = None,
     parsers: ParsePool | None = None,
+    user: str | None = None,
 ) -> AddedSources:
     """Store an upload, parse it into units (spec §5) and record it. It gives the new source
     ids: one, or two for a Coglossa export that carries a translation guide. A file that cannot
@@ -542,7 +552,10 @@ async def store_source(
     `statement`: fields of what the analyst states about the source, checked by
     `check_statement` (CRL-138). They are set on the upload's first source, the file itself
     (not a Coglossa export's translation guide), and on that source when the project had the file
-    already, as an edit would set them."""
+    already, as an edit would set them.
+
+    `user`, who is signed in, is recorded as who uploaded each new source (CRL-319); a source the
+    project had already keeps its first uploader."""
     name = display_name(filename)
     if not name:
         raise InvalidRequestError("the upload has no file name")
@@ -562,7 +575,7 @@ async def store_source(
         await runs.get_project(s, project_id)
         found = await runs.find_source(s, project_id, sha256, kind)
     if found:
-        await _restate_existing(db, found[0], statement)
+        await _restate_existing(db, found[0], statement, user)
         return AddedSources(found, existing=True)
     source_id = uuid.uuid4()
     prefix = f"projects/{project_id}/sources/{source_id}/"
@@ -592,12 +605,13 @@ async def store_source(
                     storage_key=key,
                     source_id=source_id if i == 0 else None,
                     notices=notices,
+                    uploaded_by=user,
                 )
                 ids.append(row.id)
     except _AlreadyThere as there:
         with contextlib.suppress(StorageError):
             await storage_call(storage.delete_prefix, prefix)
-        await _restate_existing(db, there.ids[0], statement)
+        await _restate_existing(db, there.ids[0], statement, user)
         return AddedSources(there.ids, existing=True)
     except BaseException:
         with contextlib.suppress(StorageError):  # nothing points at the file
@@ -607,7 +621,7 @@ async def store_source(
 
 
 async def _restate_existing(
-    db: Database, source_id: uuid.UUID, statement: Mapping[str, str] | None
+    db: Database, source_id: uuid.UUID, statement: Mapping[str, str] | None, user: str | None
 ) -> None:
     """An upload of a file the project has already sets the statement given with it on that
     source (CRL-138), as an edit would."""
@@ -615,7 +629,7 @@ async def _restate_existing(
         return
     async with db.session() as s, s.begin():
         row = await runs.get_source(s, source_id, lock=True)
-        await runs.set_source_statement(s, source_id, _restated(row, statement))
+        await runs.set_source_statement(s, source_id, _restated(row, statement), by=user)
 
 
 async def add_source(
@@ -629,6 +643,7 @@ async def add_source(
     ocr: OcrSettings | None = None,
     max_units: int = MAX_UNITS,
     statement: Mapping[str, str] | None = None,
+    user: str | None = None,
 ) -> list[uuid.UUID]:
     """`store_source`'s ids: the new sources, or the ones the project has for this file."""
     added = await store_source(
@@ -641,6 +656,7 @@ async def add_source(
         ocr=ocr,
         max_units=max_units,
         statement=statement,
+        user=user,
     )
     return added.ids
 
@@ -678,6 +694,7 @@ async def _create_run(
                 )
         if req.kind is RunKind.REPORT:
             await _check_statements(s, req, Lexicon.model_validate(pack_snapshot["lexicon"]))
+        change_check = await _change_check(s, req)
         await runs.create_run(
             s,
             project_id=req.project_id,
@@ -708,6 +725,8 @@ async def _create_run(
             report_source_id=req.report_source_id,
             reviewer_findings=req.reviewer_findings,
             derived_from_run_id=req.derived_from_run_id,
+            change_check=change_check,
+            started_by=req.started_by,
         )
 
     try:
@@ -724,6 +743,26 @@ async def _create_run(
                 await storage_call(storage.delete_prefix, f"runs/{run_id}/")
         raise
     return run_id
+
+
+async def _change_check(s: AsyncSession, req: RunRequest) -> ChangeCheck | None:
+    """The check of new sources an update run names (CRL-317), copied for its trace: a completed
+    one of the same project, whose sources the run reads, so every passage the check cites is a
+    passage of the run's own sources."""
+    if req.change_check_id is None:
+        return None
+    row = await discoveries.get(s, req.change_check_id)
+    if row.project_id != req.project_id:
+        raise InvalidRequestError(f"change check {row.id} belongs to another project")
+    check = await discoveries.change_check(s, row.id)
+    if check is None:
+        raise InvalidRequestError(f"{row.id} is not a completed check of new sources")
+    given = {str(i) for i in req.source_ids}
+    if missing := [c.name for c in check.sources if c.source_id not in given]:
+        raise InvalidRequestError(
+            f"the run must read every source of the change check; missing: {', '.join(missing)}"
+        )
+    return check
 
 
 async def _check_statements(s: AsyncSession, req: RunRequest, lexicon: Lexicon) -> None:
@@ -751,6 +790,8 @@ def _validate(req: RunRequest) -> None:
             raise InvalidRequestError("the report to check cannot also be one of its sources")
         if req.parent_run_id is not None:
             raise InvalidRequestError("a check has no parent run")
+        if req.change_check_id is not None:
+            raise InvalidRequestError("change_check_id is for a report run (kind: report)")
     elif req.report_source_id is not None:
         raise InvalidRequestError("report_source_id is for a check (kind: check)")
     elif req.derived_from_run_id is not None:
@@ -974,10 +1015,12 @@ async def review_run(
     *,
     note: str = "",
     actor: str | None = None,
+    started_by: str | None = None,
 ) -> uuid.UUID | None:
     """Spec §10.1 review: `accept` records the decision; `return` records it and creates a
     linked run (`parent_run_id`) over the same sources, statement and pack snapshot, with the
-    note appended to the writer guidance. Returns the new run's id for a return. A run whose
+    note appended to the writer guidance; `started_by` is recorded as who started that run
+    (CRL-319). Returns the new run's id for a return. A run whose
     rerun ended without a report can be returned again (R-M15-1); a run whose stored decision
     is an accept cannot be returned (R-M16-1). The rerun, the return event and the stored
     decision commit in one transaction under the run's row lock (R-M15-3): a second return, or
@@ -1064,6 +1107,7 @@ async def review_run(
                     extra_guidance=guidance,
                     parent_run_id=run_id,
                     reviewer_findings=findings,
+                    started_by=started_by,
                 ),
                 pack_name=run.pack_name,
                 pack_hash_=run.pack_hash,
@@ -1211,6 +1255,7 @@ def _progress(
         error=run.error,
         export_error=run.export_error,
         review=ReviewState.model_validate(run.review_state) if run.review_state else None,
+        started_by=run.started_by,
         created_at=run.created_at,
         started_at=run.started_at,
         finished_at=run.finished_at,
@@ -1250,6 +1295,7 @@ def _summary(run: Run) -> RunSummary:
         finished_at=run.finished_at,
         review_decision=review.get("decision"),
         review_child_state=review.get("child_state"),
+        started_by=run.started_by,
     )
 
 
@@ -1259,11 +1305,15 @@ async def list_runs(
     *,
     limit: int = 100,
     before: tuple[datetime, uuid.UUID] | None = None,
+    started_by: str | None = None,
 ) -> list[RunSummary]:
-    """A project's runs, newest first; `before` (from `parse_run_cursor`) starts after that run."""
+    """A project's runs, newest first; `before` (from `parse_run_cursor`) starts after that run,
+    and `started_by` keeps only the runs that user started (CRL-319)."""
     async with db.session() as s:
         await runs.get_project(s, project_id)
-        found = await runs.list_runs(s, project_id, limit=limit, before=before)
+        found = await runs.list_runs(
+            s, project_id, limit=limit, before=before, started_by=started_by
+        )
         return [_summary(r) for r in found]
 
 
@@ -1452,15 +1502,36 @@ async def start_discovery(
     project_id: uuid.UUID,
     source_ids: list[uuid.UUID],
     audience_hint: str = "",
+    *,
+    kind: DiscoveryKind = DiscoveryKind.STATEMENTS,
+    max_reports: int = 0,
 ) -> uuid.UUID:
-    """Queue a discovery over the chosen sources. It never starts a run by itself."""
+    """Queue a discovery over the chosen sources. It never starts a run by itself. With kind
+    `changes` (CRL-317) it checks them against the project's accepted reports: refused when the
+    project has none, or when `max_reports` (`pipeline.prior_judgments.max_reports`) is 0."""
+    if kind is DiscoveryKind.CHANGES:
+        if audience_hint.strip():
+            raise InvalidRequestError("audience_hint is for a discovery of kind `statements`")
+        if max_reports == 0:
+            raise InvalidRequestError(
+                "accepted reports are not read on this deployment: "
+                "pipeline.prior_judgments.max_reports is 0"
+            )
     if not source_ids:
         raise InvalidRequestError("a discovery needs at least one source")
     if len(set(source_ids)) != len(source_ids):
         raise InvalidRequestError("a source may be listed only once")
     async with db.session() as s, s.begin():
+        if kind is DiscoveryKind.CHANGES and not await runs.accepted_reports(
+            s, project_id, limit=1
+        ):
+            raise InvalidRequestError("the project has no accepted report to check against")
         row = await discoveries.create(
-            s, project_id=project_id, source_ids=source_ids, audience_hint=audience_hint.strip()
+            s,
+            project_id=project_id,
+            source_ids=source_ids,
+            audience_hint=audience_hint.strip(),
+            kind=kind,
         )
     await _defer_discovery(db, queue, row.id)
     return row.id
@@ -1508,6 +1579,14 @@ async def expire_discoveries(
         error=discovery_deadline_error(deadline_s),
         discovery_id=discovery_id,
     )
+
+
+async def run_changes(db: Database, run_id: uuid.UUID) -> ChangeCheckResult | None:
+    """What the newest completed check of new sources found for this run's accepted report
+    (CRL-317, `discoveries.latest_changes`)."""
+    async with db.session() as s:
+        run = await runs.get_run_brief(s, run_id)
+        return await discoveries.latest_changes(s, run.project_id, run_id)
 
 
 async def get_discovery(

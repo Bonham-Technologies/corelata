@@ -7,6 +7,9 @@ Bonham Technologies bake-off methodology: a suite manifest written before any ru
 an answer key, list-price cost from the token counts the server reports, and one row per model and
 job in a shared ledger format.
 
+To test the models an installation already runs, on the same scenarios and floors and without this
+ledger, use `corelata qualify` (operator guide, "Are your models good enough?").
+
 ## Results
 
 Not run yet. The ledger holds only its header. Rows land here as models are run; each row names

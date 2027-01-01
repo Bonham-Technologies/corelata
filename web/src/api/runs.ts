@@ -4,6 +4,7 @@ import { ApiError, client, unwrap } from "./client";
 import { projectKeys, refreshProjects } from "./projects";
 import { countsReviewMarks, reportKeys } from "./reports";
 import type {
+  ChangeCheck,
   ClaimMark,
   CreateRun,
   ReviewAction,
@@ -17,6 +18,7 @@ import type {
 export const runKeys = {
   one: (runId: string) => ["runs", runId] as const,
   marks: (runId: string) => ["runs", runId, "marks"] as const,
+  changes: (runId: string) => ["runs", runId, "changes"] as const,
 };
 
 export const POLL_MS = 3000;
@@ -95,6 +97,19 @@ export function useEarlierRun(runId: string | null) {
   return useQuery({
     queryKey: runKeys.one(runId ?? ""),
     queryFn: runId === null ? skipToken : ({ signal }) => fetchRun(runId, signal),
+  });
+}
+
+/** What the latest check of new sources found for an accepted report; null when none has read it
+ * (CRL-317). A check made since the last visit shows, so it is read again each time. */
+export function useRunChanges(runId: string) {
+  return useQuery({
+    queryKey: runKeys.changes(runId),
+    queryFn: ({ signal }) =>
+      unwrap<ChangeCheck | null>(
+        client.GET("/api/runs/{run_id}/changes", { params: { path: { run_id: runId } }, signal }),
+      ),
+    refetchOnMount: "always",
   });
 }
 

@@ -51,6 +51,7 @@ from corelata.store.migrate import (
     upgrade,
 )
 from corelata.store.runs import NotFoundError
+from corelata.trace import change_lines
 from corelata.worker.app import ProcrastinateQueue, open_app, run_worker
 from corelata.worker.execute import DB_ERRORS
 
@@ -208,6 +209,20 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     doctor.add_argument("--json", action="store_true", help="print the result as JSON")
     doctor.add_argument("--no-probe", action="store_true", help="skip the test completions")
 
+    qualify = sub.add_parser(  # CRL-318
+        "qualify",
+        help="test the configured writer and auditor on the shipped suites (24 runs on your model "
+        "servers) and keep a dated record",
+    )
+    _config_arg(qualify)
+    qualify.add_argument(
+        "--compare", action="store_true", help="also print the difference from the last record"
+    )
+    qualify.add_argument(
+        "--concurrency", type=int, default=1, help="scenario runs in flight at once (1-16)"
+    )
+    qualify.add_argument("--out", type=Path, help="write bench.json and each run's trace here")
+
 
 def _load(args: argparse.Namespace) -> CorelataConfig:
     cfg, warnings = load_config(args.config)
@@ -281,6 +296,12 @@ def _read(path: Path) -> bytes:
     return path.read_bytes()
 
 
+def _cli_user(cfg: CorelataConfig) -> str | None:
+    """Who a command is recorded as on the runs and sources it makes (CRL-319): `cli`, as in the
+    access audit, where people sign in; nobody where they don't, as for a request there."""
+    return CLI_USER if cfg.auth.mode == "trusted_header" else None
+
+
 async def _ingest_files(
     db: Database,
     storage,
@@ -291,6 +312,7 @@ async def _ingest_files(
     statement: dict[str, str] | None = None,
     *,
     max_units: int = MAX_UNITS,
+    user: str | None = None,
 ) -> list[uuid.UUID]:
     ids: list[uuid.UUID] = []
     for path in inputs:
@@ -303,6 +325,7 @@ async def _ingest_files(
             ocr=ocr,
             max_units=max_units,
             statement=statement,
+            user=user,
         )
     for path in exports:
         ids += await service.add_source(
@@ -314,6 +337,7 @@ async def _ingest_files(
             coglossa_export=True,
             max_units=max_units,
             statement=statement,
+            user=user,
         )
     return ids
 
@@ -347,6 +371,7 @@ def _ingest(args: argparse.Namespace) -> int:
             cfg.ingest.ocr_settings(),
             statement,
             max_units=cfg.ingest.max_units_per_source,
+            user=_cli_user(cfg),
         )
 
     for sid in _with_db(cfg, go):
@@ -366,7 +391,7 @@ def _source(args: argparse.Namespace) -> int:
     async def go(db: Database) -> dict[str, str]:
         async with db.session() as s:
             project = await runs.find_project(s, args.project)
-        row = await service.edit_source(db, cfg, project.id, source_id, given)
+        row = await service.edit_source(db, cfg, project.id, source_id, given, user=_cli_user(cfg))
         return dict(row.stated or {})
 
     stated = _with_db(cfg, go)
@@ -400,6 +425,7 @@ def _queue_run(args: argparse.Namespace) -> int:
             args.coglossa_export,
             cfg.ingest.ocr_settings(),
             max_units=cfg.ingest.max_units_per_source,
+            user=_cli_user(cfg),
         )
         # a file the project has already gives its source back (CRL-126): listed once
         ids = list(dict.fromkeys([*source_ids, *ingested]))
@@ -411,6 +437,7 @@ def _queue_run(args: argparse.Namespace) -> int:
             max_iterations=args.max_iterations,
             extra_guidance=args.guidance,
             parent_run_id=parent,
+            started_by=_cli_user(cfg),
         )
         return await service.start_run(db, storage, queue, cfg, prompts, req)
 
@@ -438,6 +465,7 @@ def _queue_discover(args: argparse.Namespace) -> int:
             args.coglossa_export,
             cfg.ingest.ocr_settings(),
             max_units=cfg.ingest.max_units_per_source,
+            user=_cli_user(cfg),
         )
         # a file the project has already gives its source back (CRL-126): listed once
         ids = list(dict.fromkeys([*source_ids, *ingested]))
@@ -496,6 +524,9 @@ def _show_discovery(d: DiscoveryView) -> str:
         lines.append(f"     audience: {c.audience}; evidence: {', '.join(c.evidence) or 'none'}")
         if c.confidence_note:
             lines.append(f"     note: {c.confidence_note}")
+    if d.reports is not None and d.changes is not None:
+        lines.append("accepted reports checked against:")
+        lines += change_lines(d.reports, d.changes)
     if d.error:
         lines.append(f"error: {d.error}")
     return "\n".join(lines) + "\n"
@@ -555,7 +586,16 @@ def _review(args: argparse.Namespace) -> int:
 
     async def go(db: Database, queue: service.JobQueue) -> uuid.UUID | None:
         return await service.review_run(
-            db, storage, queue, cfg, prompts, run_id, action, note=args.note, actor=args.actor
+            db,
+            storage,
+            queue,
+            cfg,
+            prompts,
+            run_id,
+            action,
+            note=args.note,
+            actor=args.actor,
+            started_by=_cli_user(cfg),
         )
 
     child = _with_queue(cfg, go)
@@ -834,6 +874,12 @@ def _doctor(args: argparse.Namespace) -> int:
     return EXIT_OK if report.ok else EXIT_FAILED
 
 
+def _qualify(args: argparse.Namespace) -> int:
+    from corelata.cli_qualify import run
+
+    return run(args)
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "migrate": _migrate,
     "worker": _worker,
@@ -844,6 +890,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "review": _review,
     "export": _export,
     "doctor": _doctor,
+    "qualify": _qualify,
     "audit": _audit,
     "sources": _sources,
     "delete-source": _delete_source,

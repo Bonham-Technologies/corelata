@@ -16,7 +16,8 @@ from pydantic import BaseModel, Field
 
 from corelata_api.access import Caller, ReadableProject, Who, can_read
 from corelata_api.audit import AuditNote
-from corelata_api.context import Ctx
+from corelata_api.auth import User
+from corelata_api.context import ApiContext, Ctx
 from corelata_api.errors import ErrorBody
 from corelata_api.uploads import UploadRoute, read_upload
 
@@ -57,15 +58,26 @@ class ProjectView(BaseModel):
         ),
         exclude_if=lambda groups: not groups,
     )
+    change_check: bool = Field(
+        default=False,
+        description=(
+            "True when new sources can be checked against the project's accepted reports "
+            "(CRL-317): it has one, and `pipeline.prior_judgments.max_reports` is above 0. Left "
+            "out otherwise."
+        ),
+        exclude_if=lambda change_check: not change_check,
+    )
 
     @classmethod
-    def of(cls, project: Project, summary: ProjectSummary) -> "ProjectView":
+    def of(cls, ctx: ApiContext, project: Project, summary: ProjectSummary) -> "ProjectView":
+        reads_accepted = ctx.cfg.pipeline.prior_judgments.max_reports > 0
         return cls(
             id=str(project.id),
             name=project.name,
             created_at=project.created_at,
-            **summary.model_dump(),
+            **summary.model_dump(exclude={"reports_accepted"}),
             groups=sorted(stored_groups(project.groups) or []),
+            change_check=reads_accepted and summary.reports_accepted > 0,
         )
 
 
@@ -84,6 +96,23 @@ class SourceView(BaseModel):
             "writes each stated value over the model's. Left out when nothing is stated."
         ),
         exclude_if=lambda stated: not stated.values(),
+    )
+    uploaded_by: str | None = Field(
+        None,
+        description=(
+            "The signed-in user who uploaded the source (`cli` for a command, CRL-319); a second "
+            "upload of the same file does not change it. Left out when unknown: without "
+            "`auth.mode: trusted_header`, and for a source made before it was recorded."
+        ),
+        exclude_if=lambda name: name is None,
+    )
+    stated_by: str | None = Field(
+        None,
+        description=(
+            "Who last changed what is stated about the source (CRL-319). Left out when unknown, "
+            "and when nothing is stated."
+        ),
+        exclude_if=lambda name: name is None,
     )
     created_at: datetime
     already_in_project: bool = Field(
@@ -132,6 +161,8 @@ class SourceView(BaseModel):
             sha256=row.sha256,
             provenance=provenance,
             stated=SourceStatement.model_validate(row.stated or {}),
+            uploaded_by=row.uploaded_by,
+            stated_by=row.stated_by,
             created_at=row.created_at,
             already_in_project=already_in_project,
             units=counts[0],
@@ -186,7 +217,7 @@ async def added_views(
 async def list_projects(ctx: Ctx, who: Who) -> list[ProjectView]:
     """Every project the caller may read (CRL-214), with what the sidebar shows for it."""
     return [
-        ProjectView.of(p, s)
+        ProjectView.of(ctx, p, s)
         for p, s in await service.list_project_summaries(ctx.db)
         if can_read(who, p.groups)
     ]
@@ -217,12 +248,12 @@ async def create_project(body: CreateProject, ctx: Ctx, who: Who, audit: AuditNo
     # whether it was created restricted, and to how many groups (CRL-290)
     audit["restricted"] = bool(groups)
     audit["groups"] = len(groups or [])
-    return ProjectView.of(project, service.new_project_summary(project))
+    return ProjectView.of(ctx, project, service.new_project_summary(project))
 
 
 @router.get("/projects/{project_id}")
 async def get_project(project_id: ReadableProject, ctx: Ctx) -> ProjectView:
-    return ProjectView.of(*await service.get_project_summary(ctx.db, project_id))
+    return ProjectView.of(ctx, *await service.get_project_summary(ctx.db, project_id))
 
 
 @router.get("/projects/{project_id}/sources")
@@ -264,7 +295,12 @@ class SourceEdit(BaseModel):
 
 @router.patch("/projects/{project_id}/sources/{source_id}")
 async def edit_source(
-    project_id: ReadableProject, source_id: uuid.UUID, body: SourceEdit, ctx: Ctx, who: Who
+    project_id: ReadableProject,
+    source_id: uuid.UUID,
+    body: SourceEdit,
+    ctx: Ctx,
+    who: Who,
+    user: User,
 ) -> SourceView:
     """Set what the analyst states about a source (CRL-138): its descriptor, access and handling
     marking (CRL-169) are checked against the default pack's lexicon, and a run checks them again
@@ -277,6 +313,7 @@ async def edit_source(
         body.changes(),
         # project groups on: another project's source answers as an unknown one (CRL-214)
         hide_other_projects=who.enforced,
+        user=user,
     )
     [view] = await source_views(ctx, [row])
     return view
@@ -289,6 +326,7 @@ def _form(name: str) -> Any:
 async def upload_source(
     project_id: ReadableProject,
     ctx: Ctx,
+    user: User,
     response: Response,
     audit: AuditNote,
     file: UploadFile,
@@ -333,6 +371,7 @@ async def upload_source(
         max_units=ctx.cfg.ingest.max_units_per_source,
         statement=statement,
         parsers=ctx.parsers,
+        user=user,
     )
     return await added_views(ctx, project_id, added, response, audit)
 

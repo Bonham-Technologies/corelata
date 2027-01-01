@@ -5,7 +5,8 @@ type S = components["schemas"];
 export type SystemInfo = S["SystemInfo"];
 export type DoctorReport = S["DoctorReport"];
 export type DoctorCheck = S["DoctorCheck"];
-export type ProjectView = S["ProjectView"];
+/** `change_check` (CRL-317) as the server sends it: left out when false. */
+export type ProjectView = Omit<S["ProjectView"], "change_check"> & { change_check?: boolean };
 export type LatestRun = S["LatestRun"];
 /** `stated` (CRL-138) as the server sends it: absent, or only the fields stated. */
 export type SourceView = Omit<S["SourceView"], "stated"> & { stated?: SourceStatement };
@@ -25,7 +26,12 @@ export type ReviewDecision = S["ReviewDecision"];
 export type ReviewMarks = S["ReviewMarks"];
 export type ReviewMark = S["ReviewMark"];
 export type ClaimMark = S["ClaimMark"];
-export type DiscoveryView = S["DiscoveryView"];
+/** `kind` as the server sends it: left out for `statements` (CRL-317). */
+export type DiscoveryView = Omit<S["DiscoveryView"], "kind"> & { kind?: S["DiscoveryKind"] };
+export type ChangeCheck = S["ChangeCheckResult"]; // CRL-317
+export type ChangeEffect = S["ChangeEffect"];
+export type CheckedReport = S["CheckedReport"];
+export type JudgmentChange = S["JudgmentChangeFound"];
 export type DiscoveryState = S["DiscoveryState"];
 export type CandidateStatement = S["CandidateStatement"];
 export type PackSummary = S["PackSummary"];

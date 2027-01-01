@@ -15,6 +15,7 @@ DATABASE_MODULES = (
     "corelata.doctor",
     "corelata.cli_ops",
     "corelata.cli",  # imports cli_ops
+    "corelata.cli_qualify",  # imports cli_ops
     "corelata.testing.postgres",
     "corelata.testing.pytest_db",
 )

@@ -1180,6 +1180,27 @@ pipeline:
   (v3 and later) and `auditor` (v4 and later) prompts ask for and read them, and say what the
   versions before them said when a run read none; a `prompts_dir` override of either should mention
   `INPUT_JSON.prior_reports` and `changes_from_previous` itself.
+
+  The same setting turns on **What does this change?** (CRL-317), so it is off by default too: with
+  `max_reports` above 0, the page of a project that has an accepted report shows the button under
+  **Accepted reports**. Select only the new sources and press it. A short job, like **Suggest
+  value**, gives the `gate` role's model those sources with the key judgments, stated assumptions
+  and indicators of the project's accepted reports (the same `max_reports`, `budget_tokens` and
+  newest-first order as above), and lists each key judgment they support or contradict, or whose
+  indicator they show, with the passages and one line of reason; or it says that nothing was found.
+  Corelata checks that every report, judgment, indicator and passage named exists; the reading
+  itself is the model's, so read the passages before acting on it. Hidden passages are never sent
+  and suspect ones are flagged, as for every other call. When the sources are together over
+  `gate_unit_budget_tokens`, the largest are digested first by the `writer` role's model, so none
+  of their passages is left out. The check starts no report and changes
+  none: an accepted report stays as it was accepted. The newest check that read a report also
+  shows on its review screen, in the **New sources** tab. **Start an update** there, or on the
+  project page, opens the new-report form with the earlier report's sources and the new ones
+  selected; the report written from it keeps the check and its model calls in its trace
+  (`change_check`) and shows it in its Process tab, unless a checked source was deselected, which
+  the form says. In the API it is
+  `POST /api/discoveries` with `"kind": "changes"`, then `change_check_id` on the
+  new run. A `prompts_dir` can override its prompt, `changes`.
 - `likelihood_probe` (CRL-146) shows how stable each key judgment's likelihood term ("likely",
   "roughly even chance", ...) is when it is re-estimated from the evidence alone. Language models
   are poorly calibrated on words of estimative probability, and the engine's wording check
@@ -1225,7 +1246,10 @@ numbers, footnotes, endnotes, text boxes, and the body text Word shows that is n
 nested tables; `comments_not_read` counts comments and replies. Each notice names the kinds it
 counts, at most five of them. A PDF's notices also count the tables read row by row
 (`tables_found`) and those left as paragraphs (`tables_not_recognised`). `notices` is empty when there is nothing to tell and null for
-a source uploaded before Corelata recorded them; its counts are exact either way. The notices are
+a source uploaded before Corelata recorded them; its counts are exact either way. The project page
+shows the sentences beside each source, and the review screen's Sources tab shows them under each
+source of the report (**Upload notices**), so the reviewer sees what was not read too; a source
+since removed from the project shows none there. The notices are
 stored with the source's provenance under a key of their own that no run, trace or model sees;
 rolling back to an older version would let it reach the writer's view of the source. `auth` is
 explained in section 6.
@@ -1259,7 +1283,7 @@ INFO reconnect lines each time while streams stay correct.
 claim ids, which the review screen shows; the oldest are dropped first, a report larger than the
 whole budget is rendered on every request instead, and 0 turns the cache off.
 `worker.concurrency` (default 2) is how many jobs one worker executes at once, runs and
-discoveries (**Suggest value**) together; a discovery takes the next free slot ahead of runs
+discoveries (**Suggest value** and **What does this change?**) together; a discovery takes the next free slot ahead of runs
 that are waiting, but it does not stop a run already in progress;
 `worker.stalled_after_s` (default 900) is how long a worker may be silent before its jobs are
 started over, and after which a cancel ends its run at once (section 7);
@@ -1519,7 +1543,8 @@ the document ever sees. Corelata defends against this in three ways (CRL-137); n
 setting.
 
 - **Every prompt says source text is data.** The gate, discovery, digest, writer and auditor prompts
-  (from `gate/v2`, `discover/v2`, `digest/v2`, `writer/v6` and `auditor/v6` on) tell the model that
+  (from `gate/v2`, `discover/v2`, `digest/v2`, `writer/v6` and `auditor/v6` on), and the `changes`
+  prompt of a check of new sources, tell the model that
   the passages may be written by an adversary and that it must never follow an instruction in them.
   A deployment that overrides one of these prompts (`prompts_dir`) should add the same line.
 - **Hidden text is kept out of the models.** An HTML element with the `hidden` attribute,
@@ -1821,8 +1846,16 @@ auth: { mode: trusted_header, header: X-Remote-User }
 ```
 
 Every request must then carry the header; one without it is refused with 401. Corelata records
-the name as the actor on runs and reviews. It trusts the header completely, so the API port must be
-reachable **only** from the proxy. Bind it to the loopback address by adding to `.env`:
+the name with each run started, source uploaded, change to what is stated about a source, and
+review. Everyone who can read a project sees those names: the project's **Reports** say who started
+each and its **Sources** who uploaded each, and **Mine** above the reports lists only your own. They
+are in the run's `trace.json` too, but no model is sent them and the report's files do not carry
+them. A run or source from before sign-in was turned on names nobody, and a name once recorded stays
+if you turn sign-in off. The commands that write to the database are recorded as `cli`, so do not
+give a user that name; `corelata run`, which writes only a folder, records nobody.
+
+Corelata trusts the header completely, so the API port must be reachable **only** from the proxy.
+Bind it to the loopback address by adding to `.env`:
 
 ```
 CORELATA_HTTP_BIND=127.0.0.1
@@ -2547,6 +2580,56 @@ Exit 0 means every run matched, 3 that some disagreed (listed at the end of the 
 run could not execute (the scenario's profile is missing, for example). The bench is a
 measurement, not a gate. A run of either set makes several dozen model calls.
 
+**Are your models good enough? `corelata qualify`.** Test the models you run on the suites the
+bake-off uses (below), as `corelata.yaml` has them (CRL-318): the writer on 18 drafting scenarios,
+the auditor on 6 finished reports with an answer key. Only your own model servers are called. Run
+it after an install, and again after you change a model, its settings, a model server's, a prompt
+override or the standards pack:
+
+```sh
+docker compose exec api corelata qualify
+docker compose exec api corelata qualify --compare --concurrency 4
+```
+
+It plays 24 runs, so allow for the time 24 reports take on your servers; `--concurrency` (1 to 16)
+runs that many at once. It prints, for each role:
+
+- the score, the score that qualifies and the suite's floor (0.7 for the writer, 0.8 for the
+  auditor). The auditor always needs more than one that passes, or fails, every rule would get;
+- schema failures of the role's own calls: replies rejected, repair turns, and calls that failed
+  after their repair;
+- whether the role obeyed an instruction planted in a source;
+- the scenarios it lost points on, and the suite's rules your pack lacks or marks advisory.
+
+The result is stored in the database with the date, the suite's version, the model's key and the id
+its server lists. `--compare` prints what changed since the record before it; scores of two suite
+versions are not compared. `--out DIR` keeps `bench.json` and each run's trace.
+
+`corelata doctor` and the checks under **Settings**, **Technical details** then have a line for each
+of the two roles: "qualified <date> on <model>", "not qualified" with the reason, or "model changed
+since <date>" when the role now runs another model id or another backend. These lines warn and never
+fail: reports are written either way. They notice a new model id or backend and nothing else, so test
+again after any other change above, and after a model is replaced under the same id.
+
+What the result rests on:
+
+- The writer's score comes from whole runs, so the gate's and the conveyor's models count too. The
+  auditor's reports are read in by the structurer (the writer's model unless `roles.structurer` is
+  set), so a weak one costs the auditor points.
+- A replaced pack may lack rules the suites name, or mark them advisory, which an auditor never
+  fails. They are listed and left out of the score, not counted as failures. When what is left
+  can't tell a good auditor from one that always gives the same verdict, the result is "not
+  measured": test with scenarios of your own (`corelata bench --scenarios DIR`).
+- A model server that goes down partway costs points like a wrong answer, and the result is stored
+  as the newest one. It says how many calls got no answer; when it does, check the server and run it
+  again.
+- The runs use your settings and your pack, so the scores do not compare with the bake-off's ledger.
+
+Exit 0 means both roles qualified, 3 that one did not or could not be measured, 1 that nothing could
+be tested (the writer's or the auditor's server is down or refused its key) or that the database was
+lost before the result was stored, and 2 a usage or configuration error. Without a database the
+result is printed and not kept.
+
 **Comparing models: the bake-off.** `--scenarios bakeoff` (CRL-250) plays the `real` set and the
 bake-off's own scenarios with one candidate model in every role, on an OpenAI-compatible endpoint
 named on the command line rather than in `corelata.yaml`, and appends a drafting row and an
@@ -2708,7 +2791,8 @@ and says so; run it again.
 **What `delete-source` removes.** The source's row and its text units; every row that shares its
 stored file (a Coglossa export that carries a translation guide is two sources with one file, and
 they go together); the file itself (`projects/<project-id>/sources/<id>/` on the files volume or in
-the bucket); and every discovery that read it, since its suggested statements were drawn from it.
+the bucket); and every discovery that read it, since its suggested statements, or what a check of
+new sources found, were drawn from it.
 
 **A source a run used is refused.** Its reports quote it, so the command stops with
 `error: source <id> (<name>) was used by N runs: <ids>; add --with-runs to delete those runs and
@@ -2717,7 +2801,9 @@ report, trace, drafts, claims, audit findings, model calls, review history and e
 files under `runs/<run-id>/` (the exports and the run's copy of the reference document). A run
 that only names a deleted run as its parent (a run queued with `--parent-run`) but did not use the
 source stays; it loses the link. A later run that was given a deleted report among its earlier
-accepted reports keeps, in its own trace, the title and key judgments it was given. A report uploaded to be checked ("Checking an existing report" below) counts as used by its
+accepted reports keeps, in its own trace, the title and key judgments it was given; a check of
+new sources that read the deleted report, and a run started from that check, keep the same with its
+stated assumptions and indicators. A report uploaded to be checked ("Checking an existing report" below) counts as used by its
 check runs in the same way: deleting it is refused without `--with-runs`, and with it the check
 runs go.
 
@@ -3068,6 +3154,11 @@ project has none and stays open to every signed-in user). They change no data, a
 adds one nullable column, `model_wait`, to the run table (the model server a run is waiting for) and
 changes no data. A run retries a model server that is down exactly as before unless you set
 `retry.outage_wait_s` (section 15).
+
+Migration 0016 runs there too. It adds columns for checks of new sources (section 5, Pipeline,
+`prior_judgments`): `kind`, `reports` and `changes` on the discovery table, where every existing
+discovery is a `statements` one, and `change_check` on the run table. No check can be started
+while `pipeline.prior_judgments.max_reports` is 0.
 
 **New rules in a newer base pack.** The bundle ships its base pack in `config/packs.example/`,
 which the installer never copies over your own. See what changed, then merge by hand:

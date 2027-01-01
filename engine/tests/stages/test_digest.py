@@ -13,6 +13,7 @@ from corelata.stages.context import StageContext, StageError
 from corelata.stages.digest import (
     check_unit_sizes,
     chunk_units,
+    gate_overflow,
     needs_digest,
     run_digests,
     source_tokens,
@@ -135,6 +136,22 @@ def test_writer_overflow_skips_undigestible_sources(make_ctx, make_config):
     assert "src2" not in forced  # the largest, but undigestible: the writer's cut covers it
     assert forced == ["src1", "src3"]  # ties: document order
     check_unit_sizes(ctx, forced)  # and what is forced can be digested
+
+
+async def test_gate_overflow_leaves_nothing_unread_or_names_the_unit(make_ctx, make_config):
+    """CRL-317: a check of new sources digests until the rest fit the gate's budget; what no
+    digest request can hold is refused, not cut."""
+    pipeline = {"digest_threshold_tokens": 2000, "digest_chunk_tokens": 500}
+    cfg = make_config(pipeline=pipeline | {"gate_unit_budget_tokens": 700})
+    small = text_source("src1", *["a" * 500] * 2)
+    one_unit = text_source("src2", "b" * 1500)
+    assert gate_overflow(make_ctx(small, cfg=cfg)) == []
+    assert gate_overflow(make_ctx(small, one_unit, cfg=cfg)) == ["src1"]
+    cfg = make_config(pipeline=pipeline | {"gate_unit_budget_tokens": 500})
+    ctx = make_ctx(small, one_unit, cfg=cfg)
+    assert gate_overflow(ctx) == ["src1", "src2"]
+    with pytest.raises(StageError, match=r"unit src2/u1 .* split the source"):
+        await run_digests(ctx, force=gate_overflow(ctx))
 
 
 # CRL-170: digest chunks are requested concurrently, within the writer backend's max_concurrency

@@ -31,8 +31,9 @@ OUR_TABLES = {
     "discovery",
     "discovery_source",
     "discovery_candidate",
+    "qualification",
 }
-HEAD = "0015"
+HEAD = "0018"
 
 
 def _tables(url):
@@ -925,6 +926,99 @@ def test_0015_adds_a_nullable_model_wait_column_and_the_downgrade_drops_it(pg_ad
         with engine.connect() as conn:
             assert "model_wait" not in _columns(conn, "run")
             assert conn.execute(text("SELECT count(*) FROM run")).scalar_one() == 1
+    finally:
+        engine.dispose()
+        drop_test_database(pg_admin, url)
+
+
+def test_0016_adds_the_change_check_columns_and_the_downgrade_drops_them(pg_admin):
+    """A 0015 database with a discovery and a run: the upgrade reads the discovery as one that
+    proposes statements and adds the nullable columns of a check for changes (CRL-317); nothing is
+    backfilled; the downgrade drops the columns and keeps the rows."""
+    url = create_test_database(pg_admin)
+    engine = create_engine(to_sqlalchemy_url(url), poolclass=NullPool)
+    try:
+        upgrade(url, "0015")
+        project, at = uuid.uuid4(), datetime(2026, 12, 29, 9, tzinfo=UTC)
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO project (id, name, created_at) VALUES (:id, 'p', :at)"),
+                {"id": project, "at": at},
+            )
+            conn.execute(text(_RUN_AT_0003), {"id": uuid.uuid4(), "project": project, "at": at})
+            conn.execute(
+                text(
+                    "INSERT INTO discovery (id, project_id, audience_hint, state, llm_calls, "
+                    "created_at) VALUES (:id, :project, '', 'completed', '[]', :at)"
+                ),
+                {"id": uuid.uuid4(), "project": project, "at": at},
+            )
+        upgrade(url, "0016")
+        with engine.connect() as conn:
+            columns = _columns(conn, "discovery")
+            assert (columns["kind"], columns["reports"], columns["changes"]) == ("NO", "YES", "YES")
+            assert _columns(conn, "run")["change_check"] == "YES"
+            row = conn.execute(text("SELECT kind, reports, changes FROM discovery")).one()
+            assert tuple(row) == ("statements", None, None)
+            assert conn.execute(text("SELECT change_check FROM run")).scalar_one() is None
+        downgrade(url, "0015")
+        with engine.connect() as conn:
+            assert not {"kind", "reports", "changes"} & set(_columns(conn, "discovery"))
+            assert "change_check" not in _columns(conn, "run")
+            assert conn.execute(text("SELECT count(*) FROM discovery")).scalar_one() == 1
+    finally:
+        engine.dispose()
+        drop_test_database(pg_admin, url)
+
+
+def test_0018_adds_who_columns_and_the_downgrade_drops_them(pg_admin):
+    """A 0017 database with a source and a run over it: the upgrade adds nullable columns for who
+    started, uploaded and stated (CRL-319), unknown on every existing row; nothing is backfilled;
+    the downgrade drops them and keeps the rows."""
+    added = {"run": {"started_by"}, "source": {"uploaded_by", "stated_by"}}
+    added["run_source"] = {"stated_by"}
+    url = create_test_database(pg_admin)
+    engine = create_engine(to_sqlalchemy_url(url), poolclass=NullPool)
+    try:
+        upgrade(url, "0017")
+        ids = {"project": uuid.uuid4(), "source": uuid.uuid4(), "run": uuid.uuid4()}
+        at = datetime(2026, 12, 30, 9, tzinfo=UTC)
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO project (id, name, created_at) VALUES (:id, 'p', :at)"),
+                {"id": ids["project"], "at": at},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO source (id, project_id, kind, name, format, sha256, storage_key, "
+                    "provenance, stated, created_at) VALUES (:source, :project, 'file', 'a.txt', "
+                    "'txt', 's', 'k', '{}', '{\"origin\": \"x\"}', :at)"
+                ),
+                {**ids, "at": at},
+            )
+            conn.execute(
+                text(_RUN_AT_0003), {"id": ids["run"], "project": ids["project"], "at": at}
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO run_source (run_id, ordinal, source_id) VALUES (:run, 1, :source)"
+                ),
+                ids,
+            )
+            for table, columns in added.items():
+                assert not columns & set(_columns(conn, table))
+        upgrade(url, "0018")
+        with engine.connect() as conn:
+            for table, columns in added.items():
+                for column in columns:
+                    assert _columns(conn, table)[column] == "YES"
+                    value = conn.execute(text(f"SELECT {column} FROM {table}")).scalar_one()
+                    assert value is None
+        downgrade(url, "0017")
+        with engine.connect() as conn:
+            for table, columns in added.items():
+                assert not columns & set(_columns(conn, table))
+                assert conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 1
     finally:
         engine.dispose()
         drop_test_database(pg_admin, url)

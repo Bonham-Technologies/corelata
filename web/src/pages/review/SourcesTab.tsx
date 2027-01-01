@@ -1,3 +1,4 @@
+import { useSources } from "../../api/projects";
 import { useReportJson, useTrace } from "../../api/reports";
 import type {
   MarkingBasis,
@@ -6,6 +7,7 @@ import type {
   ReportSourceEntry,
   SourceStatement,
   SourceSummary,
+  SourceView,
 } from "../../api/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
@@ -124,7 +126,14 @@ function ReferenceRow({
     s.stated,
   );
   const basis = report?.metadata.marking;
-  if (!lines.length && !s.stated?.handling_marking && !s.processing && !s.stated?.processing) {
+  if (
+    !lines.length &&
+    !s.stated?.handling_marking &&
+    !s.processing &&
+    !s.stated?.processing &&
+    !s.uploaded_by &&
+    !s.stated_by
+  ) {
     return null;
   }
   return (
@@ -174,13 +183,61 @@ function ReferenceRow({
             <span className="badge stated">stated by analyst</span>
           </div>
         ) : null}
+        {/* CRL-319: who, where people sign in; as the run was queued */}
+        {s.uploaded_by ? (
+          <div className="reference-line">
+            <span className="muted">Uploaded by:</span> <span dir="auto">{s.uploaded_by}</span>
+          </div>
+        ) : null}
+        {s.stated_by ? (
+          <div className="reference-line">
+            <span className="muted">Details last stated by:</span>{" "}
+            <span dir="auto">{s.stated_by}</span>
+          </div>
+        ) : null}
       </td>
     </tr>
   );
 }
 
-export function SourcesTab({ runId }: { runId: string }) {
+/** What a source's upload left out or assumed (CRL-325), in the project page's words. The trace
+ * does not carry these notices, so that a run and its trace stay as they were (R-CRL182-2): the
+ * project's source list does, joined here by the file's SHA-256. One file can be two sources (a
+ * Coglossa export and its translation guide), told apart by kind and name. None for a source
+ * since removed from the project. */
+function uploadNotices(s: SourceSummary, listed: SourceView[]): string[] {
+  const same = listed.filter((v) => v.sha256 === s.sha256 && v.kind === s.kind);
+  const view = same.find((v) => v.name === s.name) ?? same[0];
+  return (view?.notices ?? []).map((n) => n.text);
+}
+
+/** Under a source, its upload's notices: in a row of their own, as its reference is. */
+function NoticesRow({ notices, columns }: { notices: string[]; columns: number }) {
+  if (!notices.length) return null;
+  return (
+    <tr className="reference-row">
+      <th scope="row">Upload notices</th>
+      <td colSpan={columns - 1}>
+        {notices.map((text) => (
+          <div key={text} className="reference-line">
+            {text}
+          </div>
+        ))}
+      </td>
+    </tr>
+  );
+}
+
+/** `projectId`: the run's project, whose source list holds the upload notices. */
+export function SourcesTab({
+  runId,
+  projectId = null,
+}: {
+  runId: string;
+  projectId?: string | null;
+}) {
   const trace = useTrace(runId);
+  const listed = useSources(projectId);
   const completed = trace.data?.summary.state === "completed";
   const report = useReportJson(runId, completed);
   if (trace.isPending) return <Loading what="Loading sources" />;
@@ -190,6 +247,7 @@ export function SourcesTab({ runId }: { runId: string }) {
   const basis = report.data?.metadata.marking;
   // CRL-213: absent for a check, a run that delivered no report, and runs before it
   const coverage = new Map((summary.coverage ?? []).map((c) => [c.source_id, c]));
+  const columns = coverage.size ? 6 : 5;
   const uncited = (summary.coverage ?? []).some(
     (c) => c.read + c.not_read_summarised + c.not_read_withheld > 0,
   );
@@ -208,6 +266,12 @@ export function SourcesTab({ runId }: { runId: string }) {
           sources={summary.sources}
           earlier={summary.prior_reports ?? []}
         />
+      ) : null}
+      {listed.error && !listed.data ? (
+        <p className="muted">
+          The notices from each source&apos;s upload could not be loaded, so what was not read is
+          not shown.
+        </p>
       ) : null}
       <div className="sources-scroll" role="region" aria-label="Sources, scrollable" tabIndex={0}>
         <table aria-label="Sources">
@@ -250,7 +314,8 @@ export function SourcesTab({ runId }: { runId: string }) {
                   ))}
                 </td>
               </tr>
-              <ReferenceRow source={s} report={report.data} columns={coverage.size ? 6 : 5} />
+              <NoticesRow notices={uploadNotices(s, listed.data ?? [])} columns={columns} />
+              <ReferenceRow source={s} report={report.data} columns={columns} />
             </tbody>
           ))}
         </table>

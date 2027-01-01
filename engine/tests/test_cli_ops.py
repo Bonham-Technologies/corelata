@@ -57,7 +57,7 @@ def _cli(capsys, *argv) -> tuple[int, str, str]:
 def test_migrate_is_idempotent_and_redacts_the_url(setup, capsys):
     config, _ = setup
     code, out, _ = _cli(capsys, "migrate", "--config", str(config))
-    assert code == 0 and "at revision 0015" in out and "corelata:corelata@" not in out
+    assert code == 0 and "at revision 0018" in out and "corelata:corelata@" not in out
 
 
 def test_migrate_unreachable_database(setup, capsys, monkeypatch):
@@ -404,6 +404,32 @@ def test_review_accept_and_return(setup, capsys):
     code, out, err = _cli(capsys, "review", child, "--return", "--note", "One more pass.", *args)
     assert (code, out) == (2, "")
     assert err.strip() == f"error: run {child} was accepted; start a new run to change it"
+
+
+@pytest.mark.parametrize("mode", ["trusted_header", "none"])
+def test_commands_are_recorded_as_cli_where_people_sign_in(setup, capsys, tmp_path, pg_url, mode):
+    """CRL-319: as in the access audit, whatever `--actor` says of a review; and as nobody
+    without sign-in, where an API request names nobody either."""
+    config, doc = setup
+    data = yaml.safe_load(config.read_text(encoding="utf-8"))
+    config.write_text(yaml.safe_dump({**data, "auth": {"mode": mode}}), encoding="utf-8")
+    args = ["--config", str(config)]
+    who = "cli" if mode == "trusted_header" else None
+    [sid] = _cli(capsys, "ingest", str(doc), "--project", "p", *args)[1].split()
+    assert _cli(capsys, "source", "set", sid, "--project", "p", "--origin", "x", *args)[0] == 0
+    out = _cli(
+        capsys, "run", "--source-id", sid, "--project", "p", "--statement", STATEMENT, *args
+    )[1]
+    assert _cli(capsys, "worker", "--burst", *args)[0] == 0
+    review = ["review", _run_id(out), "--return", "--note", "Tighten.", "--actor", "alice"]
+    assert _cli(capsys, *review, *args)[0] == 0
+    with psycopg.connect(pg_url) as conn:
+        assert conn.execute("SELECT started_by FROM run").fetchall() == [(who,), (who,)]
+        assert conn.execute("SELECT uploaded_by, stated_by FROM source").fetchone() == (who, who)
+    exported = tmp_path / "exported"
+    assert _cli(capsys, "export", _run_id(out), "--out", str(exported), *args)[0] == 0
+    trace = json.loads((exported / "trace.json").read_text(encoding="utf-8"))
+    assert trace.get("started_by") == who and trace["sources"][0].get("uploaded_by") == who
 
 
 def test_export_carries_the_reference_document_and_report_uses_it(setup, capsys, tmp_path):

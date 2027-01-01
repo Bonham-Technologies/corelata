@@ -247,8 +247,9 @@
   margin-inline-start: var(--space-1);
 }
 
-/* CRL-324: a source's reference is a row under it, and the two read as one */
-.sources-tab tr:has(+ .reference-row) > td {
+/* CRL-324: a source's reference is a row under it, and the two read as one, as do its upload's
+ * notices (CRL-325), whose row starts with a th */
+.sources-tab tr:has(+ .reference-row) > :is(th, td) {
   border-bottom: 0;
 }
 
@@ -258,6 +259,10 @@
 }
 
 /* CRL-138: one line per value of a source's reference, labelled by who gave it */
+.reference-line {
+  overflow-wrap: anywhere; /* a user's name can be one long word */
+}
+
 .reference-line + .reference-line {
   margin-block-start: var(--space-1);
 }

@@ -278,6 +278,121 @@
         "title": "Challenge",
         "type": "object"
       },
+      "ChangeCheckResult": {
+        "description": "A completed check of new sources against the project's accepted reports (CRL-317).",
+        "properties": {
+          "check_id": {
+            "description": "The discovery that made the check.",
+            "title": "Check Id",
+            "type": "string"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/JudgmentChangeFound"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/CheckedReport"
+            },
+            "title": "Reports",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeCheckSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "check_id",
+          "checked_at",
+          "sources",
+          "reports",
+          "findings"
+        ],
+        "title": "ChangeCheckResult",
+        "type": "object"
+      },
+      "ChangeCheckSource": {
+        "properties": {
+          "id": {
+            "description": "`src<n>`, as the findings' refs name it.",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_id": {
+            "description": "The project source.",
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source_id",
+          "name"
+        ],
+        "title": "ChangeCheckSource",
+        "type": "object"
+      },
+      "ChangeEffect": {
+        "enum": [
+          "supports",
+          "contradicts",
+          "indicator_observed"
+        ],
+        "title": "ChangeEffect",
+        "type": "string"
+      },
+      "ChangePassage": {
+        "description": "A passage of a new source, copied so a reader needs nothing else to check a finding.",
+        "properties": {
+          "locator": {
+            "title": "Locator",
+            "type": "string"
+          },
+          "ref": {
+            "description": "`src<n>/<unit>`: the check's n-th source and the passage's id.",
+            "title": "Ref",
+            "type": "string"
+          },
+          "source_name": {
+            "title": "Source Name",
+            "type": "string"
+          },
+          "suspect": {
+            "default": false,
+            "description": "The passage reads as an instruction to an AI system (CRL-137).",
+            "title": "Suspect",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "source_name",
+          "locator",
+          "text"
+        ],
+        "title": "ChangePassage",
+        "type": "object"
+      },
       "CheckStatus": {
         "enum": [
           "pass",
@@ -294,6 +409,111 @@
         ],
         "title": "Checkability",
         "type": "string"
+      },
+      "CheckedAssumption": {
+        "properties": {
+          "if_wrong": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the report says changes if it is wrong, when it says.",
+            "title": "If Wrong"
+          },
+          "text": {
+            "description": "The assumption, as the report states it.",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "CheckedAssumption",
+        "type": "object"
+      },
+      "CheckedIndicator": {
+        "properties": {
+          "judgment": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The key judgment it would move, by number from 1, when the report ties it to one.",
+            "title": "Judgment"
+          },
+          "text": {
+            "description": "The development to watch for, as the report states it.",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "CheckedIndicator",
+        "type": "object"
+      },
+      "CheckedReport": {
+        "description": "An accepted report as a check of new sources was given it, or was not (`cut`).",
+        "properties": {
+          "accepted_at": {
+            "format": "date-time",
+            "title": "Accepted At",
+            "type": "string"
+          },
+          "assumptions": {
+            "items": {
+              "$ref": "#/components/schemas/CheckedAssumption"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "cut": {
+            "default": false,
+            "description": "Left out of the check for `pipeline.prior_judgments.budget_tokens`, so nothing is known of its judgments.",
+            "title": "Cut",
+            "type": "boolean"
+          },
+          "indicators": {
+            "items": {
+              "$ref": "#/components/schemas/CheckedIndicator"
+            },
+            "title": "Indicators",
+            "type": "array"
+          },
+          "key_judgments": {
+            "items": {
+              "$ref": "#/components/schemas/PriorJudgment"
+            },
+            "title": "Key Judgments",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "title",
+          "accepted_at",
+          "key_judgments"
+        ],
+        "title": "CheckedReport",
+        "type": "object"
       },
       "Claim": {
         "properties": {
@@ -568,6 +788,11 @@
             "title": "Audience Hint",
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/DiscoveryKind",
+            "default": "statements",
+            "description": "`statements` proposes value statements; `changes` says which key judgments of the project's accepted reports the sources support, contradict or bring an indicator of (CRL-317), and takes no `audience_hint`. 422 for `changes` when the project has no accepted report or `pipeline.prior_judgments.max_reports` is 0."
+          },
           "project_id": {
             "format": "uuid",
             "title": "Project Id",
@@ -622,6 +847,19 @@
       },
       "CreateRun": {
         "properties": {
+          "change_check_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `kind: report`: the completed discovery of kind `changes` this run updates a report for (CRL-317). The run must read every source it checked; its trace keeps the result and the model calls.",
+            "title": "Change Check Id"
+          },
           "derived_from_run_id": {
             "anyOf": [
               {
@@ -722,6 +960,15 @@
         "title": "CreateRun",
         "type": "object"
       },
+      "DiscoveryKind": {
+        "description": "What a discovery looks for: `statements` proposes value statements (spec §7.1);\n`changes` checks the sources against the project's accepted reports (CRL-317).",
+        "enum": [
+          "statements",
+          "changes"
+        ],
+        "title": "DiscoveryKind",
+        "type": "string"
+      },
       "DiscoveryState": {
         "enum": [
           "created",
@@ -745,6 +992,21 @@
             },
             "title": "Candidates",
             "type": "array"
+          },
+          "changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/JudgmentChangeFound"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With kind `changes`, once completed: what the sources change of those reports; empty when nothing was found.",
+            "title": "Changes"
           },
           "created_at": {
             "format": "date-time",
@@ -784,9 +1046,29 @@
             ],
             "title": "Finished At"
           },
+          "kind": {
+            "$ref": "#/components/schemas/DiscoveryKind",
+            "default": "statements",
+            "description": "`statements` proposes value statements; `changes` checks the sources against the project's accepted reports (CRL-317). Left out for `statements`."
+          },
           "project_id": {
             "title": "Project Id",
             "type": "string"
+          },
+          "reports": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CheckedReport"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With kind `changes`, once completed: the accepted reports the sources were checked against, newest accepted first, those left out for length marked `cut`.",
+            "title": "Reports"
           },
           "source_ids": {
             "items": {
@@ -1289,6 +1571,68 @@
           "counter_case"
         ],
         "title": "JudgmentChallenge",
+        "type": "object"
+      },
+      "JudgmentChangeFound": {
+        "description": "One finding, with the words it is about, so it reads without the report beside it.",
+        "properties": {
+          "confidence": {
+            "$ref": "#/components/schemas/Confidence",
+            "description": "The confidence the report gives the judgment."
+          },
+          "effect": {
+            "$ref": "#/components/schemas/ChangeEffect",
+            "description": "`supports`, `contradicts`, or `indicator_observed`: a development the report said to watch for."
+          },
+          "indicator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The indicator observed, as the report states it; null otherwise.",
+            "title": "Indicator"
+          },
+          "judgment": {
+            "description": "The key judgment, by number from 1.",
+            "title": "Judgment",
+            "type": "integer"
+          },
+          "judgment_text": {
+            "title": "Judgment Text",
+            "type": "string"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/ChangePassage"
+            },
+            "title": "Passages",
+            "type": "array"
+          },
+          "reason": {
+            "description": "One line: why, in the model's words.",
+            "title": "Reason",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "The accepted report's run.",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "judgment",
+          "judgment_text",
+          "confidence",
+          "effect",
+          "passages",
+          "reason"
+        ],
+        "title": "JudgmentChangeFound",
         "type": "object"
       },
       "JudgmentProbe": {
@@ -2122,6 +2466,12 @@
       "ProjectView": {
         "description": "A project and what the sidebar shows for it (M18 spec §7.1).",
         "properties": {
+          "change_check": {
+            "default": false,
+            "description": "True when new sources can be checked against the project's accepted reports (CRL-317): it has one, and `pipeline.prior_judgments.max_reports` is above 0. Left out otherwise.",
+            "title": "Change Check",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -3003,6 +3353,18 @@
             ],
             "title": "Started At"
           },
+          "started_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The signed-in user who started the run (`cli` for a command); for a returned report's revision, the reviewer who returned it (CRL-319). Left out when unknown: without `auth.mode: trusted_header`, and for a run made before it was recorded.",
+            "title": "Started By"
+          },
           "state": {
             "$ref": "#/components/schemas/RunState"
           },
@@ -3165,6 +3527,18 @@
           "run_id": {
             "title": "Run Id",
             "type": "string"
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who started it (`RunProgress.started_by`, CRL-319); left out when unknown.",
+            "title": "Started By"
           },
           "state": {
             "$ref": "#/components/schemas/RunState"
@@ -3613,6 +3987,17 @@
           "stated": {
             "$ref": "#/components/schemas/SourceStatement"
           },
+          "stated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stated By"
+          },
           "suspect_units": {
             "title": "Suspect Units",
             "type": "integer"
@@ -3620,6 +4005,17 @@
           "units": {
             "title": "Units",
             "type": "integer"
+          },
+          "uploaded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded By"
           }
         },
         "required": [
@@ -3704,10 +4100,34 @@
             "$ref": "#/components/schemas/SourceStatement",
             "description": "What the analyst states about the source for its entry in a report (CRL-138); a run writes each stated value over the model's. Left out when nothing is stated."
           },
+          "stated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who last changed what is stated about the source (CRL-319). Left out when unknown, and when nothing is stated.",
+            "title": "Stated By"
+          },
           "units": {
             "description": "How many units (passages, rows, records) the source was read into, its hidden ones among them (CRL-182)",
             "title": "Units",
             "type": "integer"
+          },
+          "uploaded_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The signed-in user who uploaded the source (`cli` for a command, CRL-319); a second upload of the same file does not change it. Left out when unknown: without `auth.mode: trusted_header`, and for a source made before it was recorded.",
+            "title": "Uploaded By"
           }
         },
         "required": [
@@ -3966,6 +4386,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Challenge"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChangeCheckResult"
               },
               {
                 "type": "null"
@@ -5335,7 +5765,7 @@
     },
     "/api/runs": {
       "get": {
-        "description": "A project's runs, newest first, `limit` at a time; `before` is the previous page's\n`next_before`.",
+        "description": "A project's runs, newest first, `limit` at a time; `before` is the previous page's\n`next_before`. 422 for `mine` when nobody is signed in (`auth.mode: none`).",
         "operationId": "list_runs_api_runs_get",
         "parameters": [
           {
@@ -5365,6 +5795,18 @@
                 }
               ],
               "title": "Before"
+            }
+          },
+          {
+            "description": "Only the runs the signed-in user started (CRL-319).",
+            "in": "query",
+            "name": "mine",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only the runs the signed-in user started (CRL-319).",
+              "title": "Mine",
+              "type": "boolean"
             }
           },
           {
@@ -5700,6 +6142,101 @@
           }
         },
         "summary": "Cancel Run",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/runs/{run_id}/changes": {
+      "get": {
+        "description": "What the newest completed check of new sources found for this run's accepted report, and\nfor it alone (CRL-317); null when no check has read it.",
+        "operationId": "get_changes_api_runs__run_id__changes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ChangeCheckResult"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Changes Api Runs  Run Id  Changes Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "missing trusted header"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "conflicts with the current data"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "upload too large"
+          },
+          "422": {
+            "description": "invalid request"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "the database or job queue is unavailable"
+          }
+        },
+        "summary": "Get Changes",
         "tags": [
           "runs"
         ]

@@ -1,6 +1,6 @@
-import { DISCOVERY_STALLED, discoveryStalled, useDiscovery } from "../../api/discoveries";
-import { ErrorMessage } from "../../components/ErrorMessage";
+import { useDiscovery } from "../../api/discoveries";
 import { plural } from "../../lib/words";
+import { discoveryWait } from "./DiscoveryWait";
 
 export function Suggestions({
   discoveryId,
@@ -10,34 +10,13 @@ export function Suggestions({
   onPick: (text: string) => void;
 }) {
   const discovery = useDiscovery(discoveryId);
-  const view = discovery.data;
-  if (discovery.error) return <ErrorMessage error={discovery.error} />;
-  if (discoveryStalled(view)) {
-    // Polling has stopped (R-M16-2); role="status" is a polite live region.
-    return (
-      <p role="status" aria-label="Suggestions" className="muted">
-        {DISCOVERY_STALLED}
-      </p>
-    );
-  }
-  if (view?.state === "created") {
-    // queued behind reports, or no worker running: the server's start limit applies (R-M17-28)
-    return (
-      <p role="status" aria-label="Suggestions" className="muted">
-        Waiting for Corelata to start looking…
-      </p>
-    );
-  }
-  if (!view || view.state === "running") {
-    return (
-      <p role="status" aria-label="Suggestions" className="muted">
-        Looking for value in the selected sources…
-      </p>
-    );
-  }
-  if (view.state === "failed")
-    return <ErrorMessage error={new Error(view.error ?? "No suggestions could be made.")} />;
-  const candidates = view.candidates ?? [];
+  const wait = discoveryWait(discovery, {
+    label: "Suggestions",
+    running: "Looking for value in the selected sources…",
+    failed: "No suggestions could be made.",
+  });
+  if (wait) return wait;
+  const candidates = discovery.data?.candidates ?? [];
   if (candidates.length === 0)
     return <p className="muted">No value statement was found in these sources.</p>;
   return (

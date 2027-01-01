@@ -45,6 +45,10 @@ two key terms with it; a sentence no unit shares two terms with stays unsourced.
 a heading that names key judgments are the key judgments (all of them when there is no such
 heading, the first sentence); a sentence using a lexicon likelihood term is a judgment, and one
 that opens with "Assuming" an assumption (CRL-221).
+A check for changes (CRL-317) reads each passage against each accepted report: one that says
+CONTRADICTS contradicts its first key judgment, one that says OBSERVED reports its first indicator
+(for the key judgment the indicator names, else the first), and any other supports every key
+judgment it shares two key terms with.
 A unit marked "suspect" (CRL-137: its text reads as an instruction to an AI system) is cited like
 any other in the first draft; the auditor fails icd203.tc.8 for each claim whose every cited unit
 is suspect, and the writer leaves suspect units uncited once findings are routed back.
@@ -149,6 +153,39 @@ def _discover(p: Payload) -> Payload:
                 "confidence_note": "Synthetic candidate.",
             }
             for sid, (ref, text) in list(seen.items())[:5]
+        ]
+    }
+
+
+def _changes(p: Payload) -> Payload:
+    found: dict[tuple[str, int, str, int | None], list[str]] = {}
+    for report in p["reports"]:
+        run_id, judgments = report["run_id"], report["key_judgments"]
+        for ref, text in _unit_texts(p):
+            if not ref:
+                continue
+            if "CONTRADICTS" in text:
+                found.setdefault((run_id, 1, "contradicts", None), []).append(ref)
+            elif "OBSERVED" in text and report["indicators"]:
+                first = report["indicators"][0]
+                key = (run_id, first.get("judgment") or 1, "indicator_observed", first["n"])
+                found.setdefault(key, []).append(ref)
+            else:
+                for j in judgments:
+                    shared = [t for t in key_terms(j["text"]) if t in text.casefold()]
+                    if len(shared) >= 2:
+                        found.setdefault((run_id, j["n"], "supports", None), []).append(ref)
+    return {
+        "changes": [
+            {
+                "run_id": run_id,
+                "judgment": judgment,
+                "effect": effect,
+                "indicator": indicator,
+                "evidence": refs,
+                "reason": f"Synthetic reason: the passage {effect.replace('_', ' ')}.",
+            }
+            for (run_id, judgment, effect, indicator), refs in found.items()
         ]
     }
 
@@ -562,6 +599,7 @@ def _profiler(p: Payload) -> Payload:
 _HANDLERS: dict[str, Callable[[Payload], Payload]] = {
     "gate": _gate,
     "discover": _discover,
+    "changes": _changes,
     "digest": _digest,
     "writer": _writer,
     "conveyor": _conveyor,

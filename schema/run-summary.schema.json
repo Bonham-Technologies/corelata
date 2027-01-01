@@ -134,6 +134,19 @@
       "title": "Run Id",
       "type": "string"
     },
+    "started_by": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Who started it (`RunProgress.started_by`, CRL-319); left out when unknown.",
+      "title": "Started By"
+    },
     "state": {
       "$ref": "#/$defs/RunState"
     },

@@ -28,6 +28,10 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   `parent_run_id` (the run this one reruns after a review "return" or a gate rejection; null
   for a first run), `extra_guidance` (additional writer guidance the analyst or a reviewer
   supplied; empty when none).
+- Who (CRL-319): `started_by`, the signed-in user who started the run: the reviewer, for the rerun
+  a review "return" makes. Absent when nobody was signed in (`auth.mode: none`, `corelata run`),
+  and in every older trace; `cli` for a command that stores its run in the database where people
+  sign in.
 - Kind (CRL-94): `kind` is `"check"` for a check run, which audits `checked_report` (the
   finished report as ingested, source id `report`, never one of `sources`) without rewriting it:
   its stages are `ingesting`, `structuring`, `auditing`, `rendering`, its one draft has the role
@@ -210,6 +214,11 @@ sources have no `stated`; a check of an edited report (`derived_from_run_id`) re
 the run that delivered it (CRL-278). Sources with nothing stated, and every older trace, have
 neither key.
 
+CRL-319: a source also has `uploaded_by`, the signed-in user who added it to the project, and
+`stated_by`, the one who last changed what is stated about it, as the run was queued. Each is
+absent when nobody was signed in, and `stated_by` when nothing is stated. No model is sent these
+names or `started_by`, and no rendered report or findings file carries them.
+
 CRL-278: `stated` may also carry `processing`, the tool that transcribed, translated or read the
 source outside Corelata, in the analyst's words (at most 500 characters). It is no field of the
 source's entry, no model is asked for it or sent it, and no reply can change it: the renders write
@@ -306,6 +315,27 @@ whose project had none recorded the rule `not_applicable` with the evidence `ini
 this project has no earlier accepted report whose judgments this report could be consistent with
 or change`, whatever the auditor answered.
 
+## Check of new sources
+
+A run started with **Start an update** after a check of new sources ("What does this change?",
+CRL-317) keeps that check in `change_check`, so the reason for the update can be read from its
+trace alone. No stage of the run reads it, and its model calls are not in the run's `llm_calls` or
+`usage`. The key is absent in every other run and every older trace.
+
+- `check_id`, `checked_at`, and `sources`: the new sources, `{id, source_id, name}`. `id` is the
+  check's own `src<n>`, which can differ from the run's number for the same source.
+- `reports`: the accepted reports it was given, newest accept first: `{run_id, title, accepted_at,
+  key_judgments, assumptions, indicators, cut}`, `cut: true` for one `budget_tokens` left out,
+  which was not checked.
+- `findings`: one `{run_id, judgment, judgment_text, confidence, effect, indicator, passages,
+  reason}` per key judgment (by number from 1), effect and indicator: `supports`, `contradicts` or
+  `indicator_observed`. Each passage is copied, `{ref, source_name, locator, text, suspect}`, with
+  `ref` in the check's own numbering. An empty list means that nothing was found.
+- `llm_calls`: the check's model calls, in the form of the run's `llm_calls`.
+
+The trace view's summary carries the same without `llm_calls`, the Process tab shows it under "New
+sources checked before this update", and `corelata trace` prints it.
+
 ## Likelihood probe
 
 With `pipeline.likelihood_probe.samples` above 0 (CRL-146; default 0, off), a report run ends
@@ -356,13 +386,15 @@ sources with unit counts, digest flags, the number of pages and pictures OCR rea
 `ocr_pictures`), a Coglossa
 export's `reliability_tier` (CRL-96) and the units marked hidden and suspect (`hidden_units`,
 `suspect_units`, CRL-137), what the analyst stated about each (`stated`, CRL-138, absent when
-nothing; `corelata trace` prints each value with "(stated by analyst)"), how the engine says its
+nothing; `corelata trace` prints each value with "(stated by analyst)"), who uploaded it and last
+changed what is stated (`uploaded_by`, `stated_by`, CRL-319), how the engine says its
 text was made (`processing`, CRL-278, from `provenance` and the format alone: OCR, a Coglossa
 translation or its guide, or a transcript; absent for a source read as it was written), the gate
 verdict, a stage timeline with durations, failed and
 open rule ids per iteration, findings open at delivery, usage by role, and the earlier accepted
 reports the run was given (`prior_reports`, absent when none; the review screen's Process tab
-lists them), and the likelihood probe (`likelihood_probe`, CRL-146, absent when the run did not
+lists them), the check of new sources the run came from (`change_check`, CRL-317, absent when none),
+and the likelihood probe (`likelihood_probe`, CRL-146, absent when the run did not
 probe; `corelata trace` prints each key judgment's writer term, the terms re-estimated and
 `FLAGGED`, and the review screen's Process tab shows them under "Likelihood stability"), and the
 counter-cases (`challenge`, CRL-280, absent when the run had no challenger; `corelata trace` prints

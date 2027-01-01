@@ -16,6 +16,7 @@ import { StatementShown } from "../../components/StatementShown";
 import { StatusText } from "../../components/StatusText";
 import { Tabs } from "../../components/Tabs";
 import { reportStatus } from "../../lib/status";
+import { ChangesTab } from "./ChangesTab";
 import { AuditTab, minorIssueCount } from "./AuditTab";
 import { EditsSummary } from "./EditsSummary";
 import { hasHypothesesMatrix, HypothesesTab } from "./HypothesesTab";
@@ -37,6 +38,10 @@ const TABS = [
 const CHECK_TABS = TABS.filter((t) => t.id !== "process");
 /** CRL-149: the hypotheses-by-evidence matrix, after the claims, for a report that has one. */
 const HYPOTHESES_TAB = { id: "hypotheses", label: "Hypotheses" };
+
+/** CRL-317: what new sources change, last, for an accepted report of a project whose accepted
+ * reports can be checked. */
+const CHANGES_TAB = { id: "changes", label: "New sources" };
 
 /** The rerun of a return whose event stream the page follows instead of polling the run (CRL-77):
  * none while no rerun is being written or it has no id yet, without EventSource, and once its
@@ -103,9 +108,14 @@ export function ReviewPage() {
   }
   const checked = run.data?.kind === "check";
   const shownTabs = checked ? CHECK_TABS : TABS;
-  const tabs = hasHypothesesMatrix(json.data)
-    ? [shownTabs[0]!, HYPOTHESES_TAB, ...shownTabs.slice(1)]
-    : shownTabs;
+  const checkable =
+    !checked && run.data?.review?.decision === "accepted" && project?.change_check === true;
+  const tabs = [
+    shownTabs[0]!,
+    ...(hasHypothesesMatrix(json.data) ? [HYPOTHESES_TAB] : []),
+    ...shownTabs.slice(1),
+    ...(checkable ? [CHANGES_TAB] : []),
+  ];
   const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab")! : "provenance";
   const open = json.data?.metadata.open_findings.length ?? 0;
   const degradations = json.data?.metadata.degradations ?? [];
@@ -190,8 +200,10 @@ export function ReviewPage() {
                   return <AuditTab runId={runId} degradations={degradations} />;
                 case "process":
                   return <ProcessTab runId={runId} />;
+                case "changes":
+                  return <ChangesTab runId={runId} projectId={run.data!.project_id} />;
                 case "sources":
-                  return <SourcesTab runId={runId} />;
+                  return <SourcesTab runId={runId} projectId={run.data!.project_id} />;
                 case "hypotheses":
                   return (
                     <HypothesesTab

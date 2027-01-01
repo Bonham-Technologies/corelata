@@ -4,12 +4,27 @@ import uuid
 from typing import Annotated
 
 from corelata import service
-from corelata.schema import ClaimMark, ReviewAction, ReviewMarks, RunKind, RunProgress, RunSummary
+from corelata.schema import (
+    ChangeCheckResult,
+    ClaimMark,
+    ReviewAction,
+    ReviewMarks,
+    RunKind,
+    RunProgress,
+    RunSummary,
+)
 from corelata.service import GUIDANCE_MAX_LENGTH, VALUE_STATEMENT_MAX_LENGTH
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
-from corelata_api.access import ReadableProject, ReadableRun, Who, require_project, require_run
+from corelata_api.access import (
+    ReadableProject,
+    ReadableRun,
+    Who,
+    require_discovery,
+    require_project,
+    require_run,
+)
 from corelata_api.audit import AuditNote
 from corelata_api.auth import User
 from corelata_api.context import Ctx
@@ -48,6 +63,12 @@ class CreateRun(BaseModel):
     max_iterations: int | None = Field(None, ge=0, le=10)
     extra_guidance: str = Field("", max_length=GUIDANCE_MAX_LENGTH)
     parent_run_id: uuid.UUID | None = None  # rerun after a gate rejection, by hand
+    change_check_id: uuid.UUID | None = Field(
+        None,
+        description="With `kind: report`: the completed discovery of kind `changes` this run "
+        "updates a report for (CRL-317). The run must read every source it checked; its trace "
+        "keeps the result and the model calls.",
+    )
 
 
 class ReviewRequest(BaseModel):
@@ -77,7 +98,9 @@ class RunPage(BaseModel):
 
 
 @router.post("/runs", status_code=202)
-async def create_run(body: CreateRun, ctx: Ctx, who: Who, audit: AuditNote) -> RunProgress:
+async def create_run(
+    body: CreateRun, ctx: Ctx, who: Who, user: User, audit: AuditNote
+) -> RunProgress:
     """Snapshot the pack, store the run and queue it; the worker does the rest unattended. A
     check (`kind: check`) audits an uploaded report without rewriting it."""
     audit.update(project=str(body.project_id), kind=body.kind.value)
@@ -88,6 +111,8 @@ async def create_run(body: CreateRun, ctx: Ctx, who: Who, audit: AuditNote) -> R
     for earlier in (body.parent_run_id, body.derived_from_run_id):
         if earlier is not None:
             await require_run(ctx, who, earlier)
+    if body.change_check_id is not None:
+        await require_discovery(ctx, who, body.change_check_id)
     req = service.RunRequest(
         project_id=body.project_id,
         source_ids=body.source_ids,
@@ -99,6 +124,8 @@ async def create_run(body: CreateRun, ctx: Ctx, who: Who, audit: AuditNote) -> R
         kind=body.kind,
         report_source_id=body.report_source_id,
         derived_from_run_id=body.derived_from_run_id,
+        change_check_id=body.change_check_id,
+        started_by=user,
     )
     run_id = await service.start_run(ctx.db, ctx.storage, ctx.queue, ctx.cfg, ctx.prompts, req)
     audit["run"] = str(run_id)
@@ -112,14 +139,22 @@ async def list_runs(
     ctx: Ctx,
     audit: AuditNote,
     project_id: ReadableProject,
+    user: User,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     before: Annotated[str | None, Query(max_length=100)] = None,
+    mine: Annotated[
+        bool, Query(description="Only the runs the signed-in user started (CRL-319).")
+    ] = False,
 ) -> RunPage:
     """A project's runs, newest first, `limit` at a time; `before` is the previous page's
-    `next_before`."""
+    `next_before`. 422 for `mine` when nobody is signed in (`auth.mode: none`)."""
     audit["project"] = str(project_id)
     after = service.parse_run_cursor(before) if before is not None else None
-    found = await service.list_runs(ctx.db, project_id, limit=limit + 1, before=after)
+    if mine and user is None:
+        raise service.InvalidRequestError("mine: nobody is signed in (auth.mode is none)")
+    found = await service.list_runs(
+        ctx.db, project_id, limit=limit + 1, before=after, started_by=user if mine else None
+    )
     page = found[:limit]
     more = len(found) > limit  # one row past the page says whether another page exists
     return RunPage(runs=page, next_before=service.run_cursor(page[-1]) if more else None)
@@ -160,6 +195,7 @@ async def review_run(
         body.action,
         note=body.note,
         actor=user,
+        started_by=user,
     )
     audit["child_run"] = str(child) if child is not None else None
     progress = (
@@ -168,6 +204,13 @@ async def review_run(
         else None
     )
     return ReviewResult(action=body.action, child=progress)
+
+
+@router.get("/runs/{run_id}/changes")
+async def get_changes(run_id: ReadableRun, ctx: Ctx) -> ChangeCheckResult | None:
+    """What the newest completed check of new sources found for this run's accepted report, and
+    for it alone (CRL-317); null when no check has read it."""
+    return await service.run_changes(ctx.db, run_id)
 
 
 @router.get("/runs/{run_id}/marks")

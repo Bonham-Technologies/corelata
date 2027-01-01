@@ -232,7 +232,7 @@ export interface paths {
         /**
          * List Runs
          * @description A project's runs, newest first, `limit` at a time; `before` is the previous page's
-         *     `next_before`.
+         *     `next_before`. 422 for `mine` when nobody is signed in (`auth.mode: none`).
          */
         get: operations["list_runs_api_runs_get"];
         put?: never;
@@ -281,6 +281,27 @@ export interface paths {
          *     boundary.
          */
         post: operations["cancel_run_api_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runs/{run_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Changes
+         * @description What the newest completed check of new sources found for this run's accepted report, and
+         *     for it alone (CRL-317); null when no check has read it.
+         */
+        get: operations["get_changes_api_runs__run_id__changes_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -670,6 +691,71 @@ export interface components {
             model: string;
         };
         /**
+         * ChangeCheckResult
+         * @description A completed check of new sources against the project's accepted reports (CRL-317).
+         */
+        ChangeCheckResult: {
+            /**
+             * Check Id
+             * @description The discovery that made the check.
+             */
+            check_id: string;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Findings */
+            findings: components["schemas"]["JudgmentChangeFound"][];
+            /** Reports */
+            reports: components["schemas"]["CheckedReport"][];
+            /** Sources */
+            sources: components["schemas"]["ChangeCheckSource"][];
+        };
+        /** ChangeCheckSource */
+        ChangeCheckSource: {
+            /**
+             * Id
+             * @description `src<n>`, as the findings' refs name it.
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Source Id
+             * @description The project source.
+             */
+            source_id: string;
+        };
+        /**
+         * ChangeEffect
+         * @enum {string}
+         */
+        ChangeEffect: "supports" | "contradicts" | "indicator_observed";
+        /**
+         * ChangePassage
+         * @description A passage of a new source, copied so a reader needs nothing else to check a finding.
+         */
+        ChangePassage: {
+            /** Locator */
+            locator: string;
+            /**
+             * Ref
+             * @description `src<n>/<unit>`: the check's n-th source and the passage's id.
+             */
+            ref: string;
+            /** Source Name */
+            source_name: string;
+            /**
+             * Suspect
+             * @description The passage reads as an instruction to an AI system (CRL-137).
+             * @default false
+             */
+            suspect: boolean;
+            /** Text */
+            text: string;
+        };
+        /**
          * CheckStatus
          * @enum {string}
          */
@@ -679,6 +765,59 @@ export interface components {
          * @enum {string}
          */
         Checkability: "verifiable" | "advisory";
+        /** CheckedAssumption */
+        CheckedAssumption: {
+            /**
+             * If Wrong
+             * @description What the report says changes if it is wrong, when it says.
+             */
+            if_wrong?: string | null;
+            /**
+             * Text
+             * @description The assumption, as the report states it.
+             */
+            text: string;
+        };
+        /** CheckedIndicator */
+        CheckedIndicator: {
+            /**
+             * Judgment
+             * @description The key judgment it would move, by number from 1, when the report ties it to one.
+             */
+            judgment?: number | null;
+            /**
+             * Text
+             * @description The development to watch for, as the report states it.
+             */
+            text: string;
+        };
+        /**
+         * CheckedReport
+         * @description An accepted report as a check of new sources was given it, or was not (`cut`).
+         */
+        CheckedReport: {
+            /**
+             * Accepted At
+             * Format: date-time
+             */
+            accepted_at: string;
+            /** Assumptions */
+            assumptions?: components["schemas"]["CheckedAssumption"][];
+            /**
+             * Cut
+             * @description Left out of the check for `pipeline.prior_judgments.budget_tokens`, so nothing is known of its judgments.
+             * @default false
+             */
+            cut: boolean;
+            /** Indicators */
+            indicators?: components["schemas"]["CheckedIndicator"][];
+            /** Key Judgments */
+            key_judgments: components["schemas"]["PriorJudgment"][];
+            /** Run Id */
+            run_id: string;
+            /** Title */
+            title: string;
+        };
         /** Claim */
         Claim: {
             /**
@@ -845,6 +984,11 @@ export interface components {
              */
             audience_hint: string;
             /**
+             * @description `statements` proposes value statements; `changes` says which key judgments of the project's accepted reports the sources support, contradict or bring an indicator of (CRL-317), and takes no `audience_hint`. 422 for `changes` when the project has no accepted report or `pipeline.prior_judgments.max_reports` is 0.
+             * @default statements
+             */
+            kind: components["schemas"]["DiscoveryKind"];
+            /**
              * Project Id
              * Format: uuid
              */
@@ -864,6 +1008,11 @@ export interface components {
         };
         /** CreateRun */
         CreateRun: {
+            /**
+             * Change Check Id
+             * @description With `kind: report`: the completed discovery of kind `changes` this run updates a report for (CRL-317). The run must read every source it checked; its trace keeps the result and the model calls.
+             */
+            change_check_id?: string | null;
             /**
              * Derived From Run Id
              * @description With `kind: check`: the completed report run of this project whose delivered report `report_source_id` is, as an analyst edited it (CRL-168). Only the analyst's sentences are audited; the others keep their evidence, quotes and review marks.
@@ -907,6 +1056,13 @@ export interface components {
             value_statement: string;
         };
         /**
+         * DiscoveryKind
+         * @description What a discovery looks for: `statements` proposes value statements (spec §7.1);
+         *     `changes` checks the sources against the project's accepted reports (CRL-317).
+         * @enum {string}
+         */
+        DiscoveryKind: "statements" | "changes";
+        /**
          * DiscoveryState
          * @enum {string}
          */
@@ -920,6 +1076,11 @@ export interface components {
             audience_hint: string;
             /** Candidates */
             candidates?: components["schemas"]["CandidateStatement"][];
+            /**
+             * Changes
+             * @description With kind `changes`, once completed: what the sources change of those reports; empty when nothing was found.
+             */
+            changes?: components["schemas"]["JudgmentChangeFound"][] | null;
             /**
              * Created At
              * Format: date-time
@@ -937,8 +1098,18 @@ export interface components {
             error?: string | null;
             /** Finished At */
             finished_at?: string | null;
+            /**
+             * @description `statements` proposes value statements; `changes` checks the sources against the project's accepted reports (CRL-317). Left out for `statements`.
+             * @default statements
+             */
+            kind: components["schemas"]["DiscoveryKind"];
             /** Project Id */
             project_id: string;
+            /**
+             * Reports
+             * @description With kind `changes`, once completed: the accepted reports the sources were checked against, newest accepted first, those left out for length marked `cut`.
+             */
+            reports?: components["schemas"]["CheckedReport"][] | null;
             /** Source Ids */
             source_ids: string[];
             /** Started At */
@@ -1134,6 +1305,40 @@ export interface components {
              * @description The words it rests on, each found in its unit by the engine's quote check
              */
             quotes?: components["schemas"]["Quote"][];
+        };
+        /**
+         * JudgmentChangeFound
+         * @description One finding, with the words it is about, so it reads without the report beside it.
+         */
+        JudgmentChangeFound: {
+            /** @description The confidence the report gives the judgment. */
+            confidence: components["schemas"]["Confidence"];
+            /** @description `supports`, `contradicts`, or `indicator_observed`: a development the report said to watch for. */
+            effect: components["schemas"]["ChangeEffect"];
+            /**
+             * Indicator
+             * @description The indicator observed, as the report states it; null otherwise.
+             */
+            indicator?: string | null;
+            /**
+             * Judgment
+             * @description The key judgment, by number from 1.
+             */
+            judgment: number;
+            /** Judgment Text */
+            judgment_text: string;
+            /** Passages */
+            passages: components["schemas"]["ChangePassage"][];
+            /**
+             * Reason
+             * @description One line: why, in the model's words.
+             */
+            reason: string;
+            /**
+             * Run Id
+             * @description The accepted report's run.
+             */
+            run_id: string;
         };
         /** JudgmentProbe */
         JudgmentProbe: {
@@ -1546,6 +1751,12 @@ export interface components {
          */
         ProjectView: {
             /**
+             * Change Check
+             * @description True when new sources can be checked against the project's accepted reports (CRL-317): it has one, and `pipeline.prior_judgments.max_reports` is above 0. Left out otherwise.
+             * @default false
+             */
+            change_check: boolean;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1950,6 +2161,11 @@ export interface components {
             stages?: components["schemas"]["StageResult"][];
             /** Started At */
             started_at?: string | null;
+            /**
+             * Started By
+             * @description The signed-in user who started the run (`cli` for a command); for a returned report's revision, the reviewer who returned it (CRL-319). Left out when unknown: without `auth.mode: trusted_header`, and for a run made before it was recorded.
+             */
+            started_by?: string | null;
             state: components["schemas"]["RunState"];
             status?: components["schemas"]["ReportStatus"] | null;
             usage?: components["schemas"]["Usage"] | null;
@@ -2005,6 +2221,11 @@ export interface components {
             review_decision?: components["schemas"]["ReviewDecision"] | null;
             /** Run Id */
             run_id: string;
+            /**
+             * Started By
+             * @description Who started it (`RunProgress.started_by`, CRL-319); left out when unknown.
+             */
+            started_by?: string | null;
             state: components["schemas"]["RunState"];
             status?: components["schemas"]["ReportStatus"] | null;
             /** Value Statement */
@@ -2231,10 +2452,14 @@ export interface components {
             /** Sha256 */
             sha256: string;
             stated?: components["schemas"]["SourceStatement"];
+            /** Stated By */
+            stated_by?: string | null;
             /** Suspect Units */
             suspect_units: number;
             /** Units */
             units: number;
+            /** Uploaded By */
+            uploaded_by?: string | null;
         };
         /** SourceView */
         SourceView: {
@@ -2277,10 +2502,20 @@ export interface components {
             /** @description What the analyst states about the source for its entry in a report (CRL-138); a run writes each stated value over the model's. Left out when nothing is stated. */
             stated?: components["schemas"]["SourceStatement"];
             /**
+             * Stated By
+             * @description Who last changed what is stated about the source (CRL-319). Left out when unknown, and when nothing is stated.
+             */
+            stated_by?: string | null;
+            /**
              * Units
              * @description How many units (passages, rows, records) the source was read into, its hidden ones among them (CRL-182)
              */
             units: number;
+            /**
+             * Uploaded By
+             * @description The signed-in user who uploaded the source (`cli` for a command, CRL-319); a second upload of the same file does not change it. Left out when unknown: without `auth.mode: trusted_header`, and for a source made before it was recorded.
+             */
+            uploaded_by?: string | null;
         };
         /** StageLine */
         StageLine: {
@@ -2372,6 +2607,7 @@ export interface components {
         /** TraceSummary */
         TraceSummary: {
             challenge?: components["schemas"]["Challenge"] | null;
+            change_check?: components["schemas"]["ChangeCheckResult"] | null;
             /** Coverage */
             coverage?: components["schemas"]["CoverageCounts"][] | null;
             /** Error */
@@ -3388,6 +3624,8 @@ export interface operations {
             query: {
                 limit?: number;
                 before?: string | null;
+                /** @description Only the runs the signed-in user started (CRL-319). */
+                mine?: boolean;
                 project_id: string;
             };
             header?: never;
@@ -3627,6 +3865,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunProgress"];
+                };
+            };
+            /** @description missing trusted header */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description conflicts with the current data */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description upload too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the database or job queue is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_changes_api_runs__run_id__changes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeCheckResult"] | null;
                 };
             };
             /** @description missing trusted header */

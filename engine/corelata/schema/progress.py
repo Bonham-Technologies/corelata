@@ -6,10 +6,15 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
+from corelata.schema.changes import CheckedReport, DiscoveryKind, JudgmentChangeFound
 from corelata.schema.common import Usage
 from corelata.schema.gate import CandidateStatement
 from corelata.schema.report import ReportStatus
 from corelata.schema.run import RunKind, RunState, StageResult
+
+
+def _absent(value: object) -> bool:
+    return value is None
 
 
 class ReviewAction(StrEnum):
@@ -117,6 +122,15 @@ class RunProgress(BaseModel):
         ),
     )
     review: ReviewState | None = None  # completed runs only (M9, CRL-15)
+    started_by: str | None = Field(
+        None,
+        description=(
+            "The signed-in user who started the run (`cli` for a command); for a returned report's "
+            "revision, the reviewer who returned it (CRL-319). Left out when unknown: without "
+            "`auth.mode: trusted_header`, and for a run made before it was recorded."
+        ),
+        exclude_if=_absent,
+    )
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
@@ -151,6 +165,11 @@ class RunSummary(BaseModel):
             "The state the revision of a returned run ended in; null while it is still being "
             "written. Failed, cancelled and gate-rejected mean the return produced no report."
         ),
+    )
+    started_by: str | None = Field(
+        None,
+        description="Who started it (`RunProgress.started_by`, CRL-319); left out when unknown.",
+        exclude_if=_absent,
     )
 
 
@@ -192,6 +211,7 @@ class ProjectSummary(BaseModel):
             "report (failed, cancelled or not supported; R-M15-1)."
         ),
     )
+    reports_accepted: int = Field(0, description="Completed runs whose report is accepted.")
     latest_run: LatestRun | None = Field(
         None, description="The project's newest run, or null when it has none."
     )
@@ -204,13 +224,43 @@ class DiscoveryState(StrEnum):
     FAILED = "failed"
 
 
+def _statements(kind: DiscoveryKind) -> bool:
+    return kind is DiscoveryKind.STATEMENTS
+
+
 class DiscoveryView(BaseModel):
     discovery_id: str
     project_id: str
+    # CRL-317: `kind`, `reports` and `changes` are left out of a statements discovery's answer,
+    # which reads as it did before there was another kind
+    kind: DiscoveryKind = Field(
+        DiscoveryKind.STATEMENTS,
+        description=(
+            "`statements` proposes value statements; `changes` checks the sources against the "
+            "project's accepted reports (CRL-317). Left out for `statements`."
+        ),
+        exclude_if=_statements,
+    )
     state: DiscoveryState
     audience_hint: str = ""
     source_ids: list[str]
     candidates: list[CandidateStatement] = Field(default_factory=list)
+    reports: list[CheckedReport] | None = Field(
+        None,
+        description=(
+            "With kind `changes`, once completed: the accepted reports the sources were checked "
+            "against, newest accepted first, those left out for length marked `cut`."
+        ),
+        exclude_if=_absent,
+    )
+    changes: list[JudgmentChangeFound] | None = Field(
+        None,
+        description=(
+            "With kind `changes`, once completed: what the sources change of those reports; "
+            "empty when nothing was found."
+        ),
+        exclude_if=_absent,
+    )
     usage: Usage | None = None
     error: str | None = None
     created_at: datetime

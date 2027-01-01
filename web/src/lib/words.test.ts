@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
+  CHANGE_EFFECT,
   CLAIM_KIND,
   CLAIM_MARK,
   citedByText,
@@ -29,6 +30,7 @@ it.each([
   ["Severity", SEVERITY],
   ["ClaimKind", CLAIM_KIND],
   ["ClaimMark", CLAIM_MARK],
+  ["ChangeEffect", CHANGE_EFFECT],
 ] as const)("has a word for every %s the API can send", (name, words) => {
   expect(Object.keys(words).sort()).toEqual([...values(name)].sort());
 });

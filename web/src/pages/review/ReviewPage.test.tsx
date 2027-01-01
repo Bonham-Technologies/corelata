@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { setEventSourceFactory } from "../../api/events";
 import { POLL_MS } from "../../api/runs";
-import type { ReviewState, RunState } from "../../api/types";
+import type { ReviewState, RunState, SourceView } from "../../api/types";
 import {
   AUDIT_INCOMPLETE,
   claimProvenance,
@@ -21,6 +21,7 @@ import {
   RUN_ID,
   runProgress,
   runTrace,
+  source,
 } from "../../test/fixtures";
 import { deferred } from "../../test/deferred";
 import { expectNoEngineWords, visiblePrimaryButtons } from "../../test/engine-words";
@@ -31,11 +32,19 @@ import { server } from "../../test/server";
 
 const banner = () => screen.getByRole("status", { name: "Where the review stands" });
 
+/** The project's copy of the run's first source, with what its upload did not read (CRL-325). */
+const notice = "1 table was not recognised; its text was read as paragraphs";
+const noticed: SourceView = {
+  ...source,
+  notices: [{ code: "tables_not_recognised", count: 1, text: notice }],
+};
+
 const tabHandlers = [
   http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(runTrace)),
   http.get(`*/api/runs/${RUN_ID}/findings`, () => HttpResponse.json(findings)),
   http.get("*/api/packs/icd203-base/resolved", () => HttpResponse.json(resolvedPack)),
   http.get(`*/api/runs/${RUN_ID}/claims/c3`, () => HttpResponse.json(claimProvenance)),
+  http.get(`*/api/projects/${project.id}/sources`, () => HttpResponse.json([noticed])),
 ];
 
 it("shows the title, status and tabs for a completed run, with the claim in the URL", async () => {
@@ -61,6 +70,7 @@ it("shows the title, status and tabs for a completed run, with the claim in the 
   expect(screen.getByText("1 standard not met").closest(".pill")).toBeInTheDocument();
   expect(banner()).toHaveTextContent("Ready to review. 1 standard not met.");
   expect(screen.getByRole("tab", { name: "Sources" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText(notice)).toBeInTheDocument(); // CRL-325
   await user.click(screen.getByRole("tab", { name: "Standards" }));
   expect(router.state.location.search).toBe("?claim=c3&tab=audit");
   expect(banner()).not.toHaveTextContent("Delivered without a full check");

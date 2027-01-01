@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from corelata.schema.audit import Finding
+from corelata.schema.changes import ChangeCheck
 from corelata.schema.common import LLMCallRecord, Usage
 from corelata.schema.digest import Digest
 from corelata.schema.gate import GateVerdict
@@ -27,7 +28,7 @@ def _no_source(source: Source | None) -> bool:
     return source is None
 
 
-def _none(value: str | None) -> bool:
+def _none(value: object) -> bool:
     return value is None
 
 
@@ -101,6 +102,8 @@ class RunRecord(BaseModel):
     # CRL-168: the run whose delivered report `checked_report` is, as the analyst edited it; a
     # check of an edited report. Left out of the dump when there is none.
     derived_from_run_id: str | None = Field(None, exclude_if=_none)
+    # CRL-319: the signed-in user who started the run (`cli` for a command); left out when unknown
+    started_by: str | None = Field(None, exclude_if=_none)
     digests: list[Digest] = Field(default_factory=list)
     # CRL-97: the project's earlier accepted reports the run was given, newest first, those the
     # budget left out marked `cut`; left out of the dump when there are none.
@@ -122,3 +125,6 @@ class RunRecord(BaseModel):
     # CRL-139: the reviewer's marks on the delivered report's claims, every one in the order it
     # was made (a claim's latest is its mark); left out of the dump when there are none.
     review_marks: list[ReviewMark] = Field(default_factory=list, exclude_if=_empty)
+    # CRL-317: the check of new sources against the accepted reports this update came from, with
+    # its model calls; no stage reads it. Left out of the dump when there is none.
+    change_check: ChangeCheck | None = Field(None, exclude_if=_none)
