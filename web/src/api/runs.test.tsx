@@ -73,6 +73,7 @@ it("reads, starts, cancels and reviews a run", async () => {
     source_ids: ["s"],
     value_statement: "v",
     extra_guidance: "",
+    summarise_again: false,
     kind: "report",
   });
   await waitFor(() => expect(start.result.current.data?.state).toBe("created"));
@@ -88,6 +89,7 @@ it("reads, starts, cancels and reviews a run", async () => {
       source_ids: ["s"],
       value_statement: "v",
       extra_guidance: "",
+      summarise_again: false,
       kind: "report",
     }),
     JSON.stringify({ action: "accept", note: "" }),
@@ -208,6 +210,7 @@ describe("the sidebar's project list is read again", () => {
       source_ids: ["s"],
       value_statement: "v",
       extra_guidance: "",
+      summarise_again: false,
       kind: "report",
     });
     await waitFor(() => expect(start.result.current.isSuccess).toBe(true));

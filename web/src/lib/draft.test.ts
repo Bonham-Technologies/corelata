@@ -3,7 +3,13 @@ import { clearAllDrafts, clearDraft, draftKey, EMPTY_DRAFT, loadDraft, saveDraft
 const ID = "p1";
 
 it("saves, loads and clears a project's draft under corelata.draft.<id>", () => {
-  const draft = { statement: "Varna", profile: "team-east", maxIterations: 1, guidance: "Lead" };
+  const draft = {
+    statement: "Varna",
+    profile: "team-east",
+    maxIterations: 1,
+    guidance: "Lead",
+    summariseAgain: true,
+  };
   saveDraft(ID, draft);
   expect(draftKey(ID)).toBe("corelata.draft.p1");
   expect(JSON.parse(sessionStorage.getItem("corelata.draft.p1") ?? "null")).toEqual(draft);
@@ -14,7 +20,7 @@ it("saves, loads and clears a project's draft under corelata.draft.<id>", () => 
 });
 
 it("removes the entry when nothing is written", () => {
-  saveDraft(ID, { statement: "x", profile: null, maxIterations: null, guidance: "" });
+  saveDraft(ID, { ...EMPTY_DRAFT, statement: "x" });
   saveDraft(ID, EMPTY_DRAFT);
   expect(sessionStorage.getItem(draftKey(ID))).toBeNull();
 });
@@ -33,6 +39,7 @@ it.each([
     '{"statement":"s","profile":null,"maxIterations":1}',
     { ...EMPTY_DRAFT, statement: "s", maxIterations: 1 },
   ],
+  ["the sources alone", '{"summariseAgain":true}', { ...EMPTY_DRAFT, summariseAgain: true }],
   ["guidance alone", '{"guidance":"Lead"}', { ...EMPTY_DRAFT, guidance: "Lead" }],
   [
     "rounds that are not a whole number from 0",

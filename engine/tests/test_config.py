@@ -852,3 +852,12 @@ def test_tls_settings_leave_the_hash_and_the_snapshot(make_config, tmp_path):
     assert "tls" not in snapshot and "ca_file" not in snapshot["backends"]["fake"]
     assert make_config(tls=None).tls.ca_file is None
     assert validate_config(make_config(tls={"ca_file": None})) == []
+
+
+def test_keeping_summaries_leaves_the_config_hash(make_config):
+    """CRL-338: whether a run reads a kept summary changes what it sends, not what it is."""
+    from corelata.config import config_hash
+
+    off = make_config(pipeline={"reuse_digests": False})
+    assert make_config().pipeline.reuse_digests and not off.pipeline.reuse_digests
+    assert config_hash(off) == config_hash(make_config())

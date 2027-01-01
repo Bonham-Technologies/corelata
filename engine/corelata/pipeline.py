@@ -43,7 +43,7 @@ from corelata.schema import (
     StageResult,
     Substance,
 )
-from corelata.schema.challenge import CHALLENGE_STAGE, CHALLENGER_ROLE
+from corelata.schema.challenge import CHALLENGE_STAGE
 from corelata.schema.coverage import COVERAGE, SourceCoverage
 from corelata.schema.overlap import OVERLAP_STAGE
 from corelata.schema.probe import PROBE_STAGE
@@ -63,6 +63,7 @@ from corelata.stages.changes import run_changes
 from corelata.stages.context import ReturnedReport, StageContext, StageError
 from corelata.stages.convey import run_conveyor
 from corelata.stages.digest import gate_overflow, run_digests, writer_overflow
+from corelata.stages.digest_store import DigestStore
 from corelata.stages.edits import (
     Alignment,
     DeliveredRun,
@@ -194,6 +195,7 @@ class _Run:
         pack: ResolvedPack,
         now: Callable[[], datetime],
         observer: RunObserver,
+        digests: DigestStore | None,
     ) -> None:
         self.now = now
         self.observer = observer
@@ -212,6 +214,7 @@ class _Run:
             index=UnitIndex.from_sources(visible),
             value_statement=options.value_statement.strip(),
             extra_guidance=options.extra_guidance,
+            digest_store=digests,
         )
         self.pack = pack
         self.found = options.prior_reports
@@ -732,7 +735,7 @@ class _Run:
             *degradations,
             *map(_short, self.ctx.overlap_unenforced(draft)),
             *map(_short, pattern_cut_lines(self.ctx.pack, draft)),
-            *map(_short, prompt_cut_lines(s for s in self.log.sizes if s.role != CHALLENGER_ROLE)),
+            *map(_short, prompt_cut_lines(self.log.sizes, self.log.stored_sizes)),
         ]
         marking = None
         if self.checked is None:
@@ -1112,6 +1115,7 @@ async def run_report(
     pack: ResolvedPack | None = None,
     now: Callable[[], datetime] = utcnow,
     observer: RunObserver | None = None,
+    digests: DigestStore | None = None,
 ) -> RunRecord:
     if not sources:
         raise ValueError("a run needs at least one source")
@@ -1132,6 +1136,7 @@ async def run_report(
         pack=pack,
         now=now,
         observer=observer or NullObserver(),
+        digests=digests,
     ).execute()
 
 
@@ -1147,6 +1152,7 @@ async def run_check(
     pack: ResolvedPack | None = None,
     now: Callable[[], datetime] = utcnow,
     observer: RunObserver | None = None,
+    digests: DigestStore | None = None,
 ) -> RunRecord:
     """A check run (CRL-94): audit `report`, a finished report someone else wrote, against the
     pack with `sources` as its evidence. The value statement is optional; there is no project
@@ -1167,6 +1173,7 @@ async def run_check(
         pack=pack,
         now=now,
         observer=observer or NullObserver(),
+        digests=digests,
     ).execute()
 
 
@@ -1179,10 +1186,11 @@ async def discover(
     log: CallLog,
     audience_hint: str = "",
     pack: ResolvedPack | None = None,
+    digests: DigestStore | None = None,
 ) -> DiscoveryResult:
     if not sources:
         raise ValueError("discovery needs at least one source")
-    ctx = _discovery_context(cfg, sources, backends, prompts, log, pack)
+    ctx = _discovery_context(cfg, sources, backends, prompts, log, pack, digests)
     ctx.digests = await run_digests(ctx)
     return await run_discovery(ctx, audience_hint)
 
@@ -1196,6 +1204,7 @@ async def discover_changes(
     prompts: PromptLibrary,
     log: CallLog,
     pack: ResolvedPack | None = None,
+    digests: DigestStore | None = None,
 ) -> tuple[list[CheckedReport], list[JudgmentChangeFound]]:
     """What `sources` change of `reports`, the project's accepted reports, newest accepted first
     (CRL-317): the reports as the check was given them, and what it found (`run_changes`)."""
@@ -1203,7 +1212,7 @@ async def discover_changes(
         raise ValueError("a check for changes needs at least one source")
     if not reports:
         raise ValueError("the project has no accepted report to check against")
-    ctx = _discovery_context(cfg, sources, backends, prompts, log, pack)
+    ctx = _discovery_context(cfg, sources, backends, prompts, log, pack, digests)
     # not in `ctx.forced_digests`: what is digested here is read as its digest alone
     ctx.digests = await run_digests(ctx, force=gate_overflow(ctx))
     return await run_changes(ctx, reports)
@@ -1216,6 +1225,7 @@ def _discovery_context(
     prompts: PromptLibrary,
     log: CallLog,
     pack: ResolvedPack | None,
+    digests: DigestStore | None,
 ) -> StageContext:
     """What both kinds of discovery read: the sources as the models see them."""
     pack = pack or load_run_pack(cfg, None)
@@ -1227,4 +1237,5 @@ def _discovery_context(
         sources=visible,
         index=UnitIndex.from_sources(visible),
         value_statement="",
+        digest_store=digests,
     )

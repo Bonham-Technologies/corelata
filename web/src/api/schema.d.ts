@@ -1050,11 +1050,23 @@ export interface components {
              */
             source_ids?: string[];
             /**
+             * Summarise Again
+             * @description Summarise every long source again instead of reusing a summary kept from an earlier report or suggestion in the project (CRL-338); what the run makes replaces it.
+             * @default false
+             */
+            summarise_again: boolean;
+            /**
              * Value Statement
              * @default
              */
             value_statement: string;
         };
+        /**
+         * DigestMaker
+         * @description What a stored summary was first made for (CRL-338).
+         * @enum {string}
+         */
+        DigestMaker: "run" | "suggestion" | "change_check";
         /**
          * DiscoveryKind
          * @description What a discovery looks for: `statements` proposes value statements (spec §7.1);
@@ -1917,6 +1929,39 @@ export interface components {
             version: string;
         };
         /**
+         * ReusedSummary
+         * @description One part of a source's digest that this run read from an earlier run, suggestion or check
+         *     of new sources in its project instead of asking the model again (CRL-338).
+         */
+        ReusedSummary: {
+            /** Backend */
+            backend: string;
+            /**
+             * Made At
+             * Format: date-time
+             */
+            made_at: string;
+            /** @description `run`: a report or a check; `suggestion`: Suggest value; `change_check`: a check of what new sources change */
+            made_by: components["schemas"]["DigestMaker"];
+            /**
+             * Made By Id
+             * @description The id of that run or discovery; this run's own id when an earlier attempt of it, stopped by its worker's end, made the summary
+             */
+            made_by_id: string;
+            /** Model */
+            model: string;
+            /**
+             * Of
+             * @description How many parts the source's digest has
+             */
+            of: number;
+            /**
+             * Part
+             * @description The part of the source's digest, from 1
+             */
+            part: number;
+        };
+        /**
          * ReviewAction
          * @enum {string}
          */
@@ -2449,6 +2494,8 @@ export interface components {
             processing?: string;
             /** Reliability Tier */
             reliability_tier?: string | null;
+            /** Reused */
+            reused?: components["schemas"]["ReusedSummary"][];
             /** Sha256 */
             sha256: string;
             stated?: components["schemas"]["SourceStatement"];

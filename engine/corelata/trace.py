@@ -13,12 +13,14 @@ from corelata.ingest.units import ocr_note, ocr_page_count, ocr_picture_count
 from corelata.processing import derived_processing
 from corelata.schema import (
     Claim,
+    DigestMaker,
     Finding,
     GateVerdict,
     PriorReport,
     Report,
     ReportBody,
     ReportStatus,
+    ReusedSummary,
     RunRecord,
     RunState,
     Source,
@@ -85,6 +87,9 @@ class SourceSummary(BaseModel):
     # CRL-277: the sources this one overlaps (`schema.overlap`), copied from the run's `overlap`
     # stage so the Sources tab reads them off the summary; left out when there are none
     overlaps: list[SourceOverlapCount] = Field(default_factory=list, exclude_if=_empty)
+    # CRL-338: the parts of a digested source's summary that an earlier run or suggestion made and
+    # this run read instead of asking the model again, copied from its digest; left out when none
+    reused: list[ReusedSummary] = Field(default_factory=list, exclude_if=_empty)
 
 
 class UnitCount(NamedTuple):
@@ -278,7 +283,7 @@ def summarize(
     ranking = ranking_of(record.stages)
     if ranked is None:
         ranked = ranked_texts(ranking, record.sources)
-    digested = {d.source_id for d in record.digests}
+    digests = {d.source_id: d for d in record.digests}
     overlap = overlap_of(record.stages)
     by_iteration: dict[int, list[Finding]] = {}
     for f in record.findings:
@@ -313,7 +318,7 @@ def summarize(
                 format=s.format,
                 sha256=s.sha256,
                 units=units[s.id].units,
-                digested=s.id in digested,
+                digested=s.id in digests,
                 coglossa_run_id=s.provenance.get("coglossa_run_id"),
                 reliability_tier=units[s.id].reliability_tier,
                 ocr_pages=ocr_page_count(s),
@@ -325,6 +330,7 @@ def summarize(
                 stated_by=s.stated_by,
                 processing=derived_processing(s),
                 overlaps=overlap_counts(overlap, s.id),
+                reused=digests[s.id].reused if s.id in digests else [],
             )
             for s in record.sources
         ],
@@ -539,6 +545,26 @@ def coverage_line(c: CoverageCounts) -> str:
     return line
 
 
+_MADE_FOR = {
+    DigestMaker.RUN: "run",
+    DigestMaker.SUGGESTION: "suggestion",
+    DigestMaker.CHANGE_CHECK: "check of new sources",
+}
+
+
+def reused_line(r: ReusedSummary, run_id: str) -> str:
+    """Where one reused summary came from (CRL-338)."""
+    maker = (
+        "an earlier attempt of this run"
+        if r.made_by_id == run_id
+        else f"{_MADE_FOR[r.made_by]} {r.made_by_id}"
+    )
+    return (
+        f"summary part {r.part} of {r.of}: reused from {maker}, made "
+        f"{r.made_at:%Y-%m-%d %H:%M} by {r.model} ({r.backend})"
+    )
+
+
 def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
     """`degradations` are the delivered report's (`metadata.degradations`); the summary model
     does not carry them, so the schemas stay as they are."""
@@ -581,6 +607,7 @@ def format_summary(s: TraceSummary, degradations: Sequence[str] = ()) -> str:
         stated = src.stated.values().items()
         out += [f"    {name}: {value} (stated by analyst)" for name, value in stated]
         out += [f"    {overlap_line(c, names)}" for c in src.overlaps]
+        out += [f"    {reused_line(r, s.run_id)}" for r in src.reused]
     if s.gate is not None:
         supported = "supported" if s.gate.supported else "not supported"
         out.append(f"gate: {supported}, {s.gate.substance.value}; {' '.join(s.gate.reasons)}")

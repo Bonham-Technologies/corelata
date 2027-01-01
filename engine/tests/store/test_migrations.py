@@ -17,6 +17,7 @@ OUR_TABLES = {
     "project",
     "source",
     "source_unit",
+    "source_digest",
     "run",
     "run_source",
     "stage_result",
@@ -33,7 +34,7 @@ OUR_TABLES = {
     "discovery_candidate",
     "qualification",
 }
-HEAD = "0018"
+HEAD = "0019"
 
 
 def _tables(url):
@@ -1007,7 +1008,7 @@ def test_0018_adds_who_columns_and_the_downgrade_drops_them(pg_admin):
             )
             for table, columns in added.items():
                 assert not columns & set(_columns(conn, table))
-        upgrade(url, "0018")
+        upgrade(url, "0019")
         with engine.connect() as conn:
             for table, columns in added.items():
                 for column in columns:

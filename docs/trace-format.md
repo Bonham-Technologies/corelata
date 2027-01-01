@@ -127,7 +127,9 @@ DOCX uses the neutral template unless `--docx-reference` names the profile's ref
   model's thinking cut to the model's `reasoning_max_chars`, `reasoning_chars` its whole length
   (larger than `reasoning`'s when cut). Every other call, and every older trace, has neither key.
   The digest calls are listed in document order (source, then chunk, each chunk's attempts in
-  order), although a run requests the chunks concurrently (CRL-170).
+  order), although a run requests the chunks concurrently (CRL-170). A part read from an earlier
+  run or suggestion (`digests[].reused`, CRL-338, "Reused summaries" below) has no call here and
+  counts nothing in `usage`.
   A call that was retried has one entry per attempt. With `retry.outage_wait_s` set (CRL-314) a
   long outage gives many: those past `retry.max_attempts` have a null `request`, which the
   earlier attempts show.
@@ -387,7 +389,9 @@ sources with unit counts, digest flags, the number of pages and pictures OCR rea
 export's `reliability_tier` (CRL-96) and the units marked hidden and suspect (`hidden_units`,
 `suspect_units`, CRL-137), what the analyst stated about each (`stated`, CRL-138, absent when
 nothing; `corelata trace` prints each value with "(stated by analyst)"), who uploaded it and last
-changed what is stated (`uploaded_by`, `stated_by`, CRL-319), how the engine says its
+changed what is stated (`uploaded_by`, `stated_by`, CRL-319), the parts of its digest the run
+read from an earlier run or suggestion (`reused`, CRL-338, absent when none; `corelata trace` prints
+one line for each and the review screen's Process tab lists them), how the engine says its
 text was made (`processing`, CRL-278, from `provenance` and the format alone: OCR, a Coglossa
 translation or its guide, or a transcript; absent for a source read as it was written), the gate
 verdict, a stage timeline with durations, failed and
@@ -567,7 +571,9 @@ with "…":
 The report is then `findings_open`, the line is listed under "Stages incomplete at delivery",
 and `corelata run` exits 3, as for any degradation. The prompt sizes are kept in the run's
 in-memory call log only (R-CRL239-2): `llm_calls[]` is unchanged, and a run that fails or is
-rejected at the gate carries no line.
+rejected at the gate carries no line. The sizes of the prompts behind reused summaries (CRL-338)
+are kept with them and judged too, apart from the run's own and together with them, so a run that
+reads summaries a server had cut carries the line even when the server cuts nothing any more.
 
 The line is a backstop, not a window check. Run prompts are sized at 2.5 bytes a token, so the
 largest is about 0.625 of the window in 4-byte estimates; a count under half of that needs a
@@ -578,6 +584,24 @@ the check for a window about 2x too small. Four bytes a token over-estimates tex
 take more bytes a token (Cyrillic, Arabic, CJK): sources that are mostly in such a script can
 raise the line on a server that cut nothing, since digest chunks filled to one budget can count
 alike; `corelata doctor` settles it.
+
+## Reused summaries
+
+With `pipeline.reuse_digests` (the default), the parts of a long source's digest are kept in the
+database and read by later runs in the project instead of being requested again (CRL-338). A
+`digests[]` entry with such parts has `reused`, one entry for each, in order:
+
+| Field | Meaning |
+| --- | --- |
+| `part`, `of` | which part of the source's digest, and how many it has |
+| `made_by` | `run` (a report or a check), `suggestion` (Suggest value) or `change_check` (a check of what new sources change) |
+| `made_by_id` | that run's or discovery's id; the run's own id when an earlier attempt of it, stopped by its worker's end, made the summary |
+| `made_at` | when the summary was stored |
+| `model`, `backend` | the model and the backend that wrote it |
+
+`reused` is absent when the run's own calls made every part, and from every trace before CRL-338.
+`sections` reads the same either way. A stage tried again after a failure reads the answers its
+first try got; those are the run's own calls, so they are not listed.
 
 ## Source coverage
 

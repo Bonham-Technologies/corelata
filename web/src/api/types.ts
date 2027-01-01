@@ -45,6 +45,7 @@ export type SourceSummary = S["SourceSummary"];
 export type IterationFindings = S["IterationFindings"];
 export type DraftStep = S["DraftStep"];
 export type PriorReport = S["PriorReport"];
+export type ReusedSummary = S["ReusedSummary"];
 export type DraftChanges = S["DraftChanges"];
 export type CallSummary = S["CallSummary"];
 export type Finding = S["Finding"];

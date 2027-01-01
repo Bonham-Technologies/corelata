@@ -65,8 +65,9 @@ def _services(context: JobContext) -> WorkerServices:
 
 
 @app.task(name=TASK_RUN, queue=QUEUE, pass_context=True, retry=_DB_RETRY)
-async def run_task(context: JobContext, run_id: str) -> None:
-    await run_job(_services(context), TASK_RUN, {"run_id": run_id})
+async def run_task(context: JobContext, run_id: str, summarise_again: str = "") -> None:
+    again = {"summarise_again": summarise_again} if summarise_again else {}
+    await run_job(_services(context), TASK_RUN, {"run_id": run_id} | again)
 
 
 _JOB_NOW = "SELECT status::text AS status, attempts FROM procrastinate_jobs WHERE id = %(job_id)s"

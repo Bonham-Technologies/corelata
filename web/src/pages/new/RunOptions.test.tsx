@@ -17,6 +17,7 @@ function Host({
   const [profile, setProfile] = useState<string | null>(initial);
   const [n, setN] = useState<number | null>(null);
   const [guidance, setGuidance] = useState("");
+  const [again, setAgain] = useState(false);
   return (
     <RunOptions
       profile={profile}
@@ -28,6 +29,8 @@ function Host({
         spy(value);
         setN(value);
       }}
+      summariseAgain={again}
+      onSummariseAgain={setAgain}
     />
   );
 }
@@ -147,6 +150,8 @@ it("keeps a profile that can be chosen, and any profile while the packs cannot b
       onGuidance={() => {}}
       maxIterations={2}
       onMaxIterations={() => {}}
+      summariseAgain={false}
+      onSummariseAgain={() => {}}
     />,
   );
   await screen.findByRole("alert");
@@ -186,6 +191,8 @@ it("holds the check while the page may still replace the profile (CRL-108)", asy
           onGuidance={() => {}}
           maxIterations={2}
           onMaxIterations={() => {}}
+          summariseAgain={false}
+          onSummariseAgain={() => {}}
           settled={settled}
         />
       </>
@@ -211,4 +218,17 @@ it("offers Guidance for the writer in the fold, bounded at the API's 8,000 chara
   expect(screen.queryByText(/of 8,000 characters/)).toBeNull();
   fireEvent.change(box, { target: { value: "g".repeat(7200) } });
   expect(box).toHaveAccessibleDescription("7,200 of 8,000 characters");
+});
+
+it("offers to summarise the sources again in the fold, off until asked (CRL-338)", async () => {
+  server.use(http.get("*/api/packs", () => HttpResponse.json(packs)));
+  const { user } = renderWithClient(<Host />);
+  const box = screen.getByRole("checkbox", { name: "Summarise the sources again" });
+  expect(screen.getByText("More options").closest("details")!).toContainElement(box);
+  expect(box).not.toBeChecked();
+  expect(box).toHaveAccessibleDescription(
+    "A long source’s summary from an earlier report or suggestion is not reused.",
+  );
+  await user.click(box);
+  expect(box).toBeChecked();
 });

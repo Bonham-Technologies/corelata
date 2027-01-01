@@ -33,6 +33,7 @@ from corelata.prompts.library import PromptLibrary
 from corelata.schema import (
     TERMINAL_STATES,
     CheckedReport,
+    DigestMaker,
     DiscoveryKind,
     DiscoveryResult,
     DiscoveryState,
@@ -63,6 +64,7 @@ from corelata.storage import Storage, StorageError, storage_call
 from corelata.store import discoveries, records, runs
 from corelata.store.db import Database
 from corelata.store.models import Run
+from corelata.worker.digests import stored_digests
 
 log = logging.getLogger("corelata.worker")
 
@@ -407,7 +409,11 @@ async def _fail_run(
         _log_ended(run_id, e, observer)
 
 
-async def execute_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
+async def execute_run(
+    svc: WorkerServices, run_id: uuid.UUID, *, summarise_again: bool = False
+) -> None:
+    """One run job. `summarise_again`: the analyst asked for no earlier summary of a source to be
+    read (CRL-338)."""
     inputs = await _begin(svc, run_id)
     if inputs is None:
         return
@@ -419,6 +425,8 @@ async def execute_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
             with contextlib.suppress(StorageError):
                 await storage_call(svc.storage.delete_prefix, key)
     observer = DbObserver(svc.db, run_id, svc.call_log(), inputs.attempt)
+    if summarise_again:
+        log.info("run %s summarises its sources again", run_id, extra={"run_id": str(run_id)})
     phase = "failed"
     try:
         pack = ResolvedPack.model_validate(inputs.pack_snapshot)
@@ -438,20 +446,22 @@ async def execute_run(svc: WorkerServices, run_id: uuid.UUID) -> None:
                 derived_from=inputs.derived_from,
             )
             llm = {"backends": svc.backends, "prompts": svc.prompts, "log": observer.calls}
-            if inputs.checked_report is not None:
-                record = await run_check(
-                    svc.cfg,
-                    inputs.sources,
-                    inputs.checked_report,
-                    options,
-                    pack=pack,
-                    observer=observer,
-                    **llm,
-                )
-            else:
-                record = await run_report(
-                    svc.cfg, inputs.sources, options, pack=pack, observer=observer, **llm
-                )
+            async with stored_digests(
+                svc.db,
+                inputs.sources,
+                inputs.source_ids,
+                observer.calls,
+                maker=(DigestMaker.RUN, run_id),
+                enabled=svc.cfg.pipeline.reuse_digests,
+                again=summarise_again,
+            ) as digests:
+                hosted = {"pack": pack, "observer": observer, "digests": digests}
+                if inputs.checked_report is not None:
+                    record = await run_check(
+                        svc.cfg, inputs.sources, inputs.checked_report, options, **hosted, **llm
+                    )
+                else:
+                    record = await run_report(svc.cfg, inputs.sources, options, **hosted, **llm)
             phase = "failed while saving"
             async with svc.db.session() as s, s.begin():
                 run = await observer.locked(s)
@@ -563,27 +573,35 @@ async def execute_discovery(svc: WorkerServices, discovery_id: uuid.UUID) -> Non
     changes: tuple[list[CheckedReport], list[JudgmentChangeFound]] | None = None
     budget = asyncio.timeout_at(t0 + left)  # the work stops at its limit
     try:
-        async with budget:
+        # the store outlives the budget, so a summary answered just before the limit is kept
+        async with (
+            stored_digests(
+                svc.db,
+                sources,
+                ids,
+                calls,
+                maker=(
+                    DigestMaker.SUGGESTION if accepted is None else DigestMaker.CHANGE_CHECK,
+                    discovery_id,
+                ),
+                enabled=svc.cfg.pipeline.reuse_digests,
+            ) as digests,
+            budget,
+        ):
             pack = load_run_pack(svc.cfg, None)
+            llm = {"backends": svc.backends, "prompts": svc.prompts, "log": calls}
             if accepted is None:
                 result = await discover(
                     svc.cfg,
                     sources,
-                    backends=svc.backends,
-                    prompts=svc.prompts,
-                    log=calls,
                     audience_hint=audience_hint,
                     pack=pack,
+                    digests=digests,
+                    **llm,
                 )
             else:
                 changes = await discover_changes(
-                    svc.cfg,
-                    sources,
-                    accepted,
-                    backends=svc.backends,
-                    prompts=svc.prompts,
-                    log=calls,
-                    pack=pack,
+                    svc.cfg, sources, accepted, pack=pack, digests=digests, **llm
                 )
     except DB_ERRORS:
         raise
@@ -626,7 +644,11 @@ async def run_job(svc: WorkerServices, task: str, kwargs: dict[str, str]) -> Non
     """Dispatch one queue job. A job for a deleted run is skipped (not an error)."""
     try:
         if task == TASK_RUN:
-            await execute_run(svc, uuid.UUID(kwargs["run_id"]))
+            await execute_run(
+                svc,
+                uuid.UUID(kwargs["run_id"]),
+                summarise_again=bool(kwargs.get("summarise_again")),
+            )
         elif task == TASK_DISCOVER:
             await execute_discovery(svc, uuid.UUID(kwargs["discovery_id"]))
         else:
