@@ -73,6 +73,7 @@ it("starts a run with the chosen sources, statement, profile and iterations, the
     profile: "team-east",
     max_iterations: 1,
     extra_guidance: "Lead with capacity",
+    summarise_again: false,
     kind: "report",
   });
 });
@@ -743,6 +744,7 @@ describe("the draft (CRL-74)", () => {
         profile: "team-east",
         maxIterations: 1,
         guidance: "",
+        summariseAgain: false,
       }),
     );
     cleanup(); // the reload: a new page in the same tab
@@ -819,6 +821,7 @@ describe("the draft (CRL-74)", () => {
       profile: null,
       maxIterations: null,
       guidance: "",
+      summariseAgain: false,
     });
     await user.click(inSidebar().getByRole("link", { name: /^Black Sea/ }));
     await waitFor(() => expect(router.state.location.search).toBe(`?project=${project.id}`));
@@ -847,6 +850,7 @@ describe("the draft (CRL-74)", () => {
         profile: null,
         maxIterations: null,
         guidance: "",
+        summariseAgain: false,
       }),
     );
   });

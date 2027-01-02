@@ -251,6 +251,22 @@ async def test_run_sends_the_request_build_request_makes(make_runner, fake_backe
     assert (capped.max_tokens, capped.schema_name, capped.json_schema) == (7, "Ping", schema)
 
 
+async def test_the_first_request_is_the_one_run_sends(make_runner, fake_backend):
+    """CRL-338: a stored summary is found by the request that would be sent, so the two cannot
+    come from different code."""
+    runner = make_runner()
+    first = runner.first_request(
+        model_key="model-a",
+        prompt_id="ping",
+        prompt_vars={"product": "Corelata"},
+        payload=PAYLOAD,
+        output_type=Ping,
+    )
+    assert fake_backend.requests == []
+    await _run(runner)
+    assert fake_backend.requests == [first]
+
+
 async def test_run_sends_the_given_schema_and_parses_with_the_type(make_runner, fake_backend):
     stricter = {"title": "Ping", "type": "object", "properties": {"ok": {"enum": [True]}}}
     runner = make_runner()

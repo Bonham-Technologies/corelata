@@ -440,6 +440,14 @@
     },
     "Digest": {
       "properties": {
+        "reused": {
+          "description": "The parts an earlier run or suggestion made, in order",
+          "items": {
+            "$ref": "#/$defs/ReusedSummary"
+          },
+          "title": "Reused",
+          "type": "array"
+        },
         "sections": {
           "items": {
             "$ref": "#/$defs/DigestSection"
@@ -458,6 +466,16 @@
       ],
       "title": "Digest",
       "type": "object"
+    },
+    "DigestMaker": {
+      "description": "What a stored summary was first made for (CRL-338).",
+      "enum": [
+        "run",
+        "suggestion",
+        "change_check"
+      ],
+      "title": "DigestMaker",
+      "type": "string"
     },
     "DigestSection": {
       "properties": {
@@ -1689,6 +1707,54 @@
       ],
       "title": "ReportStatus",
       "type": "string"
+    },
+    "ReusedSummary": {
+      "description": "One part of a source's digest that this run read from an earlier run, suggestion or check\nof new sources in its project instead of asking the model again (CRL-338).",
+      "properties": {
+        "backend": {
+          "title": "Backend",
+          "type": "string"
+        },
+        "made_at": {
+          "format": "date-time",
+          "title": "Made At",
+          "type": "string"
+        },
+        "made_by": {
+          "$ref": "#/$defs/DigestMaker",
+          "description": "`run`: a report or a check; `suggestion`: Suggest value; `change_check`: a check of what new sources change"
+        },
+        "made_by_id": {
+          "description": "The id of that run or discovery; this run's own id when an earlier attempt of it, stopped by its worker's end, made the summary",
+          "title": "Made By Id",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "of": {
+          "description": "How many parts the source's digest has",
+          "title": "Of",
+          "type": "integer"
+        },
+        "part": {
+          "description": "The part of the source's digest, from 1",
+          "title": "Part",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "part",
+        "of",
+        "made_by",
+        "made_by_id",
+        "made_at",
+        "model",
+        "backend"
+      ],
+      "title": "ReusedSummary",
+      "type": "object"
     },
     "ReviewMark": {
       "description": "One mark a reviewer put on a claim of the delivered report.",

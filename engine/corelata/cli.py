@@ -115,6 +115,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="an already ingested source to include (with --project; repeatable)",
     )
     run.add_argument("--parent-run", help="the run this one reruns (with --project)")
+    run.add_argument(
+        "--summarise-again",
+        action="store_true",
+        help="summarise every long source again instead of reusing a summary kept from an earlier "
+        "report or suggestion (with --project)",
+    )
 
     chk = sub.add_parser(
         "check", help="audit a finished report against the standards pack without rewriting it"
@@ -431,6 +437,8 @@ def _run(args: argparse.Namespace) -> int:
         return _usage("--source-id needs --project")
     if args.parent_run and args.project is None:
         return _usage("--parent-run needs --project")
+    if args.summarise_again and args.project is None:
+        return _usage("--summarise-again needs --project")
     if args.project is not None:
         args.value_statement = statement
         return run_command(args, "queue-run")

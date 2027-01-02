@@ -29,6 +29,11 @@ def names(people: list[str]) -> str:
 
 def _models(record: RunRecord) -> str:
     by_role: dict[str, list[str]] = {}
+    for reused in (part for digest in record.digests for part in digest.reused):
+        # CRL-338: a summary kept from an earlier run was written by the writer's model too
+        models = by_role.setdefault("writer", [])
+        if reused.model not in models:
+            models.append(reused.model)
     for call in record.llm_calls:
         if call.ok and call.role not in ADVISORY_ROLES:
             models = by_role.setdefault(call.role, [])

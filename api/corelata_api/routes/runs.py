@@ -69,6 +69,11 @@ class CreateRun(BaseModel):
         "updates a report for (CRL-317). The run must read every source it checked; its trace "
         "keeps the result and the model calls.",
     )
+    summarise_again: bool = Field(
+        False,
+        description="Summarise every long source again instead of reusing a summary kept from an "
+        "earlier report or suggestion in the project (CRL-338); what the run makes replaces it.",
+    )
 
 
 class ReviewRequest(BaseModel):
@@ -126,6 +131,7 @@ async def create_run(
         derived_from_run_id=body.derived_from_run_id,
         change_check_id=body.change_check_id,
         started_by=user,
+        summarise_again=body.summarise_again,
     )
     run_id = await service.start_run(ctx.db, ctx.storage, ctx.queue, ctx.cfg, ctx.prompts, req)
     audit["run"] = str(run_id)

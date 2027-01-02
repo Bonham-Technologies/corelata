@@ -26,8 +26,10 @@ from corelata.schema.common import (
 )
 from corelata.schema.digest import (
     Digest,
+    DigestMaker,
     DigestOutput,
     DigestSection,
+    ReusedSummary,
 )
 from corelata.schema.doctor import CheckStatus, DoctorCheck, DoctorReport
 from corelata.schema.document import (
@@ -179,6 +181,8 @@ __all__ = [
     "DigestSection",
     "DigestOutput",
     "Digest",
+    "DigestMaker",
+    "ReusedSummary",
     "Verdict",
     "FindingOut",
     "AuditOutput",

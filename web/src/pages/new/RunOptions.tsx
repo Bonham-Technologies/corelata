@@ -29,6 +29,8 @@ export function RunOptions({
   onGuidance,
   maxIterations,
   onMaxIterations,
+  summariseAgain,
+  onSummariseAgain,
   settled = true,
 }: {
   profile: string | null;
@@ -41,6 +43,9 @@ export function RunOptions({
   maxIterations: number;
   /** A whole number within 0-10, or null to follow the deployment. */
   onMaxIterations: (n: number | null) => void;
+  /** Summarise long sources again rather than reuse a kept summary (CRL-338). */
+  summariseAgain: boolean;
+  onSummariseAgain: (on: boolean) => void;
   /** false while the page may still replace the profile. */
   settled?: boolean;
 }) {
@@ -52,6 +57,7 @@ export function RunOptions({
   const guidanceId = useId();
   const countId = useId();
   const tooLongId = useId();
+  const againId = useId();
   const guidanceTooLong = guidance.length > GUIDANCE_MAX_LENGTH;
   const [typed, setTyped] = useState<string | null>(null); // null: show maxIterations
   const offered = pack?.profiles ?? [];
@@ -136,6 +142,20 @@ export function RunOptions({
             Shorten the guidance to write the report.
           </p>
         ) : null}
+      </div>
+      <div className="field">
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={summariseAgain}
+            aria-describedby={againId}
+            onChange={(e) => onSummariseAgain(e.target.checked)}
+          />
+          <span>Summarise the sources again</span>
+        </label>
+        <p id={againId} className="muted">
+          A long source’s summary from an earlier report or suggestion is not reused.
+        </p>
       </div>
       {dropped !== null ? (
         <p className="muted">

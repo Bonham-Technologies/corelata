@@ -12,9 +12,10 @@ from sqlalchemy.exc import DBAPIError
 
 from corelata import removal, service
 from corelata.config import S3StorageConfig
-from corelata.schema import DiscoveryState, RunKind, RunState, StageResult
+from corelata.schema import DigestMaker, DiscoveryState, RunKind, RunState, StageResult
+from corelata.stages.digest_store import StoredSummary
 from corelata.storage import S3Storage, StorageError
-from corelata.store import runs
+from corelata.store import runs, source_digests
 from corelata.store.models import (
     ClaimRow,
     Discovery,
@@ -25,6 +26,7 @@ from corelata.store.models import (
     ReviewEvent,
     Run,
     RunSource,
+    SourceDigest,
     SourceRow,
     SourceUnitRow,
     StageResultRow,
@@ -70,9 +72,21 @@ async def _discovery(svc, pid, source_ids, state=DiscoveryState.COMPLETED) -> uu
     return did
 
 
+async def _summary(db, source_id) -> None:
+    """A part of the source's summary, kept for a later report (CRL-338)."""
+    async with db.session() as s, s.begin():
+        await source_digests.keep(
+            s,
+            (source_id, "k"),
+            StoredSummary(label="src1", sections=[], sizes=[], backend="b", model="m"),
+            maker=(DigestMaker.SUGGESTION, uuid.uuid4()),
+        )
+
+
 async def test_a_source_nothing_used_goes_with_its_units_and_its_file(svc, tmp_path):
     pid = await svc.project()
     sid = await svc.source(pid)
+    await _summary(svc.db, sid)
     keep = await svc.source(pid, text="Another text entirely.", name="other.txt")
     plan = await removal.plan_source(svc.db, sid)
     assert plan.prefixes == (f"projects/{pid}/sources/{sid}/",) and not plan.runs
@@ -83,6 +97,7 @@ async def test_a_source_nothing_used_goes_with_its_units_and_its_file(svc, tmp_p
     )
     assert await _count(svc.db, SourceRow, SourceRow.id == sid) == 0
     assert await _count(svc.db, SourceUnitRow, SourceUnitRow.source_id == sid) == 0
+    assert await _count(svc.db, SourceDigest) == 0  # CRL-338
     sources = tmp_path / "files" / "projects" / str(pid) / "sources"
     assert [p.name for p in sources.iterdir()] == [str(keep)]
     assert await _count(svc.db, SourceRow, SourceRow.id == keep) == 1
@@ -214,6 +229,8 @@ async def test_a_project_goes_with_everything_in_it(svc, tmp_path, caplog):
     did = await _discovery(svc, pid, [sid])
     other = await svc.project("other")
     kept = await svc.source(other)  # the same file in another project is its own
+    for source in (sid, kept):
+        await _summary(svc.db, source)
     kept_run = await _completed_run(svc, other, [kept])
     plan = await removal.plan_project(svc.db, "p")
     with caplog.at_level(logging.INFO, logger="corelata.removal"):
@@ -225,6 +242,7 @@ async def test_a_project_goes_with_everything_in_it(svc, tmp_path, caplog):
         (SourceRow, SourceRow.project_id == pid),
         (Run, Run.project_id == pid),
         (Discovery, Discovery.id == did),
+        (SourceDigest, SourceDigest.source_id == sid),
         (ExportRow, ExportRow.run_id == run_id),
     ):
         assert await _count(svc.db, model, where) == 0
@@ -234,6 +252,7 @@ async def test_a_project_goes_with_everything_in_it(svc, tmp_path, caplog):
     assert (files / "projects" / str(other) / "sources" / str(kept)).is_dir()
     assert (files / "runs" / str(kept_run) / "report.md").is_file()
     assert await _count(svc.db, Run, Run.project_id == other) == 1
+    assert await _count(svc.db, SourceDigest, SourceDigest.source_id == kept) == 1
     assert await _count(svc.db, ExportRow, ExportRow.run_id == kept_run) == 1
     [line] = [r.getMessage() for r in caplog.records if r.name == "corelata.removal"]
     assert line == (

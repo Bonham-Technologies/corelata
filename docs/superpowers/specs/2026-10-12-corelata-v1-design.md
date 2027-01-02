@@ -163,6 +163,16 @@ When `integrations.coglossa` is configured (§11), the API and web can fetch a r
 
 A source whose unit text exceeds `pipeline.digest_threshold_tokens` gets a digest: the writer role summarises it in sections, each section citing the unit ids it covers. Digests are stored in the run's `digests` column (the `ingesting` stage result lists which sources were digested) and shown in the trace. Drafting reads digests plus the full text of units the gate cited; the auditor always reads full unit text for cited claims, never digests.
 
+CRL-338 amendment: each part of a digest is also kept in `source_digest` (§8.3) as soon as it is
+answered, and a later run, suggestion or check of new sources in the project whose request for that
+part would be the same reads it instead of sending the request (`pipeline.reuse_digests`, default
+on, left out of `config_hash`). The key is a hash of the whole request with the source's label
+neutral, the backend's name, kind and address, `digest_chunk_tokens` and the model's `bytes_per_token`.
+A reused part is checked as an answer is, is named in the trace (`digests[].reused`) and adds
+nothing to `usage`. An analyst can have a report summarise its sources again. An execution whose
+server cut its prompts (CRL-239) deletes the parts of that server it made or read. Nothing else a
+model answers is kept between runs.
+
 ## §6 Standards pack
 
 ### §6.1 Layout
@@ -681,6 +691,11 @@ read from `run.review_state` and `run.report`.
 M17 amendment: `run` has the index `ix_run_project_created` on `(project_id, created_at DESC, id
 DESC)`, the run list's order (migration 0006, CRL-39). It serves every lookup by project, so
 migration 0007 drops the single-column `ix_run_project_id` (CRL-58).
+
+CRL-338 amendment: `source_digest` holds one row per source and digest request (migration 0019):
+the request's hash, the sections with unit ids, the label the source had, the prompt sizes of the
+calls that made it, the model and backend, and which run or discovery made it and when. It goes
+with its source (`ON DELETE CASCADE`).
 
 ### §8.4 Trace invariants (enforced in code and tests)
 
@@ -1246,3 +1261,4 @@ M6 may slip past the first customer deployment.
 - Source files are the analyst's to upload; Corelata never fetches from the network except the optional Coglossa API.
 - A single run fits one analyst's attention span: minutes, not hours. `max_iterations` defaults to 2 for that reason.
 - DOCX is the format analysts edit after delivery; Markdown and HTML serve the review UI and downstream automation.
+- CRL-338: a model name stands for one model. What a server answered under a name is reused for the same request until the configuration changes, an analyst asks for the sources to be summarised again, or the server is found to cut prompts; a model swapped behind an unchanged name cannot be seen.

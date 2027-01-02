@@ -57,7 +57,7 @@ def _cli(capsys, *argv) -> tuple[int, str, str]:
 def test_migrate_is_idempotent_and_redacts_the_url(setup, capsys):
     config, _ = setup
     code, out, _ = _cli(capsys, "migrate", "--config", str(config))
-    assert code == 0 and "at revision 0018" in out and "corelata:corelata@" not in out
+    assert code == 0 and "at revision 0019" in out and "corelata:corelata@" not in out
 
 
 def test_migrate_unreachable_database(setup, capsys, monkeypatch):
@@ -537,6 +537,25 @@ def test_an_unmigrated_database_is_refused(setup, capsys, pg_admin, monkeypatch)
         assert code == 2 and "run `corelata migrate`" in err
     finally:
         drop_test_database(pg_admin, url)
+
+
+def test_run_summarise_again_goes_with_the_job(setup, capsys, monkeypatch):
+    """CRL-338: the flag reaches the service, and means nothing without a project's database."""
+    config, doc = setup
+    args = ["--statement", STATEMENT, "--config", str(config)]
+    asked = []
+    start = service.start_run
+
+    async def recorded(db, storage, queue, cfg, prompts, req):
+        asked.append(req.summarise_again)
+        return await start(db, storage, queue, cfg, prompts, req)
+
+    monkeypatch.setattr(service, "start_run", recorded)
+    for flag in ([], ["--summarise-again"]):
+        assert _cli(capsys, "run", str(doc), "--project", "p", *flag, *args)[0] == 0
+    assert asked == [False, True]
+    code, _, err = _cli(capsys, "run", str(doc), "--summarise-again", *args)
+    assert code == 2 and "--summarise-again needs --project" in err
 
 
 def test_parent_run_needs_project(setup, capsys):

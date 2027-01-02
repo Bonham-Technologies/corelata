@@ -112,3 +112,39 @@ it("shows no earlier reports when the run read none", async () => {
   await screen.findByRole("table", { name: "Stage timeline" });
   expect(screen.queryByRole("list", { name: "Earlier accepted reports" })).toBeNull();
 });
+
+it("names what made each reused part of a source's summary (CRL-338)", async () => {
+  const part = {
+    of: 3,
+    made_at: "2026-12-30T09:05:00Z",
+    model: "writer-32b",
+    backend: "local",
+  };
+  const [first, ...rest] = runTrace.summary.sources;
+  const reused = [
+    { ...part, part: 1, made_by: "suggestion", made_by_id: "d1" },
+    { ...part, part: 2, made_by: "run", made_by_id: "r1" },
+    { ...part, part: 3, made_by: "run", made_by_id: runTrace.summary.run_id },
+  ];
+  const trace = {
+    ...runTrace,
+    summary: { ...runTrace.summary, sources: [{ ...first, reused }, ...rest] },
+  };
+  server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(trace)));
+  renderWithClient(<ProcessTab runId={RUN_ID} />);
+  const list = await screen.findByRole("list", { name: "Source summaries reused" });
+  expect(list).toHaveTextContent(first!.name);
+  const parts = within(within(list).getByRole("list")).getAllByRole("listitem");
+  expect(parts).toHaveLength(3);
+  expect(parts[0]).toHaveTextContent(/^Part 1 of 3: from suggestion d1 · made .*2026/);
+  expect(parts[0]).toHaveTextContent(/writer-32b \(local\)$/);
+  expect(parts[1]).toHaveTextContent("from run r1");
+  expect(parts[2]).toHaveTextContent("from an earlier attempt of this run");
+});
+
+it("says nothing of reused summaries when the run made its own", async () => {
+  server.use(http.get(`*/api/runs/${RUN_ID}/trace`, () => HttpResponse.json(runTrace)));
+  renderWithClient(<ProcessTab runId={RUN_ID} />);
+  await screen.findByRole("table", { name: "Stage timeline" });
+  expect(screen.queryByText("Source summaries reused")).toBeNull();
+});

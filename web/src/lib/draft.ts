@@ -9,6 +9,8 @@ export interface Draft {
   maxIterations: number | null;
   /** The guidance for the writer (CRL-132); a draft saved before it reads as "". */
   guidance: string;
+  /** Long sources are summarised again for this report (CRL-338). */
+  summariseAgain: boolean;
 }
 
 export const EMPTY_DRAFT: Draft = {
@@ -16,6 +18,7 @@ export const EMPTY_DRAFT: Draft = {
   profile: null,
   maxIterations: null,
   guidance: "",
+  summariseAgain: false,
 };
 
 const DRAFT_PREFIX = "corelata.draft.";
@@ -101,17 +104,22 @@ function isEmpty(draft: Draft): boolean {
     draft.statement === "" &&
     draft.profile === null &&
     draft.maxIterations === null &&
-    draft.guidance === ""
+    draft.guidance === "" &&
+    !draft.summariseAgain
   );
 }
 
 function asDraft(value: unknown): Draft {
   if (typeof value !== "object" || value === null) return EMPTY_DRAFT;
-  const { statement, profile, maxIterations, guidance } = value as Record<string, unknown>;
+  const { statement, profile, maxIterations, guidance, summariseAgain } = value as Record<
+    string,
+    unknown
+  >;
   return {
     statement: typeof statement === "string" ? statement : "",
     profile: typeof profile === "string" ? profile : null,
     guidance: typeof guidance === "string" ? guidance : "",
+    summariseAgain: summariseAgain === true,
     maxIterations:
       typeof maxIterations === "number" && Number.isInteger(maxIterations) && maxIterations >= 0
         ? Math.min(10, maxIterations)

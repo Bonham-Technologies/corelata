@@ -720,3 +720,27 @@ async def test_overlap_groups_are_compared_exactly(make_config):
     assert compare(expect_none, record) == ["overlap_groups: expected [], got [['src1', 'src2']]"]
     one = record.model_copy(update={"stages": [s for s in record.stages if s.stage != "overlap"]})
     assert compare(copied, one) == ["overlap_groups: expected [['src1', 'src2']], got []"]
+
+
+async def test_a_scenario_run_twice_summarises_its_sources_twice(make_config):
+    """CRL-338: the bench compares models on what they answer, so no run reads an earlier one's
+    summaries."""
+    [scenario] = [s for s in SCENARIOS if s.name == "quotes-faithful-clean"]
+    small = {"digest_threshold_tokens": 500, "digest_chunk_tokens": 500}
+    long = scenario.sources[0].model_copy(update={"paragraphs": ["Varna port capacity. " * 40] * 6})
+    scenario = scenario.model_copy(update={"sources": [long]})
+    backend = FakeBackend(name="fake")
+    sent = []
+    for _ in range(2):
+        cfg = make_config(pipeline=small)
+        assert cfg.pipeline.reuse_digests
+        record = await run_scenario(
+            scenario,
+            cfg,
+            backends={"fake": backend},
+            prompts=PromptLibrary(),
+            log=CallLog(),
+        )
+        assert len(record.digests) == 1 and record.digests[0].reused == []
+        sent.append(sum('"task": "digest"' in r.messages[1].content for r in backend.requests))
+    assert sent[0] > 0 and sent[1] == 2 * sent[0]

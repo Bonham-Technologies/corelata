@@ -374,6 +374,10 @@ class PipelineConfig(_Strict):
     # CRL-171: left out of the dump while it has its defaults, so an existing config's hash is
     # unchanged.
     ranking: RankingConfig = Field(default_factory=RankingConfig, exclude_if=_ranking_default)
+    # CRL-338: a long source is summarised once and the summary read again by later reports,
+    # suggestions and retries in its project; false summarises it for each, as before. What a
+    # summary says does not depend on it, so config_hash leaves it out.
+    reuse_digests: bool = True
 
 
 _TESSERACT_LANGUAGE = re.compile(r"^[A-Za-z0-9_]{1,40}$")
@@ -884,13 +888,15 @@ _OPERATIONAL_SECTIONS = {
 }
 # What is kept of a model's reasoning is no output setting either (CRL-140), nor is whether a
 # reply arrives streamed (CRL-148), nor which CA or client certificate a backend's TLS uses
-# (CRL-276), nor how long a run waits for a server that is down (CRL-314).
+# (CRL-276), nor how long a run waits for a server that is down (CRL-314), nor whether a source's
+# summary may be one the same request got before (CRL-338).
 _HASH_EXCLUDE: dict[str, Any] = {section: True for section in _OPERATIONAL_SECTIONS} | {
     # the access audit's settings (CRL-216); `store_llm_io` stays, as before
     "audit": {"events", "sink", "path"},
     "models": {"__all__": {"store_reasoning", "reasoning_max_chars"}},
     "backends": {"__all__": {"stream", "total_timeout_s", "ca_file", "client_cert", "client_key"}},
     "retry": {"outage_wait_s"},
+    "pipeline": {"reuse_digests"},
 }
 
 

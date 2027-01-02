@@ -118,6 +118,20 @@ async def test_queueing_lock_deduplicates_and_serialises(db, pg_url):
     assert await _jobs(db) == [("todo", "run:r", "run:r")]
 
 
+async def test_asking_to_summarise_again_reaches_the_run_through_the_queue(
+    worker_env, pg_url, monkeypatch
+):
+    """CRL-338: the job carries it only when asked, so a plain run's job is as it was."""
+    svc, factory = worker_env
+    seen = _record_jobs(monkeypatch)
+    monkeypatch.setattr(worker_app.app.periodic_registry, "periodic_tasks", {})
+    async with open_app(pg_url) as opened:
+        queue = ProcrastinateQueue(opened)
+        await queue.defer(service.TASK_RUN, lock="run:a", run_id="a", summarise_again="true")
+    await asyncio.wait_for(_burst(svc, factory), timeout=30)
+    assert seen == [(service.TASK_RUN, {"run_id": "a", "summarise_again": "true"})]
+
+
 async def test_burst_requeues_the_jobs_of_a_crashed_worker(worker_env, pg_url, monkeypatch):
     svc, factory = worker_env
     seen = _record_jobs(monkeypatch)

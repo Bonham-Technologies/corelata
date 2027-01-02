@@ -36,6 +36,14 @@ async def test_start_run_queues_one_job(api):
     assert summary["state"] == "created" and summary["parent_run_id"] is None
 
 
+async def test_summarise_again_travels_with_the_job(api):
+    """CRL-338: asked for, it is the job's; the run itself does not carry it."""
+    run = await start_run(api, summarise_again=True)
+    [job] = api.queue.jobs
+    assert job.kwargs == {"run_id": run["run_id"], "summarise_again": "true"}
+    assert "summarise_again" not in run
+
+
 async def test_start_run_rejections(api):
     pid, sid = await project_with_source(api)
     base = {"project_id": pid, "source_ids": [sid], "value_statement": STATEMENT}

@@ -947,6 +947,12 @@
             "title": "Source Ids",
             "type": "array"
           },
+          "summarise_again": {
+            "default": false,
+            "description": "Summarise every long source again instead of reusing a summary kept from an earlier report or suggestion in the project (CRL-338); what the run makes replaces it.",
+            "title": "Summarise Again",
+            "type": "boolean"
+          },
           "value_statement": {
             "default": "",
             "maxLength": 4000,
@@ -959,6 +965,16 @@
         ],
         "title": "CreateRun",
         "type": "object"
+      },
+      "DigestMaker": {
+        "description": "What a stored summary was first made for (CRL-338).",
+        "enum": [
+          "run",
+          "suggestion",
+          "change_check"
+        ],
+        "title": "DigestMaker",
+        "type": "string"
       },
       "DiscoveryKind": {
         "description": "What a discovery looks for: `statements` proposes value statements (spec §7.1);\n`changes` checks the sources against the project's accepted reports (CRL-317).",
@@ -2790,6 +2806,54 @@
         "title": "ResolvedPack",
         "type": "object"
       },
+      "ReusedSummary": {
+        "description": "One part of a source's digest that this run read from an earlier run, suggestion or check\nof new sources in its project instead of asking the model again (CRL-338).",
+        "properties": {
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "made_at": {
+            "format": "date-time",
+            "title": "Made At",
+            "type": "string"
+          },
+          "made_by": {
+            "$ref": "#/components/schemas/DigestMaker",
+            "description": "`run`: a report or a check; `suggestion`: Suggest value; `change_check`: a check of what new sources change"
+          },
+          "made_by_id": {
+            "description": "The id of that run or discovery; this run's own id when an earlier attempt of it, stopped by its worker's end, made the summary",
+            "title": "Made By Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "of": {
+            "description": "How many parts the source's digest has",
+            "title": "Of",
+            "type": "integer"
+          },
+          "part": {
+            "description": "The part of the source's digest, from 1",
+            "title": "Part",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "part",
+          "of",
+          "made_by",
+          "made_by_id",
+          "made_at",
+          "model",
+          "backend"
+        ],
+        "title": "ReusedSummary",
+        "type": "object"
+      },
       "ReviewAction": {
         "enum": [
           "accept",
@@ -3979,6 +4043,13 @@
               }
             ],
             "title": "Reliability Tier"
+          },
+          "reused": {
+            "items": {
+              "$ref": "#/components/schemas/ReusedSummary"
+            },
+            "title": "Reused",
+            "type": "array"
           },
           "sha256": {
             "title": "Sha256",

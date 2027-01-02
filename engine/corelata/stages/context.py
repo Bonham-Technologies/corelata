@@ -27,6 +27,7 @@ from corelata.schema import (
 )
 from corelata.schema.overlap import SourceOverlap
 from corelata.schema.ranking import RankedUnit
+from corelata.stages.digest_store import DigestStore, SummaryKey
 from corelata.standards.schema import FigureCheckMode, OverlapCheckMode, ResolvedPack
 
 if TYPE_CHECKING:  # stages.rank needs this module's estimate_tokens
@@ -79,6 +80,10 @@ class StageContext:
     # sources under the threshold digested only so the writer's budget holds (spec §7.4); the
     # gate still reads their full text
     forced_digests: set[str] = field(default_factory=set)
+    # CRL-338: where the host keeps summaries between runs; None sends every digest request. And
+    # the stored summaries of an earlier run this one has read.
+    digest_store: DigestStore | None = None
+    reused_summaries: set[SummaryKey] = field(default_factory=set)
     extra_guidance: str = ""
     gate_evidence: list[str] = field(default_factory=list)
     # Units of non-digested sources the writer's last request left out for the budget (spec
@@ -154,7 +159,8 @@ class StageContext:
         return set(self.digests) if self.writer_digested is None else self.writer_digested
 
     def digest_payload(self) -> list[dict[str, Any]]:
-        return [d.model_dump() for d in self.digests.values()]
+        # never where a summary came from (CRL-338): no model is told
+        return [d.model_dump(exclude={"reused"}) for d in self.digests.values()]
 
     def source_payload(self) -> list[dict[str, Any]]:
         """Each source as the writer reads it; a Coglossa export with scored spans adds its

@@ -7,6 +7,7 @@ from corelata.llm.prompt_cut import (
     BYTES_PER_TOKEN,
     FLOOR_TOKENS,
     PROMPT_CUT,
+    cut_servers,
     estimated_tokens,
     prompt_cut_lines,
 )
@@ -117,3 +118,29 @@ def test_lines_are_sorted_by_model_then_backend():
 
 def test_no_sizes_no_lines():
     assert prompt_cut_lines([]) == []
+
+
+@pytest.mark.parametrize(
+    ("own", "stored", "expected"),
+    [
+        pytest.param([], [_size(4096)] * 2, [_line("m", 4096, 2, 10000)], id="only-the-stored"),
+        pytest.param(
+            [_size(4096)] * 2, [_size(9000)] * 2, [_line("m", 4096, 2, 10000)], id="cut-since"
+        ),
+        pytest.param(
+            [_size(9000)] * 2, [_size(4096)] * 2, [_line("m", 4096, 2, 10000)], id="cut-before"
+        ),
+        pytest.param([_size(4096)], [_size(4096)], [_line("m", 4096, 2, 10000)], id="together"),
+        pytest.param([_size(9000)] * 2, [_size(9100)] * 2, [], id="neither"),
+        pytest.param([_size(4096)], [_size(4096, model="n")], [], id="another-model"),
+    ],
+)
+def test_the_counts_behind_reused_summaries_are_judged_too(own, stored, expected):
+    """CRL-338: alone, with the run's own and apart from them, so neither side hides the other's
+    cut; the run's own line wins."""
+    assert prompt_cut_lines(own, stored) == expected
+    assert list(cut_servers(own, stored).values()) == expected
+
+
+def test_the_challengers_prompts_raise_no_line():
+    assert prompt_cut_lines([_size(4096, role="challenger")] * 3) == []

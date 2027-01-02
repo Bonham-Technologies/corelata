@@ -438,6 +438,7 @@ def _queue_run(args: argparse.Namespace) -> int:
             extra_guidance=args.guidance,
             parent_run_id=parent,
             started_by=_cli_user(cfg),
+            summarise_again=args.summarise_again,
         )
         return await service.start_run(db, storage, queue, cfg, prompts, req)
 

@@ -1,5 +1,11 @@
 import { useTrace } from "../../api/reports";
-import type { ChangeCheck, DraftChanges, PriorReport } from "../../api/types";
+import type {
+  ChangeCheck,
+  DraftChanges,
+  PriorReport,
+  ReusedSummary,
+  SourceSummary,
+} from "../../api/types";
 import { ErrorMessage } from "../../components/ErrorMessage";
 import { Loading } from "../../components/Loading";
 import { SourceChanges } from "../../components/SourceChanges";
@@ -63,6 +69,45 @@ function CheckedSources({ check }: { check: ChangeCheck | null | undefined }) {
   );
 }
 
+const MADE_FOR: Record<ReusedSummary["made_by"], string> = {
+  run: "run",
+  suggestion: "suggestion",
+  change_check: "check of new sources",
+};
+
+/** What made a reused part of a source's summary (CRL-338). */
+function summaryMaker(part: ReusedSummary, runId: string): string {
+  if (part.made_by_id === runId) return "an earlier attempt of this run";
+  return `${MADE_FOR[part.made_by]} ${part.made_by_id}`;
+}
+
+/** The parts of long sources' summaries this run read from an earlier run or suggestion instead
+ * of asking the model again (CRL-338); nothing when its own calls made them all. */
+function ReusedSummaries({ runId, sources }: { runId: string; sources: SourceSummary[] }) {
+  const reused = sources.filter((s) => s.reused?.length);
+  if (!reused.length) return null;
+  return (
+    <>
+      <h3>Source summaries reused</h3>
+      <ul aria-label="Source summaries reused">
+        {reused.map((s) => (
+          <li key={s.id}>
+            <span dir="auto">{s.name}</span>
+            <ul>
+              {s.reused!.map((part) => (
+                <li key={part.part}>
+                  Part {part.part} of {part.of}: from {summaryMaker(part, runId)} · made{" "}
+                  {formatDateTime(part.made_at)} · {part.model} ({part.backend})
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 /** A stage in the reader's words with the engine's in brackets (M18 spec §4.4); a stage the
  * app does not know stays as it is. */
 export function stageName(stage: string): string {
@@ -99,6 +144,7 @@ export function ProcessTab({ runId }: { runId: string }) {
         </tbody>
       </table>
       <PriorReports reports={summary.prior_reports} />
+      <ReusedSummaries runId={summary.run_id} sources={summary.sources} />
       <CheckedSources check={summary.change_check} />
       <RankedPassages ranking={summary.ranking} sources={summary.sources} />
       <LikelihoodProbeTable probe={summary.likelihood_probe} />

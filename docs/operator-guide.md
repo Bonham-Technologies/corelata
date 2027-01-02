@@ -1113,6 +1113,7 @@ pipeline:
   gate_unit_budget_tokens: 12000
   evidence_quotes: required
   quote_match_threshold: 1.0
+  reuse_digests: true
   prior_judgments: { max_reports: 3, budget_tokens: 2000 }
   likelihood_probe: { samples: 0 }
 ```
@@ -1125,6 +1126,27 @@ pipeline:
   `digest_chunk_tokens` per request before the writer sees them (the requests go to the writer's
   server up to its `max_concurrency` at a time); `writer_unit_budget_tokens` and
   `gate_unit_budget_tokens` limit how much full text the writer and the gate are given.
+- `reuse_digests` (default `true`) keeps each part of a long source's digest in the database as soon
+  as the model answers, and reads it instead of sending the same request again: a report after
+  **Suggest value** or after a check of new sources, a returned report's rerun, a second report on
+  the same source, and a run that was stopped and started over send only the parts that have no
+  kept answer. This covers a project's own sources; nothing is shared between projects, and
+  `corelata bench` and `corelata run` without `--project` keep and reuse nothing.
+  - A kept part is used only when its request would be the same: the same passages, digest prompt
+    (a `prompts_dir` override included), model name, backend and address, `structured_output`,
+    `temperature`, `request_extra`, `digest_chunk_tokens` and `bytes_per_token`. Change one and the
+    source is summarised again.
+  - Corelata cannot see a change behind the same model name. After you swap the model a server
+    serves under a name, or raise the server's context length, tick **Summarise the sources again**
+    under More options on the project page, or add `--summarise-again` to
+    `corelata run --project`: that report sends every part and replaces what was kept.
+  - When a run or a suggestion finds that the server cut its prompts ("prompt cut by the model
+    server", `docs/trace-format.md`), the parts that server summarised for it are deleted, not kept.
+  - The Process tab, `corelata trace` and `trace.json` name each reused part: the run or suggestion
+    that made it, when, and the model. Token usage counts only the calls the run itself made.
+  - A kept part is text drawn from the source. It is stored with the project in Postgres, so
+    backups carry it and `delete-source` and `delete-project` remove it. `false` keeps nothing new
+    and reads nothing kept before; it does not delete what is stored.
 - Raise the budgets when your models have a large context window and reports lose detail; lower
   them for a small window or a slow server. Keep them well inside `context_window`.
 - `evidence_quotes` (`required`, `optional` or `off`) decides whether each claim quotes the words of
@@ -2793,7 +2815,8 @@ confirmed; nothing was deleted" and exits with status 1. If what it would delete
 the listing and your answer (someone started a run on the source meanwhile), it deletes nothing
 and says so; run it again.
 
-**What `delete-source` removes.** The source's row and its text units; every row that shares its
+**What `delete-source` removes.** The source's row, its text units and the parts of its digest kept
+for later reports (`pipeline.reuse_digests`, section 5); every row that shares its
 stored file (a Coglossa export that carries a translation guide is two sources with one file, and
 they go together); the file itself (`projects/<project-id>/sources/<id>/` on the files volume or in
 the bucket); and every discovery that read it, since its suggested statements, or what a check of

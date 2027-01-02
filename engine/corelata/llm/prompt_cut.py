@@ -11,6 +11,7 @@ import math
 from collections.abc import Iterable
 
 from corelata.llm.agent import PromptSize
+from corelata.schema.challenge import CHALLENGER_ROLE
 
 # The degradation line's prefix (`metadata.degradations`, docs/trace-format.md).
 PROMPT_CUT = "prompt cut by the model server"
@@ -24,16 +25,15 @@ def estimated_tokens(prompt_bytes: int) -> int:
     return math.ceil(prompt_bytes / BYTES_PER_TOKEN)
 
 
-def prompt_cut_lines(sizes: Iterable[PromptSize]) -> list[str]:
-    """One line per (backend, model) whose counts form a plateau, sorted by model, then
-    backend."""
+def _plateaus(sizes: Iterable[PromptSize]) -> dict[tuple[str, str], str]:
+    """The line of each (model, backend) whose counts form a plateau."""
     counted: dict[tuple[str, str], list[tuple[int, int]]] = {}
     for s in sizes:
         if s.tokens_in is not None and s.tokens_in > 0:
             key = (s.model, s.backend)
             counted.setdefault(key, []).append((s.tokens_in, estimated_tokens(s.prompt_bytes)))
-    lines = []
-    for (model, _), calls in sorted(counted.items()):
+    lines: dict[tuple[str, str], str] = {}
+    for (model, backend), calls in counted.items():
         top = max(n for n, _ in calls)
         plateau = [
             est
@@ -41,8 +41,26 @@ def prompt_cut_lines(sizes: Iterable[PromptSize]) -> list[str]:
             if est >= FLOOR_TOKENS and n >= (1 - CAP_BAND) * top and n < CUT_RATIO * est
         ]
         if len(plateau) >= 2:
-            lines.append(
+            lines[model, backend] = (
                 f"{PROMPT_CUT}: {model} counted ~{top} tokens on {len(plateau)} prompts of "
                 f"{min(plateau)}+ tokens; raise the server's context length"
             )
     return lines
+
+
+def cut_servers(
+    sizes: Iterable[PromptSize], stored: Iterable[PromptSize] = ()
+) -> dict[tuple[str, str], str]:
+    """The line of each (model, backend) that cut this run's prompts, or those behind the
+    summaries it read from an earlier run (`stored`, CRL-338). The run's own calls are judged
+    alone first: a stored count from before a server's context length was lowered would raise the
+    largest count and hide the plateau. The challenger's prompts are left out, since nothing it
+    does changes the report (CRL-280)."""
+    own = [s for s in sizes if s.role != CHALLENGER_ROLE]
+    earlier = list(stored)
+    return _plateaus([*own, *earlier]) | _plateaus(earlier) | _plateaus(own)
+
+
+def prompt_cut_lines(sizes: Iterable[PromptSize], stored: Iterable[PromptSize] = ()) -> list[str]:
+    """`cut_servers`' lines, sorted by model, then backend."""
+    return [line for _, line in sorted(cut_servers(sizes, stored).items())]

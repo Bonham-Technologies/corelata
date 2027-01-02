@@ -164,6 +164,8 @@ class CallLog:
     store_io: bool = True
     records: list[LLMCallRecord] = field(default_factory=list)
     sizes: list[PromptSize] = field(default_factory=list)
+    # CRL-338: the sizes behind the summaries this run read instead of sending their requests
+    stored_sizes: list[PromptSize] = field(default_factory=list)
 
     def add(self, record: LLMCallRecord) -> None:
         self.records.append(record)
@@ -218,6 +220,33 @@ class AgentRunner:
         forked.log = log
         return forked
 
+    def first_request(
+        self,
+        *,
+        model_key: str,
+        prompt_id: str,
+        prompt_vars: dict[str, Any],
+        payload: dict[str, Any],
+        output_type: type[BaseModel],
+    ) -> ChatRequest:
+        """What `run` sends first for the same arguments, without sending it (CRL-338)."""
+        return self._first_turn(model_key, prompt_id, prompt_vars, payload, output_type, None)[1]
+
+    def _first_turn(
+        self,
+        model_key: str,
+        prompt_id: str,
+        prompt_vars: dict[str, Any],
+        payload: dict[str, Any],
+        output_type: type[BaseModel],
+        schema: dict[str, Any] | None,
+    ) -> tuple[RenderedPrompt, ChatRequest]:
+        model = self.cfg.models[model_key]
+        prompt = self.prompts.render(prompt_id, **prompt_vars)
+        schema = schema if schema is not None else output_type.model_json_schema()
+        messages = request_messages(prompt.text, payload, model, schema)
+        return prompt, build_request(model_key, model, output_type, schema, messages)
+
     async def run[M: BaseModel](
         self,
         *,
@@ -235,16 +264,17 @@ class AgentRunner:
         does not enforce it, in the user message."""
         model = self.cfg.models[model_key]
         backend = self._backends[model.backend]
-        prompt = self.prompts.render(prompt_id, **prompt_vars)
-        schema = schema if schema is not None else output_type.model_json_schema()
-        messages = request_messages(prompt.text, payload, model, schema)
+        prompt, request = self._first_turn(
+            model_key, prompt_id, prompt_vars, payload, output_type, schema
+        )
         content = ""
         errors: list[str] = []
         attempts = itertools.count(1)  # numbers every backend call of this run, repair included
         for _ in range(2):  # first attempt + one repair turn
             if errors:
-                messages = repair_messages(messages, content, errors)
-            request = build_request(model_key, model, output_type, schema, messages)
+                request = request.model_copy(
+                    update={"messages": repair_messages(request.messages, content, errors)}
+                )
             content, record = await self._call(role, model, backend, request, prompt, attempts)
             result, errors = _parse(content, output_type, validate)
             if result is not None and not errors:

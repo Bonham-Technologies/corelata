@@ -126,6 +126,25 @@ class SourceUnitRow(Base):
     meta: Mapped[Json] = mapped_column(default=dict)
 
 
+class SourceDigest(Base):
+    """One part of a long source's digest, kept for later reports (CRL-338, migration 0019,
+    spec §5.4): the answer to one digest request, found again by `key`, the hash of everything
+    that shaped it (`stages.digest.summary_key`). `made_by` names the run or discovery whose
+    calls made it; no foreign key, since the summary belongs to the source and outlives both."""
+
+    __tablename__ = "source_digest"
+    source_id: Mapped[uuid.UUID] = _cascade("source.id", primary_key=True)
+    key: Mapped[str] = mapped_column(primary_key=True)
+    label: Mapped[str]  # the source's id where it was made (`src1`)
+    sections: Mapped[JsonList]  # DigestSection, `unit_refs` as unit ids
+    sizes: Mapped[JsonList]  # PromptSize of each call that made it (CRL-239)
+    backend: Mapped[str]
+    model: Mapped[str]
+    made_by: Mapped[str]  # DigestMaker
+    made_by_id: Mapped[uuid.UUID]
+    made_at: Mapped[datetime]
+
+
 class Run(Base):
     """Spec §8.3. `digests` lives here rather than in stage_result rows (spec §5.4) so the trace
     reads back without parsing stage output; the ingesting stage row still lists what was

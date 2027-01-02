@@ -84,7 +84,7 @@ export function NewRunPage() {
   // The statement and the options are the project's draft, kept in sessionStorage so a reload
   // or a sign-in redirect does not lose them, and cleared once the run starts (CRL-74).
   const [draft, changeDraft] = useDraft(projectId);
-  const { statement, profile, guidance } = draft; // profile null: the deployment's default
+  const { statement, profile, guidance, summariseAgain } = draft; // profile null: the deployment's default
   const setStatement = useCallback(
     (value: string) => changeDraft((d) => ({ ...d, statement: value })),
     [changeDraft],
@@ -99,6 +99,10 @@ export function NewRunPage() {
   );
   const setMaxIterations = useCallback(
     (value: number | null) => changeDraft((d) => ({ ...d, maxIterations: value })),
+    [changeDraft],
+  );
+  const setSummariseAgain = useCallback(
+    (value: boolean) => changeDraft((d) => ({ ...d, summariseAgain: value })),
     [changeDraft],
   );
   // Revision rounds start from the deployment's pipeline.max_iterations (CRL-67) and follow it
@@ -174,6 +178,7 @@ export function NewRunPage() {
       profile: run.profile ?? null,
       maxIterations: run.max_iterations,
       guidance: run.extra_guidance,
+      summariseAgain: false, // asked for one report at a time
     };
     changeDraft((now) => (now === untouched ? filled : now));
     update(
@@ -246,6 +251,7 @@ export function NewRunPage() {
         profile,
         max_iterations: sentIterations,
         extra_guidance: guidance,
+        summarise_again: summariseAgain,
         kind: "report",
         ...(checkKept ? { change_check_id: check.discovery_id } : {}),
       },
@@ -351,6 +357,8 @@ export function NewRunPage() {
           onGuidance={setGuidance}
           maxIterations={maxIterations}
           onMaxIterations={setMaxIterations}
+          summariseAgain={summariseAgain}
+          onSummariseAgain={setSummariseAgain}
         />
         {changes.error ? <ErrorMessage error={changes.error} /> : null}
         {noteShown ? (

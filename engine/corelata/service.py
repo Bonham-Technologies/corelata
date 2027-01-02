@@ -186,11 +186,15 @@ def _queue_reason(e: Exception) -> str:
     return error_reason(e)
 
 
-async def _defer_run(db: Database, queue: JobQueue, run_id: uuid.UUID) -> None:
+async def _defer_run(
+    db: Database, queue: JobQueue, run_id: uuid.UUID, *, summarise_again: bool = False
+) -> None:
     """Queue the run's job. The row committed before this call (M3 follow-up); if the queue
-    refuses, the row says so instead of sitting `created` with no job."""
+    refuses, the row says so instead of sitting `created` with no job. `summarise_again`
+    (CRL-338) travels with the job alone: it changes what the run sends, not what it is."""
+    again = {"summarise_again": "true"} if summarise_again else {}
     try:
-        await queue.defer(TASK_RUN, lock=run_lock(run_id), run_id=str(run_id))
+        await queue.defer(TASK_RUN, lock=run_lock(run_id), run_id=str(run_id), **again)
     except Exception as e:
         try:
             await _mark_run_failed(db, run_id, f"could not queue the run: {_queue_reason(e)}")
@@ -249,6 +253,9 @@ class RunRequest:
     change_check_id: uuid.UUID | None = None
     # CRL-319: the signed-in user who asks for it (`cli` for a command); None when unknown
     started_by: str | None = None
+    # CRL-338: summarise every long source again instead of reading a summary kept from an
+    # earlier report or suggestion
+    summarise_again: bool = False
 
 
 # ---------------------------------------------------------------- projects and sources
@@ -833,7 +840,7 @@ async def start_run(
         profile=pack.profile,
         reference=reference,
     )
-    await _defer_run(db, queue, run_id)
+    await _defer_run(db, queue, run_id, summarise_again=req.summarise_again)
     return run_id
 
 
@@ -900,7 +907,7 @@ async def _start_edited_check(
         profile=delivered.profile,
         reference=reference,
     )
-    await _defer_run(db, queue, run_id)
+    await _defer_run(db, queue, run_id, summarise_again=req.summarise_again)
     return run_id
 
 
